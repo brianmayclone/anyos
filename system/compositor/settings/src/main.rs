@@ -6,13 +6,17 @@ use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::Widget;
 
+mod change;
 mod directory;
 mod domain;
 mod locator;
 mod gpo;
+mod graphics_driver;
 mod introduction;
+mod keep_focus;
 mod sysvol;
 mod layout;
+mod look;
 mod module_loader;
 mod page_apps;
 mod page_dashboard;
@@ -66,6 +70,7 @@ struct AppState {
     bluetooth_watch: Option<page_bluetooth::Watch>,
     media_watch: Option<page_devices::MediaWatch>,
     mixer_watch: Option<page_sound::MixerWatch>,
+    network_watch: Option<page_network::Watch>,
     /// A certificate that Finder opened, until its page shows it.
     certificate: Option<alloc::string::String>,
     rdp_watch: Option<page_rdp::FingerprintWatch>,
@@ -99,8 +104,20 @@ fn main() {
         return;
     }
     if mode == "--introduction" {
-        introduction::run();
+        introduction::run(false);
         return;
+    }
+    // Before the first sign-in. The desktop takes the end for a sign-in.
+    if mode == "--first-start" {
+        if !anyos_std::users::first_account_needed() {
+            anyos_std::process::exit(1);
+        }
+        anyos_std::process::exit(introduction::run(true).map_or(1, u32::from));
+    }
+    // Behind it stands the place of the card.
+    let mut words = command.split_whitespace().skip_while(|word| !word.starts_with("--graphics-"));
+    if words.next() == Some("--graphics-driver") {
+        return graphics_driver::run(words.next().unwrap_or(""));
     }
     if mode == "--new-devices" {
         page_update::new_devices::run();
@@ -134,7 +151,9 @@ fn main() {
 
     let (width, height) = preferred_size(ui::screen_size());
     let win = ui::Window::new(t("Settings"), -1, -1, width, height);
-    win.set_min_size(480, 320);
+    // The pages and the list scroll by themselves. A window that is smaller
+    // than this gets a second scroll bar, so leave room for 200 % on 768 lines.
+    win.set_min_size(480, 240);
 
     // ── Left: Sidebar ───────────────────────────────────────────────
     let tc = ui::theme::colors();
@@ -274,6 +293,7 @@ fn main() {
             bluetooth_watch: None,
             media_watch: None,
             mixer_watch: None,
+            network_watch: None,
             certificate,
             rdp_watch: None,
         });
@@ -340,6 +360,7 @@ fn quit() {
     app().bluetooth_watch = None;
     app().media_watch = None;
     app().mixer_watch = None;
+    app().network_watch = None;
     app().rdp_watch = None;
     page_update::shutdown();
     page_display_multimon::rollback_pending();
@@ -399,6 +420,18 @@ pub(crate) fn open_page(id: BuiltinId) {
     }
 }
 
+/// Read the page again if it is the one that is shown. Not for callbacks of
+/// its own controls, which would lose their place.
+pub(crate) fn refresh_page(id: BuiltinId) {
+    let s = app();
+    let idx = s.active_idx;
+    if s.pages[idx].id == id && s.pages[idx].panel_id != 0 {
+        ui::Control::from_id(s.pages[idx].panel_id).remove();
+        s.pages[idx].panel_id = 0;
+        build_page(idx);
+    }
+}
+
 // ── Sidebar click handler ───────────────────────────────────────────────────
 
 extern "C" fn sidebar_click_handler(_control_id: u32, _event_type: u32, userdata: u64) {
@@ -415,6 +448,7 @@ fn switch_page(idx: usize) {
     s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
+    s.network_watch = None;
     s.rdp_watch = None;
     s.active_idx = idx;
 
@@ -474,7 +508,7 @@ fn build_page(idx: usize) {
         BuiltinId::Keyboard => page_keyboard::build(scroll),
         BuiltinId::Mouse => page_mouse::build(scroll),
         BuiltinId::Bluetooth => page_bluetooth::build(scroll, &mut s.bluetooth_watch),
-        BuiltinId::Network => page_network::build(scroll),
+        BuiltinId::Network => page_network::build(scroll, &mut s.network_watch),
         BuiltinId::Certificates => page_certificates::build(scroll, s.certificate.take().as_deref()),
         BuiltinId::Rdp => page_rdp::build(scroll, &mut s.rdp_watch),
         BuiltinId::Update => page_update::build(scroll),
@@ -538,6 +572,7 @@ pub(crate) fn invalidate_all_pages() {
     s.bluetooth_watch = None;
     s.media_watch = None;
     s.mixer_watch = None;
+    s.network_watch = None;
     s.rdp_watch = None;
     let tc = ui::theme::colors();
 
@@ -579,6 +614,7 @@ pub(crate) fn invalidate_all_pages() {
     }
 
     // Destroy all cached pages and rebuild active
+    let focus = keep_focus::leave();
     let active = s.active_idx;
     for page in &mut s.pages {
         if page.panel_id != 0 {
@@ -587,4 +623,5 @@ pub(crate) fn invalidate_all_pages() {
         }
     }
     build_page(active);
+    keep_focus::come_back(focus);
 }

@@ -41,7 +41,6 @@ const PASSIVE: Ops = Ops {
     start: nothing,
     late: nothing,
 };
-const WIRED: Ops = Ops { early: release_wired, late: restart_wired, ..PASSIVE };
 
 /// `early` and `stop` run in this order, `start` and `late` in the opposite
 /// one. A device is stopped before the one it needs.
@@ -73,26 +72,21 @@ static KNOWN: &[Ops] = &[
         ..PASSIVE
     },
     Ops {
-        name: "Intel Ethernet Connection (*",
+        name: CHIPSET,
         busy: || WAKING.load(Ordering::Acquire),
         early: rest_wired,
         stop: || !UNRESTED.load(Ordering::Acquire),
         late: wake_wired,
         ..PASSIVE
     },
-    Ops { name: WIRED_NAMES[0].0, ..WIRED },
-    Ops { name: WIRED_NAMES[1].0, ..WIRED },
-    Ops { name: WIRED_NAMES[2].0, ..WIRED },
-    Ops { name: WIRED_NAMES[3].0, ..WIRED },
-    Ops { name: WIRED_NAMES[4].0, ..WIRED },
-    Ops { name: WIRED_NAMES[5].0, ..WIRED },
+    Ops { name: WIRED, early: release_wired, late: restart_wired, ..PASSIVE },
     Ops { name: "VirtIO Net", stop: network::virtio_net::stop, start: network::virtio_net::start, ..PASSIVE },
     Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
     Ops {
         name: "xHCI USB Controller",
         busy: || usb::storage::mounted() || usb::guest::any_lent(),
         stop: usb::xhci::power_off,
-        late: usb::xhci::power_back,
+        late: usb::xhci::recover::power_back,
         ..PASSIVE
     },
     Ops {
@@ -111,7 +105,16 @@ static KNOWN: &[Ops] = &[
     Ops { name: "TPM 2.0 *", early: crate::arch::x86::acpi::tpm2::rest, ..PASSIVE },
     // Registers of these are read or set up again with every access.
     Ops { name: "PS/2 Mouse", ..PASSIVE },
+    #[cfg(not(feature = "smbus-touchpad"))]
     Ops { name: "SMBus Controller", ..PASSIVE },
+    #[cfg(feature = "smbus-touchpad")]
+    Ops {
+        name: "SMBus Controller",
+        early: super::input::smbus_pad::rest,
+        stop: super::input::smbus_pad::rested,
+        late: super::input::smbus_pad::wake,
+        ..PASSIVE
+    },
     Ops { name: "Serial Port (COM1)", ..PASSIVE },
     Ops { name: "Monitor", ..PASSIVE },
     Ops { name: "Intel PCH thermal sensor", ..PASSIVE },
@@ -144,8 +147,19 @@ static KNOWN: &[Ops] = &[
 /// This driver is listed under the name of its chip.
 const RADIO: &str = "Wi-Fi";
 const MODULES: &str = "driver modules";
+/// Adapters of `network::i219`, each under the name of its chip
+const CHIPSET: &str = "Intel chipset network";
+/// Those in `WIRED_NAMES`
+const WIRED: &str = "wired network";
 
 fn known(name: &str) -> Option<&'static Ops> {
+    let name = if network::i219::named(name) {
+        CHIPSET
+    } else if WIRED_NAMES.iter().any(|(n, _)| *n == name) {
+        WIRED
+    } else {
+        name
+    };
     KNOWN.iter().find(|k| match k.name.strip_suffix('*') {
         Some(start) => name.starts_with(start),
         None => k.name == name,
@@ -155,13 +169,17 @@ fn known(name: &str) -> Option<&'static Ops> {
 /// These adapters start from the beginning. The network stack treats them like
 /// ones that were unplugged, so it asks for a new address. Name in the device
 /// list and in the network stack
-const WIRED_NAMES: [(&str, &str); 6] = [
+const WIRED_NAMES: &[(&str, &str)] = &[
     ("Intel E1000", "Intel E1000"),
     ("Intel 82574L", "Intel 82574L"),
     ("Intel I225/I210 Ethernet", "Intel I225"),
     (network::realtek::GIGABIT_NAME, "Realtek RTL8168"),
     (network::realtek::MULTIGIG_NAME, "Realtek RTL8125"),
     (network::atheros::NAME, network::atheros::NAME),
+    (network::broadcom::NAME, network::broadcom::NAME),
+    (network::yukon::NAME, network::yukon::NAME),
+    (network::nforce::NAME, network::nforce::NAME),
+    (network::aquantia::NAME, network::aquantia::NAME),
 ];
 static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
 fn release_wired() {
@@ -174,10 +192,20 @@ fn release_wired() {
         }
     }
 }
+fn pause_half_a_second() {
+    crate::task::scheduler::sleep_until(
+        crate::arch::hal::timer_current_ticks().wrapping_add(crate::arch::hal::timer_frequency_hz() as u32 / 2),
+    );
+}
 fn restart_wired() {
     let all = core::mem::take(&mut *RELEASED.lock());
     for p in all {
-        match super::pci_drivers::probe_exact(&p) {
+        let found = super::pci_drivers::probe_exact(&p).or_else(|| {
+            // Some need a moment after they got their power back.
+            pause_half_a_second();
+            super::pci_drivers::probe_exact(&p)
+        });
+        match found {
             Some(driver) => hal::register_device("/dev/net0", driver, Some(p)),
             None => crate::serial_println!("[sleep] the network adapter did not come back"),
         }
@@ -189,7 +217,7 @@ static RESTED: Spinlock<Option<Box<dyn network::NetworkDriver>>> = Spinlock::new
 static UNRESTED: AtomicBool = AtomicBool::new(false);
 static WAKING: AtomicBool = AtomicBool::new(false);
 fn rest_wired() {
-    let name = hal::drivers().into_iter().map(|(n, _)| n).find(|n| n.starts_with("Intel Ethernet Connection ("));
+    let name = hal::drivers().into_iter().map(|(n, _)| n).find(|n| network::i219::named(n));
     let Some(mut nic) = name.and_then(|n| network::take_wired(&n)) else { return };
     UNRESTED.store(!nic.rest(), Ordering::Release);
     *RESTED.lock() = Some(nic);
@@ -208,16 +236,15 @@ extern "C" fn waker() {
         let mut left = 20;
         while left > 0 && !nic.wake() {
             left -= 1;
-            crate::task::scheduler::sleep_until(
-                crate::arch::hal::timer_current_ticks()
-                    .wrapping_add(crate::arch::hal::timer_frequency_hz() as u32 / 2),
-            );
+            pause_half_a_second();
         }
-        if left > 0 {
-            network::register(nic);
-        } else {
-            crate::serial_println!("[sleep] {} did not come back", nic.name());
+        if left == 0 {
+            // From here on the watch of the network starts it anew, again and
+            // again. Without this it would count as switched off on purpose.
+            crate::serial_println!("[sleep] {} is not back yet, trying on", nic.name());
+            nic.restart();
         }
+        network::register(nic);
     }
     WAKING.store(false, Ordering::Release);
     crate::task::scheduler::exit_current(0);

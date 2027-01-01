@@ -12,18 +12,18 @@ def stream_events(lines):
     return events
 
 
-def verify_input_only(lines, *, runs=1, guest_log=None, pause=False, brief=False, numbered_pause=False):
+def verify_input_only(lines, *, runs=1, guest_log=None, pause=False, brief=False, numbered_pause=False, overtake=False):
     skipped = verify_input_runs(lines, runs=runs, guest_log=guest_log, duplex=False,
-                                pause=pause or numbered_pause, brief=brief)
-    if numbered_pause:
+                                pause=pause or numbered_pause or overtake, brief=brief, overtake=overtake)
+    if numbered_pause or overtake:
         from hda_sequence import verify_gap
-        verify_gap(guest_log, skipped)
+        verify_gap(guest_log, skipped, exact=overtake)
     elif pause and not skipped:
         raise ValueError("unchanged cursor requires a numbered source")
     return skipped
 
 
-def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=False):
+def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=False, overtake=False):
     """Check input independently of OUT4, which duplex tests validate separately."""
     from playback import hda_cursors
 
@@ -45,6 +45,7 @@ def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=Fals
             raise ValueError("unexpected stream RUN during capture")
     copied = []
     pause_seen = False
+    primed = False
     skipped = 0
     brief_checked = False
     if brief:
@@ -53,7 +54,10 @@ def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=Fals
             raise ValueError("missing or invalid short pause")
     if pause:
         marks = re.findall(rb"^HDA pause frames=(\d+) elapsed=(\d+) empty\r?$", guest_log or b"", re.M)
-        if runs != 1 or len(marks) != 1 or int(marks[0][1]) <= 300:
+        if runs != 1 or len(marks) != 1:
+            raise ValueError("missing or invalid input pause")
+        elapsed = int(marks[0][1])
+        if (overtake and not 230 <= elapsed <= 300) or (not overtake and elapsed <= 300):
             raise ValueError("missing or invalid input pause")
 
     def advance(ring, produced, reads):
@@ -61,17 +65,20 @@ def verify_input_runs(lines, *, runs, guest_log, duplex, pause=False, brief=Fals
         # time-based discard cannot be reconstructed from LPIB alone.
         if reads == 0:
             copied.append(0)
-        nonlocal skipped, brief_checked, pause_seen
+        nonlocal skipped, brief_checked, pause_seen, primed
         tail = copied[-1] + skipped
         available = produced - tail
         if pause and not pause_seen and copied[-1] >= 12000 * 4:
-            if copied[-1] != int(marks[0][0]) * 4 or not 0 <= available <= ring - 4096:
-                raise ValueError("unexpected pause boundary or backlog")
-            # Whole laps leave the cursor unchanged. Only the source can confirm them.
-            pause_seen = True
-            skipped = available
-            print("HDA paused read", reads + 1, "observed skipped bytes", skipped)
-            return
+            if overtake and not primed:
+                primed = True
+            else:
+                valid = available > ring if overtake else 0 <= available <= ring - 4096
+                if copied[-1] != int(marks[0][0]) * 4 or not valid:
+                    raise ValueError("unexpected pause boundary or backlog")
+                pause_seen = True
+                skipped = available
+                print("HDA paused read", reads + 1, "observed skipped bytes", skipped)
+                return
         if not 0 <= available <= ring - 4096:
             raise ValueError(f"input backlog {available} outside safe range at read {reads + 1}")
         if copied[-1] >= 60000 * 4:

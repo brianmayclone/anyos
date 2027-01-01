@@ -186,6 +186,27 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libdevices",
+]
+
+[[package]]
+name = "anycal"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libcsv",
+ "libfont_client",
+ "libnumfmt",
+ "libods",
+ "libole",
+ "libpdfwrite",
+ "libprint",
+ "libsheet",
+ "libsheetview",
+ "libxls",
+ "libxlsx",
+ "libzip",
 ]
 
 [[package]]
@@ -257,7 +278,9 @@ dependencies = [
  "libgpu_abi",
  "libinf",
  "libiso",
+ "libkeymap",
  "libregstore",
+ "libuserdirs",
  "libwifi",
  "libwxeui",
  "md-5",
@@ -273,7 +296,31 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
+]
+
+[[package]]
+name = "anypage"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libdocx",
+ "libhtmldoc",
+ "libimage_client",
+ "libiwork",
+ "libmsdoc",
+ "libodt",
+ "libole",
+ "libopc",
+ "libpages",
+ "libpdfdesk",
+ "libprint",
+ "librtfdoc",
+ "libtypeset",
 ]
 
 [[package]]
@@ -482,6 +529,7 @@ dependencies = [
  "libopen",
  "libsyscall",
  "libtls",
+ "libuserdirs",
  "libwebwire",
  "libzip",
 ]
@@ -849,10 +897,12 @@ name = "compositor"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "gpu_shader_build",
  "libami",
  "libconf",
  "libconf_schema",
  "libdesktop",
+ "libdevices",
  "libdisplay_client",
  "libfont_client",
  "libgpu",
@@ -860,6 +910,7 @@ dependencies = [
  "libpixel",
  "librender_client",
  "libsvg_client",
+ "png_write",
 ]
 
 [[package]]
@@ -1353,6 +1404,8 @@ name = "driverctl"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libdevices",
+ "libinf",
 ]
 
 [[package]]
@@ -1465,6 +1518,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libsyslog",
 ]
 
 [[package]]
@@ -1690,6 +1744,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpu_shader_build"
+version = "0.1.0"
+
+[[package]]
 name = "gpuinfo"
 version = "0.1.0"
 dependencies = [
@@ -1865,6 +1923,8 @@ dependencies = [
  "libimage_client",
  "libinstall",
  "libupdate",
+ "libuserdirs",
+ "libusermove",
 ]
 
 [[package]]
@@ -1971,6 +2031,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libkeymap",
 ]
 
 [[package]]
@@ -2089,6 +2150,18 @@ checksum = "48f5d2a454e16a5ea0f4ced81bd44e4cfc7bd3a507b61887c99fd3538b28e4af"
 [[package]]
 name = "libcab"
 version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
+name = "libchart"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "libnumfmt",
+ "libsheet",
+]
 
 [[package]]
 name = "libcompositor_client"
@@ -2127,6 +2200,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "libcsv"
+version = "0.1.0"
+dependencies = [
+ "libnumfmt",
+ "libsheet",
+]
+
+[[package]]
 name = "libdb_client"
 version = "0.1.0"
 dependencies = [
@@ -2147,6 +2228,8 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
+ "libcab",
+ "libgpu",
  "libinf",
  "libwindrivers",
 ]
@@ -2171,6 +2254,18 @@ name = "libdns"
 version = "0.1.0"
 dependencies = [
  "libsyscall",
+]
+
+[[package]]
+name = "libdocument"
+version = "0.1.0"
+
+[[package]]
+name = "libdocx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
 ]
 
 [[package]]
@@ -2200,6 +2295,16 @@ dependencies = [
 [[package]]
 name = "libforger"
 version = "0.1.0"
+
+[[package]]
+name = "libgamekit"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libfont_client",
+ "libpixel",
+]
 
 [[package]]
 name = "libgdbremote"
@@ -2242,6 +2347,13 @@ version = "0.1.0"
 [[package]]
 name = "libheap"
 version = "0.1.0"
+
+[[package]]
+name = "libhtmldoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+]
 
 [[package]]
 name = "libhttp_client"
@@ -2304,12 +2416,26 @@ name = "libiso"
 version = "0.1.0"
 
 [[package]]
+name = "libiwork"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libopc",
+ "libzip",
+]
+
+[[package]]
 name = "libjs"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libmachine",
 ]
+
+[[package]]
+name = "libkeymap"
+version = "0.1.0"
 
 [[package]]
 name = "libkeyring"
@@ -2368,12 +2494,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmsdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libdocx",
+ "libole",
+ "libzip",
+]
+
+[[package]]
+name = "libmsstore"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttps",
+ "libhttpwire",
+ "libshelllink",
+ "libtls",
+]
+
+[[package]]
 name = "libmxecore"
 version = "0.1.0"
 dependencies = [
  "libdmg",
  "libmacho",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]
@@ -2402,12 +2550,102 @@ dependencies = [
 ]
 
 [[package]]
+name = "libnumfmt"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "libods"
+version = "0.1.0"
+dependencies = [
+ "libnumfmt",
+ "libopc",
+ "libsheet",
+]
+
+[[package]]
+name = "libodt"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+]
+
+[[package]]
+name = "libole"
+version = "0.1.0"
+
+[[package]]
+name = "libopc"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
 name = "libopen"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libanyui_client",
  "libconf",
+]
+
+[[package]]
+name = "libpages"
+version = "0.1.0"
+dependencies = [
+ "libanyui_client",
+ "libpdf",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdf"
+version = "0.1.0"
+dependencies = [
+ "libpdfwrite",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfdesk"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libimage_client",
+ "libpages",
+ "libpdf",
+ "libpdfpages",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdfedit"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
+ "libzip",
+]
+
+[[package]]
+name = "libpdfpages"
+version = "0.1.0"
+dependencies = [
+ "libpages",
+ "libpdf",
+ "libpdfedit",
+ "libpdfraster",
+]
+
+[[package]]
+name = "libpdfraster"
+version = "0.1.0"
+dependencies = [
+ "libpdf",
 ]
 
 [[package]]
@@ -2481,8 +2719,36 @@ name = "librender_client"
 version = "0.1.0"
 
 [[package]]
+name = "librtf"
+version = "0.1.0"
+
+[[package]]
+name = "librtfdoc"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "librtf",
+]
+
+[[package]]
 name = "libsearch"
 version = "0.1.0"
+
+[[package]]
+name = "libsheet"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "libnumfmt",
+]
+
+[[package]]
+name = "libsheetview"
+version = "0.1.0"
+dependencies = [
+ "libchart",
+ "libsheet",
+]
 
 [[package]]
 name = "libshellcommon"
@@ -2490,6 +2756,10 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
 ]
+
+[[package]]
+name = "libshelllink"
+version = "0.1.0"
 
 [[package]]
 name = "libssh"
@@ -2505,6 +2775,15 @@ name = "libstd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+]
+
+[[package]]
+name = "libstoreterms"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+ "libconf_schema",
 ]
 
 [[package]]
@@ -2532,6 +2811,10 @@ version = "0.1.0"
 dependencies = [
  "libgpu_abi",
 ]
+
+[[package]]
+name = "libsyslog"
+version = "0.1.0"
 
 [[package]]
 name = "libterminal"
@@ -2582,11 +2865,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "libtypeset"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libfont_client",
+ "libpdfwrite",
+]
+
+[[package]]
 name = "libupdate"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libtls",
+]
+
+[[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
+name = "libusermove"
+version = "0.1.0"
+dependencies = [
+ "libaxe",
+ "libuserdirs",
 ]
 
 [[package]]
@@ -2669,6 +2973,9 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2 0.11.3",
+ "unicode-bidi",
+ "unicode-bidi-mirroring",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -2710,8 +3017,11 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libhttps",
+ "libkeymap",
  "libpeinfo",
+ "libshelllink",
  "libtls",
+ "libuserdirs",
  "libwxeui",
  "libzip_client",
  "webpki-root-certs",
@@ -2721,6 +3031,23 @@ dependencies = [
 [[package]]
 name = "libwxeui"
 version = "0.1.0"
+
+[[package]]
+name = "libxls"
+version = "0.1.0"
+dependencies = [
+ "libole",
+ "libsheet",
+ "libxlsx",
+]
+
+[[package]]
+name = "libxlsx"
+version = "0.1.0"
+dependencies = [
+ "libopc",
+ "libsheet",
+]
 
 [[package]]
 name = "libzip"
@@ -3080,6 +3407,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libprint",
+ "librtf",
 ]
 
 [[package]]
@@ -3098,7 +3426,9 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "libdevices",
  "libpixel",
+ "libupdate",
 ]
 
 [[package]]
@@ -3210,6 +3540,8 @@ name = "passwd"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libconf",
+ "libconf_schema",
 ]
 
 [[package]]
@@ -3268,6 +3600,10 @@ dependencies = [
  "anyos_std",
  "libvideo",
 ]
+
+[[package]]
+name = "png_write"
+version = "0.1.0"
 
 [[package]]
 name = "poly1305"
@@ -3592,6 +3928,7 @@ dependencies = [
  "anyos_std",
  "dynlink",
  "libanyui_client",
+ "png_write",
 ]
 
 [[package]]
@@ -3724,16 +4061,30 @@ dependencies = [
  "libaccounts",
  "libanyui_client",
  "libaxe",
+ "libconf",
  "libconf_schema",
  "libdevices",
  "libdisplay_client",
+ "libgpu",
  "libimage_client",
+ "libinf",
  "libkeyring",
  "libopen",
  "libpixel",
  "librdp_config",
+ "libstoreterms",
  "libtls",
  "libwifipanel",
+]
+
+[[package]]
+name = "settingsctl"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libconf",
+ "libconf_schema",
+ "librdp_config",
 ]
 
 [[package]]
@@ -3846,6 +4197,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "solitaire"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
+]
+
+[[package]]
 name = "sort"
 version = "0.1.0"
 dependencies = [
@@ -3907,11 +4268,17 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libaxe",
+ "libconf_schema",
  "libdesktop",
  "libhttp_client",
+ "libhttps",
+ "libhttpwire",
  "libimage_client",
  "liblxecore",
+ "libmsstore",
  "libmxecore",
+ "libopen",
+ "libstoreterms",
  "libtls",
  "libzip_client",
 ]
@@ -3952,6 +4319,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sudoku"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libgamekit",
+]
+
+[[package]]
 name = "surf"
 version = "0.1.0"
 dependencies = [
@@ -3960,9 +4337,11 @@ dependencies = [
  "libconf_schema",
  "libfont_client",
  "libimage_client",
+ "libopen",
  "libpixel",
  "libprint",
  "libpublicsuffix",
+ "libstd",
  "libsvg_client",
  "libtls",
  "libvideo",
@@ -4069,6 +4448,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libconf_schema",
+ "libdevices",
  "libgpu",
  "libimage_client",
  "libpixel",
@@ -4201,6 +4581,18 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
 ]
+
+[[package]]
+name = "unicode-bidi"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
+name = "unicode-bidi-mirroring"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5dfa6e8c60bb66d49db113e0125ee8711b7647b5579dc7f5f19c42357ed039fe"
 
 [[package]]
 name = "unicode-ident"
@@ -4408,6 +4800,8 @@ name = "webview"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libfont_client",
+ "libimage_client",
  "libwebpage",
  "libwebwire",
 ]

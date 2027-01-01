@@ -60,6 +60,9 @@ pub mod farm;
 #[cfg(feature = "scenes")]
 pub mod fishing;
 #[cfg(feature = "scenes")]
+#[path = "demo/cove.rs"]
+pub mod cove;
+#[cfg(feature = "scenes")]
 pub mod flood;
 #[cfg(feature = "scenes")]
 pub mod fog;
@@ -71,6 +74,13 @@ pub mod meadow;
 pub mod glasshouse;
 #[cfg(feature = "scenes")]
 pub mod guests;
+#[cfg(feature = "scenes")]
+pub mod hands;
+pub mod samples;
+pub mod wade;
+pub mod tread;
+pub mod veil;
+pub mod treesnow;
 #[cfg(feature = "scenes")]
 pub mod home;
 #[cfg(feature = "scenes")]

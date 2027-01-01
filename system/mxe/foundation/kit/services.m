@@ -84,11 +84,22 @@ static NSMutableDictionary *transformers(void) {
 NSString *const NSNetServicesErrorCode = @"NSNetServicesErrorCode", *const NSNetServicesErrorDomain = @"NSNetServicesErrorDomain";
 // There is no service that makes names known in the network. Programs get the
 // answer that is meant for this.
+static NSDictionary *no_service(void) { return [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInt:-72000], NSNetServicesErrorCode, [NSNumber numberWithInt:10], NSNetServicesErrorDomain, nil]; }
+@implementation NSNetServiceBrowser
+@synthesize delegate = _delegate, includesPeerToPeer = _peer;
+- (void)dealloc { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [super dealloc]; }
+- (void)_fail { if ([_delegate respondsToSelector:@selector(netServiceBrowser:didNotSearch:)]) [_delegate netServiceBrowser:self didNotSearch:no_service()]; }
+- (void)_search { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [self performSelector:@selector(_fail) withObject:nil afterDelay:0]; }
+- (void)searchForBrowsableDomains { [self _search]; }
+- (void)searchForRegistrationDomains { [self _search]; }
+- (void)searchForServicesOfType:(NSString *)t inDomain:(NSString *)d { [self _search]; }
+- (void)stop { [NSObject cancelPreviousPerformRequestsWithTarget:self]; if ([_delegate respondsToSelector:@selector(netServiceBrowserDidStopSearch:)]) [_delegate netServiceBrowserDidStopSearch:self]; }
+@end
 @implementation NSNetService
 - (id)initWithDomain:(NSString *)d type:(NSString *)t name:(NSString *)n port:(int)p { if ((self = [super init])) { _domain = [d copy]; _type = [t copy]; _name = [n copy]; _port = p; } return self; }
 - (void)dealloc { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [_domain release]; [_type release]; [_name release]; [super dealloc]; }
 @synthesize name = _name, type = _type, domain = _domain, port = _port, delegate = _delegate;
-- (void)_fail:(NSNumber *)publish { NSDictionary *e = [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInt:-72000], NSNetServicesErrorCode, [NSNumber numberWithInt:10], NSNetServicesErrorDomain, nil];
+- (void)_fail:(NSNumber *)publish { NSDictionary *e = no_service();
   if ([publish boolValue]) { if ([_delegate respondsToSelector:@selector(netService:didNotPublish:)]) [_delegate netService:self didNotPublish:e]; } else if ([_delegate respondsToSelector:@selector(netService:didNotResolve:)]) [_delegate netService:self didNotResolve:e]; }
 - (void)publish { [self performSelector:@selector(_fail:) withObject:[NSNumber numberWithBool:YES] afterDelay:0]; }
 - (void)resolveWithTimeout:(NSTimeInterval)t { [self performSelector:@selector(_fail:) withObject:[NSNumber numberWithBool:NO] afterDelay:0]; }

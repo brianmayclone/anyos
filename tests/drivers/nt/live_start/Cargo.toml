@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "live_start"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyos_std = { path = "../../../../libs/stdlib" }
+libdevices = { path = "../../../../libs/libdevices" }
+libinf = { path = "../../../../libs/libinf" }
+
+[profile.release]
+panic = "abort"

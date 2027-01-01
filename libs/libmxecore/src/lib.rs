@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod catalog;
 pub mod documents;
+mod frameworks;
 pub mod icon;
 pub mod language;
 pub mod private;
@@ -33,6 +34,7 @@ pub struct App {
     pub version: String,
     /// Program file, relative to the bundle.
     pub executable: String,
+    frameworks: BTreeSet<usize>,
     pub intel: bool,
     pub arm: bool,
     pub size: u64,
@@ -41,6 +43,12 @@ pub struct App {
     pub icon: Option<Vec<u8>>,
     /// The documents that it opens, see [`documents`].
     pub opens: String,
+}
+
+impl App {
+    pub fn uses_package_frameworks(&self) -> bool {
+        !self.frameworks.is_empty()
+    }
 }
 
 pub enum Entry {
@@ -87,6 +95,13 @@ pub fn apps_in_package(volume: &Volume) -> (Vec<usize>, usize) {
     (apps, others)
 }
 
+/// Frameworks used by several applications leave the package only once,
+/// even though each installed app receives its own copy.
+pub fn framework_files<'a>(volume: &Volume, apps: impl Iterator<Item = &'a App>) -> usize {
+    let roots: BTreeSet<_> = apps.flat_map(|app| app.frameworks.iter().copied()).collect();
+    roots.into_iter().map(|root| count(volume, root)).sum()
+}
+
 fn count(volume: &Volume, folder: usize) -> usize {
     let mut files = 0;
     let _ = walk(volume, folder, &mut |n, _| {
@@ -109,7 +124,61 @@ fn below(volume: &Volume, folder: usize, path: &str) -> Option<usize> {
     path.split('/').try_fold(folder, |at, part| volume.child(at, part))
 }
 
+/// Only an application entry point may be a script. Do not search PATH,
+/// load host interpreters or run installer scripts.
+fn interpreter<'a>(head: &'a [u8], bundle: &str) -> Result<Option<(&'a str, Option<&'a str>)>> {
+    let Some(rest) = head.strip_prefix(b"#!") else { return Ok(None) };
+    let end = rest.iter().position(|&b| b == b'\n').ok_or(Error::Damaged("script first line"))?;
+    let line = core::str::from_utf8(rest[..end].trim_ascii()).map_err(|_| Error::Damaged("script first line"))?;
+    let prefix = if line.starts_with(frameworks::ROOT) { frameworks::ROOT } else { bundle };
+    let rest = line.strip_prefix(prefix)
+        .ok_or(Error::Unsupported("the startup script needs an interpreter outside the app bundle"))?;
+    let (path, arg) = line.split_at(prefix.len() + rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len()));
+    let relative = if path.starts_with(frameworks::ROOT) {
+        frameworks::parts(path)?.1
+    } else {
+        path[bundle.len()..].strip_prefix("/Contents/")
+            .ok_or(Error::Unsupported("the startup script needs an interpreter outside the app bundle"))?
+    };
+    if line.contains('\0') || relative.split('/').any(|p| matches!(p, "" | "." | "..")) {
+        return Err(Error::Damaged("script interpreter path"));
+    }
+    let arg = arg.trim_ascii();
+    Ok(Some((path, (!arg.is_empty()).then_some(arg))))
+}
+
+/// Pass each document as one argument even when its name contains spaces.
+pub fn arguments(head: &[u8], program: &str, files: &[&str]) -> Result<Vec<String>> {
+    let bundle = program.split_once("/Contents/").ok_or(Error::Damaged("missing bundle contents"))?.0;
+    let mut args = Vec::new();
+    if let Some((path, arg)) = interpreter(head, bundle)? {
+        args.push(match path.strip_prefix(frameworks::ROOT) {
+            Some(rest) => format!("{bundle}/{}/{rest}", frameworks::DEST),
+            None => path.into(),
+        });
+        args.extend(arg.map(String::from));
+    }
+    args.push(program.into());
+    args.extend(files.iter().copied().map(String::from));
+    Ok(args)
+}
+
+fn header(volume: &Volume, file: usize) -> Result<(Vec<u8>, u64)> {
+    let size = volume.nodes[file].size;
+    let mut head = alloc::vec![0; size.min(4096) as usize];
+    volume.read(file, 0, &mut head)?;
+    Ok((head, size))
+}
+
 pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
+    inspect_app(volume, node, false)
+}
+
+pub fn inspect_package(volume: &Volume, node: usize) -> Result<App> {
+    inspect_app(volume, node, true)
+}
+
+fn inspect_app(volume: &Volume, node: usize, package: bool) -> Result<App> {
     let info = below(volume, node, "Contents/Info.plist").ok_or(Error::Unsupported("bundle without Info.plist"))?;
     let info = plist::parse(&volume.content(info, 4 << 20)?)?;
     let text = |key: &str| info.get(key).and_then(Value::text);
@@ -120,12 +189,27 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
         return Err(Error::Damaged("program name"));
     }
     let executable = format!("Contents/MacOS/{program}");
-    let file = below(volume, node, &executable).filter(|&n| volume.nodes[n].kind == Kind::File)
-        .ok_or(Error::Damaged("the program of the bundle is missing"))?;
-    let size = volume.nodes[file].size;
-    let mut head = alloc::vec![0; size.min(4096) as usize];
-    volume.read(file, 0, &mut head)?;
+    let name = line(bundle, 80);
+    let local = |path| below(volume, node, path).filter(|&n| volume.nodes[n].kind == Kind::File)
+        .ok_or(Error::Damaged("the program of the bundle is missing"));
+    let mut frameworks = BTreeSet::new();
+    let mut file = local(&executable)?;
+    let (mut head, mut size) = header(volume, file)?;
+    let installed = format!("/Applications/{name}.app");
+    if let Some((path, _)) = interpreter(&head, &installed)? {
+        file = if let Some(relative) = path.strip_prefix(&installed) {
+            local(&relative[1..])?
+        } else if package {
+            frameworks::require(volume, path, &mut frameworks)?
+        } else {
+            return Err(Error::Unsupported("the startup script needs an interpreter outside the app bundle"));
+        };
+        (head, size) = header(volume, file)?;
+    }
     let slices = libmacho::slices_in(&head, size).map_err(|_| Error::Unsupported("the program is not a Mach-O file"))?;
+    if package {
+        frameworks::dependencies(volume, file, &slices, &mut frameworks)?;
+    }
     let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
 
     let id: String = text("CFBundleIdentifier").unwrap_or("").chars()
@@ -137,14 +221,18 @@ pub fn inspect(volume: &Volume, node: usize) -> Result<App> {
         icon::from_icns(&volume.content(file, 8 << 20).ok()?)
     });
     let (mut size, mut files) = (0u64, 0);
-    walk(volume, node, &mut |n, _| {
-        size = size.saturating_add(volume.nodes[n].size);
-        files += 1;
-        Ok(())
-    })?;
+    for root in core::iter::once(node).chain(frameworks.iter().copied()) {
+        walk(volume, root, &mut |n, _| {
+            size = size.saturating_add(volume.nodes[n].size);
+            files += 1;
+            Ok(())
+        })?;
+    }
+    files += frameworks.len() + usize::from(!frameworks.is_empty() && below(volume, node, frameworks::DEST).is_none());
     Ok(App {
+        frameworks,
         node,
-        name: line(bundle, 80),
+        name,
         id,
         version: line(version, 40),
         executable,
@@ -201,7 +289,7 @@ fn allowed_name(path: &str, before: usize) -> Result<()> {
 pub fn plan(volume: &Volume, app: &App) -> Result<Vec<Entry>> {
     let (mut list, mut links) = (Vec::new(), Vec::new());
     let mut seen = BTreeSet::new();
-    walk(volume, app.node, &mut |n, path| {
+    let mut add = |n: usize, path: &str| {
         allowed_name(path, STAGE.max(PLACE + app.name.len()))?;
         // The native file system does not distinguish case.
         if !seen.insert(path.to_lowercase()) {
@@ -216,6 +304,7 @@ pub fn plan(volume: &Volume, app: &App) -> Result<Vec<Entry>> {
             Kind::File => list.push(Entry::File(n, path.into())),
             Kind::Link => {
                 let target = String::from_utf8(volume.content(n, 1024)?).map_err(|_| Error::Damaged("link"))?;
+                let target = frameworks::link(volume, &app.frameworks, path, target)?;
                 if target.contains('\0') || !inside(path, &target) {
                     return Err(Error::Unsupported("a link that leaves the bundle"));
                 }
@@ -223,7 +312,35 @@ pub fn plan(volume: &Volume, app: &App) -> Result<Vec<Entry>> {
             }
         }
         Ok(())
-    })?;
+    };
+    walk(volume, app.node, &mut add)?;
+    if !app.frameworks.is_empty() {
+        let dest = frameworks::DEST;
+        match below(volume, app.node, dest) {
+            Some(i) if volume.nodes[i].kind == Kind::Folder => {}
+            Some(_) => return Err(Error::Damaged("framework folder")),
+            None => add(app.node, dest)?,
+        }
+        for &root in &app.frameworks {
+            let prefix = format!("{dest}/{}", volume.nodes[root].name);
+            add(root, &prefix)?;
+            walk(volume, root, &mut |n, path| {
+                if volume.nodes[n].kind == Kind::Link {
+                    let target = volume.content(n, 1024)?;
+                    let target = core::str::from_utf8(&target).map_err(|_| Error::Damaged("link"))?;
+                    let contained = if target.starts_with(frameworks::ROOT) {
+                        frameworks::parts(target)?.0 == volume.nodes[root].name
+                    } else {
+                        inside(path, target)
+                    };
+                    if !contained {
+                        return Err(Error::Unsupported("a link that leaves the framework"));
+                    }
+                }
+                add(n, &format!("{prefix}/{path}"))
+            })?;
+        }
+    }
     list.append(&mut links);
     Ok(list)
 }

@@ -9,6 +9,7 @@ typedef struct {
     int inherit;
 } SecurityAttributes;
 int __stdcall PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
+int __stdcall IsValidSecurityDescriptor(const void *);
 int submit_pipe_transfer(uintptr_t, uintptr_t, const uint64_t *, void *, u32, uintptr_t *, u32 *, int write);
 int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uint64_t *, uintptr_t *);
 // The hEvent member of OVERLAPPED in pointer-sized steps
@@ -91,8 +92,10 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
         SetLastError(87);
         return 0;
     }
-    if (attrs && attrs->descriptor) {
-        SetLastError(50);
+    // Nobody can open this pipe by a name, only its handles lead to it. So any
+    // list is in force. The nsExec helper of NSIS setups passes an open one.
+    if (attrs && attrs->descriptor && !IsValidSecurityDescriptor(attrs->descriptor)) {
+        SetLastError(1338);
         return 0;
     }
     u32 fds[2];
@@ -105,6 +108,21 @@ int WIN(CreatePipe, 16) CreatePipe(uintptr_t *read, uintptr_t *write, const Secu
     return 1;
 }
 int wxe_token_flags(uintptr_t, int change, u32 value);
+
+// Sockets belong to their process and are never inherited.
+#ifdef _M_IX86
+u32 WxeSocketCompletionModes(uintptr_t, u32);
+static int is_socket(uintptr_t h) { return (h >> 24) == 0x4e && !WxeSocketCompletionModes(h, 0); }
+#else
+DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
+DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
+static int is_socket(uintptr_t h) {
+    if ((h >> 24) != 0x4e) return 0;
+    uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
+    u32 (*modes)(uintptr_t, u32) = module ? GetProcAddress(module, "WxeSocketCompletionModes") : NULL;
+    return modes && !modes(h, 0); // adds no mode, so this only looks the socket up
+}
+#endif
 int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
     if (!flags) {
         SetLastError(87);
@@ -113,6 +131,10 @@ int WIN(GetHandleInformation, 8) GetHandleInformation(uintptr_t h, u32 *flags) {
     int token = wxe_token_flags(h, 0, 0);
     if (token >= 0) {
         *flags = (u32)token;
+        return 1;
+    }
+    if (is_socket(h)) {
+        *flags = 0;
         return 1;
     }
     u32 value = WxeDescriptor(h, 1, 0);
@@ -131,6 +153,11 @@ int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u3
     if (!mask)
         return GetHandleInformation(h, &flags);
     if (wxe_token_flags(h, 1, flags) >= 0) return 1;
+    if (is_socket(h)) {
+        if (!(flags & 1)) return 1;
+        SetLastError(50);
+        return 0;
+    }
     if (WxeDescriptor(h, 2, (flags & 1) ^ 1)) {
         SetLastError(6);
         return 0;
@@ -368,4 +395,36 @@ int WIN(GetNamedPipeClientComputerNameW, 12) GetNamedPipeClientComputerNameW(uin
     }
     if (GetNamedPipeClientProcessId(h, &pid)) SetLastError(229); // ERROR_PIPE_LOCAL
     return 0;
+}
+
+// Both ABIs exchange DWORD arrays, never structures with native pointer widths.
+uintptr_t WIN(CreateMailslotW, 16) CreateMailslotW(const u16 *name, u32 maximum, u32 timeout,
+                                                    const SecurityAttributes *attrs) {
+    u32 options[] = {maximum, timeout};
+    uintptr_t h = WxeNamedPipe(21, (uintptr_t)name, (uintptr_t)options, attrs);
+    return h ? h : UINTPTR_MAX;
+}
+
+uintptr_t WIN(CreateMailslotA, 16) CreateMailslotA(const char *name, u32 maximum, u32 timeout,
+                                                    const SecurityAttributes *attrs) {
+    u16 path[260];
+    if (!name || !MultiByteToWideChar(0, 0, name, -1, path, 260)) {
+        SetLastError(name ? 206 : 87);
+        return UINTPTR_MAX;
+    }
+    return CreateMailslotW(path, maximum, timeout, attrs);
+}
+
+int WIN(GetMailslotInfo, 20) GetMailslotInfo(uintptr_t h, u32 *maximum, u32 *next, u32 *count, u32 *timeout) {
+    u32 info[4];
+    if (!WxeNamedPipe(22, h, (uintptr_t)info, NULL)) return 0;
+    if (maximum) *maximum = info[0];
+    if (next) *next = info[1];
+    if (count) *count = info[2];
+    if (timeout) *timeout = info[3];
+    return 1;
+}
+
+int WIN(SetMailslotInfo, 8) SetMailslotInfo(uintptr_t h, u32 timeout) {
+    return !!WxeNamedPipe(23, h, timeout, NULL);
 }

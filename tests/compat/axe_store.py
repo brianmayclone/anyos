@@ -1,15 +1,15 @@
 """The App Store on the stock English 1024x768 desktop, shared by the Android Store tests.
 
 All positions in the Store are here. After a change of its layout check them
-with the pictures "store", "catalog", "found" and "detail".
+with the pictures "store", "found" and "detail".
 """
 import re
 import time
 
-CATALOG = rb"AXE catalog: [1-9][0-9]* authenticated packages"
-ANDROID, SEARCH = (100, 256), (120, 105)
-FIRST_ACTION, FIRST_TITLE = (552, 210), (377, 187)
-DETAIL_ACTION = (309, 485)
+SEARCH = (120, 105)
+FIRST_ACTION, FIRST_TITLE = (552, 210), (377, 196)
+DETAIL_ACTION = (896, 167)
+BACK = (278, 94)
 # Apps open upright, some then turn their window to landscape.
 CLOSE_APP, CLOSE_WIDE = (316, 51), (33, 115)
 
@@ -34,10 +34,6 @@ class Store:
         guest.wait(rb"first_present tid=.*size=964x\d+")
         time.sleep(2)
         guest.screenshot("store")
-        self.click(*ANDROID)
-        guest.wait(CATALOG, 180)
-        time.sleep(2)
-        guest.screenshot("catalog")
 
     def install(self, search, package):
         """Install the first hit. Returns the log since the click."""
@@ -57,8 +53,21 @@ class Store:
         guest.screenshot("install")
         # Updating one catalog row does not print the full catalog again.
         published = rb"AXE_FINDER_PUBLISHED " + re.escape(package.encode()) + rb"\r?\n"
-        log += guest.wait(published, 240)
+        # A cold signed catalog alone can take more than four minutes.
+        # Keep the stall limit, allowing up to 15 minutes while AXE progresses.
+        deadline = time.monotonic() + 900
+        chunks = [log]
+        while True:
+            chunk = guest.wait(published + rb"|AXE-PROGRESS \d+ ", min(240, deadline - time.monotonic()))
+            chunks.append(chunk)
+            if re.search(published, chunk):
+                break
+        log = b"".join(chunks)
         time.sleep(2)
+        guest.screenshot("installed-detail")
+        # Installation keeps the selected edition open. Return to the results
+        # so launch, repeat launches and the Get/Open comparison use the row.
+        self.click(*BACK)
         guest.screenshot("installed")
         return log
 

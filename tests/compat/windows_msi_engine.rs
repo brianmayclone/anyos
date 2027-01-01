@@ -6,6 +6,27 @@ extern crate self as anyos_std;
 pub mod crypto;
 #[path = "../../libs/stdlib/src/host/fs.rs"]
 mod host;
+// The answers of the system for texts of a live session.
+mod timezone {
+    pub struct Now { pub year: u16, pub month: u8, pub day: u8, pub hour: u8, pub minute: u8, pub second: u8 }
+    pub fn now() -> Now {
+        Now { year: 2026, month: 12, day: 31, hour: 1, minute: 2, second: 3 }
+    }
+}
+mod sys {
+    pub fn get_hostname(out: &mut [u8]) -> u32 {
+        out[..4].copy_from_slice(b"host");
+        4
+    }
+}
+mod process {
+    pub fn getuid() -> u16 {
+        0
+    }
+    pub fn getusername(_: u16, out: &mut [u8]) -> u32 {
+        super::sys::get_hostname(out)
+    }
+}
 mod config {
     pub struct WxeConfig {
         pub drive_c: String,
@@ -57,22 +78,18 @@ mod fs {
         pub static DRIVE: RefCell<String> = RefCell::new(String::new());
         pub static INPUT: RefCell<Option<Box<dyn Read>>> = RefCell::new(None);
         pub static OUTPUT: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+        pub static STDERR: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     }
     pub fn read(fd: u32, buf: &mut [u8]) -> u32 {
         if fd != 0 {
             return super::host::read(fd, buf);
         }
         let count = buf.len().min(4093);
-        INPUT.with(|pipe| {
-            pipe.borrow_mut()
-                .as_mut()
-                .unwrap()
-                .read(&mut buf[..count])
-                .unwrap() as u32
-        })
+        INPUT.with_borrow_mut(|pipe| pipe.as_mut().unwrap().read(&mut buf[..count]).unwrap() as u32)
     }
 
     thread_local! {
+        pub static FAIL_PAYLOAD: std::cell::Cell<Option<&'static [u8]>> = const { std::cell::Cell::new(None) };
         pub static FAIL_WRITES: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         pub static FAIL_UNLINK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -80,6 +97,16 @@ mod fs {
         if fd == 1 {
             OUTPUT.with(|pipe| pipe.borrow_mut().extend_from_slice(bytes));
             return bytes.len() as u32;
+        }
+        if fd == 2 {
+            STDERR.with_borrow_mut(|log| {
+                if let Some(log) = log { log.extend_from_slice(bytes); }
+            });
+        }
+        // Fail once during publication, after validation and staging.
+        if FAIL_PAYLOAD.with(|fail| fail.get() == Some(bytes)) {
+            FAIL_PAYLOAD.set(None);
+            return super::host::write(fd, &bytes[..bytes.len() / 2]);
         }
         if FAIL_WRITES.with(|fail| {
             let n = fail.get();
@@ -110,7 +137,7 @@ mod msft;
 mod automation_abi;
 #[path = "../../libs/libwxecore/src/apartment_abi.rs"]
 mod apartment_abi;
-#[path = "../../libs/libwxecore/src/shell_link.rs"]
+#[path = "../../libs/libshelllink/src/codec.rs"]
 mod shell_link;
 
 // Host fixture for the generated WXE DLL. The production resolver verifies
@@ -298,6 +325,136 @@ fn versions_decide_about_files_of_others() {
     assert_eq!(std::fs::read(system("plain.dll")).unwrap(), b"found");
     assert_eq!(std::fs::read_dir(root.join("Windows/Temp")).unwrap().count(), 0);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn generated_shortcut_preserves_an_equivalent_existing_link() {
+    use msi::transaction::{apply_versions, Input, Mode, CHANGED, IO};
+    use msi::versioning::Rule;
+    use shell_link::{encode, Link};
+    let root = std::env::temp_dir().join(format!("msi-shortcut-{}", std::process::id()));
+    let name = String::from("Users/Menu/Demo/Viewer.lnk");
+    let path = root.join(&name);
+    let cache = "Program Files (x86)/MSI-viewer";
+    let receipt = format!("{cache}/.wxe-msi");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(root.join("Windows/Temp")).unwrap();
+    std::fs::create_dir(root.join("Program Files (x86)")).unwrap();
+
+    let link = |target: &str, description: &str, arguments: &str| {
+        encode(&Link {
+            target: target.into(),
+            description: description.into(),
+            arguments: arguments.into(),
+            show: 1,
+            ..Link::default() // No working directory in either shortcut.
+        })
+        .unwrap()
+    };
+    let target = r"C:\Program Files\Demo\Viewer.exe";
+    let original = link(target, "Existing viewer", "/read");
+    let generated = link(target, "View documents", "/read");
+    assert_ne!(original, generated);
+    let inputs = [
+        (&name, Input::Memory(&generated)),
+        (&receipt, Input::Memory(b"receipt")),
+    ];
+    let rules = [(name.clone(), Rule::Shortcut)];
+    let run = |versions: &[(String, Rule)], mode, publish| {
+        apply_versions(
+            root.to_str().unwrap(), Some(cache), &inputs, &[], versions, mode, |_| true, || publish,
+        )
+    };
+    // Only the Shortcut table supplies a rule. The same .lnk as an ordinary
+    // payload still needs an exact byte match.
+    let reject = |bytes: &[u8], versions: &[(String, Rule)]| {
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(run(versions, Mode::Install, true), Err(CHANGED));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert!(!root.join(cache).exists());
+    };
+    reject(&link(target, "View documents", "/edit"), &rules);
+    reject(&link(r"C:\Other\Viewer.exe", "View documents", "/read"), &rules);
+    reject(&generated[..40], &rules);
+    reject(&original, &[]);
+
+    std::fs::write(&path, &original).unwrap();
+    let check = |installed: bool| {
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert_eq!(root.join(&receipt).is_file(), installed);
+        assert_eq!(root.join(cache).exists(), installed);
+    };
+    assert_eq!(run(&rules, Mode::Install, false), Err(IO));
+    check(false);
+    run(&rules, Mode::Install, true).unwrap();
+    check(true);
+    run(&rules, Mode::Verify, true).unwrap();
+    check(true);
+    assert_eq!(run(&rules, Mode::Remove, false), Err(IO));
+    check(true);
+    run(&rules, Mode::Remove, true).unwrap();
+    check(false);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn generated_shortcut_size_and_drive_root() {
+    use msi::transaction::{apply_versions, Input, Mode, CHANGED};
+    use msi::versioning::Rule;
+    use shell_link::{encode, Link};
+    let root = std::env::temp_dir().join(format!("msi-root-link-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("Windows/Temp")).unwrap();
+    std::fs::create_dir(root.join("Program Files (x86)")).unwrap();
+    let cache = "Program Files (x86)/MSI-root-link";
+    let receipt = format!("{cache}/.wxe-msi");
+    let name = String::from("Viewer.lnk");
+    let path = root.join(&name);
+    let link = |target: &str, folder: &str, length| {
+        encode(&Link {
+            target: target.into(),
+            folder: folder.into(),
+            description: "x".repeat(length),
+            show: 1,
+            ..Link::default()
+        })
+        .unwrap()
+    };
+    let check = |old: &[u8], new: &[u8], equivalent: bool| {
+        std::fs::write(&path, old).unwrap();
+        let files = [(&name, Input::Memory(new)), (&receipt, Input::Memory(b"receipt"))];
+        let rules = [(name.clone(), Rule::Shortcut)];
+        let run = |mode| {
+            apply_versions(
+                root.to_str().unwrap(), Some(cache), &files, &[], &rules, mode, |_| true, || true,
+            )
+        };
+        if equivalent {
+            run(Mode::Install).unwrap();
+            run(Mode::Verify).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), old);
+            run(Mode::Remove).unwrap();
+        } else {
+            assert_eq!(run(Mode::Install), Err(CHANGED));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), old);
+        assert!(!root.join(cache).exists());
+    };
+    // Vary the ANSI path by one byte to hit both sides of the limit
+    // with complete links and whole UTF-16 description characters.
+    for (target, size) in [(r"C:\View.exe", 65536), (r"C:\View1.exe", 65537)] {
+        let new = link(target, "", 1);
+        let old = link(target, "", 1 + (size - new.len()) / 2);
+        assert_eq!(old.len(), size);
+        check(&old, &new, size == 65536);
+        check(&old, &old, true); // Exact matches need no semantic comparison.
+    }
+    let target = r"C:\View.exe";
+    check(&link(target, r"C:\", 1), &link(target, "", 1), false);
+    check(&link(target, r"C:\", 1), &link(target, r"c:\", 2), true);
+    for relative in [r"\View.exe", "C:View.exe"] {
+        check(&link(relative, "", 1), &link(relative, "", 2), false);
+    }
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -546,6 +703,27 @@ fn shared_folders_rollback_and_uninstall() {
     run(true, 10, true).unwrap();
     assert_eq!(std::fs::read(common.join("A/local.txt")).unwrap(), b"keep");
     assert!(!root.join("Program Files").exists() && !root.join("MSI-cache").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_product_whose_menu_was_moved_can_be_removed() {
+    use msi::transaction::{transaction_at, verify_at, CHANGED};
+    let root = std::env::temp_dir().join(format!("msi-moved-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(root.join("Users")).unwrap();
+    let dir = root.to_str().unwrap();
+    let files = vec![
+        ("Users/Menu/Demo/Demo.lnk".into(), b"link".to_vec()),
+        ("Program Files/Demo/demo.exe".into(), b"program".to_vec()),
+        ("MSI-cache/.wxe-msi".into(), b"receipt".to_vec()),
+    ];
+    let run = |remove| transaction_at(dir, Some("MSI-cache"), &files, &[], remove, |_| true, || true);
+    run(false).unwrap();
+    std::fs::remove_dir_all(root.join("Users/Menu")).unwrap();
+    assert_eq!(verify_at(dir, Some("MSI-cache"), &files, &[]), Err(CHANGED));
+    run(true).unwrap();
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1464,3 +1642,6 @@ mod windows_msi_phases;
 
 #[path = "windows_msi_media.rs"]
 mod windows_msi_media;
+
+#[path = "windows_msi_upgrade.rs"]
+mod windows_msi_upgrade;

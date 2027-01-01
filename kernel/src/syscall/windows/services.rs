@@ -1,7 +1,7 @@
 //! WXE own-process services. The registry stores configuration. This table
 //! holds live PE process identities and the request/reply state only. It
 //! cannot invoke a native service or adopt an unrelated PID.
-use super::{current_process_pd, read_user_u64, read_user_utf16_z, spawn_child, write_user_u32};
+use super::{current_process_pd, service_request, read_user_u64, read_user_utf16_z, spawn_child, write_user_u32};
 use crate::sync::spinlock::Spinlock;
 use crate::syscall::handlers::{
     helpers::{copy_to_user_bytes, copy_user_bytes},
@@ -20,6 +20,7 @@ const STATUS: u32 = 7;
 const POLL: u32 = 8;
 const REPLY: u32 = 9;
 const FAILED: u32 = 10;
+const REQUEST: u32 = 11;
 const DENIED: u32 = 5;
 const INVALID: u32 = 87;
 const PENDING: u32 = 997;
@@ -34,6 +35,7 @@ const MAX_FAILURES: usize = 32;
 const STOPPED: u32 = 1;
 const START_PENDING: u32 = 2;
 const STOP_PENDING: u32 = 3;
+const RUNNING: u32 = 4;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Request {
@@ -155,6 +157,12 @@ fn name_at(ptr: u64) -> Result<String, u32> {
     Ok(name.to_uppercase())
 }
 
+/// Programs may report the types of an own and a shared process together, with
+/// the flags for the desktop and for a user.
+pub(super) fn service_type(kind: u32) -> bool {
+    kind & 0x30 != 0 && kind & !0x1f0 == 0
+}
+
 fn send_status(addr: u64, status: [u32; 9], count: usize) -> Result<(), u32> {
     let mut bytes = [0; 36];
     for (dst, field) in bytes.chunks_exact_mut(4).zip(status) {
@@ -166,14 +174,8 @@ fn send_status(addr: u64, status: [u32; 9], count: usize) -> Result<(), u32> {
     Ok(())
 }
 
-fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
-    let account = windows_setup::for_service().ok_or(LOGON_FAILED)?;
-    let name = name_at(key)?;
-    let image = read_user_u64(packet).ok_or(INVALID)?;
-    let tail = packet
-        .checked_add(8)
-        .and_then(read_user_u64)
-        .ok_or(INVALID)?;
+/// The arguments for ServiceMain. The first one is the name of the service.
+fn arguments(name: &str, packet: u64, bytes: u64) -> Result<Vec<u8>, u32> {
     let data = packet.checked_add(16).ok_or(INVALID)?;
     if !(6..=MAX_ARGS as u64).contains(&bytes) || bytes % 2 != 0 {
         return Err(INVALID);
@@ -198,6 +200,45 @@ fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
     {
         return Err(INVALID);
     }
+    Ok(args)
+}
+
+fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
+    let account = windows_setup::for_service().ok_or(LOGON_FAILED)?;
+    let name = name_at(key)?;
+    let image = read_user_u64(packet).ok_or(INVALID)?;
+    let tail = packet
+        .checked_add(8)
+        .and_then(read_user_u64)
+        .ok_or(INVALID)?;
+    let args = arguments(&name, packet, bytes)?;
+    // Only the existing PE loader may start the process. Do not retain
+    // arguments from the parent's address space across the syscall.
+    run(pd, name, args, || spawn_child(image, tail, 1, 0, Some(account)) as u32)
+}
+
+/// An ordinary account names a service and gives its arguments. Everything
+/// else comes from the registry of the machine, see `service_request`.
+fn request(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
+    if !super::elevate::may_ask() || !crate::syscall::syscall_capability_allowed(crate::syscall::SYS_SPAWN)
+        || super::restrict::spawn_forbidden()
+    {
+        return Err(DENIED);
+    }
+    let name = name_at(key)?;
+    let found = service_request::find(&name)?;
+    let args = arguments(&name, packet, bytes)?;
+    if SERVICES.lock().iter().any(|s| s.name == name) {
+        return Err(ALREADY_RUNNING);
+    }
+    if !found.needs.iter().all(|other| SERVICES.lock().iter().any(|s| s.name == *other && s.status[1] == RUNNING)) {
+        return Err(1068); // ERROR_SERVICE_DEPENDENCY_FAIL
+    }
+    run(pd, name, args, || found.launch())
+}
+
+/// Starts the process and waits until the service is there.
+fn run(pd: u64, name: String, args: Vec<u8>, spawn: impl FnOnce() -> u32) -> Result<(), u32> {
     {
         let mut list = SERVICES.lock();
         if list.iter().any(|s| s.name == name) {
@@ -219,9 +260,7 @@ fn start(pd: u64, key: u64, packet: u64, bytes: u64) -> Result<(), u32> {
         });
     }
 
-    // Only the existing PE loader may start the process. Do not retain
-    // arguments from the parent's address space across the syscall.
-    let pid = spawn_child(image, tail, 1, 0, Some(account)) as u32;
+    let pid = spawn();
     {
         let mut list = SERVICES.lock();
         let entry = list
@@ -353,6 +392,9 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         // Every account may ask whether a service of the machine runs.
         return send_status(b, status, 9);
     }
+    if op == REQUEST {
+        return request(pd, a, b, c);
+    }
     // Existing WXE machine-hive permissions are an upper bound, even for
     // direct raw calls. A service starts as the account of approved
     // installations, whoever of the two managers starts it.
@@ -373,7 +415,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         for (field, bytes) in status.iter_mut().zip(data.chunks_exact(4)) {
             *field = u32::from_le_bytes(bytes.try_into().unwrap());
         }
-        if status[0] != 16 || !(1..=7).contains(&status[1]) {
+        if !service_type(status[0]) || !(1..=7).contains(&status[1]) {
             return Err(13);
         }
         let mut list = SERVICES.lock();
@@ -384,6 +426,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         if s.status[1] == STOPPED {
             return Err(NOT_ACTIVE);
         }
+        status[0] = s.status[0]; // the registered type stays
         s.status = status;
         return Ok(());
     }

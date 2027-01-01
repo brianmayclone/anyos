@@ -28,6 +28,10 @@ pub mod chosen;
 pub mod crosshair;
 #[path = "ui/breath.rs"]
 mod breath;
+#[path = "ui/tome.rs"]
+pub mod tome;
+#[path = "ui/terminal.rs"]
+pub mod terminal;
 #[path = "ui/diary.rs"]
 pub mod diary;
 #[path = "ui/chart.rs"]
@@ -490,42 +494,6 @@ fn draw_mining_overlay(
 
     let cx = canvas_w as i32 / 2;
     let cy = canvas_h as i32 / 2;
-    let crack_stage = ((mining_progress.clamp(0.0, 0.999) * 3.0) as u32).min(2) + 1;
-    let box_size = 46i32;
-    let x = cx - box_size / 2;
-    let y = cy - box_size / 2;
-
-    if crack_stage >= 1 {
-        canvas.draw_line(x + 8, y + 8, x + 38, y + 36, 0xCCFFFFFF);
-        canvas.draw_line(x + 18, y + 10, x + 12, y + 30, 0xCCFFFFFF);
-    }
-    if crack_stage >= 2 {
-        canvas.draw_line(x + 30, y + 10, x + 16, y + 36, 0xCCFFFFFF);
-        canvas.draw_line(x + 8, y + 24, x + 36, y + 20, 0xCCFFFFFF);
-    }
-    if crack_stage >= 3 {
-        canvas.draw_line(x + 10, y + 38, x + 34, y + 8, 0xCCFFFFFF);
-        canvas.draw_line(x + 22, y + 8, x + 24, y + 38, 0xCCFFFFFF);
-    }
-
-    // A short swing and chips of the targeted material accompany each strike.
-    let phase = (mining_progress * 3.0) % 1.0;
-    let swing = 1.0 - (phase * 2.0 - 1.0).abs();
-    let hx = cx + 70 - (swing * 39.0) as i32;
-    let hy = cy + 56 - (swing * 35.0) as i32;
-    canvas.draw_thick_line(hx + 44, hy + 55, hx, hy, 0xFF70412A, 12);
-    canvas.draw_thick_line(hx + 40, hy + 43, hx, hy, 0xFFC99259, 5);
-    canvas.draw_thick_line(hx - 14, hy + 12, hx + 14, hy - 12, 0xFFBACDD3, 13);
-    canvas.draw_thick_line(hx - 16, hy + 10, hx + 12, hy - 14, 0xFFEBF3F4, 3);
-    let (r, g, b) = block::block_color(block_id, true, false);
-    let dust =
-        0xFF000000 | ((r * 255.0) as u32) << 16 | ((g * 255.0) as u32) << 8 | (b * 255.0) as u32;
-    for i in 0..8 {
-        let t = (phase + i as f32 * 0.19) % 1.0;
-        let dx = ((i * 15 - 51) as f32 * t) as i32;
-        let dy = (t * (112.0 * t - 98.0)) as i32;
-        canvas.fill_rect(cx + dx, cy + dy, 4, 4, dust);
-    }
     let bar_w = 120i32;
     let bar_h = 8i32;
     let bar_x = cx - bar_w / 2;

@@ -20,6 +20,7 @@ pub(super) fn open_proc_file_on(abs: &str, file: u16, pid: u32, linux_flags: u64
         if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
         flags &= !(4 | 8);
     }
+    if linux_flags & 3 != 0 && mounts::readonly_proc(mount) { return linux_err(30); } // EROFS
     let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS | LINUX_DEV_URANDOM);
     if file == OOM_ADJ {
         if linux_flags & 3 == 3 { return linux_err(EINVAL); }
@@ -34,7 +35,6 @@ pub(super) fn open_proc_file_on(abs: &str, file: u16, pid: u32, linux_flags: u64
         if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
         if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
     } else if matches!(file, IP_FORWARD | PING_RANGE) {
-        if linux_flags & 3 != 0 && mounts::readonly_sysctls(abs) { return linux_err(30); }
         // sysctl accepts O_CREAT | O_TRUNC on an existing entry.
         let allowed = if file == PING_RANGE { can_set_ping() } else { can_route() };
         if (linux_flags & 3 != 0 && !allowed) || linux_flags & 3 == 3 {

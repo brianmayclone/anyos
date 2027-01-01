@@ -48,6 +48,7 @@ pub(super) fn populate(vm: &mut Vm, document: &JsValue, source: &str) {
                 for attr in attrs {
                     iframe_set_attribute_on(&el, &attr.name, &attr.value);
                 }
+                el.set_property("textContent".into(), JsValue::String(dom.text_content(id).into()));
                 el
             }
             NodeType::Comment(text) => {

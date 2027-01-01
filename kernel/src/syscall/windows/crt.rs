@@ -277,14 +277,38 @@ fn console_stream(handle: u64) -> Option<(usize, Option<u32>)> {
     Some((usize::from(slot != 0), pty))
 }
 
-/// A handle that open_console() returned.
+/// A handle that open_console() returned, or a copy of a standard handle.
 fn opened_console(handle: u64) -> Option<(usize, Option<u32>)> {
     use crate::fs::fd_table::FdKind;
     let fd = u32::try_from(handle).ok().filter(|fd| *fd > 2)?;
-    let FdKind::PtySlave { pty_id } = crate::task::scheduler::current_fd_get(fd)?.kind else { return None };
+    let pty = match crate::task::scheduler::current_fd_get(fd)?.kind {
+        FdKind::PtySlave { pty_id } => Some(pty_id),
+        FdKind::Tty => None,
+        _ => return None,
+    };
     let pd = current_process_pd()?;
     let input = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.console_inputs.contains(&fd);
-    Some((usize::from(!input), Some(pty_id)))
+    if pty.is_none() && super::files::redirected(u32::from(!input)) {
+        return None;
+    }
+    Some((usize::from(!input), pty))
+}
+
+/// DuplicateHandle made `copy` of `handle`. It reads if the original does.
+pub(super) fn console_copied(handle: u64, copy: u32) {
+    let (Some(fd), Some(pd)) = (map_fd_handle(handle), current_process_pd()) else { return };
+    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        let input = fd == 0 || process.console_inputs.contains(&fd);
+        note_input(&mut process.console_inputs, copy, input);
+    }
+}
+
+/// The number may have belonged to another console handle before.
+fn note_input(inputs: &mut Vec<u32>, fd: u32, input: bool) {
+    inputs.retain(|&other| other != fd);
+    if input {
+        inputs.push(fd);
+    }
 }
 
 /// CONIN$ and CONOUT$ lead to the console even if the standard streams are
@@ -305,11 +329,7 @@ pub(super) fn open_console(input: bool) -> Option<u64> {
     let fd = crate::task::scheduler::current_fd_alloc(crate::fs::fd_table::FdKind::PtySlave { pty_id })?;
     let mut processes = WXE_PROCESSES.lock();
     if let Some(process) = processes.iter_mut().find(|p| p.pd == pd) {
-        // The number may have belonged to a console handle before.
-        process.console_inputs.retain(|&other| other != fd);
-        if input {
-            process.console_inputs.push(fd);
-        }
+        note_input(&mut process.console_inputs, fd, input);
     }
     Some(fd as u64)
 }
@@ -531,6 +551,9 @@ pub(super) fn module_filename_of(pd: u64, module: u64, buf: u64, size: usize, wi
     if !crate::syscall::handlers::helpers::copy_to_user_bytes(buf, &bytes, bytes.len()) {
         return 0;
     }
+    if len >= size {
+        super::write_user_u32(super::last_error_address(), 122); // ERROR_INSUFFICIENT_BUFFER
+    }
     len.min(size) as u64
 }
 
@@ -635,7 +658,7 @@ pub(super) fn expand_profile(src: u64, dst: u64, cap: u32, profile: bool) -> Res
     let bytes = super::files::terminated(src, LIMIT * 2, true).ok_or(87u32)?;
     let units: Vec<u16> = bytes[..bytes.len() - 2].chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
-    let env = crate::task::loader::windows_profile_environment(is_pe32(), profile);
+    let env = crate::task::loader::windows_profile_environment(is_pe32(), profile.then(crate::task::loader::windows_own_profile).as_deref());
     let mut out = Vec::new();
     let mut pos = 0;
     while pos < units.len() {
@@ -1207,25 +1230,10 @@ fn write_user_u16(ptr: u64, value: u16) -> bool {
     crate::syscall::handlers::helpers::copy_to_user_bytes(ptr, &value.to_le_bytes(), 2)
 }
 
-/// Best-effort native → DOS path mapping (inverse of `dos_path_to_native`).
-pub(super) fn native_to_dos_path(native: &str) -> String {
-    if let Some(rest) = native.strip_prefix(WXE_DRIVE_C_ROOT) {
-        let mut out = String::from("C:");
-        if rest.is_empty() {
-            out.push('\\');
-        } else {
-            for ch in rest.chars() {
-                out.push(if ch == '/' { '\\' } else { ch });
-            }
-        }
-        out
-    } else {
-        let mut out = String::from("C:");
-        for ch in native.chars() {
-            out.push(if ch == '/' { '\\' } else { ch });
-        }
-        out
-    }
+/// The one name that a path of anyOS has for Windows programs, see `places`.
+pub(crate) fn native_to_dos_path(native: &str) -> String {
+    let rest = super::places::shown(native).replace('/', "\\");
+    alloc::format!("C:{}", if rest.is_empty() { "\\" } else { &rest })
 }
 
 // __iob_func() returns an array of the legacy x64 MSVCRT FILE structures.

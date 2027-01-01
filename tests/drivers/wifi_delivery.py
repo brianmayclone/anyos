@@ -24,11 +24,20 @@ def check(directory):
     microcode = pnvm.with_name("ucode.sha256")
     downloads.update(entry.split()[::-1] for entry in microcode.read_text().splitlines())
     realtek = ROOT / "drivers/network/wlan/firmware.sha256"
-    downloads.update(entry.split()[::-1] for entry in realtek.read_text().splitlines())
+    older = realtek.with_name("rtw88.sha256")
+    for manifest_file in (realtek, older):
+        downloads.update(entry.split()[::-1] for entry in manifest_file.read_text().splitlines())
+    # Exactly these rtw88 files belong to the image.
+    assert len(older.read_text().splitlines()) == 4
     assert "iwlwifi-QuZ-a0-hr-b0-77.ucode" in downloads
     files.update(downloads)
     for name, digest in files.items():
         assert hashlib.sha256((directory / name).read_bytes()).hexdigest() == digest, name
+    wired = ROOT / "drivers/network/realtek/firmware.sha256"
+    ethernet = directory.parent / "ethernet"
+    for expected, name in (entry.split() for entry in wired.read_text().splitlines()):
+        assert hashlib.sha256((ethernet / name).read_bytes()).hexdigest() == expected, name
+    assert (ethernet / "LICENSE.r8169.txt").is_file(), "the files may only go with their notice"
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         source = root / "sysroot/System/Drivers/wifi"
@@ -40,6 +49,9 @@ def check(directory):
         shutil.copy(pnvm, root / "drivers/network/iwl_wifi")
         (root / "drivers/network/wlan").mkdir()
         shutil.copy(realtek, root / "drivers/network/wlan")
+        shutil.copy(older, root / "drivers/network/wlan")
+        (root / "drivers/network/realtek").mkdir()
+        (root / "drivers/network/realtek/firmware.sha256").touch()
         for name in files:
             if name in downloads:
                 shutil.copy(directory / name, root)

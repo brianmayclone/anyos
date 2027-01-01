@@ -19,7 +19,16 @@ impl MediaQuery {
     }
 
     pub(crate) fn matches_for(&self, medium: Medium, width: i32, height: i32) -> bool {
-        self.0.evaluate(medium, Some((width as f32, height as f32)), &|_, _| None) == Some(true)
+        self.matches_at(medium, width, height, 100)
+    }
+
+    pub(crate) fn matches_scaled(&self, width: i32, height: i32, scale_percent: u32) -> bool {
+        self.matches_at(Medium::Screen, width, height, scale_percent)
+    }
+
+    pub(crate) fn matches_at(&self, medium: Medium, width: i32, height: i32, scale_percent: u32) -> bool {
+        let dppx = if medium == Medium::Print { 1.0 } else { scale_percent as f32 / 100.0 };
+        self.0.evaluate(medium, Some((width as f32, height as f32, dppx)), &|_, _| None) == Some(true)
     }
 
     /// Both this list and an inner one have to apply.
@@ -27,7 +36,8 @@ impl MediaQuery {
         Self(MediaExpr::All(alloc::vec![self.0.clone(), inner.0]))
     }
 
-    /// Skip an import only if no window size or colour scheme can enable it.
+    /// Imports store only the URL. Keep their existing 1x resolution filter
+    /// until the importing condition can be retained with the sheet.
     fn never_on_screen(&self) -> bool {
         self.0.evaluate(Medium::Screen, None, &|_, _| None) == Some(false)
     }
@@ -75,7 +85,7 @@ impl MediaExpr {
         height: f32,
         style: &dyn Fn(&str, Option<&str>) -> Option<bool>,
     ) -> Option<bool> {
-        self.evaluate(Medium::Screen, Some((width, height)), style)
+        self.evaluate(Medium::Screen, Some((width, height, 1.0)), style)
     }
 
     /// Without a viewport, only evaluate conditions independent of the current
@@ -83,7 +93,7 @@ impl MediaExpr {
     fn evaluate(
         &self,
         medium: Medium,
-        viewport: Option<(f32, f32)>,
+        viewport: Option<(f32, f32, f32)>,
         style: &dyn Fn(&str, Option<&str>) -> Option<bool>,
     ) -> Option<bool> {
         match self {
@@ -115,8 +125,9 @@ impl MediaExpr {
             }
             Self::Style { name, value } => style(name, value.as_deref()),
             Self::Scheme { dark } => viewport.map(|_| *dark == crate::prefers_dark_color_scheme()),
+            Self::Resolution(compare, value) => Some(compare.holds(viewport.map_or(1.0, |v| v.2), *value)),
             Self::Size(feature, compare, value) => {
-                let (width, height) = viewport?;
+                let (width, height, _) = viewport?;
                 let actual = match feature {
                     MediaSize::Width => width,
                     MediaSize::Height => height,
@@ -349,8 +360,8 @@ fn compare_media_feature(name: &str, compare: MediaCompare, value: &str) -> Medi
                 "dpcm" => 2.54 / 96.0,
                 _ => return MediaExpr::Unknown,
             };
-            // A CSS pixel is a device pixel here.
-            return parse_float_px(value).map_or(MediaExpr::Unknown, |n| MediaExpr::Known(compare.holds(1.0, n * scale)));
+            // Evaluate at the current screen scale when applying the sheet.
+            return parse_float_px(value).map_or(MediaExpr::Unknown, |n| MediaExpr::Resolution(compare, n * scale));
         }
         "color" => return parse_float_px(value).map_or(MediaExpr::Unknown, |n| MediaExpr::Known(compare.holds(8.0, n))),
         "monochrome" | "color-index" | "grid" => {
@@ -398,7 +409,7 @@ fn device_keyword(value: &str, screen: &str, print: &str) -> MediaExpr {
 
 /// CSS pixels of the first entry of a `sizes` attribute that applies
 /// (HTML, 4.8.4.2.2: parse a sizes attribute).
-pub(crate) fn source_size(sizes: &str, viewport: (i32, i32)) -> i32 {
+pub(crate) fn source_size(sizes: &str, viewport: (i32, i32), scale_percent: u32) -> i32 {
     let basis = MathBasis { viewport, font_size: FontSize::MEDIUM, root_font_size: FontSize::MEDIUM };
     for entry in split_selector_list_text(sizes) {
         let entry = entry.trim();
@@ -413,7 +424,7 @@ pub(crate) fn source_size(sizes: &str, viewport: (i32, i32)) -> i32 {
             entry.rfind(|c: char| c.is_ascii_whitespace() || c == ')').map_or(0, |at| at + 1)
         };
         let (condition, size) = (entry[..start].trim(), entry[start..].to_ascii_lowercase());
-        if !condition.is_empty() && !MediaQuery::parse(condition).matches(viewport.0, viewport.1) {
+        if !condition.is_empty() && !MediaQuery::parse(condition).matches_scaled(viewport.0, viewport.1, scale_percent) {
             continue;
         }
         if let CssValue::Length(px, Unit::Px) = resolve_math(&alloc::format!("calc({size})"), basis) {
@@ -488,6 +499,25 @@ mod media_query_tests {
             @import "screen" not print;
         "#);
         assert_eq!(sheet.imports, ["small", "dark", "screen"]);
+    }
+
+    #[test]
+    fn resolution_changes_without_reparsing_the_query() {
+        let sheet = parse_stylesheet(r#"
+            @import "hidpi" (min-resolution: 2dppx);
+            @import "normal" (max-resolution: 1dppx);
+        "#);
+        assert_eq!(sheet.imports, ["normal"]);
+        for condition in ["(min-resolution: 144dpi)", "(resolution >= 1.5x)",
+                          "(-webkit-min-device-pixel-ratio: 1.5)"] {
+            let query = MediaQuery::parse(condition);
+            assert!(!query.matches_scaled(800, 600, 100), "{condition}");
+            assert!(query.matches_scaled(800, 600, 150), "{condition}");
+            assert!(!query.matches_at(Medium::Print, 800, 600, 200));
+        }
+        let sizes = "(min-resolution: 2dppx) 30px, 60px";
+        assert_eq!(source_size(sizes, (800, 600), 150), 60);
+        assert_eq!(source_size(sizes, (800, 600), 200), 30);
     }
 
     #[test]

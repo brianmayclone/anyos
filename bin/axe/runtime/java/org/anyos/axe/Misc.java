@@ -166,7 +166,7 @@ final class Misc {
         void setPrimaryClip(ClipData c, String p, String a, int u, int d) {
             clip = c;
             if (c.getItemCount() > 0 && c.getItemAt(0).getText() != null)
-                Host.send(Host.CLIPBOARD, c.getItemAt(0).getText().toString());
+                Host.copyToDesktop(c.getItemAt(0).getText());
             changed();
         }
         /** Text copied in another desktop program. */
@@ -323,8 +323,8 @@ final class Misc {
         android.webkit.WebViewProviderResponse waitForAndGetProvider() {
             android.content.pm.PackageInfo p = Packages.webview();
             missed |= p == null;
-            return new android.webkit.WebViewProviderResponse(p, p == null
-                    ? android.webkit.WebViewFactory.LIBLOAD_FAILED_LISTING_WEBVIEW_PACKAGES : android.webkit.WebViewFactory.LIBLOAD_SUCCESS);
+            return new android.webkit.WebViewProviderResponse(p == null ? Packages.standIn() : p,
+                    android.webkit.WebViewFactory.LIBLOAD_SUCCESS);
         }
         android.content.pm.PackageInfo getCurrentWebViewPackage() { return Packages.webview(); }
         String getCurrentWebViewPackageName() { return Packages.webview() == null ? null : Packages.WEBVIEW; }

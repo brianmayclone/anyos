@@ -2,7 +2,7 @@
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::authorization::administrator;
 use crate::task::restriction::{Caller, Restriction, ADMINISTRATORS, EVERYONE, FULL, Limits, LOW, USER};
-use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, unlimited, GID, NAME, NOBODY, UID}};
+use crate::task::users::{self, windows_setup::{available, beside_administrator, keeps, lent, may_act_for, may_name, own_private, unlimited, GID, NAME, NOBODY, UID}};
 
 pub static SUITE: TestSuite = TestSuite {
     name: "users::windows_setup",
@@ -15,6 +15,14 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "unknown_account", run: unknown_account },
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "volatile_keys", run: volatile_keys },
+        TestCase { name: "own_private_folder", run: own_private_folder },
+        TestCase { name: "reads_for_asker", run: reads_for_asker },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "windows_of_asker", run: windows_of_asker },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "helper_handles", run: helper_handles },
+        #[cfg(target_arch = "x86_64")]
+        TestCase { name: "execution_level", run: execution_level },
     ],
 };
 
@@ -42,6 +50,8 @@ fn reserved(ctx: &mut TestContext) {
 
 fn passes_on_folders(ctx: &mut TestContext) {
     ctx.expect_true(keeps(UID, 0xF11) && keeps(UID, 0xF00), "closed folders of the account");
+    let shared = crate::fs::permissions::posix::encode(0o1777, true);
+    ctx.expect_true(keeps(UID, shared) && !keeps(0, shared), "folders that all accounts share");
     ctx.expect_true(!keeps(UID, 0xFFF), "not an open folder");
     ctx.expect_true(!keeps(0, 0xF11) && !keeps(1000, 0xF11), "not the folders of others");
 }
@@ -66,6 +76,66 @@ fn sandbox(ctx: &mut TestContext) {
     let own = Caller { uid: UID, member: true };
     ctx.expect_true(Restriction::NONE.permits_file(own, UID, 0xF00, 15), "its own files");
     ctx.expect_true(!Restriction::NONE.permits_file(own, 0, 0xF00, 1), "not those of root");
+}
+
+fn reads_for_asker(ctx: &mut TestContext) {
+    use crate::fs::permissions::reads_for_asker as reads;
+    ctx.expect_true(reads(UID, 1000, || 1000), "the setup program in a private folder of whoever has asked");
+    ctx.expect_true(!reads(UID, 1001, || 1000), "not the files of another user");
+    ctx.expect_true(!reads(UID, 0, || 0) && !reads(UID, 1000, || 0), "a service has nobody who asked");
+    ctx.expect_true(!reads(1001, 1000, || 1000), "no other account");
+    let asked = Limits { asker: 1000, ..Limits::NONE };
+    ctx.expect_true(asked.inherited().asker == 1000, "what the installation starts belongs to it");
+    ctx.expect_true(crate::task::scheduler::current_asker() == 0, "the kernel itself has none");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn windows_of_asker(ctx: &mut TestContext) {
+    use crate::syscall::windows::window_reached as reached; // owner of the window, caller, who has asked
+    ctx.expect_true(reached(1000, 1000, 0) && reached(UID, UID, 1000), "windows of the own account");
+    ctx.expect_true(reached(1000, UID, 1000), "an approved setup talks to the program that asked for it");
+    ctx.expect_true(!reached(1001, UID, 1000), "not to another user");
+    ctx.expect_true(!reached(1000, UID, 0) && !reached(0, UID, 0), "not without an approval");
+    ctx.expect_true(!reached(UID, 1000, 0), "and nobody talks to the setup");
+}
+
+/// Handles of windows without pixels, also when all are in use.
+#[cfg(target_arch = "x86_64")]
+fn helper_handles(ctx: &mut TestContext) {
+    use crate::syscall::windows::HelperHandles;
+    let Some(mut taken) = HelperHandles::new() else { return ctx.expect_true(false, "memory for the map") };
+    ctx.expect_true(taken.free_from(0) == Some(0) && taken.free_from(70) == Some(70), "the next one while it is free");
+    (70..200).for_each(|n| taken.mark(n));
+    ctx.expect_true(taken.free_from(70) == Some(200), "past those in use");
+    ctx.expect_true(taken.free_from(0x1_0000) == Some(0), "from the start again after the last one");
+    (0..0x1_0000).filter(|n| *n != 65).for_each(|n| taken.mark(n));
+    ctx.expect_true([0, 64, 65, 66, 127, 0xffff].iter().all(|n| taken.free_from(*n) == Some(65)), "the only free one from everywhere");
+    taken.mark(65);
+    let begin = crate::syscall::handlers::sys_uptime_ms();
+    ctx.expect_true((0..1000).all(|n| taken.free_from(n * 61).is_none()), "none when all are in use");
+    let took = crate::syscall::handlers::sys_uptime_ms().wrapping_sub(begin);
+    ctx.expect_true(took < 1000, "1000 searches of a full map in less than a second");
+}
+
+#[cfg(target_arch = "x86_64")]
+fn execution_level(ctx: &mut TestContext) {
+    use crate::task::loader::windows::approval::{level, setup_name, Level};
+    for (xml, wanted) in [
+        (r#"<requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>"#, Level::Administrator),
+        ("<ms:requestedExecutionLevel\r\n uiAccess='false' level = 'highestAvailable' />", Level::Highest),
+        (r#"<requestedExecutionLevel level="asInvoker"/>"#, Level::Invoker),
+        (r#"<!-- <requestedExecutionLevel level="requireAdministrator"/> --><requestedExecutionLevel level="asInvoker"/>"#, Level::Invoker),
+        (r#"<!-- <requestedExecutionLevel level="requireAdministrator"/> -->"#, Level::Unknown),
+        (r#"<requestedExecutionLevel uiAccess="false"/><a level="requireAdministrator"/>"#, Level::Unknown),
+        ("<!-- requestedExecutionLevel", Level::Unknown),
+        ("requestedExecutionLevel level=", Level::Unknown),
+        ("", Level::Unknown),
+    ] {
+        ctx.expect_true(level(xml) == wanted, xml);
+    }
+    ctx.expect_true(setup_name("/Users/a/Downloads/MySetup.exe") && setup_name("/Users/a/INSTALL.EXE"), "old setup programs");
+    ctx.expect_true(!setup_name("/Users/a/Setup/game.exe"), "only the name of the file counts");
+    ctx.expect_true(!setup_name("/System/var/wxe/drive_c/Windows/System32/update.exe"), "none of the system");
 }
 
 fn acts_for_callers(ctx: &mut TestContext) {
@@ -115,4 +185,12 @@ fn unknown_account(ctx: &mut TestContext) {
     ctx.expect_true(users::lookup_uid(64000).is_none(), "unknown");
     ctx.expect_true(users::lookup_gid_for_uid(64000) == 64000, "a group of its own");
     ctx.expect_true(!administrator(64000, users::lookup_gid_for_uid(64000)), "no administrator");
+}
+
+fn own_private_folder(ctx: &mut TestContext) {
+    ctx.expect_true(own_private(1000, true, 0xf00, false), "a private folder of the user");
+    ctx.expect_true(!own_private(1000, true, 0xf00, true), "but no existing one");
+    ctx.expect_true(!own_private(1000, true, 0xf11, false) && !own_private(1000, true, 0xfff, false), "and none for others");
+    ctx.expect_true(!own_private(1000, false, 0xf00, false), "not from a sandbox");
+    ctx.expect_true(!own_private(UID, true, 0xf00, false), "the installer has its own rule");
 }

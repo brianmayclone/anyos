@@ -2,16 +2,20 @@
 //! have no browser of their own. One for each program, started by whoever
 //! starts the program:
 //!
-//!     webview SOCKET [--broker]
+//!     webview SOCKET [--text | --broker]
 //!
-//! Only programs of the same user and starter may connect. The service
-//! ends with the last connection. What it does with a page is in libwebpage,
-//! the messages are in libwebwire.
+//! With `--text` it shows pages without scripts only.
+//!
+//! Only programs of the same user and starter may connect. Before the first
+//! one it gives up files, the network and other programs for good, so a page
+//! has nothing to reach. The service ends with the last connection. What it
+//! does with a page is in libwebpage, the messages are in libwebwire.
 #![no_std]
 #![no_main]
 
 mod broker;
 mod client;
+mod pictures;
 
 use anyos_std::{net::LxeStream, process, sys, Vec};
 use client::Client;
@@ -29,6 +33,10 @@ const MOST_CLIENTS: usize = 16;
 fn main() {
     let mut buffer = [0u8; 256];
     let args = process::args(&mut buffer).trim();
+    let (args, text_only) = match args.strip_suffix(" --text") {
+        Some(rest) => (rest, true),
+        None => (args, false),
+    };
     let (socket, transport) = match args.strip_suffix(" --broker") {
         Some(name) => (name, Some(broker::start())),
         None => (args, None),
@@ -42,13 +50,21 @@ fn main() {
             process::exit(1);
         }
     };
+    // Nobody has sent anything yet. The broker of the tests still needs pipes.
+    if transport.is_none() {
+        let fonts = libfont_client::init() && libfont_client::load_all();
+        if !fonts || !libwebpage::prepare(Some(pictures::DECODER)) || !process::draw_only() {
+            anyos_std::println!("webview: cannot draw or give up its rights");
+            process::exit(1);
+        }
+    }
     let started = sys::uptime_ms();
     let mut clients: Vec<Client> = Vec::new();
     let mut served = false;
     loop {
         while let Ok(Some(stream)) = listener.accept() {
             if clients.len() < MOST_CLIENTS {
-                clients.push(Client::new(stream, transport));
+                clients.push(Client::new(stream, transport, text_only));
                 served = true;
             }
         }

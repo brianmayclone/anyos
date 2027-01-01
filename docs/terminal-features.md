@@ -34,13 +34,14 @@
 
 ### Shell-Features ✅
 - [x] **Job Control** — `bg`, `fg`, `jobs`, Ctrl+Z (SIGTSTP/SIGCONT, vollständiges Stop/Resume)
+- [x] **Hintergrundprozesse** — `sleep 5 & echo bereit` gibt sofort „bereit“ aus. Bei `sleep 5 & sleep 8 &` bleibt die Eingabe frei. Bei `cat < eingabe > kopie & sleep 1` liest der Hintergrundprozess direkt aus der Datei. Ein wörtliches `&` etwa in einer URL in Anführungszeichen setzen. [Gastprobe](../tests/compat/shell_background.py) [Gastprobe mit eingebautem `echo`](../tests/compat/terminal_background.py)
 - [x] **Logical Operators** — `&&`, `||`, `;` via `split_logical_operators()`
-- [x] **Input-Redirection** — `< file` via `parse_input_redirect()`
+- [x] **Input-Redirection** — `< file` via `parse_input_redirect()`. Bei `sh < skript` teilen sich die Shell und ihre Vordergrundprogramme die Leseposition. Liest ein Programm Eingabedaten, setzt die Shell das Skript hinter den gelesenen Bytes fort. Direkt vor solchen Daten bei einer Pipe LF als Zeilenende verwenden. Bei einer regulären Datei erkennt die Shell dort auch CRLF.
 - [x] **Output-Redirection** — `>`, `>>`, `2>`, `2>>` via `parse_redirects()`
 - [x] **Variablen-Expansion** — `$VAR`, `${VAR}` via `expand_vars()`
 - [x] **Command Substitution** — `$(cmd)` und Backticks via `capture_command_output()`
-- [x] **Here-Documents** — `<< EOF` (interaktive Eingabe mit `> ` Prompt)
-- [x] **Pipes** — `cmd1 | cmd2 | cmd3` via `execute_pipeline()`
+- [x] **Here-Documents** — Bei `cat > note.txt << E` oder `cat << E | cat > note.txt` beendet eine Zeile mit genau `E` die Eingabe. Leerzeilen und der Text einschließlich `$` bleiben erhalten. Strg+C bricht ab. Unterstützt wird ein Here-Dokument für den ersten Befehl im Vordergrund, ohne weitere Eingabeumleitung oder Befehlskette. [Gastprobe](../tests/compat/terminal_heredoc.py)
+- [x] **Pipes** — `cmd1 | cmd2 | cmd3` via `execute_pipeline()`. Eine Pipeline läuft auch mit abschließendem `&` im Vordergrund.
 
 ### Terminal TODO — Noch nicht implementiert
 - [ ] **Sixel Graphics** — Inline-Grafiken im Terminal

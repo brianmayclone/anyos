@@ -101,7 +101,7 @@ fn own(t: &mut Table) {
         // The compiler knows the signatures of these and checks them.
         "bcmp" => misc::bcmp, "close" => kqueue::close, "free" => libc::free, "malloc" => zones::malloc, "calloc" => zones::calloc, "malloc_type_malloc" => zones::malloc, "malloc_type_calloc" => zones::calloc, "malloc_type_realloc" => zones::realloc, "malloc_type_valloc" => zones::valloc, "malloc_type_posix_memalign" => zones::posix_memalign, "malloc_type_free" => libc::free, "valloc" => zones::valloc, "posix_memalign" => zones::posix_memalign,
         "memcmp" => libc::memcmp, "memcpy" => libc::memcpy, "memmove" => libc::memmove,
-        "memset" => libc::memset, "read" => libc::read,
+        "memset" => libc::memset, "read" => tty::read, "readv" => tty::readv,
         // For quick-arm64.c, which has these names itself.
         "mxe_memcpy" => libc::memcpy, "mxe_memmove" => libc::memmove, "mxe_memset" => libc::memset, "mxe_memcmp" => libc::memcmp,
         "mxe_strlen" => libc::strlen, "mxe_strncmp" => libc::strncmp, "mxe_mutex_lock" => pthread::pthread_mutex_lock,
@@ -160,6 +160,7 @@ fn own(t: &mut Table) {
 
         "mxe_watch_open" => watch::mxe_watch_open, "mxe_watch_add" => watch::mxe_watch_add, "mxe_watch_remove" => watch::mxe_watch_remove,
         "mxe_check_server" => certificates::mxe_check_server,
+        "mxe_catalog_color" => catalog::mxe_catalog_color,
         "mxe_catalog_picture" => catalog::mxe_catalog_picture,
         "mxe_pdf_open" => pdf::mxe_pdf_open, "mxe_pdf_close" => pdf::mxe_pdf_close, "mxe_pdf_about" => pdf::mxe_pdf_about, "mxe_pdf_page" => pdf::mxe_pdf_page,
         "mxe_pdf_draw" => pdf::mxe_pdf_draw, "mxe_pdf_picture" => pdf::mxe_pdf_picture, "mxe_pdf_drawn" => pdf::mxe_pdf_drawn,
@@ -392,7 +393,7 @@ fn own(t: &mut Table) {
         "fls" => image::fls, "flsl" => image::flsl, "flsll" => image::flsl, "gethostuuid" => image::host_uuid,
         "sysdir_start_search_path_enumeration" => image::start_search_path,
         "sysdir_get_next_search_path_enumeration" => image::next_search_path,
-        "strncasecmp_l" => image::strncasecmp_l, "nl_langinfo" => image::langinfo, "strcasecmp_l" => image::strcasecmp_l,
+        "strncasecmp_l" => image::strncasecmp_l, "nl_langinfo" => image::langinfo, "nl_langinfo_l" => locale::langinfo_l, "strcasecmp_l" => image::strcasecmp_l,
         "qos_class_main" => image::default_qos, "qos_class_self" => image::default_qos,
         "pthread_is_threaded_np" => image::one, "pthread_main_thread_np" => pthread::main_thread,
         "setxattr" => extra::setxattr, "fsetxattr" => extra::fsetxattr, "fgetxattr" => extra::fgetxattr, "flistxattr" => extra::flistxattr, "fremovexattr" => extra::fremovexattr,

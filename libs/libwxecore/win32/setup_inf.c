@@ -13,9 +13,6 @@ u32 __stdcall GetLastError(void);
 #include "inf.h"
 #ifdef _M_IX86
 #include "advpack.h"
-enum { INF_NO_PROPERTY = 6 };
-#else
-enum { INF_NO_PROPERTY = 13 };
 #endif
 
 DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
@@ -33,10 +30,10 @@ u32 __stdcall GetFileVersionInfoSizeA(const char *, u32 *);
 int __stdcall GetFileVersionInfoA(const char *, u32, u32, void *);
 int __stdcall VerQueryValueA(const void *, const char *, void **, u32 *);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-uintptr_t __stdcall SetupDiGetClassDevsW(const void *, const u16 *, uintptr_t, u32);
+u32 __stdcall GetFileAttributesW(const u16 *);
 
 #define INVALID ((void *)UINTPTR_MAX)
-enum { INF_MAGIC = 0x464e4957, INF_LIMIT = 1024 * 1024, INF_PATH = 260 };
+enum { INF_MAGIC = 0x464e4957, INF_LIMIT = 32 * 1024 * 1024, INF_PATH = 260 };
 enum { ERR_LINE = 0xe0000102u, ERR_SECTION = 0xe0000101u, ERR_STYLE = 0xe0000100u };
 typedef struct {
     u32 magic;
@@ -52,8 +49,7 @@ typedef struct { const char *target, *source; u32 error, flags; } FilePathsA;
 int __stdcall SetupIterateCabinetW(const u16 *, u32, QueueCallback, void *);
 
 #ifdef _M_IX86
-// Wow64DisableWow64FsRedirection is active on this thread.
-#define INF_NATIVE (*(u32 *)PTR(teb() + 0x850))
+#define INF_NATIVE NATIVE_FOLDER
 #else
 #define INF_NATIVE 1
 #endif
@@ -131,6 +127,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
     }
     for (u32 i = 0; i < size; ++i)
         if (!text[i]) size = 0;
+    h->inf.sections = NULL;
     h->inf.sections_used = h->inf.lines_used = h->inf.strings_used = 0;
     InfSection *version = size && inf_parse(&h->inf) ? inf_section(&h->inf, "Version") : NULL;
     int known = 0;
@@ -142,6 +139,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
                           inf_equal(value, "$Windows 95$"));
     }
     if (!known) {
+        inf_release(&h->inf);
         free(h);
         return inf_refuse(version ? ERR_STYLE : size ? ERR_SECTION : 13);
     }
@@ -154,6 +152,7 @@ InfHandle WIN(SetupOpenInfFileA, 16)
 void WIN(SetupCloseInfFile, 4) SetupCloseInfFile(SetupInf *h) {
     if (!inf_handle(h)) return;
     h->magic = 0;
+    inf_release(&h->inf);
     free(h);
 }
 
@@ -256,6 +255,7 @@ static const char *inf_directory(u32 id) {
     switch (id) {
     case 10: return "C:\\Windows";
     case 11: return INF_NATIVE ? "C:\\Windows\\System32" : "C:\\Windows\\SysWOW64";
+    case 12: return "C:\\Windows\\System32\\drivers";
     case 17: return "C:\\Windows\\INF";
     case 18: return "C:\\Windows\\Help";
     case 20: return "C:\\Windows\\Fonts";
@@ -456,6 +456,27 @@ static u32 inf_copy_files(InfCopy *c, char *list) {
     return 0;
 }
 
+// DelFiles names sections with one file per line. A missing file is fine.
+static u32 inf_delete_files(SetupInf *h, char *list, int apply) {
+    char folder[INF_PATH], path[INF_PATH], *names = h->names;
+    __builtin_memcpy(names, list, inf_length(list) + 1);
+    for (list = names; list;) {
+        char *name = inf_field(&list);
+        InfSection *s = name && *name ? inf_section(&h->inf, name) : NULL;
+        if (!s) return ERR_SECTION;
+        if (!inf_target(h, name, folder)) return 50;
+        for (unsigned i = s->start; i < s->end; ++i) {
+            char *key, *rest = inf_line(&h->inf, i, &key), *file = key ? NULL : inf_field(&rest);
+            __builtin_memcpy(path, folder, sizeof path);
+            if (!file || !inf_expand(&h->inf, file, h->value) || !*h->value || !inf_relative(h->value) ||
+                !inf_append(path, h->value))
+                return 13;
+            if (apply && !DeleteFileA(path) && GetLastError() != 2 && GetLastError() != 3) return GetLastError();
+        }
+    }
+    return 0;
+}
+
 static u32 inf_registry(SetupInf *h, char *list, int remove, int apply) {
     RegInf *inf = &h->inf;
     char *names = h->names;
@@ -474,11 +495,12 @@ static u32 inf_registry(SetupInf *h, char *list, int remove, int apply) {
 
 // Directives without support, with the flag that selects them. Zero always applies.
 static const struct { const char *name; u32 flag; } inf_refused[] = {
-    {"UpdateInis", 2}, {"UpdateIniFields", 2}, {"Ini2Reg", 8}, {"BitReg", 4}, {"DelFiles", 16},
+    {"UpdateInis", 2}, {"UpdateIniFields", 2}, {"Ini2Reg", 8}, {"BitReg", 4},
     {"RenFiles", 16}, {"LogConfig", 1}, {"RegisterDlls", 64}, {"UnregisterDlls", 128},
     {"ProfileItems", 256}, {"CopyINF", 512},
 };
 
+#include "setup_services.h"
 int WIN(SetupInstallFromInfSectionA, 44)
     SetupInstallFromInfSectionA(uintptr_t owner, SetupInf *h, const char *section, u32 flags, uintptr_t key,
                                 const char *source, u32 copy, QueueCallback call, void *user,
@@ -510,6 +532,8 @@ int WIN(SetupInstallFromInfSectionA, 44)
                 if (pass == 2 || !(flags & FILES)) continue;
                 error = inf_copy_files(&files, list);
                 ++rows;
+            } else if (inf_equal(name, "DelFiles")) {
+                if (pass != 1 && (flags & FILES)) error = inf_delete_files(h, list, pass == 2);
             } else if (remove || inf_equal(name, "AddReg")) {
                 if (pass != 1 && (flags & REGISTRY)) error = inf_registry(h, list, remove, pass == 2);
             } else if (!pass)
@@ -625,8 +649,47 @@ int WIN(SetupCopyOEMInfA, 32)
     return 1;
 }
 
-// PE32 programs see no device nodes, so no set is ever valid there. The nodes
-// of PE32+ programs have no properties for class installers.
+int WIN(SetupCopyOEMInfW, 32)
+    SetupCopyOEMInfW(const u16 *source, const u16 *media, u32 kind, u32 style, u16 *out, u32 size,
+                     u32 *required, u16 **component) {
+    (void)media;
+    char from[INF_PATH], to[INF_PATH], *leaf = NULL;
+    if (!source) return inf_fail(87);
+    if (!inf_ansi(source, from)) return inf_fail(1113);
+    // The name of the copy has only plain letters, so both lengths agree.
+    if (!SetupCopyOEMInfA(from, NULL, kind, style, to, out && size < INF_PATH ? size : INF_PATH, required, &leaf)) return 0;
+    for (u32 i = 0; out && i <= inf_length(to); ++i) out[i] = (u8)to[i];
+    if (out && component) *component = out + (leaf - to);
+    return 1;
+}
+
+// Remove the copy of an INF. The programs that it has installed stay.
+int WIN(SetupUninstallOEMInfA, 12) SetupUninstallOEMInfA(const char *name, u32 flags, void *reserved) {
+    enum { FORCE = 1, DIGITS = 18 };
+    if (!name || (flags & ~(u32)FORCE) || reserved) return inf_fail(87);
+    char path[INF_PATH] = "C:\\Windows\\INF\\oem";
+    unsigned at = DIGITS, n = 3;
+    for (unsigned i = 0; i < 3; ++i)
+        if ((name[i] | 0x20) != "oem"[i]) return inf_fail(0xe000023c); // not a third-party INF
+    while (name[n] >= '0' && name[n] <= '9' && n < 8) path[at++] = name[n++];
+    if (n == 3) return inf_fail(0xe000023c);
+    for (unsigned i = 0; i < 5; ++i)
+        if ((name[n + i] | (i && i < 4 ? 0x20 : 0)) != ".inf"[i]) return inf_fail(0xe000023c);
+    __builtin_memcpy(path + at, ".inf", 5);
+    return DeleteFileA(path);
+}
+int WIN(SetupUninstallOEMInfW, 12) SetupUninstallOEMInfW(const u16 *name, u32 flags, void *reserved) {
+    char text[INF_PATH];
+    if (!name || !inf_ansi(name, text)) return inf_fail(87);
+    return SetupUninstallOEMInfA(text, flags, reserved);
+}
+#include "setup_classes.h"
+#include "setup_fields.h"
+#include "device_nodes.h"
+#include "device_sets.h"
+#include "device_interfaces.h"
+#include "driver_lists.h"
+
 uintptr_t WIN(SetupDiGetClassDevsA, 16)
     SetupDiGetClassDevsA(const void *class, const char *filter, uintptr_t parent, u32 flags) {
     u16 wide[INF_PATH];
@@ -636,43 +699,10 @@ uintptr_t WIN(SetupDiGetClassDevsA, 16)
     }
     return SetupDiGetClassDevsW(class, filter ? wide : NULL, parent, flags);
 }
-#ifdef _M_IX86
-int WIN(SetupDiEnumDeviceInfo, 12) SetupDiEnumDeviceInfo(u32 set, u32 index, void *out) {
-    (void)set; (void)index; (void)out;
-    return inf_fail(6);
-}
-int WIN(SetupDiDestroyDeviceInfoList, 4) SetupDiDestroyDeviceInfoList(u32 set) {
-    (void)set;
-    return inf_fail(6);
-}
-#endif
-int WIN(SetupDiGetDeviceRegistryPropertyA, 28)
-    SetupDiGetDeviceRegistryPropertyA(uintptr_t set, void *device, u32 property, u32 *kind, void *out, u32 size, u32 *required) {
-    (void)set; (void)device; (void)property; (void)kind; (void)out; (void)size;
-    if (required) *required = 0;
-    return inf_fail(INF_NO_PROPERTY);
-}
-#ifdef _M_IX86
-int WIN(SetupDiGetDeviceRegistryPropertyW, 28)
-    SetupDiGetDeviceRegistryPropertyW(uintptr_t set, void *device, u32 property, u32 *kind, void *out, u32 size, u32 *required) {
-    return SetupDiGetDeviceRegistryPropertyA(set, device, property, kind, out, size, required);
-}
-int WIN(SetupDiGetDeviceInstanceIdA, 20)
-    SetupDiGetDeviceInstanceIdA(uintptr_t set, void *device, char *out, u32 size, u32 *required) {
-    (void)set; (void)device; (void)out; (void)size;
-    if (required) *required = 0;
-    return inf_fail(6);
-}
-#endif
-int WIN(SetupDiSetDeviceRegistryPropertyA, 20)
-    SetupDiSetDeviceRegistryPropertyA(uintptr_t set, void *device, u32 property, const void *data, u32 size) {
-    (void)set; (void)device; (void)property; (void)data; (void)size;
-    return inf_fail(INF_NO_PROPERTY);
-}
 
 #ifdef _M_IX86
 // File paths are never redirected for 32-bit programs, except for modules.
-// The per-thread switch selects what "the system directory" of an INF means.
+// The per-thread switch selects what "the system directory" means, also of an INF.
 int WIN(Wow64DisableWow64FsRedirection, 4) Wow64DisableWow64FsRedirection(u32 *old) {
     if (!old) return inf_fail(87);
     *old = INF_NATIVE;

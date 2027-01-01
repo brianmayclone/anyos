@@ -158,6 +158,8 @@ __declspec(dllexport) CrtTime *_localtime64(const int64_t *seconds) {
     return _gmtime64(seconds);
 }
 
+#endif
+
 // WXE local time follows UTC, without daylight saving transitions.
 // Programs of msvcrt.dll read these variables themselves.
 __declspec(dllexport) long _timezone, _dstbias;
@@ -166,10 +168,16 @@ static char standard_name[] = "UTC", daylight_name[] = "UTC";
 __declspec(dllexport) char *_tzname[] = {standard_name, daylight_name};
 
 __declspec(dllexport) long *__timezone(void) { return &_timezone; }
+#ifdef _M_IX86
+__declspec(dllexport) long *__dstbias(void) { return &_dstbias; }
+#endif
 __declspec(dllexport) int *__daylight(void) { return &_daylight; }
 __declspec(dllexport) char **__tzname(void) { return _tzname; }
 __declspec(dllexport) void _tzset(void) {
     _timezone = 0;
+#ifdef _M_IX86
+    _dstbias = 0;
+#endif
     _daylight = 0;
     _tzname[0] = standard_name;
     _tzname[1] = daylight_name;
@@ -177,12 +185,17 @@ __declspec(dllexport) void _tzset(void) {
 
 __declspec(dllexport) double _difftime64(int64_t end, int64_t start) {
     if (end < 0 || start < 0) {
+#ifdef _M_IX86
+        extern void _invalid_parameter_noinfo(void);
+        _invalid_parameter_noinfo();
+#endif
         *_errno() = 22;
         return 0;
     }
     return (double)(end - start);
 }
 
+#ifndef _M_IX86
 // Normalize the month before counting days. The other fields can spill
 // into adjacent days, so work in signed seconds until the final bounds check.
 __declspec(dllexport) int64_t _mktime64(CrtTime *t) {
@@ -482,7 +495,6 @@ __declspec(dllexport) size_t wcsftime(u16 *dst, size_t count, const u16 *fmt, co
     return result == 1 ? text.pos : 0;
 }
 
-#ifdef _WIN64
 // MSVC's time_put facet passes a fifth locale snapshot. WXE has one
 // immutable C time locale, so both calls use the same bounded formatter.
 __declspec(dllexport) size_t _Wcsftime(u16 *dst, size_t count, const u16 *fmt,
@@ -490,4 +502,3 @@ __declspec(dllexport) size_t _Wcsftime(u16 *dst, size_t count, const u16 *fmt,
     (void)names;
     return wcsftime(dst, count, fmt, t);
 }
-#endif

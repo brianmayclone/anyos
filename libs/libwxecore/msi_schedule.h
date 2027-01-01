@@ -114,8 +114,11 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSo
     Unit name[129];
     if (!read_bytes(read_fd, header, sizeof header)) return 0;
     unsigned kind = header[0], base = kind & ~(64u | 2048u | 8192u);
+    // Async is for programs only, and only with Continue.
+    if ((kind & 192) == 192)
+        base &= ~128u;
     int program = base == 1058 || base == 1314 || base == 1570;
-    if ((base != 1025 && base != 1281 && base != 1537 && !program) || !header[1] ||
+    if ((base != 1025 && base != 1281 && base != 1537 && !program) || (!program && (kind & 128)) || !header[1] ||
         header[1] > 128 || header[2] > 32767 || !read_bytes(read_fd, name, header[1] * 2))
         return 0;
     name[header[1]] = 0;
@@ -131,7 +134,7 @@ static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSo
         reply[0] = scheduled_program(session, name, kind);
         if (!reply[0]) {
             unsigned previous = enter_execution_temp();
-            reply[0] = run_program(data);
+            reply[0] = run_program(data, !(kind & 128));
             leave_execution_temp(previous);
             reply[1] = 1;
         }

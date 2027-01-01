@@ -33,10 +33,15 @@ pub(in crate::syscall::linux) fn configure(fd: i32, ptr: u64, len: u64, flags: u
     let Object::Signal(signal) = obj.as_ref() else { return linux_err(EINVAL) };
     // Reconfiguration never changes O_NONBLOCK or FD_CLOEXEC.
     signal.mask.store(mask, Ordering::Release);
+    super::notify(crate::ipc::watch::Source::Event(id));
     fd as u64
 }
 
 impl SignalFd {
+    pub(super) fn mask(&self) -> u64 {
+        self.mask.load(Ordering::Acquire)
+    }
+
     pub(super) fn ready(&self, events: i16) -> (i16, u64) {
         let (ready, sequence) = scheduler::current_signalfd_ready(self.mask.load(Ordering::Acquire));
         (if ready { events & 1 } else { 0 }, sequence)

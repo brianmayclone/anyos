@@ -76,7 +76,7 @@ extern "C" fn host_sent(_cookie: u32, ok: bool) {
     events(|e| if ok { e.acked += 1 } else { e.missed += 1 })
 }
 #[no_mangle]
-extern "C" fn host_link_lost() {
+extern "C" fn host_link_lost(_restart: bool) {
     events(|e| e.lost = true)
 }
 

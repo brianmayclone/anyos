@@ -18,7 +18,14 @@ static REQUESTED: AtomicBool = AtomicBool::new(false);
 static ASLEEP: AtomicBool = AtomicBool::new(false);
 static WOKEN: AtomicBool = AtomicBool::new(false);
 /// Uptime in ms when the last rest ended
-static ENDED: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ENDED: AtomicU64 = AtomicU64::new(0);
+/// Did the last rest end less than a second ago?
+pub(super) fn just_ended() -> bool {
+    lately(ENDED.load(Ordering::Relaxed), pit::real_ms_since_boot())
+}
+pub(crate) fn lately(ended: u64, now: u64) -> bool {
+    ended != 0 && now.saturating_sub(ended) < 1000
+}
 
 /// Settings of the user: actions in the first word, minutes in the second.
 /// The desktop and the settings give them their meaning.
@@ -30,9 +37,7 @@ pub(crate) fn request() -> bool {
         return false;
     }
     // The key that ended the last rest must not start another one.
-    if ENDED.load(Ordering::Relaxed) != 0
-        && pit::real_ms_since_boot().saturating_sub(ENDED.load(Ordering::Relaxed)) < 1000
-    {
+    if just_ended() {
         return false;
     }
     REQUESTED.store(true, Ordering::Release);
@@ -69,6 +74,10 @@ extern "C" {
 static OFF: AtomicU32 = AtomicU32::new(0);
 pub(super) fn serving() {
     OFF.store(1, Ordering::Release);
+}
+/// From then on the worker runs nothing more for others.
+pub(super) fn switching_off() -> bool {
+    OFF.load(Ordering::Acquire) > 1
 }
 /// The firmware prepares for switching off, for example its embedded
 /// controller. While other threads still run, because it may take a while.
@@ -118,6 +127,8 @@ pub(super) fn work() {
     let mut calm = 0;
     while calm < 5 && pit::real_ms_since_boot().saturating_sub(start) < 1000 {
         scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 50));
+        // A graphics driver may wait for the firmware.
+        super::methods::work();
         calm = if frost::moving() { 0 } else { calm + 1 };
     }
     // Before timers of applications stop: one of them may sleep in a call

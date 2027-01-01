@@ -17,6 +17,7 @@ anyos_std::entry!(main);
 
 mod drives;
 mod graphics;
+mod old_files;
 mod visit_drivers;
 mod grid;
 use libdesktop::label;
@@ -162,6 +163,11 @@ impl Desktop {
         {
             message("Could not save icon positions.");
         }
+    }
+
+    /// The screen has another size or scale than the symbols were placed for.
+    fn outdated(&self) -> bool {
+        self.screen != ui::screen_size() || self.scale != ui::theme::get_scale_factor()
     }
 
     fn refresh(&mut self, force: bool) {
@@ -417,6 +423,7 @@ fn main() {
     let schema = libconf_schema::profile("desktop");
     let _ = schema.register();
     let positions = Positions::load(&schema.read_string("desktop_positions").unwrap_or_default());
+    anyos_std::user_dirs::ensure();
     let directory = volumes::desktop_path().filter(|dir| {
         let mut stat = [0; 7];
         dir.len() < 255
@@ -503,6 +510,8 @@ fn main() {
     let mut ticks = 0;
     user_dirs::ensure();
     let mut programs_read = false;
+    let mut old_files_read = false;
+    let mut old_files: Option<old_files::Notice> = None;
     // The notification service starts together with the desktop.
     let mut wait = 10;
     let mut explained = false;
@@ -520,9 +529,16 @@ fn main() {
             if !programs_read {
                 programs_read = registry::refresh_own();
             }
+            if !old_files_read {
+                old_files_read = true;
+                old_files = old_files::Notice::show();
+            }
             wait = 60;
         }
         desktop().poll();
+        if let Some(folder) = old_files.as_mut().and_then(old_files::Notice::clicked) {
+            finder(folder);
+        }
         if language.apply() {
             let desktop = desktop();
             menu.set_text(&menu_items(DESKTOP_MENU));
@@ -531,7 +547,8 @@ fn main() {
             desktop.refresh(true);
         }
         ticks += 1;
-        if (volumes::mounts_changed(subscription) || ticks >= 6) && !ui::drag_is_active() {
+        let due = volumes::mounts_changed(subscription) || ticks >= 6 || desktop().outdated();
+        if due && !ui::drag_is_active() {
             ticks = 0;
             desktop().refresh(false);
         }

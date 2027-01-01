@@ -109,9 +109,18 @@ if(ANYOS_KEPT_DRIVERS)
 endif()
 # Asks every PS/2 mouse at the start. Not tested on a real notebook yet, so it
 # is only for Testing versions. Without it the start is as it was before.
-option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics touchpads on PS/2" OFF)
+option(ANYOS_PS2_SYNAPTICS "Read the fingers of Synaptics, ELAN and ALPS touchpads on PS/2" OFF)
 if(ANYOS_PS2_SYNAPTICS)
   list(APPEND CARGO_FEATURES_LIST "ps2-synaptics")
+endif()
+# Takes Synaptics touchpads that can do so to the SMBus. If that fails, they stay
+# on PS/2. An attempt that has only been checked with models.
+option(ANYOS_SMBUS_TOUCHPAD "Read Synaptics touchpads over the SMBus" OFF)
+if(ANYOS_SMBUS_TOUCHPAD)
+  if(NOT ANYOS_PS2_SYNAPTICS)
+    message(FATAL_ERROR "ANYOS_SMBUS_TOUCHPAD needs ANYOS_PS2_SYNAPTICS")
+  endif()
+  list(APPEND CARGO_FEATURES_LIST "smbus-touchpad")
 endif()
 set(CARGO_FEATURES_ARG "")
 if(CARGO_FEATURES_LIST)
@@ -132,6 +141,8 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/drivers/network/iwl_wifi/board.h"
   "${CMAKE_SOURCE_DIR}/drivers/compat/*.c"
   "${CMAKE_SOURCE_DIR}/drivers/compat/*.h"
+  "${CMAKE_SOURCE_DIR}/third_party/rtw88/*.c"
+  "${CMAKE_SOURCE_DIR}/third_party/rtw88/*.h"
   "${CMAKE_SOURCE_DIR}/third_party/rtw89/*.c"
   "${CMAKE_SOURCE_DIR}/third_party/rtw89/*.h"
   "${CMAKE_SOURCE_DIR}/drivers/input/*.rs"
@@ -145,6 +156,10 @@ file(GLOB_RECURSE KERNEL_RS_SOURCES CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/drivers/gpu/nvidia/*.sm*"
   "${CMAKE_SOURCE_DIR}/libs/libregstore/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libregstore/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libuserdirs/Cargo.toml"
+  "${CMAKE_SOURCE_DIR}/libs/libkeymap/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libkeymap/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libgpu_abi/Cargo.toml"
   "${CMAKE_SOURCE_DIR}/libs/libwifi/src/*.rs"

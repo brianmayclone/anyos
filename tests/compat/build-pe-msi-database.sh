@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetFileAttributesW CreateFileW WriteFile CloseHandle DeleteFileW >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetCommandLineW OutputDebugStringA GetFileAttributesW CreateFileW WriteFile CloseHandle DeleteFileW >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle @8 NONAME' \
    'MsiDatabaseOpenViewW @32 NONAME' 'MsiDoActionW @34 NONAME' 'MsiOpenDatabaseW @92 NONAME' \
    'MsiRecordGetStringW @118 NONAME' 'MsiViewExecute @159 NONAME' \
@@ -21,7 +21,7 @@ printf '%s\n' 'MsiGetProductInfoW @70 NONAME' 'MsiLocateComponentW @90 NONAME' \
     'MsiGetUserInfoW @82 NONAME' 'MsiUseFeatureW @155 NONAME' 'MsiUseFeatureExW @193 NONAME' 'MsiQueryFeatureStateW @111 NONAME' 'MsiQueryProductStateW @113 NONAME' \
     'MsiSetInternalUI @141 NONAME' >>"$work/msi.def"
 printf '%s\n' 'MsiApplyPatchW @175 NONAME' 'MsiProvideAssemblyW @226 NONAME' >>"$work/msi.def"
-printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegOpenKeyExW RegCreateKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegCloseKey >"$work/advapi32.def"
+printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegOpenKeyExW RegCreateKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegDeleteKeyW RegCloseKey >"$work/advapi32.def"
 for dll in kernel32 msi advapi32; do
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 done
@@ -31,6 +31,7 @@ source=windows_msi_database.c
 if [[ ${1:-} == --action ]]; then source=windows_msi_action.c; shift; fi
 if [[ ${1:-} == --install ]]; then source=windows_msi_install.c; shift; fi
 if [[ ${1:-} == --registry ]]; then source=windows_msi_registry.c; shift; fi
+if [[ ${1:-} == --shared ]]; then source=windows_msi_shared.c; shift; fi
 if [[ ${1:-} == --com ]]; then source=windows_msi_com.c; shift; fi
 if [[ ${1:-} == --features ]]; then source=windows_msi_features.c; shift; fi
 clang --target=x86_64-pc-windows-msvc -O2 -ffreestanding -fno-stack-protector \

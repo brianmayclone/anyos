@@ -89,6 +89,14 @@ pub fn list(pd: u64, buf: &mut [u8]) -> usize {
     offset
 }
 
+/// All variables of a process
+pub fn entries(pd: u64) -> Vec<(String, String)> {
+    let table = ENV_TABLE.lock();
+    table.iter().find(|pe| pe.pd == pd).map_or_else(Vec::new, |pe| {
+        pe.entries.iter().map(|e| (e.key.clone(), e.value.clone())).collect()
+    })
+}
+
 /// Clone all environment variables from one process to another (for fork).
 pub fn clone_env(src_pd: u64, dst_pd: u64) {
     clone_selected(src_pd, dst_pd, |_| true);

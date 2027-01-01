@@ -51,6 +51,14 @@ pub fn manages() -> bool {
     current_thread_is_root() || unlimited(uid, limits) && available()
 }
 
+/// Whether an account may make this folder without being an installer. Setup
+/// programs unpack into a new folder in the temporary folder of the user that
+/// only administrators can open. Its owner is the user, everybody else is shut
+/// out, so it is never more open than one without a list.
+pub fn own_private(uid: u16, unlimited: bool, mode: u64, existing: bool) -> bool {
+    uid >= 1000 && unlimited && mode == 0xf00 && !existing
+}
+
 /// Whether the current process manages the services of the machine, whoever
 /// this thread runs as. A service can offer a part of itself only when
 /// somebody asks for it, and its thread then often runs as that caller.
@@ -100,10 +108,10 @@ pub fn is_current() -> bool {
 }
 
 /// Whether a folder passes on its owner to what an administrator adds. Only so
-/// can a later approved update change it. An open folder does not: whoever
-/// creates something there owns it.
+/// can a later approved update change it. That includes the folders that all
+/// accounts share. An open folder does not: whoever creates something there owns it.
 pub fn keeps(owner: u16, mode: u16) -> bool {
-    owner == UID && matches!(mode, 0xf00 | 0xf11)
+    owner == UID && (matches!(mode, 0xf00 | 0xf11) || crate::fs::permissions::posix::sticky(mode))
 }
 
 /// Somebody entered the numbers by hand in an older system.

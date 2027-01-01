@@ -38,6 +38,14 @@ pub(super) fn find_other_owner() {
     }
 }
 
+/// Whether a folder passes on its owner to what an administrator adds: one that
+/// nobody else can change, like the six in `/Users/root`.
+pub(crate) fn keeps(owner: u16, mode: u16) -> bool {
+    use crate::fs::permissions::{PERM_CREATE, PERM_DELETE, PERM_MODIFY};
+    let change = PERM_MODIFY | PERM_DELETE | PERM_CREATE;
+    owner == UID && mode & (change << 4 | change) == 0
+}
+
 /// Whether a Linux program may use these numbers. `held` are those that it has.
 /// Only what the tools of LXE started for root gets the number of this user.
 pub(crate) fn may_use(wanted: &[u32], held: &[u32], program: &LinuxIdentity) -> bool {

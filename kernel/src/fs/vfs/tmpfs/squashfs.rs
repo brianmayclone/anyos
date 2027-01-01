@@ -1,6 +1,7 @@
 //! Immutable SquashFS 4.0 views. Index bounded directory metadata at mount,
 //! then decode only the requested blocks from the compressed snapshot.
 use super::*;
+use crate::sync::finish::finish;
 use core::sync::atomic::AtomicBool;
 
 // Use the native Rust codecs directly. Kernel code must never invoke the
@@ -102,30 +103,50 @@ impl Snapshot {
 }
 
 // Bound temporary codec buffers independently of the resident inode pool.
-// A concurrent request gets EBUSY. Never hold a lock across source I/O.
-static DECODING: AtomicBool = AtomicBool::new(false);
-struct Decode;
-impl Drop for Decode {
-    fn drop(&mut self) {
-        DECODING.store(false, Ordering::Release);
-    }
-}
+// Only threads of the kernel wait here.
+static DECODING: Mutex<()> = Mutex::new(());
 
 pub(crate) fn load(source: &str) -> Result<Arc<Volume>, FsError> {
     if lstat(source)?.file_type != FileType::Regular {
         return Err(FsError::InvalidPath);
     }
     let fd = open(source, FileFlags::READ_ONLY)?;
-    let result = load_fd(fd);
-    close(fd)?;
-    result
+    let file = OpenFile(Some(fd));
+    let work = move |_| {
+        let result = read_volume(fd);
+        file.close()?;
+        result
+    };
+    finish(work).unwrap_or(Err(FsError::Busy))
 }
 
-pub(crate) fn load_fd(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
-    if DECODING.swap(true, Ordering::Acquire) {
-        return Err(FsError::Busy);
+/// Closes the file also if the work with it was refused or not begun.
+struct OpenFile(Option<FileDescriptor>);
+impl OpenFile {
+    fn close(mut self) -> Result<(), FsError> {
+        self.0.take().map_or(Ok(()), close)
     }
-    let _guard = Decode;
+}
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        if let Some(fd) = self.0.take() {
+            let _ = close(fd);
+        }
+    }
+}
+
+/// `owner` keeps the file open until it is read.
+pub(crate) fn load_fd<T: Send + 'static>(fd: FileDescriptor, owner: T) -> Result<Arc<Volume>, FsError> {
+    let work = move |_| {
+        let result = read_volume(fd);
+        drop(owner);
+        result
+    };
+    finish(work).unwrap_or(Err(FsError::Busy))
+}
+
+fn read_volume(fd: FileDescriptor) -> Result<Arc<Volume>, FsError> {
+    let _decoding = DECODING.lock();
     let (kind, size, _, _) = fstat(fd)?;
     if kind != FileType::Regular || size > MAX_VOLUME as u64 {
         return Err(FsError::InvalidPath);
@@ -261,7 +282,15 @@ pub(crate) fn unmount(target: &str) -> Option<Result<(), FsError>> {
     if !ACTIVE.load(Ordering::Acquire) {
         return None;
     }
-    let uid = scheduler::current_thread_uid();
+    if !NATIVE.lock().iter().any(|(path, _)| path == target) {
+        return None;
+    }
+    let (target, uid) = (String::from(target), scheduler::current_thread_uid());
+    // As for discs: all of it is freed, also if the program ends meanwhile.
+    finish(move |_| remove(&target, uid)).unwrap_or(Some(Err(FsError::Busy)))
+}
+
+fn remove(target: &str, uid: u16) -> Option<Result<(), FsError>> {
     let mut table = NATIVE.lock();
     let i = table.iter().position(|(path, _)| path == target)?;
     if uid != 0 {

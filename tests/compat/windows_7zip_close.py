@@ -12,13 +12,20 @@ from common_base import overlay
 from linux_gui import boot
 from run import check
 from windows_apps import FAULT, FINISHED, HOST
+from windows_setup_exit import check_setup, clean_base
 
 SHA256 = "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f"
 DRIVE = "/System/var/wxe/drive_c"
+SETUP = DRIVE + "/setup.exe"
 MANAGER = DRIVE + "/Program Files/7-Zip/7zFM.exe"
 
 
-def close_manager(guest, name):
+def install(guest):
+    block = guest.command(f"wxe run {SETUP} /S", expected_status=0)
+    check_setup(block, SETUP)
+
+
+def close_manager(guest, name, *, exercise=None):
     start = guest.offset
     guest.enter(f"wxe run -- {MANAGER}")
     spawn = rb"wxe spawn: '" + re.escape(MANAGER.encode()) + rb"' -> T(\d+) \(pe32\+,"
@@ -33,6 +40,8 @@ def close_manager(guest, name):
     check(re.search(present, guest.wait(present + b"|" + FINISHED, 30)), "no window")
     time.sleep(2)
     guest.screenshot(name)
+    if exercise is not None:
+        exercise(guest, name)
     with guest.log.open("rb") as stream:
         stream.seek(start)
         check(not re.search(FINISHED, stream.read()), "ended before Alt+F4")
@@ -50,8 +59,9 @@ def main():
     parser.add_argument("--build", type=Path, default=Path("build"))
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    parser.add_argument("--expected-commit", help="release commit or at least ten hex digits")
     args = parser.parse_args()
-    base = (args.build / "common-base/clean").resolve(strict=True)
+    base = clean_base(args.build / "common-base/clean", args.expected_commit)
     args.output = Path(tempfile.mkdtemp(dir=args.build.resolve(), prefix="zip-close-"))
     print("Logs and screenshots", args.output, flush=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
@@ -59,11 +69,10 @@ def main():
         setup.write_bytes(args.installer.read_bytes())
         check(hashlib.sha256(setup.read_bytes()).hexdigest() == SHA256, "expected 7z2501-x64.exe")
         disk = Path(tmp) / "vm.qcow2"
-        overlay(base, disk, [(setup, DRIVE + "/setup.exe")])
+        overlay(base, disk, [(setup, SETUP)])
         with boot(args, disk, fresh=True, online=False) as guest:
             guest.command("wxe setup")
-            block = guest.command(f"wxe run {DRIVE}/setup.exe /S", expected_status=0)
-            check(re.search(rb"wxe run: process \d+ exited with 0\b", block), "installer failed")
+            install(guest)
             for name in ("first", "reopen"):
                 close_manager(guest, name)
 

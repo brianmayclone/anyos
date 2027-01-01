@@ -44,6 +44,7 @@ pub(crate) enum FetchRequest {
         url: Url,
         cookies: CookieJar,
         generation: u32,
+        step: Arc<AtomicU32>,
     },
     /// Full page navigation (POST): fetch HTML with form body.
     NavigatePost {
@@ -52,6 +53,7 @@ pub(crate) enum FetchRequest {
         posted: http::Posted,
         cookies: CookieJar,
         generation: u32,
+        step: Arc<AtomicU32>,
     },
     /// External CSS stylesheet fetch.
     Css {
@@ -76,6 +78,8 @@ pub(crate) enum FetchRequest {
     /// Same-origin/remote iframe document fetch used to render a snapshot into
     /// libwebview's iframe replacement image.
     IframeSnapshot {
+        posted: Option<http::Posted>,
+        revision: u64,
         tab_index: usize,
         /// Frame elements that lead to the page with the frame.
         within: Vec<usize>,
@@ -84,6 +88,7 @@ pub(crate) enum FetchRequest {
         url: Url,
         width: u32,
         height: u32,
+        scale_percent: u32,
         /// What the `sandbox` of the element permits.
         runs_scripts: bool,
         saves_files: bool,
@@ -142,6 +147,10 @@ pub(crate) enum FetchResult {
     },
     /// The address of an embedded page leads to a file to keep.
     FrameFile {
+        src: String,
+        node_id: usize,
+        revision: u64,
+        post: bool,
         tab_index: usize,
         response: http::Response,
         generation: u32,
@@ -193,6 +202,7 @@ pub(crate) enum FetchResult {
     },
     /// Iframe document fetch completed.
     IframeSnapshotDone {
+        revision: u64,
         tab_index: usize,
         within: Vec<usize>,
         node_id: usize,

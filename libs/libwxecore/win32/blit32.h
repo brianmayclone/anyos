@@ -103,6 +103,7 @@ int WIN(RestoreDC, 8) RestoreDC(u32 dc, int level) {
     d->rop = s.rop;
     d->fill_mode = s.fill_mode;
     discard_levels(d, index);
+    collect_dialog_fonts();
     leave_dc();
     return 1;
 }
@@ -137,6 +138,7 @@ int WIN(DeleteDC, 4) DeleteDC(u32 handle) {
     enter_dc();
     discard_levels(d, 0);
     *d = (Context){0};
+    collect_dialog_fonts();
     leave_dc();
     return 1;
 }
@@ -154,6 +156,7 @@ void wxe_release_thread_dcs(void) {
         else
             contexts[i] = (Context){0};
     }
+    collect_dialog_fonts();
     leave_dc();
     while (n) DeleteDC(handles[--n]);
     discard_canvas(0);
@@ -172,6 +175,7 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
 // Its frames become visible at once, like a copy to the screen in Windows.
 u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
 static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels);
+static void keep_frame(u32 dc, u32 window, const u32 *frame, int w, int h);
 static int presents(const Context *d) {
     if (d->local_pixels || d->bitmap || !d->owner) return 0;
     u32 owner = GetWindowThreadProcessId(d->owner, NULL);
@@ -209,11 +213,14 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         const u32 *frame = s->local_pixels;
         if (whole) wxe_dib_load(s->mirror);
         leave_dc();
-        if (whole && send_frame(d->surface, w, h, frame)) return 1;
+        if (whole && !updates_locked(d->surface) && !canvas_has_caret(d->surface) && send_frame(d->surface, w, h, frame)) {
+            keep_frame(dst, d->surface, frame, w, h);
+            return 1;
+        }
     }
     int dw, dh, sw, sh;
     u32 *to = wxe_dc_pixels(dst, &dw, &dh);
-    if (!to) return 0;
+    if (!to && !draws_nothing(d)) return 0;
     // A worker can render a cached bitmap prepared on the UI thread.
     // Pin the selection against SelectObject, RestoreDC and DeleteDC
     // through the copy. Never borrow another thread's window canvas.
@@ -240,6 +247,10 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
         leave_dc();
         from = wxe_dc_pixels(src, &sw, &sh);
         if (!from) return 0;
+    }
+    if (!to) {
+        if (foreign) leave_dc();
+        return 1;
     }
     // Clip in copy-relative coordinates to preserve source alignment.
     Rect bounds = dc_bounds(d, dw, dh);

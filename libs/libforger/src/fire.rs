@@ -132,7 +132,7 @@ impl Fire {
     pub fn light(&mut self, world: &World, cell: Cell) -> bool {
         let id = at(world, cell);
         let Some(fuel) = fuel(id) else { return false };
-        if self.flames.len() >= MOST || self.flames.contains_key(&cell) || !breathes(world, cell) || drowned(world, cell) {
+        if self.flames.len() >= MOST || self.flames.contains_key(&cell) || world.keeps(cell) || !breathes(world, cell) || drowned(world, cell) {
             return false;
         }
         let left = fuel.lasts * (0.8 + self.random.unit() * 0.5);

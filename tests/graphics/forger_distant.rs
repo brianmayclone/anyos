@@ -1,6 +1,12 @@
 //! The levels of detail of the distant world.
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as anyos_std;
+pub mod i18n {
+    pub fn lang() -> &'static str {
+        "en"
+    }
+}
 #[path = "../../libs/libforger/src/block.rs"]
 mod block;
 #[path = "../../libs/libforger/src/circuit.rs"]
@@ -30,7 +36,7 @@ mod tokamak;
 #[path = "../../libs/libforger/src/world.rs"]
 mod world;
 
-use mesh::distant::{self, Region, LEAVES, SIDE};
+use mesh::distant::{self, Region, SIDE};
 use mesh::{Kind, FLOATS_PER_VERTEX as F};
 
 const ALL: usize = (SIDE * SIDE) as usize;
@@ -95,7 +101,7 @@ fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
         for (&[x, z], &high) in map {
             // At a cliff the columns around a point end at different heights.
             let around = [(-0.001, -0.001), (0.001, -0.001), (-0.001, 0.001), (0.001, 0.001)];
-            let exact: Vec<f32> = around.iter().filter_map(|(dx, dz)| relief::height(&w, x as f32 + dx, z as f32 + dz)).collect();
+            let exact: Vec<f32> = around.iter().filter_map(|(dx, dz)| relief::height(&w, [x as f32 + dx, 200.0, z as f32 + dz])).collect();
             if exact.len() == 4 {
                 compared += 1;
                 assert!(exact.iter().any(|e| (high - e).abs() < 0.1), "{x} {z}: {high} {exact:?}");
@@ -121,13 +127,19 @@ fn ground_lies_where_the_exact_one_does_and_moves_onto_the_next_level() {
     assert!(moved > 2000, "{moved}");
 }
 
+/// Points on the faces of a level: their corners and some between them.
+fn spread(corners: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    const PARTS: [[f32; 3]; 7] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.5, 0.5, 0.0], [0.0, 0.5, 0.5], [0.5, 0.0, 0.5], [0.33, 0.33, 0.34]];
+    corners.chunks_exact(3).flat_map(|t| PARTS.map(|p| [0, 1, 2].map(|k| (0..3).map(|i| t[i][k] * p[i]).sum()))).collect()
+}
+
+/// A tree far away has fewer faces, but its leaves are where they are nearby,
+/// and no tree is missing. At the horizon it is a hull of a few large faces.
 #[test]
-fn trees_have_the_same_leaves_in_every_level() {
+fn trees_stand_where_the_exact_ones_do() {
     let at = home(3);
     let w = shallow(3, at, &[]);
     let r = distant::region(&w, at, true);
-    let snap = |v: f32, size: f32| (v / size + 0.5).floor() * size;
-    let corners = |points: &mut dyn Iterator<Item = [f32; 3]>, size: f32| -> std::collections::BTreeSet<[i32; 3]> { points.map(|p| p.map(|c| snap(c, size) as i32)).collect() };
     let mut exact = Vec::new();
     for i in 0..SIDE * SIDE {
         let m = mesh::build_chunk_mesh(&w, at[0] * SIDE + i % SIDE, at[1] * SIDE + i / SIDE);
@@ -135,14 +147,48 @@ fn trees_have_the_same_leaves_in_every_level() {
         exact.extend(m.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F).filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]));
     }
     assert!(exact.len() > 1000);
+    let near = |points: &[[f32; 3]], p: [f32; 3], far: f32| points.iter().any(|q| (0..3).all(|k| (p[k] - q[k]).abs() < far));
     for k in 0..3 {
         let coarse: Vec<[f32; 3]> = level(&r, k).into_iter().filter(|v| is_leaf(v)).map(|v| [v[0], v[1], v[2]]).collect();
-        assert!(coarse.len() * 2 < exact.len());
-        // Whatever is drawn is where the shader has moved the exact leaves to.
-        // Corners all of whose faces have shrunk to nothing are missing.
-        let (drawn, moved) = (corners(&mut coarse.iter().copied(), 1.0), corners(&mut exact.iter().copied(), LEAVES));
-        assert!(drawn.is_subset(&moved), "level {k}");
-        assert!(drawn.len() * 10 >= moved.len() * 9, "level {k}: {} of {}", drawn.len(), moved.len());
+        let hull = k == 2;
+        assert!(coarse.len() * if hull { 40 } else { 2 } < exact.len(), "level {k}: {} of {}", coarse.len(), exact.len());
+        assert!(coarse.iter().all(|p| near(&exact, *p, if hull { 2.0 } else { 1.6 })), "level {k}: leaves without a tree");
+        let coarse = if hull { spread(&coarse) } else { coarse };
+        assert!(exact.iter().step_by(7).all(|p| near(&coarse, *p, 2.6)), "level {k}: a tree is missing");
+    }
+}
+
+/// Without a card for 3D nobody draws the cutout shoots. The boughs carry
+/// clusters of leaves instead, and no shoots take up memory.
+#[test]
+fn trees_have_leaves_without_a_card() {
+    let at = home(3);
+    let w = shallow(3, at, &[]);
+    let (mut leaves, mut shoots) = ([0.0f32; 2], [0; 2]);
+    for i in 0..SIDE * SIDE {
+        for (k, bare) in [false, true].into_iter().enumerate() {
+            let m = mesh::chunk_mesh(&w, at[0] * SIDE + i % SIDE, at[1] * SIDE + i / SIDE, bare);
+            shoots[k] += m.ranges.all(Kind::Sprays).1 + m.ranges.all(Kind::Tips).1;
+            let (first, count) = m.ranges.all(Kind::Terrain);
+            for t in m.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(3 * F).filter(|t| is_leaf(&t[..F])) {
+                let [a, b, c] = [0, 1, 2].map(|k| [t[k * F], t[k * F + 1], t[k * F + 2]]);
+                leaves[k] += math::length(math::cross(math::sub(b, a), math::sub(c, a))) * 0.5;
+            }
+        }
+    }
+    assert!(shoots[0] > 1000 && shoots[1] == 0, "{shoots:?}");
+    assert!(leaves[1] > leaves[0] * 1.5, "{leaves:?}");
+}
+
+/// Somebody took all boughs, only the shoot at the top is left.
+#[test]
+fn a_bare_spruce_keeps_its_tip() {
+    let at = home(3);
+    let (x, z) = (at[0] * SIDE * 16 + 40, at[1] * SIDE * 16 + 40);
+    let tree: Vec<_> = (149..158).map(|y| ([x, y, z], [block::DIRT, block::WOOD_LOG, block::NEEDLES][(y > 149) as usize + (y > 156) as usize])).collect();
+    let r = distant::region(&shallow(3, at, &tree), at, false);
+    for k in 0..3 {
+        assert!(level(&r, k).into_iter().any(|v| is_leaf(v) && v[1] > 157.0 && (v[0] - x as f32).abs() < 2.0 && (v[2] - z as f32).abs() < 2.0), "level {k}");
     }
 }
 
@@ -222,5 +268,38 @@ fn mountains_shade_the_land_behind_them() {
     assert!((v[5] - code * ABOVE - 0.93).abs() < 0.002);
     for (h, part) in own.into_iter().zip([code % 32.0, (code / 32.0).floor()]) {
         assert!((part / 31.0 * 0.75 - h.min(0.75)).abs() < 0.014, "{h} {part}");
+    }
+}
+
+/// Woods make the land below them dark at every level of detail, with the same
+/// shade on both sides of the border between two regions.
+#[test]
+fn far_land_lies_in_the_shade_of_its_trees() {
+    let [rx, rz] = home(8);
+    let sides = [[rx, rz], [rx + 1, rz]].map(|at| distant::region(&shallow(8, at, &[]), at, true));
+    let border = ((rx + 1) * SIDE * 16) as f32;
+    for level in 0..3u8 {
+        let [mut dark, mut all] = [0, 0];
+        let rims = sides.each_ref().map(|region| {
+            let mut rim = std::collections::BTreeMap::new();
+            region.index.runs(&[Some(level); ALL], Some(level as usize), Kind::Terrain, |first, count| {
+                for v in region.vertices[first as usize * F..(first + count) as usize * F].chunks_exact(F) {
+                    // Ground carries its second material here.
+                    if v[3] >= 0.0 || v[9] <= 0.005 || v[9] >= 0.085 {
+                        continue;
+                    }
+                    let size = (v[6] * v[6] + v[7] * v[7] + v[8] * v[8]).sqrt();
+                    let shade = 5.0 - size / if size > 6.0 { 8.0 } else if size > 3.0 { 4.0 } else { 1.0 } * 5.0;
+                    assert!((-0.001..=1.001).contains(&shade), "level {level}: {shade}");
+                    (dark, all) = (dark + (shade > 0.3) as u32, all + 1);
+                    if v[0] == border {
+                        rim.insert(v[2] as i32, shade);
+                    }
+                }
+            });
+            rim
+        });
+        assert!(dark * 20 > all && dark * 10 < all * 9, "level {level}: {dark} of {all}");
+        assert!(rims[0].len() > 8 && rims[0].iter().all(|(z, a)| rims[1].get(z).is_none_or(|b| (a - b).abs() < 0.01)), "level {level}");
     }
 }

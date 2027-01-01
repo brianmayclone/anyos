@@ -69,7 +69,12 @@ pub(super) fn supported(kind: usize) -> bool {
 /// Type 34 runs a command line in a directory of the package. The installer
 /// waits for it and takes its exit code.
 pub(super) fn program(kind: usize) -> bool {
-    matches!(kind & !(64 | 2048 | 8192), 1058 | 1314 | 1570)
+    matches!(kind & !(64 | 2048 | 8192), 1058 | 1314 | 1570) || detached(kind)
+}
+
+/// Such a program with Async and Continue goes on while the installer ends.
+pub(super) fn detached(kind: usize) -> bool {
+    kind & 192 == 192 && matches!(kind & !(192 | 2048 | 8192), 1058 | 1314 | 1570)
 }
 
 /// One installation script. Rollback actions stay armed across every later
@@ -109,10 +114,13 @@ impl<'a> Script<'a> {
                 _ => run(action, call)?,
             }
         }
-        if phase == Phase::Late {
-            for action in core::mem::take(&mut self.commit) {
-                run(action, call)?;
-            }
+        Ok(())
+    }
+
+    /// The end of the script, after its last phase and the start of services.
+    pub fn finish(&mut self, call: Call) -> Result<(), u32> {
+        for action in core::mem::take(&mut self.commit) {
+            run(action, call)?;
         }
         Ok(())
     }
@@ -133,7 +141,7 @@ mod tests {
         mut call: impl FnMut(&Action) -> Result<u32, u32>,
     ) -> Result<(), u32> {
         let mut script = Script::new(actions);
-        let result = script.advance(Phase::Late, &mut call);
+        let result = script.advance(Phase::Late, &mut call).and_then(|_| script.finish(&mut call));
         if result.is_err() {
             script.rollback(&mut call);
         }

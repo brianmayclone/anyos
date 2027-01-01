@@ -79,6 +79,29 @@ pub(super) fn outdoor(s: &mut GameState, opts: &str) {
     if has(opts, "--volcano") {
         s.demo = Some(demo::volcano::volcano(s));
     }
+    if has(opts, "--chimes") {
+        s.demo = Some(demo::karst::chimes(s));
+    }
+    if has(opts, "--veil") {
+        s.demo = Some(demo::veil::veil(s));
+    }
+    if has(opts, "--tread") {
+        s.demo = Some(demo::tread::tread(s));
+    }
+    if has(opts, "--wade") {
+        s.demo = Some(demo::wade::wade(s));
+    }
+    // --samples=0 to 11: materials from in front, along, from above and the
+    // ground, for three walls one after another.
+    if let Some(view) = value(opts, "--samples=") {
+        s.demo = Some(demo::samples::samples(s, view.parse().unwrap_or(0)));
+    }
+    if has(opts, "--hands") {
+        s.demo = Some(demo::hands::hands(s));
+    }
+    if has(opts, "--treesnow") {
+        s.demo = Some(demo::treesnow::treesnow(s, has(opts, "--broad")));
+    }
     if has(opts, "--ice") {
         s.demo = Some(demo::ice::ice(s));
     }
@@ -172,6 +195,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     if has(opts, "--burrow") {
         s.demo = Some(demo::burrow::burrow(s));
     }
+    if has(opts, "--hillside") {
+        s.demo = Some(demo::burrow::hillside(s));
+    }
     if has(opts, "--peaks") {
         s.demo = Some(demo::peaks::peaks(s));
     }
@@ -193,6 +219,10 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     }
     if has(opts, "--casting") {
         s.demo = Some(demo::casting::casting(s));
+    }
+    // --cove, or --cove=sit, book, words, side, water, high.
+    if let Some(only) = opts.split_whitespace().find_map(|arg| arg.strip_prefix("--cove")) {
+        s.demo = Some(demo::cove::cove(s, only.trim_start_matches('=')));
     }
     if has(opts, "--dive") {
         s.demo = Some(demo::diving::dive(s));
@@ -285,6 +315,9 @@ pub(super) fn collisions(s: &mut GameState, opts: &str) {
 pub(super) fn finish(s: &mut GameState, opts: &str) {
     if has(opts, "--trench") {
         s.demo = Some(demo::yards::trench(s));
+    }
+    if has(opts, "--pit") {
+        s.demo = Some(demo::yards::pit(s));
     }
     if has(opts, "--pond") {
         s.demo = Some(demo::yards::pond(s));

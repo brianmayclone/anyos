@@ -16,9 +16,11 @@ static struct ieee80211_vif *vif;
 static struct ieee80211_sta *sta;
 static struct ieee80211_chanctx_conf *context;
 static enum ieee80211_sta_state state;
+static bool added; /* accepted by a driver that only knows add and remove */
 static struct ieee80211_scan_request *scan;
 static struct ieee80211_channel *scan_channels;
 static bool registered, started, hinted;
+static struct ieee80211_channel *channel(u16 mhz);
 static unsigned long heard[NUM_NL80211_BANDS][4]; /* channel index with a beacon */
 
 /* ---- driver registration ---- */
@@ -98,7 +100,15 @@ void lx_regulatory_hint(struct wiphy *w, const char *alpha2)
 void lx_rfkill(struct wiphy *w, bool blocked) { if (blocked) lx_log(1, "wlan: radio switch is off\n"); }
 
 /* ---- channel contexts, native or through the plain channel setting ---- */
-int ieee80211_emulate_add_chanctx(struct ieee80211_hw *h, struct ieee80211_chanctx_conf *c) { h->conf.chandef = c->def; return ops->config(h, IEEE80211_CONF_CHANGE_CHANNEL); }
+int ieee80211_emulate_add_chanctx(struct ieee80211_hw *h, struct ieee80211_chanctx_conf *c)
+{
+	struct cfg80211_chan_def previous = h->conf.chandef;
+	h->conf.chandef = c->def;
+	int r = ops->config(h, IEEE80211_CONF_CHANGE_CHANNEL);
+	if (r)
+		h->conf.chandef = previous;
+	return r;
+}
 void ieee80211_emulate_remove_chanctx(struct ieee80211_hw *h, struct ieee80211_chanctx_conf *c) { }
 void ieee80211_emulate_change_chanctx(struct ieee80211_hw *h, struct ieee80211_chanctx_conf *c, u32 changed) { ieee80211_emulate_add_chanctx(h, c); }
 int ieee80211_emulate_switch_vif_chanctx(struct ieee80211_hw *h, struct ieee80211_vif_chanctx_switch *s, int n, enum ieee80211_chanctx_switch_mode m) { return -EOPNOTSUPP; }
@@ -142,6 +152,7 @@ int wlan_open(const struct wlan_device *d, const u8 own[6], u8 mac[6])
 		return -ENODEV;
 	pci = (struct pci_dev){ .vendor = d->vendor, .device = d->device, .subsystem_vendor = d->subsystem_vendor, .subsystem_device = d->subsystem_device, .revision = d->revision };
 	pci.dev.pdev = &pci;
+	lx_dma_reset();
 	lx_probing = true;
 	r = driver->probe(&pci, id);
 	lx_probing = false;
@@ -162,6 +173,10 @@ int wlan_open(const struct wlan_device *d, const u8 own[6], u8 mac[6])
 		r = -EINVAL;
 		goto fail;
 	}
+	/* Received frames are labelled with this channel, even before a scan. */
+	for (int b = 0; b < NUM_NL80211_BANDS && !hw->conf.chandef.chan; b++)
+		if (hw->wiphy->bands[b] && hw->wiphy->bands[b]->n_channels)
+			cfg80211_chandef_create(&hw->conf.chandef, &hw->wiphy->bands[b]->channels[0], NL80211_CHAN_NO_HT);
 	r = ops->start(hw);
 	if (r)
 		goto fail;
@@ -194,8 +209,73 @@ fail:
 	wlan_close();
 	return r;
 }
+/* ---- a scan for firmware that cannot change channels on its own ---- */
+#define DWELL_MS 120 /* longer than the usual beacon interval of 102.4 ms */
+static struct delayed_work hop;
+static struct cfg80211_chan_def home;
+static u32 hop_at;
+static bool hopping;
+static void hear_all(bool on)
+{
+	unsigned filter = on ? FIF_BCN_PRBRESP_PROMISC : 0;
+	ops->configure_filter(hw, FIF_BCN_PRBRESP_PROMISC, &filter, 0);
+}
+static void hop_end(bool aborted)
+{
+	struct cfg80211_scan_info info = { .aborted = aborted };
+	if (!hopping)
+		return;
+	hopping = false;
+	cancel_delayed_work_sync(&hop);
+	ops->sw_scan_complete(hw, vif);
+	hear_all(false);
+	hw->conf.chandef = home;
+	ops->config(hw, IEEE80211_CONF_CHANGE_CHANNEL);
+	ieee80211_scan_completed(hw, &info);
+}
+static void hop_next(struct work_struct *work)
+{
+	if (!hopping)
+		return;
+	if (hop_at >= scan->req.n_channels) {
+		hop_end(false);
+		return;
+	}
+	cfg80211_chandef_create(&hw->conf.chandef, channel(scan->req.channels[hop_at++]->center_freq), NL80211_CHAN_NO_HT);
+	if (ops->config(hw, IEEE80211_CONF_CHANGE_CHANNEL)) {
+		hop_end(true);
+		return;
+	}
+	schedule_delayed_work(&hop, msecs_to_jiffies(DWELL_MS));
+}
+static int hop_start(void)
+{
+	if (!ops->sw_scan_start || !ops->sw_scan_complete || !ops->config)
+		return -EOPNOTSUPP;
+	home = hw->conf.chandef;
+	hop_at = 0;
+	hopping = true;
+	INIT_DELAYED_WORK(&hop, hop_next);
+	ops->sw_scan_start(hw, vif, vif->addr);
+	hear_all(true);
+	schedule_delayed_work(&hop, 0);
+	return 0;
+}
+
+static void release_scan(void)
+{
+	struct ieee80211_scan_request *request = scan;
+	struct ieee80211_channel *channels = scan_channels;
+	scan = NULL;
+	scan_channels = NULL;
+	lx_free(request);
+	lx_free(channels);
+}
+
 void wlan_close(void)
 {
+	lx_firmware_closing(true);
+	hop_end(true);
 	wlan_leave();
 	if (vif) {
 		ops->remove_interface(hw, vif);
@@ -206,7 +286,11 @@ void wlan_close(void)
 	started = false;
 	if (driver)
 		driver->remove(&pci);
+	/* A timed-out scan may never complete. Keep its storage available
+	 * to the vendor through remove, then allow the next open to scan. */
+	release_scan();
 	driver = NULL;
+	lx_firmware_closing(false);
 }
 
 /* ---- scan: receive only, so no probe request leaves the antenna ---- */
@@ -240,20 +324,27 @@ int wlan_scan(void)
 	memset(scan->req.bssid, 0xff, 6);
 	memcpy(scan->req.mac_addr, vif->addr, 6);
 	r = ops->hw_scan(hw, vif, scan);
+	/* A positive answer asks for the scan without firmware. */
+	if (r > 0)
+		r = hop_start();
 	if (!r)
 		return 0;
 out:
-	lx_free(scan); lx_free(scan_channels);
-	scan = NULL; scan_channels = NULL;
-	return r > 0 ? -EOPNOTSUPP : r;
+	release_scan();
+	return r;
 }
-void wlan_scan_cancel(void) { if (scan && ops->cancel_hw_scan) ops->cancel_hw_scan(hw, vif); }
+void wlan_scan_cancel(void)
+{
+	if (hopping)
+		hop_end(true);
+	else if (scan && ops->cancel_hw_scan)
+		ops->cancel_hw_scan(hw, vif);
+}
 void ieee80211_scan_completed(struct ieee80211_hw *h, struct cfg80211_scan_info *info)
 {
-	/* The driver still reads the request while it cleans up. */
-	struct ieee80211_scan_request *old = scan; struct ieee80211_channel *channels = scan_channels;
-	scan = NULL; scan_channels = NULL;
-	lx_free(old); lx_free(channels);
+	if (!scan || h != hw)
+		return;
+	release_scan();
 	host_scan_done(info->aborted);
 }
 
@@ -276,11 +367,56 @@ static bool permitted(struct ieee80211_channel *c)
 }
 static int advance(enum ieee80211_sta_state next)
 {
-	int r = ops->sta_state(hw, vif, sta, state, next);
+	int r = 0;
+	if (ops->sta_state) {
+		r = ops->sta_state(hw, vif, sta, state, next);
+	} else if (state == IEEE80211_STA_AUTH && next == IEEE80211_STA_ASSOC) {
+		/* These drivers learn of the peer once it is associated. */
+		r = ops->sta_add(hw, vif, sta);
+		added = !r;
+	} else if (state == IEEE80211_STA_ASSOC && next == IEEE80211_STA_AUTH) {
+		added = false;
+		r = ops->sta_remove(hw, vif, sta);
+	}
 	if (!r)
 		state = next;
 	return r;
 }
+/* The peer as far as the driver has private data for it. */
+static struct ieee80211_sta *known(void) { return sta && (ops->sta_state || added) ? sta : NULL; }
+static void vif_changed(u64 what)
+{
+	if (ops->bss_info_changed)
+		ops->bss_info_changed(hw, vif, &vif->bss_conf, what);
+	else
+		ops->vif_cfg_changed(hw, vif, what);
+}
+static void link_changed(u64 what)
+{
+	if (ops->bss_info_changed)
+		ops->bss_info_changed(hw, vif, &vif->bss_conf, what);
+	else
+		ops->link_info_changed(hw, vif, &vif->bss_conf, what);
+}
+static void free_station(void)
+{
+	if (!sta)
+		return;
+	for (unsigned i = 0; i < ARRAY_SIZE(sta->txq); i++)
+		free_txq(sta->txq[i]);
+	lx_free(sta);
+	sta = NULL;
+	added = false;
+}
+
+static void release_channel(void)
+{
+	if (ops->unassign_vif_chanctx && vif->bss_conf.chanctx_conf)
+		ops->unassign_vif_chanctx(hw, vif, &vif->bss_conf, context);
+	vif->bss_conf.chanctx_conf = NULL;
+	ops->remove_chanctx(hw, context);
+}
+
 int wlan_join(const struct wlan_bss *b)
 {
 	struct ieee80211_channel *c = hw ? channel(b->mhz) : NULL;
@@ -294,21 +430,29 @@ int wlan_join(const struct wlan_bss *b)
 	context = lx_alloc(sizeof(*context) + hw->chanctx_data_size);
 	sta = lx_alloc(sizeof(*sta) + hw->sta_data_size);
 	if (!context || !sta)
-		goto fail;
+		goto free_join;
+	/* Reserve every queue before the first channel callback. */
+	for (unsigned i = 0; i < ARRAY_SIZE(sta->txq); i++)
+		if (!(sta->txq[i] = new_txq(sta, i)))
+			goto free_join;
 	cfg80211_chandef_create(&context->def, c, NL80211_CHAN_NO_HT);
 	context->min_def = context->def;
 	context->rx_chains_static = context->rx_chains_dynamic = 1;
+	struct ieee80211_bss_conf previous = vif->bss_conf;
+	struct ieee80211_vif_cfg previous_cfg = vif->cfg;
+	struct cfg80211_chan_def configured = hw->conf.chandef;
 	vif->bss_conf.chanreq.oper = context->def;
 	r = ops->add_chanctx(hw, context);
-	if (r) {
-		lx_free(context); context = NULL;
-		goto fail;
-	}
+	if (r)
+		goto restore_channel;
 	vif->bss_conf.chanctx_conf = context;
 	if (ops->assign_vif_chanctx) {
 		r = ops->assign_vif_chanctx(hw, vif, &vif->bss_conf, context);
-		if (r)
-			goto fail;
+		if (r) {
+			vif->bss_conf.chanctx_conf = NULL;
+			ops->remove_chanctx(hw, context);
+			goto restore_channel;
+		}
 	}
 	memcpy(vif->cfg.ap_addr, b->bssid, 6);
 	memcpy(vif->cfg.ssid, b->ssid, 32);
@@ -324,11 +468,6 @@ int wlan_join(const struct wlan_bss *b)
 	sta->cur = &sta->deflink.agg;
 	sta->deflink.supp_rates[c->band] = five ? b->rates >> 4 : b->rates;
 	sta->deflink.rx_nss = 1;
-	for (int i = 0; i < 17; i++)
-		if (!(sta->txq[i] = new_txq(sta, i))) {
-			r = -ENOMEM;
-			goto fail;
-		}
 	/* Channel access of a station without QoS: DIFS and the contention
 	 * windows of 802.11 for every queue. */
 	for (int ac = 0; ac < IEEE80211_NUM_ACS && ops->conf_tx; ac++) {
@@ -341,10 +480,24 @@ int wlan_join(const struct wlan_bss *b)
 	r = advance(IEEE80211_STA_NONE);
 	if (r)
 		goto fail;
-	ops->link_info_changed(hw, vif, &vif->bss_conf, BSS_CHANGED_BSSID | BSS_CHANGED_BASIC_RATES | BSS_CHANGED_BEACON_INT);
+	link_changed(BSS_CHANGED_BSSID | BSS_CHANGED_BASIC_RATES | BSS_CHANGED_BEACON_INT);
+	/* Calibrates the radio for the channel before the first frame. */
+	if (ops->mgd_prepare_tx) {
+		struct ieee80211_prep_tx_info info = { 0 };
+		ops->mgd_prepare_tx(hw, vif, &info);
+	}
 	return 0;
 fail:
-	wlan_leave();
+	/* No station or BSSID was announced. Undo only the channel binding. */
+	release_channel();
+restore_channel:
+	vif->cfg = previous_cfg;
+	vif->bss_conf = previous;
+	hw->conf.chandef = configured;
+free_join:
+	free_station();
+	lx_free(context);
+	context = NULL;
 	return r;
 }
 int wlan_associated(u16 aid)
@@ -353,11 +506,14 @@ int wlan_associated(u16 aid)
 	if (!sta || state != IEEE80211_STA_NONE)
 		return -EINVAL;
 	sta->aid = vif->cfg.aid = aid;
-	if ((r = advance(IEEE80211_STA_AUTH)) || (r = advance(IEEE80211_STA_ASSOC)))
+	if ((r = advance(IEEE80211_STA_AUTH)) || (r = advance(IEEE80211_STA_ASSOC))) {
+		/* Keep the last accepted state for leave, but no association ID. */
+		sta->aid = vif->cfg.aid = 0;
 		return r;
+	}
 	vif->cfg.assoc = true;
-	ops->vif_cfg_changed(hw, vif, BSS_CHANGED_ASSOC);
-	ops->link_info_changed(hw, vif, &vif->bss_conf, BSS_CHANGED_ERP_SLOT | BSS_CHANGED_BEACON_INFO | BSS_CHANGED_CQM);
+	vif_changed(BSS_CHANGED_ASSOC);
+	link_changed(BSS_CHANGED_ERP_SLOT | BSS_CHANGED_BEACON_INFO | BSS_CHANGED_CQM);
 	return 0;
 }
 int wlan_authorized(void) { return sta && state == IEEE80211_STA_ASSOC ? advance(IEEE80211_STA_AUTHORIZED) : -EINVAL; }
@@ -369,27 +525,24 @@ void wlan_leave(void)
 			ops->flush(hw, vif, ~0u, false);
 		if (state == IEEE80211_STA_AUTHORIZED)
 			advance(IEEE80211_STA_ASSOC);
-		if (state == IEEE80211_STA_ASSOC) {
+		if (state == IEEE80211_STA_ASSOC)
 			advance(IEEE80211_STA_AUTH);
+		/* Withdraw the published association even if the driver refused a downgrade. */
+		if (vif->cfg.assoc) {
 			vif->cfg.assoc = false;
-			ops->vif_cfg_changed(hw, vif, BSS_CHANGED_ASSOC);
+			sta->aid = vif->cfg.aid = 0;
+			vif_changed(BSS_CHANGED_ASSOC);
 		}
 		if (state == IEEE80211_STA_AUTH)
 			advance(IEEE80211_STA_NONE);
 		if (state == IEEE80211_STA_NONE)
 			advance(IEEE80211_STA_NOTEXIST);
-		for (int i = 0; i < 17; i++)
-			free_txq(sta->txq[i]);
-		lx_free(sta);
-		sta = NULL;
+		free_station();
 	}
 	if (context) {
 		memset(vif->cfg.ap_addr, 0, 6);
-		ops->link_info_changed(hw, vif, &vif->bss_conf, BSS_CHANGED_BSSID);
-		if (ops->unassign_vif_chanctx && vif->bss_conf.chanctx_conf)
-			ops->unassign_vif_chanctx(hw, vif, &vif->bss_conf, context);
-		vif->bss_conf.chanctx_conf = NULL;
-		ops->remove_chanctx(hw, context);
+		link_changed(BSS_CHANGED_BSSID);
+		release_channel();
 		lx_free(context);
 		context = NULL;
 	}
@@ -419,20 +572,21 @@ int wlan_send(const u8 *mpdu, u32 n, u32 cookie)
 		i->flags |= IEEE80211_TX_CTL_REQ_TX_STATUS;
 	if (i->band != NL80211_BAND_2GHZ)
 		i->flags |= IEEE80211_TX_CTL_NO_CCK_RATE;
-	struct ieee80211_tx_control control = { .sta = sta };
+	struct ieee80211_tx_control control = { .sta = known() };
 	ops->tx(hw, &control, s);
 	return 0;
 }
 void ieee80211_tx_status_ni(struct ieee80211_hw *h, struct sk_buff *s)
 {
-	if (s->cookie)
-		host_sent(s->cookie, IEEE80211_SKB_CB(s)->flags & IEEE80211_TX_STAT_ACK);
+	if (s->cookie) {
+		u32 cookie = s->cookie;
+		s->cookie = 0;
+		host_sent(cookie, IEEE80211_SKB_CB(s)->flags & IEEE80211_TX_STAT_ACK);
+	}
 	lx_skb_free(s);
 }
 void ieee80211_free_txskb(struct ieee80211_hw *h, struct sk_buff *s)
 {
-	if (s->cookie)
-		host_sent(s->cookie, false);
 	lx_skb_free(s);
 }
 void ieee80211_rx_napi(struct ieee80211_hw *h, struct ieee80211_sta *peer, struct sk_buff *s, struct napi_struct *n)
@@ -452,13 +606,19 @@ void ieee80211_rx_napi(struct ieee80211_hw *h, struct ieee80211_sta *peer, struc
 }
 
 /* ---- queries and events ---- */
-struct ieee80211_sta *ieee80211_find_sta(struct ieee80211_vif *v, const u8 *a) { return sta && ether_addr_equal(sta->addr, a) ? sta : NULL; }
+struct ieee80211_sta *ieee80211_find_sta(struct ieee80211_vif *v, const u8 *a) { return known() && ether_addr_equal(sta->addr, a) ? sta : NULL; }
+struct ieee80211_sta *ieee80211_find_sta_by_ifaddr(struct ieee80211_hw *h, const u8 *peer, const u8 *local)
+{
+	if (!vif || h != hw || !peer || (local && !ether_addr_equal(local, vif->addr)))
+		return NULL;
+	return ieee80211_find_sta(vif, peer);
+}
 void ieee80211_iterate_active_interfaces_atomic(struct ieee80211_hw *h, u32 f, void (*fn)(void *, u8 *, struct ieee80211_vif *), void *d) { if (vif) fn(d, vif->addr, vif); }
-void ieee80211_iterate_stations_atomic(struct ieee80211_hw *h, void (*fn)(void *, struct ieee80211_sta *), void *d) { if (sta) fn(d, sta); }
+void ieee80211_iterate_stations_atomic(struct ieee80211_hw *h, void (*fn)(void *, struct ieee80211_sta *), void *d) { if (known()) fn(d, sta); }
 void ieee80211_iter_keys_rcu(struct ieee80211_hw *h, struct ieee80211_vif *v, void (*fn)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_sta *, struct ieee80211_key_conf *, void *), void *d) { }
-void ieee80211_connection_loss(struct ieee80211_vif *v) { host_link_lost(); }
-void ieee80211_beacon_loss(struct ieee80211_vif *v) { host_link_lost(); }
-void ieee80211_restart_hw(struct ieee80211_hw *h) { lx_log(1, "wlan: driver asks for a restart\n"); host_link_lost(); }
+void ieee80211_connection_loss(struct ieee80211_vif *v) { host_link_lost(false); }
+void ieee80211_beacon_loss(struct ieee80211_vif *v) { host_link_lost(false); }
+void ieee80211_restart_hw(struct ieee80211_hw *h) { lx_log(1, "wlan: driver asks for a restart\n"); host_link_lost(true); }
 void ieee80211_cqm_rssi_notify(struct ieee80211_vif *v, int e, s32 l, gfp_t g) { }
 void ieee80211_ready_on_channel(struct ieee80211_hw *h) { }
 void ieee80211_remain_on_channel_expired(struct ieee80211_hw *h) { }

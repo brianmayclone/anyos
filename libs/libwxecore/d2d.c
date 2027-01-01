@@ -590,6 +590,22 @@ static void fail(Target *t, Hr error) {
         t->error_tags[1] = t->tags[1];
     }
 }
+// The pixels of a surface target are locked from the first drawing after
+// BeginDraw or Flush.
+static Hr map_target(Target *t) {
+    MappedRect rect;
+    Hr hr = t->d3d_backend ? wxe_d3d_draw(t->surface, &rect) :
+        SURFACE_FN(t->surface, 9, MappedRect *, unsigned)(t->surface, &rect, MAP_READ | MAP_WRITE);
+    if (hr) return hr;
+    if (!rect.bits || ((uintptr_t)rect.bits & 3) || rect.pitch < (int)t->size.w * 4 ||
+        (rect.pitch & 3) || (uint64_t)rect.pitch * t->size.h > INT32_MAX) {
+        end_mapping(t);
+        return BAD_FORMAT;
+    }
+    t->pixels = rect.bits;
+    t->pitch = rect.pitch / 4;
+    return 0;
+}
 static void begin(Target *t) {
     GFX_COUNT(GS_D2D_BEGIN);
     LOCK(t->base.owner);
@@ -601,19 +617,8 @@ static void begin(Target *t) {
         return;
     }
     if (t->surface) {
-        MappedRect rect;
-        Hr hr = t->d3d_backend ? wxe_d3d_draw(t->surface, &rect) :
-            SURFACE_FN(t->surface, 9, MappedRect *, unsigned)(
-                t->surface, &rect, MAP_READ | MAP_WRITE);
-        if (hr) { fail(t, hr); return; }
-        if (!rect.bits || ((uintptr_t)rect.bits & 3) || rect.pitch < (int)t->size.w * 4 ||
-            (rect.pitch & 3) || (uint64_t)rect.pitch * t->size.h > INT32_MAX) {
-            end_mapping(t);
-            fail(t, BAD_FORMAT);
-            return;
-        }
-        t->pixels = rect.bits;
-        t->pitch = rect.pitch / 4;
+        Hr hr = map_target(t);
+        if (hr) fail(t, hr);
         return;
     }
     if (!t->dest || !t->pixels) fail(t, UNBOUND);
@@ -633,10 +638,9 @@ static Hr present(Target *t, uint64_t *a, uint64_t *b, int end) {
     if (t->wic) {
         if (end) finish_wic(t);
     } else if (t->surface) {
-        if (end) {
-            Hr hr = unmap_surface(t);
-            if (hr) fail(t, hr);
-        }
+        // After Flush, other targets may draw with what is in this one.
+        Hr hr = unmap_surface(t);
+        if (hr) fail(t, hr);
     } else if (!t->error) {
         Rect r = t->destination;
         int w, h, pitch;
@@ -765,6 +769,10 @@ static void get_tags(Target *t, uint64_t *a, uint64_t *b) {
 
 static int ready(Target *t) {
     if (!t->drawing) fail(t, WRONG_STATE);
+    else if (t->surface && !t->pixels && !t->error) {
+        Hr hr = map_target(t);
+        if (hr) fail(t, hr);
+    }
     if (!t->pixels || (!t->dest && !t->surface && !t->wic)) fail(t, UNBOUND);
     return !t->error;
 }

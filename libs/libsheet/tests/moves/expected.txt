@@ -1,0 +1,2610 @@
+## none
+0	A1		tBirne
+0	B1		n5.0
+0	C1		tx
+0	D1	B1*2+$B$1	n15.0
+0	E1	SUM(B$1:B1)	n5.0
+0	F1	B1+IF(D1>5;1;0)	n6.0
+0	G1	SUM(B1:B10)	n44.5
+0	H1	VLOOKUP("Ofen";A1:D10;2;0)	n0.0
+0	I1	MAX(Amounts)	n10.0
+0	J1	G1	n44.5
+0	A2		tapfel
+0	B2		n3.0
+0	C2		n4.0
+0	D2	B2*2+$B$1	n11.0
+0	E2	SUM(B$1:B2)	n8.0
+0	F2	B2+IF(D2>5;1;0)	n4.0
+0	G2	SUM(B3:B5)	n12.0
+0	H2	INDEX(A1:D10;4;2)	n-1.0
+0	I2	SUM(Amounts)	n17.5
+0	J2	SUM(G1:I1)	n54.5
+0	A3		tZitrone
+0	B3		n3.0
+0	C3		tb
+0	D3	B3*2+$B$1	n11.0
+0	E3	SUM(B$1:B3)	n11.0
+0	F3	B3+IF(D3>5;1;0)	n4.0
+0	G3	SUM($B$4:$B$4)	n-1.0
+0	H3	SUM(B1;B3;B5)	n18.0
+0	I3	B10	n12.0
+0	J3	$G3	n-1.0
+0	A4		tÄpfel
+0	B4		n-1.0
+0	C4		n1.0
+0	D4	B4*2+$B$1	n3.0
+0	E4	SUM(B$1:B4)	n10.0
+0	F4	B4+IF(D4>5;1;0)	n-1.0
+0	G4	B4	n-1.0
+0	H4	COUNTIF(A1:A10;"*e*")	n7.0
+0	I4	SUM(B1:B1)	n5.0
+0	J4	G$4	n-1.0
+0	A5		n10.0
+0	B5		n10.0
+0	D5	B5*2+$B$1	n25.0
+0	E5	SUM(B$1:B5)	n20.0
+0	F5	B5+IF(D5>5;1;0)	n11.0
+0	G5	$B$5	n10.0
+0	H5	OFFSET(B1;2;0)	n3.0
+0	I5	SUM(B1:B2;B9:B10)	n23.0
+0	J5	SUM(G5:G6)	error
+0	A6		n2.0
+0	B6		n2.5
+0	C6		tB
+0	D6	B6*2+$B$1	n10.0
+0	E6	SUM(B$1:B6)	n22.5
+0	F6	B6+IF(D6>5;1;0)	n3.5
+0	G6	B$1+$A1	error
+0	H6	INDIRECT("B4")	n-1.0
+0	I6	AVERAGE(D1:D10)	n13.9
+0	J6	H6+1	n0.0
+0	A7		tOfen
+0	B7		n0.0
+0	C7		n2.0
+0	D7	B7*2+$B$1	n5.0
+0	E7	SUM(B$1:B7)	n22.5
+0	F7	B7+IF(D7>5;1;0)	n0.0
+0	G7	SUM(B:B)	n44.5
+0	H7	SUM(A1:D1 B1:B10)	n5.0
+0	I7	-B7%	n-0.0
+0	J7	J5	error
+0	A8		töl
+0	B8		n7.0
+0	C8		ta
+0	D8	B8*2+$B$1	n19.0
+0	E8	SUM(B$1:B8)	n29.5
+0	F8	B8+IF(D8>5;1;0)	n8.0
+0	G8	SUM(3:3)	n57.0
+0	H8	ROW(B4)	n4.0
+0	I8	"B4"&B4	tB4-1
+0	J8	SUM(J1:J2)	n99.0
+0	A9		tEsel
+0	B9		n3.0
+0	D9	B9*2+$B$1	n11.0
+0	E9	SUM(B$1:B9)	n32.5
+0	F9	B9+IF(D9>5;1;0)	n4.0
+0	G9	SUM(Sheet2!A1:A5)	n15.0
+0	H9	MAX(B2:C6)	n10.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n126.5
+0	J9	Sheet2!C1	n44.5
+0	A10		tzebra
+0	B10		n12.0
+0	C10		n3.0
+0	D10	B10*2+$B$1	n29.0
+0	E10	SUM(B$1:B10)	n44.5
+0	F10	B10+IF(D10>5;1;0)	n13.0
+0	G10	Sheet2!B2+B2	n9.0
+0	H10	COLUMNS(A1:D1)	n4.0
+0	I10	A1&A10	tBirnezebra
+0	J10	ROWS(B1:B10)	n10.0
+1	A1		n1.0
+1	B1	Sheet1!B2*A1	n3.0
+1	C1	SUM(Sheet1!B1:B10)	n44.5
+1	A2		n2.0
+1	B2	Sheet1!B3*A2	n6.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n35.0
+1	A3		n3.0
+1	B3	Sheet1!B4*A3	n-3.0
+1	C3	SUM(Amounts)	n17.5
+1	A4		n4.0
+1	B4	Sheet1!B5*A4	n40.0
+1	C4	Sheet1!A1	tBirne
+1	A5		n5.0
+1	B5	Sheet1!B6*A5	n12.5
+1	C5	SUM(A1:A5)	n15.0
+name	Amounts	Sheet1!$B$2:$B$6	
+## irows 0 0 1
+0	A2		tBirne
+0	B2		n5.0
+0	C2		tx
+0	D2	B2*2+$B$2	n15.0
+0	E2	SUM(B$2:B2)	n5.0
+0	F2	B2+IF(D2>5;1;0)	n6.0
+0	G2	SUM(B2:B11)	n44.5
+0	H2	VLOOKUP("Ofen";A2:D11;2;0)	n0.0
+0	I2	MAX(Amounts)	n10.0
+0	J2	G2	n44.5
+0	A3		tapfel
+0	C3		n4.0
+0	D3	B3*2+$B$2	n11.0
+0	E3	SUM(B$2:B3)	n8.0
+0	G3	SUM(B4:B6)	n12.0
+0	H3	INDEX(A2:D11;4;2)	n-1.0
+0	I3	SUM(Amounts)	n17.5
+0	J3	SUM(G2:I2)	n54.5
+0	A4		tZitrone
+0	B4		n3.0
+0	C4		tb
+0	D4	B4*2+$B$2	n11.0
+0	E4	SUM(B$2:B4)	n11.0
+0	F4	B4+IF(D4>5;1;0)	n4.0
+0	G4	SUM($B$5:$B$5)	n-1.0
+0	H4	SUM(B2;B4;B6)	n18.0
+0	I4	B11	n12.0
+0	J4	$G4	n-1.0
+0	A5		tÄpfel
+0	B5		n-1.0
+0	C5		n1.0
+0	D5	B5*2+$B$2	n3.0
+0	E5	SUM(B$2:B5)	n10.0
+0	F5	B5+IF(D5>5;1;0)	n-1.0
+0	G5	B5	n-1.0
+0	H5	COUNTIF(A2:A11;"*e*")	n7.0
+0	I5	SUM(B2:B2)	n5.0
+0	J5	G$5	n-1.0
+0	A6		n10.0
+0	B6		n10.0
+0	D6	B6*2+$B$2	n25.0
+0	E6	SUM(B$2:B6)	n20.0
+0	F6	B6+IF(D6>5;1;0)	n11.0
+0	G6	$B$6	n10.0
+0	H6	OFFSET(B2;2;0)	n3.0
+0	I6	SUM(B2:B3;B10:B11)	n23.0
+0	J6	SUM(G6:G7)	error
+0	A7		n2.0
+0	B7		n2.5
+0	C7		tB
+0	D7	B7*2+$B$2	n10.0
+0	E7	SUM(B$2:B7)	n22.5
+0	F7	B7+IF(D7>5;1;0)	n3.5
+0	G7	B$2+$A2	error
+0	H7	INDIRECT("B4")	n3.0
+0	I7	AVERAGE(D2:D11)	n13.9
+0	J7	H7+1	n4.0
+0	A8		tOfen
+0	B8		n0.0
+0	C8		n2.0
+0	D8	B8*2+$B$2	n5.0
+0	E8	SUM(B$2:B8)	n22.5
+0	F8	B8+IF(D8>5;1;0)	n0.0
+0	G8	SUM(B:B)	n44.5
+0	H8	SUM(A2:D2 B2:B11)	n5.0
+0	I8	-B8%	n-0.0
+0	J8	J6	error
+0	A9		töl
+0	B9		n7.0
+0	C9		ta
+0	D9	B9*2+$B$2	n19.0
+0	E9	SUM(B$2:B9)	n29.5
+0	F9	B9+IF(D9>5;1;0)	n8.0
+0	G9	SUM(4:4)	n57.0
+0	H9	ROW(B5)	n5.0
+0	I9	"B4"&B5	tB4-1
+0	J9	SUM(J2:J3)	n99.0
+0	A10		tEsel
+0	B10		n3.0
+0	D10	B10*2+$B$2	n11.0
+0	E10	SUM(B$2:B10)	n32.5
+0	F10	B10+IF(D10>5;1;0)	n4.0
+0	G10	SUM(Sheet2!A1:A5)	n15.0
+0	H10	MAX(B3:C7)	n10.0
+0	I10	SUM(B2:B4)*SUM(B5:B7)	n126.5
+0	J10	Sheet2!C1	n44.5
+0	A11		tzebra
+0	B11		n12.0
+0	C11		n3.0
+0	D11	B11*2+$B$2	n29.0
+0	E11	SUM(B$2:B11)	n44.5
+0	F11	B11+IF(D11>5;1;0)	n13.0
+0	G11	Sheet2!B2+B3	n9.0
+0	H11	COLUMNS(A2:D2)	n4.0
+0	I11	A2&A11	tBirnezebra
+0	J11	ROWS(B2:B11)	n10.0
+1	B1	Sheet1!B3*A1	n3.0
+1	C1	SUM(Sheet1!B2:B11)	n44.5
+1	B2	Sheet1!B4*A2	n6.0
+1	C2	SUM(Sheet1!$B$3:$D$5)	n35.0
+1	B3	Sheet1!B5*A3	n-3.0
+1	B4	Sheet1!B6*A4	n40.0
+1	C4	Sheet1!A2	tBirne
+1	B5	Sheet1!B7*A5	n12.5
+name	Amounts	Sheet1!$B$3:$B$7	
+0	A1	gone
+0	B1	gone
+0	C1	gone
+0	D1	gone
+0	E1	gone
+0	F1	gone
+0	G1	gone
+0	H1	gone
+0	I1	gone
+0	J1	gone
+0	C6	gone
+0	C10	gone
+## irows 0 3 2
+0	G1	SUM(B1:B12)	n44.5
+0	H1	VLOOKUP("Ofen";A1:D12;2;0)	n0.0
+0	G2	SUM(B3:B7)	n12.0
+0	H2	INDEX(A1:D12;4;2)	n0.0
+0	G3	SUM($B$6:$B$6)	n-1.0
+0	H3	SUM(B1;B3;B7)	n18.0
+0	I3	B12	n12.0
+0	A6		tÄpfel
+0	B6		n-1.0
+0	C6		n1.0
+0	D6	B6*2+$B$1	n3.0
+0	E6	SUM(B$1:B6)	n10.0
+0	F6	B6+IF(D6>5;1;0)	n-1.0
+0	G6	B6	n-1.0
+0	H6	COUNTIF(A1:A12;"*e*")	n7.0
+0	I6	SUM(B1:B1)	n5.0
+0	J6	G$6	n-1.0
+0	A7		n10.0
+0	B7		n10.0
+0	D7	B7*2+$B$1	n25.0
+0	E7	SUM(B$1:B7)	n20.0
+0	F7	B7+IF(D7>5;1;0)	n11.0
+0	G7	$B$7	n10.0
+0	H7	OFFSET(B1;2;0)	n3.0
+0	I7	SUM(B1:B2;B11:B12)	n23.0
+0	J7	SUM(G7:G8)	error
+0	A8		n2.0
+0	B8		n2.5
+0	C8		tB
+0	D8	B8*2+$B$1	n10.0
+0	E8	SUM(B$1:B8)	n22.5
+0	F8	B8+IF(D8>5;1;0)	n3.5
+0	G8	B$1+$A1	error
+0	H8	INDIRECT("B4")	n0.0
+0	I8	AVERAGE(D1:D12)	n13.9
+0	J8	H8+1	n1.0
+0	A9		tOfen
+0	B9		n0.0
+0	C9		n2.0
+0	D9	B9*2+$B$1	n5.0
+0	E9	SUM(B$1:B9)	n22.5
+0	F9	B9+IF(D9>5;1;0)	n0.0
+0	G9	SUM(B:B)	n44.5
+0	H9	SUM(A1:D1 B1:B12)	n5.0
+0	I9	-B9%	n-0.0
+0	J9	J7	error
+0	A10		töl
+0	B10		n7.0
+0	C10		ta
+0	D10	B10*2+$B$1	n19.0
+0	E10	SUM(B$1:B10)	n29.5
+0	F10	B10+IF(D10>5;1;0)	n8.0
+0	G10	SUM(3:3)	n57.0
+0	H10	ROW(B6)	n6.0
+0	I10	"B4"&B6	tB4-1
+0	J10	SUM(J1:J2)	n99.0
+0	A11		tEsel
+0	B11		n3.0
+0	D11	B11*2+$B$1	n11.0
+0	E11	SUM(B$1:B11)	n32.5
+0	F11	B11+IF(D11>5;1;0)	n4.0
+0	G11	SUM(Sheet2!A1:A5)	n15.0
+0	H11	MAX(B2:C8)	n10.0
+0	I11	SUM(B1:B3)*SUM(B6:B8)	n126.5
+0	J11	Sheet2!C1	n44.5
+0	A12		tzebra
+0	B12		n12.0
+0	C12		n3.0
+0	D12	B12*2+$B$1	n29.0
+0	E12	SUM(B$1:B12)	n44.5
+0	F12	B12+IF(D12>5;1;0)	n13.0
+0	G12	Sheet2!B2+B2	n9.0
+0	H12	COLUMNS(A1:D1)	n4.0
+0	I12	A1&A12	tBirnezebra
+0	J12	ROWS(B1:B12)	n12.0
+1	C1	SUM(Sheet1!B1:B12)	n44.5
+1	C2	SUM(Sheet1!$B$2:$D$6)	n35.0
+1	B3	Sheet1!B6*A3	n-3.0
+1	B4	Sheet1!B7*A4	n40.0
+1	B5	Sheet1!B8*A5	n12.5
+name	Amounts	Sheet1!$B$2:$B$8	
+0	A4	gone
+0	B4	gone
+0	C4	gone
+0	D4	gone
+0	E4	gone
+0	F4	gone
+0	G4	gone
+0	H4	gone
+0	I4	gone
+0	J4	gone
+0	A5	gone
+0	B5	gone
+0	D5	gone
+0	E5	gone
+0	F5	gone
+0	G5	gone
+0	H5	gone
+0	I5	gone
+0	J5	gone
+0	C7	gone
+## irows 0 9 1
+0	G1	SUM(B1:B11)	n44.5
+0	H1	VLOOKUP("Ofen";A1:D11;2;0)	n0.0
+0	H2	INDEX(A1:D11;4;2)	n-1.0
+0	I3	B11	n12.0
+0	H4	COUNTIF(A1:A11;"*e*")	n7.0
+0	I5	SUM(B1:B2;B9:B11)	n23.0
+0	I6	AVERAGE(D1:D11)	n13.9
+0	H7	SUM(A1:D1 B1:B11)	n5.0
+0	A11		tzebra
+0	B11		n12.0
+0	C11		n3.0
+0	D11	B11*2+$B$1	n29.0
+0	E11	SUM(B$1:B11)	n44.5
+0	F11	B11+IF(D11>5;1;0)	n13.0
+0	G11	Sheet2!B2+B2	n9.0
+0	H11	COLUMNS(A1:D1)	n4.0
+0	I11	A1&A11	tBirnezebra
+0	J11	ROWS(B1:B11)	n11.0
+1	C1	SUM(Sheet1!B1:B11)	n44.5
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## irows 0 10 1
+## irows 1 1 2
+0	G9	SUM(Sheet2!A1:A7)	n15.0
+0	G10	Sheet2!B4+B2	n9.0
+1	A4		n2.0
+1	B4	Sheet1!B3*A4	n6.0
+1	C4	SUM(Sheet1!$B$2:$D$4)	n35.0
+1	A5		n3.0
+1	B5	Sheet1!B4*A5	n-3.0
+1	C5	SUM(Amounts)	n17.5
+1	A6		n4.0
+1	B6	Sheet1!B5*A6	n40.0
+1	C6	Sheet1!A1	tBirne
+1	A7		n5.0
+1	B7	Sheet1!B6*A7	n12.5
+1	C7	SUM(A1:A7)	n15.0
+1	A2	gone
+1	B2	gone
+1	C2	gone
+1	A3	gone
+1	B3	gone
+1	C3	gone
+## drows 0 0 1
+0	A1		tapfel
+0	B1		n3.0
+0	C1		n4.0
+0	D1	#REF!	error
+0	E1	SUM(B$1:B1)	n3.0
+0	F1	B1+IF(D1>5;1;0)	error
+0	G1	SUM(B2:B4)	n12.0
+0	H1	INDEX(A1:D9;4;2)	n10.0
+0	I1	SUM(Amounts)	n17.5
+0	J1	#REF!	error
+0	A2		tZitrone
+0	C2		tb
+0	D2	#REF!	error
+0	E2	SUM(B$1:B2)	n6.0
+0	F2	B2+IF(D2>5;1;0)	error
+0	G2	SUM($B$3:$B$3)	n-1.0
+0	H2	#REF!	error
+0	I2	B9	n12.0
+0	J2	$G2	n-1.0
+0	A3		tÄpfel
+0	B3		n-1.0
+0	C3		n1.0
+0	D3	#REF!	error
+0	E3	SUM(B$1:B3)	n5.0
+0	F3	B3+IF(D3>5;1;0)	error
+0	G3	B3	n-1.0
+0	H3	COUNTIF(A1:A9;"*e*")	n6.0
+0	I3	#REF!	error
+0	J3	G$3	n-1.0
+0	A4		n10.0
+0	B4		n10.0
+0	D4	#REF!	error
+0	E4	SUM(B$1:B4)	n15.0
+0	F4	B4+IF(D4>5;1;0)	error
+0	G4	$B$4	n10.0
+0	H4	#REF!	error
+0	I4	SUM(B1:B1;B8:B9)	n18.0
+0	J4	SUM(G4:G5)	error
+0	A5		n2.0
+0	B5		n2.5
+0	C5		tB
+0	D5	#REF!	error
+0	E5	SUM(B$1:B5)	n17.5
+0	F5	B5+IF(D5>5;1;0)	error
+0	G5	#REF!	error
+0	H5	INDIRECT("B4")	n10.0
+0	I5	AVERAGE(D1:D9)	error
+0	J5	H5+1	n11.0
+0	A6		tOfen
+0	B6		n0.0
+0	C6		n2.0
+0	D6	#REF!	error
+0	E6	SUM(B$1:B6)	n17.5
+0	F6	B6+IF(D6>5;1;0)	error
+0	G6	SUM(B:B)	n39.5
+0	H6	#REF!	error
+0	I6	-B6%	n-0.0
+0	J6	J4	error
+0	A7		töl
+0	B7		n7.0
+0	C7		ta
+0	D7	#REF!	error
+0	E7	SUM(B$1:B7)	n24.5
+0	F7	B7+IF(D7>5;1;0)	error
+0	G7	SUM(2:2)	error
+0	H7	ROW(B3)	n3.0
+0	I7	"B4"&B3	tB4-1
+0	J7	SUM(J1:J1)	error
+0	A8		tEsel
+0	B8		n3.0
+0	D8	#REF!	error
+0	E8	SUM(B$1:B8)	n27.5
+0	F8	B8+IF(D8>5;1;0)	error
+0	G8	SUM(Sheet2!A1:A5)	n15.0
+0	H8	MAX(B1:C5)	n10.0
+0	I8	SUM(B1:B2)*SUM(B3:B5)	n69.0
+0	J8	Sheet2!C1	n39.5
+0	A9		tzebra
+0	B9		n12.0
+0	C9		n3.0
+0	D9	#REF!	error
+0	E9	SUM(B$1:B9)	n39.5
+0	F9	B9+IF(D9>5;1;0)	error
+0	G9	Sheet2!B2+B1	n9.0
+0	H9	#REF!	error
+0	I9	#REF!	error
+0	J9	ROWS(B1:B9)	n9.0
+1	B1	Sheet1!B1*A1	n3.0
+1	C1	SUM(Sheet1!B1:B9)	n39.5
+1	B2	Sheet1!B2*A2	n6.0
+1	C2	SUM(Sheet1!$B$1:$D$3)	error
+1	B3	Sheet1!B3*A3	n-3.0
+1	B4	Sheet1!B4*A4	n40.0
+1	C4	#REF!	error
+1	B5	Sheet1!B5*A5	n12.5
+name	Amounts	Sheet1!$B$1:$B$5	
+0	C4	gone
+0	C8	gone
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## drows 0 3 1
+0	G1	SUM(B1:B9)	n45.5
+0	H1	VLOOKUP("Ofen";A1:D9;2;0)	n0.0
+0	J1	G1	n45.5
+0	G2	SUM(B3:B4)	n13.0
+0	H2	INDEX(A1:D9;4;2)	n10.0
+0	I2	SUM(Amounts)	n18.5
+0	J2	SUM(G1:I1)	n55.5
+0	G3	#REF!	error
+0	H3	SUM(B1;B3;B4)	n18.0
+0	I3	B9	n12.0
+0	J3	$G3	error
+0	A4		n10.0
+0	B4		n10.0
+0	D4	B4*2+$B$1	n25.0
+0	E4	SUM(B$1:B4)	n21.0
+0	F4	B4+IF(D4>5;1;0)	n11.0
+0	G4	$B$4	n10.0
+0	H4	OFFSET(B1;2;0)	n3.0
+0	I4	SUM(B1:B2;B8:B9)	n23.0
+0	J4	SUM(G4:G5)	error
+0	A5		n2.0
+0	B5		n2.5
+0	C5		tB
+0	D5	B5*2+$B$1	n10.0
+0	E5	SUM(B$1:B5)	n23.5
+0	F5	B5+IF(D5>5;1;0)	n3.5
+0	G5	B$1+$A1	error
+0	H5	INDIRECT("B4")	n10.0
+0	I5	AVERAGE(D1:D9)	n15.11111111111111
+0	J5	H5+1	n11.0
+0	A6		tOfen
+0	B6		n0.0
+0	C6		n2.0
+0	D6	B6*2+$B$1	n5.0
+0	E6	SUM(B$1:B6)	n23.5
+0	F6	B6+IF(D6>5;1;0)	n0.0
+0	G6	SUM(B:B)	n45.5
+0	H6	SUM(A1:D1 B1:B9)	n5.0
+0	I6	-B6%	n-0.0
+0	J6	J4	error
+0	A7		töl
+0	B7		n7.0
+0	C7		ta
+0	D7	B7*2+$B$1	n19.0
+0	E7	SUM(B$1:B7)	n30.5
+0	F7	B7+IF(D7>5;1;0)	n8.0
+0	G7	SUM(3:3)	error
+0	H7	#REF!	error
+0	I7	#REF!	error
+0	J7	SUM(J1:J2)	n101.0
+0	A8		tEsel
+0	B8		n3.0
+0	D8	B8*2+$B$1	n11.0
+0	E8	SUM(B$1:B8)	n33.5
+0	F8	B8+IF(D8>5;1;0)	n4.0
+0	G8	SUM(Sheet2!A1:A5)	n15.0
+0	H8	MAX(B2:C5)	n10.0
+0	I8	SUM(B1:B3)*SUM(B4:B5)	n137.5
+0	J8	Sheet2!C1	n45.5
+0	A9		tzebra
+0	B9		n12.0
+0	C9		n3.0
+0	D9	B9*2+$B$1	n29.0
+0	E9	SUM(B$1:B9)	n45.5
+0	F9	B9+IF(D9>5;1;0)	n13.0
+0	G9	Sheet2!B2+B2	n9.0
+0	H9	COLUMNS(A1:D1)	n4.0
+0	I9	A1&A9	tBirnezebra
+0	J9	ROWS(B1:B9)	n9.0
+1	C1	SUM(Sheet1!B1:B9)	n45.5
+1	C2	SUM(Sheet1!$B$2:$D$3)	n32.0
+1	B3	#REF!	error
+1	C3	SUM(Amounts)	n18.5
+1	B4	Sheet1!B4*A4	n40.0
+1	B5	Sheet1!B5*A5	n12.5
+name	Amounts	Sheet1!$B$2:$B$5	
+0	C4	gone
+0	C8	gone
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## drows 0 2 4
+0	G1	SUM(B1:B6)	n30.0
+0	H1	VLOOKUP("Ofen";A1:D6;2;0)	n0.0
+0	I1	MAX(Amounts)	n3.0
+0	J1	G1	n30.0
+0	G2	#REF!	error
+0	H2	INDEX(A1:D6;4;2)	n7.0
+0	I2	SUM(Amounts)	n3.0
+0	J2	SUM(G1:I1)	n33.0
+0	A3		tOfen
+0	B3		n0.0
+0	C3		n2.0
+0	D3	B3*2+$B$1	n5.0
+0	E3	SUM(B$1:B3)	n8.0
+0	F3	B3+IF(D3>5;1;0)	n0.0
+0	G3	SUM(B:B)	n30.0
+0	H3	SUM(A1:D1 B1:B6)	n5.0
+0	I3	-B3%	n-0.0
+0	J3	#REF!	error
+0	A4		töl
+0	B4		n7.0
+0	C4		ta
+0	D4	B4*2+$B$1	n19.0
+0	E4	SUM(B$1:B4)	n15.0
+0	F4	B4+IF(D4>5;1;0)	n8.0
+0	G4	#REF!	error
+0	H4	#REF!	error
+0	I4	#REF!	error
+0	J4	SUM(J1:J2)	n63.0
+0	A5		tEsel
+0	B5		n3.0
+0	D5	B5*2+$B$1	n11.0
+0	E5	SUM(B$1:B5)	n18.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	SUM(Sheet2!A1:A5)	n15.0
+0	H5	MAX(B2:C2)	n4.0
+0	I5	#REF!	error
+0	J5	Sheet2!C1	n30.0
+0	A6		tzebra
+0	B6		n12.0
+0	C6		n3.0
+0	D6	B6*2+$B$1	n29.0
+0	E6	SUM(B$1:B6)	n30.0
+0	F6	B6+IF(D6>5;1;0)	n13.0
+0	G6	Sheet2!B2+B2	error
+0	H6	COLUMNS(A1:D1)	n4.0
+0	I6	A1&A6	tBirnezebra
+0	J6	ROWS(B1:B6)	n6.0
+1	C1	SUM(Sheet1!B1:B6)	n30.0
+1	B2	#REF!	error
+1	C2	SUM(Sheet1!$B$2:$D$2)	n18.0
+1	B3	#REF!	error
+1	C3	SUM(Amounts)	n3.0
+1	B4	#REF!	error
+1	B5	#REF!	error
+name	Amounts	Sheet1!$B$2:$B$2	
+0	A7	gone
+0	B7	gone
+0	C7	gone
+0	D7	gone
+0	E7	gone
+0	F7	gone
+0	G7	gone
+0	H7	gone
+0	I7	gone
+0	J7	gone
+0	A8	gone
+0	B8	gone
+0	C8	gone
+0	D8	gone
+0	E8	gone
+0	F8	gone
+0	G8	gone
+0	H8	gone
+0	I8	gone
+0	J8	gone
+0	A9	gone
+0	B9	gone
+0	D9	gone
+0	E9	gone
+0	F9	gone
+0	G9	gone
+0	H9	gone
+0	I9	gone
+0	J9	gone
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## drows 0 9 1
+0	G1	SUM(B1:B9)	n32.5
+0	H1	VLOOKUP("Ofen";A1:D9;2;0)	n0.0
+0	J1	G1	n32.5
+0	H2	INDEX(A1:D9;4;2)	n-1.0
+0	J2	SUM(G1:I1)	n42.5
+0	I3	#REF!	error
+0	H4	COUNTIF(A1:A9;"*e*")	n6.0
+0	I5	SUM(B1:B2;B9:B9)	n11.0
+0	I6	AVERAGE(D1:D9)	n12.222222222222221
+0	G7	SUM(B:B)	n32.5
+0	H7	SUM(A1:D1 B1:B9)	n5.0
+0	G8	SUM(3:3)	error
+0	J8	SUM(J1:J2)	n75.0
+0	J9	Sheet2!C1	n32.5
+1	C1	SUM(Sheet1!B1:B9)	n32.5
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## drows 0 0 10
+1	B1	#REF!	error
+1	C1	#REF!	error
+1	B2	#REF!	error
+1	C2	#REF!	error
+1	B3	#REF!	error
+1	C3	SUM(Amounts)	error
+1	B4	#REF!	error
+1	C4	#REF!	error
+1	B5	#REF!	error
+name	Amounts	#REF!	
+0	A1	gone
+0	B1	gone
+0	C1	gone
+0	D1	gone
+0	E1	gone
+0	F1	gone
+0	G1	gone
+0	H1	gone
+0	I1	gone
+0	J1	gone
+0	A2	gone
+0	B2	gone
+0	C2	gone
+0	D2	gone
+0	E2	gone
+0	F2	gone
+0	G2	gone
+0	H2	gone
+0	I2	gone
+0	J2	gone
+0	A3	gone
+0	B3	gone
+0	C3	gone
+0	D3	gone
+0	E3	gone
+0	F3	gone
+0	G3	gone
+0	H3	gone
+0	I3	gone
+0	J3	gone
+0	A4	gone
+0	B4	gone
+0	C4	gone
+0	D4	gone
+0	E4	gone
+0	F4	gone
+0	G4	gone
+0	H4	gone
+0	I4	gone
+0	J4	gone
+0	A5	gone
+0	B5	gone
+0	D5	gone
+0	E5	gone
+0	F5	gone
+0	G5	gone
+0	H5	gone
+0	I5	gone
+0	J5	gone
+0	A6	gone
+0	B6	gone
+0	C6	gone
+0	D6	gone
+0	E6	gone
+0	F6	gone
+0	G6	gone
+0	H6	gone
+0	I6	gone
+0	J6	gone
+0	A7	gone
+0	B7	gone
+0	C7	gone
+0	D7	gone
+0	E7	gone
+0	F7	gone
+0	G7	gone
+0	H7	gone
+0	I7	gone
+0	J7	gone
+0	A8	gone
+0	B8	gone
+0	C8	gone
+0	D8	gone
+0	E8	gone
+0	F8	gone
+0	G8	gone
+0	H8	gone
+0	I8	gone
+0	J8	gone
+0	A9	gone
+0	B9	gone
+0	D9	gone
+0	E9	gone
+0	F9	gone
+0	G9	gone
+0	H9	gone
+0	I9	gone
+0	J9	gone
+0	A10	gone
+0	B10	gone
+0	C10	gone
+0	D10	gone
+0	E10	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## drows 1 0 2
+0	G9	SUM(Sheet2!A1:A3)	n12.0
+0	J9	#REF!	error
+0	G10	#REF!	error
+1	A1		n3.0
+1	B1	Sheet1!B4*A1	n-3.0
+1	C1	SUM(Amounts)	n17.5
+1	A2		n4.0
+1	B2	Sheet1!B5*A2	n40.0
+1	C2	Sheet1!A1	tBirne
+1	A3		n5.0
+1	B3	Sheet1!B6*A3	n12.5
+1	C3	SUM(A1:A3)	n12.0
+1	A4	gone
+1	B4	gone
+1	C4	gone
+1	A5	gone
+1	B5	gone
+1	C5	gone
+## icols 0 0 1
+0	B1		tBirne
+0	C1		n5.0
+0	D1		tx
+0	E1	C1*2+$C$1	n15.0
+0	F1	SUM(C$1:C1)	n5.0
+0	G1	C1+IF(E1>5;1;0)	n6.0
+0	H1	SUM(C1:C10)	n44.5
+0	I1	VLOOKUP("Ofen";B1:E10;2;0)	n0.0
+0	J1	MAX(Amounts)	n10.0
+0	K1	H1	n44.5
+0	B2		tapfel
+0	C2		n3.0
+0	D2		n4.0
+0	E2	C2*2+$C$1	n11.0
+0	F2	SUM(C$1:C2)	n8.0
+0	G2	C2+IF(E2>5;1;0)	n4.0
+0	H2	SUM(C3:C5)	n12.0
+0	I2	INDEX(B1:E10;4;2)	n-1.0
+0	J2	SUM(Amounts)	n17.5
+0	K2	SUM(H1:J1)	n54.5
+0	B3		tZitrone
+0	C3		n3.0
+0	D3		tb
+0	E3	C3*2+$C$1	n11.0
+0	F3	SUM(C$1:C3)	n11.0
+0	G3	C3+IF(E3>5;1;0)	n4.0
+0	H3	SUM($C$4:$C$4)	n-1.0
+0	I3	SUM(C1;C3;C5)	n18.0
+0	J3	C10	n12.0
+0	K3	$H3	n-1.0
+0	B4		tÄpfel
+0	C4		n-1.0
+0	D4		n1.0
+0	E4	C4*2+$C$1	n3.0
+0	F4	SUM(C$1:C4)	n10.0
+0	G4	C4+IF(E4>5;1;0)	n-1.0
+0	H4	C4	n-1.0
+0	I4	COUNTIF(B1:B10;"*e*")	n7.0
+0	J4	SUM(C1:C1)	n5.0
+0	K4	H$4	n-1.0
+0	C5		n10.0
+0	E5	C5*2+$C$1	n25.0
+0	F5	SUM(C$1:C5)	n20.0
+0	G5	C5+IF(E5>5;1;0)	n11.0
+0	H5	$C$5	n10.0
+0	I5	OFFSET(C1;2;0)	n3.0
+0	J5	SUM(C1:C2;C9:C10)	n23.0
+0	K5	SUM(H5:H6)	error
+0	B6		n2.0
+0	C6		n2.5
+0	D6		tB
+0	E6	C6*2+$C$1	n10.0
+0	F6	SUM(C$1:C6)	n22.5
+0	G6	C6+IF(E6>5;1;0)	n3.5
+0	H6	C$1+$B1	error
+0	I6	INDIRECT("B4")	tÄpfel
+0	J6	AVERAGE(E1:E10)	n13.9
+0	K6	I6+1	error
+0	B7		tOfen
+0	C7		n0.0
+0	D7		n2.0
+0	E7	C7*2+$C$1	n5.0
+0	F7	SUM(C$1:C7)	n22.5
+0	G7	C7+IF(E7>5;1;0)	n0.0
+0	H7	SUM(C:C)	n44.5
+0	I7	SUM(B1:E1 C1:C10)	n5.0
+0	J7	-C7%	n-0.0
+0	K7	K5	error
+0	B8		töl
+0	C8		n7.0
+0	D8		ta
+0	E8	C8*2+$C$1	n19.0
+0	F8	SUM(C$1:C8)	n29.5
+0	G8	C8+IF(E8>5;1;0)	n8.0
+0	H8	SUM(3:3)	n57.0
+0	I8	ROW(C4)	n4.0
+0	J8	"B4"&C4	tB4-1
+0	K8	SUM(K1:K2)	n99.0
+0	B9		tEsel
+0	C9		n3.0
+0	E9	C9*2+$C$1	n11.0
+0	F9	SUM(C$1:C9)	n32.5
+0	G9	C9+IF(E9>5;1;0)	n4.0
+0	H9	SUM(Sheet2!A1:A5)	n15.0
+0	I9	MAX(C2:D6)	n10.0
+0	J9	SUM(C1:C3)*SUM(C4:C6)	n126.5
+0	K9	Sheet2!C1	n44.5
+0	B10		tzebra
+0	C10		n12.0
+0	D10		n3.0
+0	E10	C10*2+$C$1	n29.0
+0	F10	SUM(C$1:C10)	n44.5
+0	G10	C10+IF(E10>5;1;0)	n13.0
+0	H10	Sheet2!B2+C2	n9.0
+0	I10	COLUMNS(B1:E1)	n4.0
+0	J10	B1&B10	tBirnezebra
+0	K10	ROWS(C1:C10)	n10.0
+1	B1	Sheet1!C2*A1	n3.0
+1	C1	SUM(Sheet1!C1:C10)	n44.5
+1	B2	Sheet1!C3*A2	n6.0
+1	C2	SUM(Sheet1!$C$2:$E$4)	n35.0
+1	B3	Sheet1!C4*A3	n-3.0
+1	B4	Sheet1!C5*A4	n40.0
+1	C4	Sheet1!B1	tBirne
+1	B5	Sheet1!C6*A5	n12.5
+name	Amounts	Sheet1!$C$2:$C$6	
+0	A1	gone
+0	A2	gone
+0	A3	gone
+0	A4	gone
+0	A5	gone
+0	D5	gone
+0	A6	gone
+0	A7	gone
+0	A8	gone
+0	A9	gone
+0	D9	gone
+0	A10	gone
+## icols 0 1 2
+0	D1		n5.0
+0	E1		tx
+0	F1	D1*2+$D$1	n15.0
+0	G1	SUM(D$1:D1)	n5.0
+0	H1	D1+IF(F1>5;1;0)	n6.0
+0	I1	SUM(D1:D10)	n44.5
+0	J1	VLOOKUP("Ofen";A1:F10;2;0)	n0.0
+0	K1	MAX(Amounts)	n10.0
+0	L1	I1	n44.5
+0	D2		n3.0
+0	E2		n4.0
+0	F2	D2*2+$D$1	n11.0
+0	G2	SUM(D$1:D2)	n8.0
+0	H2	D2+IF(F2>5;1;0)	n4.0
+0	I2	SUM(D3:D5)	n12.0
+0	J2	INDEX(A1:F10;4;2)	n0.0
+0	K2	SUM(Amounts)	n17.5
+0	L2	SUM(I1:K1)	n54.5
+0	D3		n3.0
+0	E3		tb
+0	F3	D3*2+$D$1	n11.0
+0	G3	SUM(D$1:D3)	n11.0
+0	H3	D3+IF(F3>5;1;0)	n4.0
+0	I3	SUM($D$4:$D$4)	n-1.0
+0	J3	SUM(D1;D3;D5)	n18.0
+0	K3	D10	n12.0
+0	L3	$I3	n-1.0
+0	D4		n-1.0
+0	E4		n1.0
+0	F4	D4*2+$D$1	n3.0
+0	G4	SUM(D$1:D4)	n10.0
+0	H4	D4+IF(F4>5;1;0)	n-1.0
+0	I4	D4	n-1.0
+0	J4	COUNTIF(A1:A10;"*e*")	n7.0
+0	K4	SUM(D1:D1)	n5.0
+0	L4	I$4	n-1.0
+0	D5		n10.0
+0	F5	D5*2+$D$1	n25.0
+0	G5	SUM(D$1:D5)	n20.0
+0	H5	D5+IF(F5>5;1;0)	n11.0
+0	I5	$D$5	n10.0
+0	J5	OFFSET(D1;2;0)	n3.0
+0	K5	SUM(D1:D2;D9:D10)	n23.0
+0	L5	SUM(I5:I6)	error
+0	D6		n2.5
+0	E6		tB
+0	F6	D6*2+$D$1	n10.0
+0	G6	SUM(D$1:D6)	n22.5
+0	H6	D6+IF(F6>5;1;0)	n3.5
+0	I6	D$1+$A1	error
+0	J6	INDIRECT("B4")	n0.0
+0	K6	AVERAGE(F1:F10)	n13.9
+0	L6	J6+1	n1.0
+0	D7		n0.0
+0	E7		n2.0
+0	F7	D7*2+$D$1	n5.0
+0	G7	SUM(D$1:D7)	n22.5
+0	H7	D7+IF(F7>5;1;0)	n0.0
+0	I7	SUM(D:D)	n44.5
+0	J7	SUM(A1:F1 D1:D10)	n5.0
+0	K7	-D7%	n-0.0
+0	L7	L5	error
+0	D8		n7.0
+0	E8		ta
+0	F8	D8*2+$D$1	n19.0
+0	G8	SUM(D$1:D8)	n29.5
+0	H8	D8+IF(F8>5;1;0)	n8.0
+0	I8	SUM(3:3)	n57.0
+0	J8	ROW(D4)	n4.0
+0	K8	"B4"&D4	tB4-1
+0	L8	SUM(L1:L2)	n99.0
+0	D9		n3.0
+0	F9	D9*2+$D$1	n11.0
+0	G9	SUM(D$1:D9)	n32.5
+0	H9	D9+IF(F9>5;1;0)	n4.0
+0	I9	SUM(Sheet2!A1:A5)	n15.0
+0	J9	MAX(D2:E6)	n10.0
+0	K9	SUM(D1:D3)*SUM(D4:D6)	n126.5
+0	L9	Sheet2!C1	n44.5
+0	D10		n12.0
+0	E10		n3.0
+0	F10	D10*2+$D$1	n29.0
+0	G10	SUM(D$1:D10)	n44.5
+0	H10	D10+IF(F10>5;1;0)	n13.0
+0	I10	Sheet2!B2+D2	n9.0
+0	J10	COLUMNS(A1:F1)	n6.0
+0	K10	A1&A10	tBirnezebra
+0	L10	ROWS(D1:D10)	n10.0
+1	B1	Sheet1!D2*A1	n3.0
+1	C1	SUM(Sheet1!D1:D10)	n44.5
+1	B2	Sheet1!D3*A2	n6.0
+1	C2	SUM(Sheet1!$D$2:$F$4)	n35.0
+1	B3	Sheet1!D4*A3	n-3.0
+1	B4	Sheet1!D5*A4	n40.0
+1	B5	Sheet1!D6*A5	n12.5
+name	Amounts	Sheet1!$D$2:$D$6	
+0	B1	gone
+0	C1	gone
+0	B2	gone
+0	C2	gone
+0	B3	gone
+0	C3	gone
+0	B4	gone
+0	C4	gone
+0	B5	gone
+0	E5	gone
+0	B6	gone
+0	C6	gone
+0	B7	gone
+0	C7	gone
+0	B8	gone
+0	C8	gone
+0	B9	gone
+0	E9	gone
+0	B10	gone
+0	C10	gone
+## icols 0 4 1
+0	F1	SUM(B$1:B1)	n5.0
+0	G1	B1+IF(D1>5;1;0)	n6.0
+0	H1	SUM(B1:B10)	n44.5
+0	I1	VLOOKUP("Ofen";A1:D10;2;0)	n0.0
+0	J1	MAX(Amounts)	n10.0
+0	K1	H1	n44.5
+0	F2	SUM(B$1:B2)	n8.0
+0	G2	B2+IF(D2>5;1;0)	n4.0
+0	H2	SUM(B3:B5)	n12.0
+0	I2	INDEX(A1:D10;4;2)	n-1.0
+0	J2	SUM(Amounts)	n17.5
+0	K2	SUM(H1:J1)	n54.5
+0	F3	SUM(B$1:B3)	n11.0
+0	G3	B3+IF(D3>5;1;0)	n4.0
+0	H3	SUM($B$4:$B$4)	n-1.0
+0	I3	SUM(B1;B3;B5)	n18.0
+0	J3	B10	n12.0
+0	K3	$H3	n-1.0
+0	F4	SUM(B$1:B4)	n10.0
+0	G4	B4+IF(D4>5;1;0)	n-1.0
+0	H4	B4	n-1.0
+0	I4	COUNTIF(A1:A10;"*e*")	n7.0
+0	J4	SUM(B1:B1)	n5.0
+0	K4	H$4	n-1.0
+0	F5	SUM(B$1:B5)	n20.0
+0	G5	B5+IF(D5>5;1;0)	n11.0
+0	H5	$B$5	n10.0
+0	I5	OFFSET(B1;2;0)	n3.0
+0	J5	SUM(B1:B2;B9:B10)	n23.0
+0	K5	SUM(H5:H6)	error
+0	F6	SUM(B$1:B6)	n22.5
+0	G6	B6+IF(D6>5;1;0)	n3.5
+0	H6	B$1+$A1	error
+0	I6	INDIRECT("B4")	n-1.0
+0	J6	AVERAGE(D1:D10)	n13.9
+0	K6	I6+1	n0.0
+0	F7	SUM(B$1:B7)	n22.5
+0	G7	B7+IF(D7>5;1;0)	n0.0
+0	H7	SUM(B:B)	n44.5
+0	I7	SUM(A1:D1 B1:B10)	n5.0
+0	J7	-B7%	n-0.0
+0	K7	K5	error
+0	F8	SUM(B$1:B8)	n29.5
+0	G8	B8+IF(D8>5;1;0)	n8.0
+0	H8	SUM(3:3)	n57.0
+0	I8	ROW(B4)	n4.0
+0	J8	"B4"&B4	tB4-1
+0	K8	SUM(K1:K2)	n99.0
+0	F9	SUM(B$1:B9)	n32.5
+0	G9	B9+IF(D9>5;1;0)	n4.0
+0	H9	SUM(Sheet2!A1:A5)	n15.0
+0	I9	MAX(B2:C6)	n10.0
+0	J9	SUM(B1:B3)*SUM(B4:B6)	n126.5
+0	K9	Sheet2!C1	n44.5
+0	F10	SUM(B$1:B10)	n44.5
+0	G10	B10+IF(D10>5;1;0)	n13.0
+0	H10	Sheet2!B2+B2	n9.0
+0	I10	COLUMNS(A1:D1)	n4.0
+0	J10	A1&A10	tBirnezebra
+0	K10	ROWS(B1:B10)	n10.0
+0	E1	gone
+0	E2	gone
+0	E3	gone
+0	E4	gone
+0	E5	gone
+0	E6	gone
+0	E7	gone
+0	E8	gone
+0	E9	gone
+0	E10	gone
+## dcols 0 0 1
+0	A1		n5.0
+0	B1		tx
+0	C1	A1*2+$A$1	n15.0
+0	D1	SUM(A$1:A1)	n5.0
+0	E1	A1+IF(C1>5;1;0)	n6.0
+0	F1	SUM(A1:A10)	n44.5
+0	G1	VLOOKUP("Ofen";A1:C10;2;0)	error
+0	H1	MAX(Amounts)	n10.0
+0	I1	F1	n44.5
+0	A2		n3.0
+0	B2		n4.0
+0	C2	A2*2+$A$1	n11.0
+0	D2	SUM(A$1:A2)	n8.0
+0	E2	A2+IF(C2>5;1;0)	n4.0
+0	F2	SUM(A3:A5)	n12.0
+0	G2	INDEX(A1:C10;4;2)	n1.0
+0	H2	SUM(Amounts)	n17.5
+0	I2	SUM(F1:H1)	error
+0	A3		n3.0
+0	B3		tb
+0	C3	A3*2+$A$1	n11.0
+0	D3	SUM(A$1:A3)	n11.0
+0	E3	A3+IF(C3>5;1;0)	n4.0
+0	F3	SUM($A$4:$A$4)	n-1.0
+0	G3	SUM(A1;A3;A5)	n18.0
+0	H3	A10	n12.0
+0	I3	$F3	n-1.0
+0	A4		n-1.0
+0	B4		n1.0
+0	C4	A4*2+$A$1	n3.0
+0	D4	SUM(A$1:A4)	n10.0
+0	E4	A4+IF(C4>5;1;0)	n-1.0
+0	F4	A4	n-1.0
+0	G4	#REF!	error
+0	H4	SUM(A1:A1)	n5.0
+0	I4	F$4	n-1.0
+0	C5	A5*2+$A$1	n25.0
+0	D5	SUM(A$1:A5)	n20.0
+0	E5	A5+IF(C5>5;1;0)	n11.0
+0	F5	$A$5	n10.0
+0	G5	OFFSET(A1;2;0)	n3.0
+0	H5	SUM(A1:A2;A9:A10)	n23.0
+0	I5	SUM(F5:F6)	error
+0	A6		n2.5
+0	B6		tB
+0	C6	A6*2+$A$1	n10.0
+0	D6	SUM(A$1:A6)	n22.5
+0	E6	A6+IF(C6>5;1;0)	n3.5
+0	F6	#REF!	error
+0	G6	INDIRECT("B4")	n1.0
+0	H6	AVERAGE(C1:C10)	n13.9
+0	I6	G6+1	n2.0
+0	A7		n0.0
+0	B7		n2.0
+0	C7	A7*2+$A$1	n5.0
+0	D7	SUM(A$1:A7)	n22.5
+0	E7	A7+IF(C7>5;1;0)	n0.0
+0	F7	SUM(A:A)	n44.5
+0	G7	SUM(A1:C1 A1:A10)	n5.0
+0	H7	-A7%	n-0.0
+0	I7	I5	error
+0	A8		n7.0
+0	B8		ta
+0	C8	A8*2+$A$1	n19.0
+0	D8	SUM(A$1:A8)	n29.5
+0	E8	A8+IF(C8>5;1;0)	n8.0
+0	F8	SUM(3:3)	n57.0
+0	G8	ROW(A4)	n4.0
+0	H8	"B4"&A4	tB4-1
+0	I8	SUM(I1:I2)	error
+0	A9		n3.0
+0	C9	A9*2+$A$1	n11.0
+0	D9	SUM(A$1:A9)	n32.5
+0	E9	A9+IF(C9>5;1;0)	n4.0
+0	F9	SUM(Sheet2!A1:A5)	n15.0
+0	G9	MAX(A2:B6)	n10.0
+0	H9	SUM(A1:A3)*SUM(A4:A6)	n126.5
+0	I9	Sheet2!C1	n44.5
+0	A10		n12.0
+0	B10		n3.0
+0	C10	A10*2+$A$1	n29.0
+0	D10	SUM(A$1:A10)	n44.5
+0	E10	A10+IF(C10>5;1;0)	n13.0
+0	F10	Sheet2!B2+A2	n9.0
+0	G10	COLUMNS(A1:C1)	n3.0
+0	H10	#REF!	error
+0	I10	ROWS(A1:A10)	n10.0
+1	B1	Sheet1!A2*A1	n3.0
+1	C1	SUM(Sheet1!A1:A10)	n44.5
+1	B2	Sheet1!A3*A2	n6.0
+1	C2	SUM(Sheet1!$A$2:$C$4)	n35.0
+1	B3	Sheet1!A4*A3	n-3.0
+1	B4	Sheet1!A5*A4	n40.0
+1	C4	#REF!	error
+1	B5	Sheet1!A6*A5	n12.5
+name	Amounts	Sheet1!$A$2:$A$6	
+0	J1	gone
+0	J2	gone
+0	J3	gone
+0	J4	gone
+0	B5	gone
+0	J5	gone
+0	J6	gone
+0	J7	gone
+0	J8	gone
+0	B9	gone
+0	J9	gone
+0	J10	gone
+## dcols 0 1 1
+0	B1		tx
+0	C1	#REF!	error
+0	D1	#REF!	error
+0	E1	#REF!	error
+0	F1	#REF!	error
+0	G1	VLOOKUP("Ofen";A1:C10;2;0)	n2.0
+0	H1	MAX(Amounts)	error
+0	I1	F1	error
+0	B2		n4.0
+0	C2	#REF!	error
+0	D2	#REF!	error
+0	E2	#REF!	error
+0	F2	#REF!	error
+0	G2	INDEX(A1:C10;4;2)	n1.0
+0	H2	SUM(Amounts)	error
+0	I2	SUM(F1:H1)	error
+0	B3		tb
+0	C3	#REF!	error
+0	D3	#REF!	error
+0	E3	#REF!	error
+0	F3	#REF!	error
+0	G3	#REF!	error
+0	H3	#REF!	error
+0	I3	$F3	error
+0	B4		n1.0
+0	C4	#REF!	error
+0	D4	#REF!	error
+0	E4	#REF!	error
+0	F4	#REF!	error
+0	G4	COUNTIF(A1:A10;"*e*")	n7.0
+0	H4	#REF!	error
+0	I4	F$4	error
+0	C5	#REF!	error
+0	D5	#REF!	error
+0	E5	#REF!	error
+0	F5	#REF!	error
+0	G5	#REF!	error
+0	H5	#REF!	error
+0	I5	SUM(F5:F6)	error
+0	B6		tB
+0	C6	#REF!	error
+0	D6	#REF!	error
+0	E6	#REF!	error
+0	F6	#REF!	error
+0	G6	INDIRECT("B4")	n1.0
+0	H6	AVERAGE(C1:C10)	error
+0	I6	G6+1	n2.0
+0	B7		n2.0
+0	C7	#REF!	error
+0	D7	#REF!	error
+0	E7	#REF!	error
+0	F7	#REF!	error
+0	G7	#REF!	n0.0
+0	H7	#REF!	error
+0	I7	I5	error
+0	B8		ta
+0	C8	#REF!	error
+0	D8	#REF!	error
+0	E8	#REF!	error
+0	F8	SUM(3:3)	error
+0	G8	#REF!	error
+0	H8	#REF!	error
+0	I8	SUM(I1:I2)	error
+0	C9	#REF!	error
+0	D9	#REF!	error
+0	E9	#REF!	error
+0	F9	SUM(Sheet2!A1:A5)	n15.0
+0	G9	MAX(B2:B6)	n4.0
+0	H9	#REF!	error
+0	I9	Sheet2!C1	error
+0	B10		n3.0
+0	C10	#REF!	error
+0	D10	#REF!	error
+0	E10	#REF!	error
+0	F10	#REF!	error
+0	G10	COLUMNS(A1:C1)	n3.0
+0	H10	A1&A10	tBirnezebra
+0	I10	#REF!	error
+1	B1	#REF!	error
+1	C1	#REF!	error
+1	B2	#REF!	error
+1	C2	SUM(Sheet1!$B$2:$C$4)	error
+1	B3	#REF!	error
+1	C3	SUM(Amounts)	error
+1	B4	#REF!	error
+1	B5	#REF!	error
+name	Amounts	#REF!	
+0	J1	gone
+0	J2	gone
+0	J3	gone
+0	J4	gone
+0	B5	gone
+0	J5	gone
+0	J6	gone
+0	J7	gone
+0	J8	gone
+0	B9	gone
+0	J9	gone
+0	J10	gone
+## dcols 0 1 3
+0	B1	#REF!	error
+0	C1	#REF!	error
+0	D1	#REF!	error
+0	E1	VLOOKUP("Ofen";A1:A10;2;0)	error
+0	F1	MAX(Amounts)	error
+0	G1	D1	error
+0	B2	#REF!	error
+0	C2	#REF!	error
+0	D2	#REF!	error
+0	E2	INDEX(A1:A10;4;2)	error
+0	F2	SUM(Amounts)	error
+0	G2	SUM(D1:F1)	error
+0	B3	#REF!	error
+0	C3	#REF!	error
+0	D3	#REF!	error
+0	E3	#REF!	error
+0	F3	#REF!	error
+0	G3	$D3	error
+0	B4	#REF!	error
+0	C4	#REF!	error
+0	D4	#REF!	error
+0	E4	COUNTIF(A1:A10;"*e*")	n7.0
+0	F4	#REF!	error
+0	G4	D$4	error
+0	B5	#REF!	error
+0	C5	#REF!	error
+0	D5	#REF!	error
+0	E5	#REF!	error
+0	F5	#REF!	error
+0	G5	SUM(D5:D6)	error
+0	B6	#REF!	error
+0	C6	#REF!	error
+0	D6	#REF!	error
+0	E6	INDIRECT("B4")	error
+0	F6	#REF!	error
+0	G6	E6+1	error
+0	B7	#REF!	error
+0	C7	#REF!	error
+0	D7	#REF!	error
+0	E7	#REF!	error
+0	F7	#REF!	error
+0	G7	G5	error
+0	B8	#REF!	error
+0	C8	#REF!	error
+0	D8	SUM(3:3)	error
+0	E8	#REF!	error
+0	F8	#REF!	error
+0	G8	SUM(G1:G2)	error
+0	B9	#REF!	error
+0	C9	#REF!	error
+0	D9	SUM(Sheet2!A1:A5)	n15.0
+0	E9	#REF!	error
+0	F9	#REF!	error
+0	G9	Sheet2!C1	error
+0	B10	#REF!	error
+0	C10	#REF!	error
+0	D10	#REF!	error
+0	E10	COLUMNS(A1:A1)	n1.0
+0	F10	A1&A10	tBirnezebra
+0	G10	#REF!	error
+1	B1	#REF!	error
+1	C1	#REF!	error
+1	B2	#REF!	error
+1	C2	#REF!	error
+1	B3	#REF!	error
+1	C3	SUM(Amounts)	error
+1	B4	#REF!	error
+1	B5	#REF!	error
+name	Amounts	#REF!	
+0	H1	gone
+0	I1	gone
+0	J1	gone
+0	H2	gone
+0	I2	gone
+0	J2	gone
+0	H3	gone
+0	I3	gone
+0	J3	gone
+0	H4	gone
+0	I4	gone
+0	J4	gone
+0	H5	gone
+0	I5	gone
+0	J5	gone
+0	H6	gone
+0	I6	gone
+0	J6	gone
+0	H7	gone
+0	I7	gone
+0	J7	gone
+0	H8	gone
+0	I8	gone
+0	J8	gone
+0	H9	gone
+0	I9	gone
+0	J9	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## dcols 1 0 1
+0	G9	#REF!	error
+0	J9	Sheet2!B1	n44.5
+0	G10	Sheet2!A2+B2	error
+1	A1	#REF!	error
+1	B1	SUM(Sheet1!B1:B10)	n44.5
+1	A2	#REF!	error
+1	B2	SUM(Sheet1!$B$2:$D$4)	n35.0
+1	A3	#REF!	error
+1	B3	SUM(Amounts)	n17.5
+1	A4	#REF!	error
+1	B4	Sheet1!A1	tBirne
+1	A5	#REF!	error
+1	B5	#REF!	error
+1	C1	gone
+1	C2	gone
+1	C3	gone
+1	C4	gone
+1	C5	gone
+## sort 0 A1:F10 0 up
+0	A1		n2.0
+0	B1		n2.5
+0	C1		tB
+0	D1	B1*2+$B$1	n7.5
+0	E1	SUM(B$1:B1)	n2.5
+0	F1	B1+IF(D1>5;1;0)	n3.5
+0	A2		n10.0
+0	B2		n10.0
+0	D2	B2*2+$B$1	n22.5
+0	E2	SUM(B$1:B2)	n12.5
+0	F2	B2+IF(D2>5;1;0)	n11.0
+0	G2	SUM(B3:B5)	n7.0
+0	I2	SUM(Amounts)	n20.0
+0	A3		tapfel
+0	C3		n4.0
+0	D3	B3*2+$B$1	n8.5
+0	E3	SUM(B$1:B3)	n15.5
+0	H3	SUM(B1;B3;B5)	n10.5
+0	I3	B10	n3.0
+0	D4	B4*2+$B$1	n0.5
+0	E4	SUM(B$1:B4)	n14.5
+0	I4	SUM(B1:B1)	n2.5
+0	A5		tBirne
+0	B5		n5.0
+0	C5		tx
+0	D5	B5*2+$B$1	n12.5
+0	E5	SUM(B$1:B5)	n19.5
+0	F5	B5+IF(D5>5;1;0)	n6.0
+0	G5	$B$5	n5.0
+0	I5	SUM(B1:B2;B9:B10)	n27.5
+0	J5	SUM(G5:G6)	n9.5
+0	A6		tEsel
+0	B6		n3.0
+0	D6	B6*2+$B$1	n8.5
+0	F6	B6+IF(D6>5;1;0)	n4.0
+0	G6	B$1+$A1	n4.5
+0	I6	AVERAGE(D1:D10)	n11.4
+0	D7	B7*2+$B$1	n2.5
+0	H7	SUM(A1:D1 B1:B10)	n2.5
+0	J7	J5	n9.5
+0	D8	B8*2+$B$1	n16.5
+0	G8	SUM(3:3)	n46.5
+0	A9		tzebra
+0	B9		n12.0
+0	C9		n3.0
+0	D9	B9*2+$B$1	n26.5
+0	E9	SUM(B$1:B9)	n41.5
+0	F9	B9+IF(D9>5;1;0)	n13.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n108.5
+0	A10		tZitrone
+0	B10		n3.0
+0	C10		tb
+0	D10	B10*2+$B$1	n8.5
+0	F10	B10+IF(D10>5;1;0)	n4.0
+0	G10	Sheet2!B2+B2	n16.0
+0	I10	A1&A10	t2Zitrone
+1	B1	Sheet1!B2*A1	n10.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n48.5
+1	C3	SUM(Amounts)	n20.0
+1	B4	Sheet1!B5*A4	n20.0
+1	C4	Sheet1!A1	n2.0
+1	B5	Sheet1!B6*A5	n15.0
+0	C2	gone
+0	C6	gone
+## sort 0 A1:F10 1 up 0 down
+0	A1		tÄpfel
+0	B1		n-1.0
+0	C1		n1.0
+0	D1	B1*2+$B$1	n-3.0
+0	E1	SUM(B$1:B1)	n-1.0
+0	F1	B1+IF(D1>5;1;0)	n-1.0
+0	I1	MAX(Amounts)	n3.0
+0	A2		tOfen
+0	B2		n0.0
+0	C2		n2.0
+0	D2	B2*2+$B$1	n-1.0
+0	E2	SUM(B$1:B2)	n-1.0
+0	F2	B2+IF(D2>5;1;0)	n0.0
+0	G2	SUM(B3:B5)	n8.5
+0	H2	INDEX(A1:D10;4;2)	n3.0
+0	I2	SUM(Amounts)	n11.5
+0	J2	SUM(G1:I1)	n47.5
+0	A3		n2.0
+0	B3		n2.5
+0	C3		tB
+0	D3	B3*2+$B$1	n4.0
+0	E3	SUM(B$1:B3)	n1.5
+0	F3	B3+IF(D3>5;1;0)	n2.5
+0	G3	SUM($B$4:$B$4)	n3.0
+0	H3	SUM(B1;B3;B5)	n4.5
+0	J3	$G3	n3.0
+0	A4		tZitrone
+0	B4		n3.0
+0	C4		tb
+0	D4	B4*2+$B$1	n5.0
+0	E4	SUM(B$1:B4)	n4.5
+0	F4	B4+IF(D4>5;1;0)	n3.0
+0	G4	B4	n3.0
+0	I4	SUM(B1:B1)	n-1.0
+0	J4	G$4	n3.0
+0	A5		tEsel
+0	B5		n3.0
+0	D5	B5*2+$B$1	n5.0
+0	E5	SUM(B$1:B5)	n7.5
+0	F5	B5+IF(D5>5;1;0)	n3.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n2.5
+0	I5	SUM(B1:B2;B9:B10)	n21.0
+0	A6		tapfel
+0	B6		n3.0
+0	C6		n4.0
+0	D6	B6*2+$B$1	n5.0
+0	E6	SUM(B$1:B6)	n10.5
+0	F6	B6+IF(D6>5;1;0)	n3.0
+0	H6	INDIRECT("B4")	n3.0
+0	I6	AVERAGE(D1:D10)	n7.9
+0	J6	H6+1	n4.0
+0	A7		tBirne
+0	B7		n5.0
+0	C7		tx
+0	D7	B7*2+$B$1	n9.0
+0	E7	SUM(B$1:B7)	n15.5
+0	F7	B7+IF(D7>5;1;0)	n6.0
+0	H7	SUM(A1:D1 B1:B10)	n-1.0
+0	I7	-B7%	n-0.05
+0	D8	B8*2+$B$1	n13.0
+0	E8	SUM(B$1:B8)	n22.5
+0	G8	SUM(3:3)	n35.0
+0	I8	"B4"&B4	tB43
+0	J8	SUM(J1:J2)	n92.0
+0	A9		n10.0
+0	B9		n10.0
+0	D9	B9*2+$B$1	n19.0
+0	F9	B9+IF(D9>5;1;0)	n11.0
+0	H9	MAX(B2:C6)	n4.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n13.5
+0	D10	B10*2+$B$1	n23.0
+0	G10	Sheet2!B2+B2	n5.0
+0	I10	A1&A10	tÄpfelzebra
+1	B1	Sheet1!B2*A1	n0.0
+1	B2	Sheet1!B3*A2	n5.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n15.5
+1	B3	Sheet1!B4*A3	n9.0
+1	C3	SUM(Amounts)	n11.5
+1	B4	Sheet1!B5*A4	n12.0
+1	C4	Sheet1!A1	tÄpfel
+1	B5	Sheet1!B6*A5	n15.0
+## sort 0 A2:F9 1 down 2 up
+0	A2		n10.0
+0	B2		n10.0
+0	D2	B2*2+$B$1	n25.0
+0	E2	SUM(B$1:B2)	n15.0
+0	F2	B2+IF(D2>5;1;0)	n11.0
+0	G2	SUM(B3:B5)	n13.0
+0	H2	INDEX(A1:D10;4;2)	n3.0
+0	I2	SUM(Amounts)	n26.0
+0	A3		töl
+0	B3		n7.0
+0	C3		ta
+0	D3	B3*2+$B$1	n19.0
+0	E3	SUM(B$1:B3)	n22.0
+0	F3	B3+IF(D3>5;1;0)	n8.0
+0	G3	SUM($B$4:$B$4)	n3.0
+0	H3	SUM(B1;B3;B5)	n15.0
+0	J3	$G3	n3.0
+0	A4		tapfel
+0	B4		n3.0
+0	C4		n4.0
+0	D4	B4*2+$B$1	n11.0
+0	E4	SUM(B$1:B4)	n25.0
+0	F4	B4+IF(D4>5;1;0)	n4.0
+0	G4	B4	n3.0
+0	J4	G$4	n3.0
+0	A5		tZitrone
+0	B5		n3.0
+0	C5		tb
+0	D5	B5*2+$B$1	n11.0
+0	E5	SUM(B$1:B5)	n28.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n7.0
+0	I5	SUM(B1:B2;B9:B10)	n26.0
+0	A6		tEsel
+0	B6		n3.0
+0	D6	B6*2+$B$1	n11.0
+0	E6	SUM(B$1:B6)	n31.0
+0	F6	B6+IF(D6>5;1;0)	n4.0
+0	H6	INDIRECT("B4")	n3.0
+0	J6	H6+1	n4.0
+0	A7		n2.0
+0	B7		n2.5
+0	C7		tB
+0	D7	B7*2+$B$1	n10.0
+0	E7	SUM(B$1:B7)	n33.5
+0	F7	B7+IF(D7>5;1;0)	n3.5
+0	I7	-B7%	n-0.025
+0	A8		tOfen
+0	B8		n0.0
+0	C8		n2.0
+0	D8	B8*2+$B$1	n5.0
+0	E8	SUM(B$1:B8)	n33.5
+0	F8	B8+IF(D8>5;1;0)	n0.0
+0	G8	SUM(3:3)	n89.0
+0	I8	"B4"&B4	tB43
+0	A9		tÄpfel
+0	B9		n-1.0
+0	C9		n1.0
+0	D9	B9*2+$B$1	n3.0
+0	F9	B9+IF(D9>5;1;0)	n-1.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n198.0
+0	G10	Sheet2!B2+B2	n24.0
+1	B1	Sheet1!B2*A1	n10.0
+1	B2	Sheet1!B3*A2	n14.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n79.0
+1	B3	Sheet1!B4*A3	n9.0
+1	C3	SUM(Amounts)	n26.0
+1	B4	Sheet1!B5*A4	n12.0
+1	B5	Sheet1!B6*A5	n15.0
+0	C2	gone
+0	C6	gone
+## sort 0 A1:F10 1 down
+0	A1		tzebra
+0	B1		n12.0
+0	C1		n3.0
+0	D1	B1*2+$B$1	n36.0
+0	E1	SUM(B$1:B1)	n12.0
+0	F1	B1+IF(D1>5;1;0)	n13.0
+0	A2		n10.0
+0	B2		n10.0
+0	D2	B2*2+$B$1	n32.0
+0	E2	SUM(B$1:B2)	n22.0
+0	F2	B2+IF(D2>5;1;0)	n11.0
+0	G2	SUM(B3:B5)	n15.0
+0	H2	INDEX(A1:D10;4;2)	n5.0
+0	I2	SUM(Amounts)	n28.0
+0	A3		töl
+0	B3		n7.0
+0	C3		ta
+0	D3	B3*2+$B$1	n26.0
+0	E3	SUM(B$1:B3)	n29.0
+0	F3	B3+IF(D3>5;1;0)	n8.0
+0	G3	SUM($B$4:$B$4)	n5.0
+0	H3	SUM(B1;B3;B5)	n22.0
+0	I3	B10	n-1.0
+0	J3	$G3	n5.0
+0	A4		tBirne
+0	B4		n5.0
+0	C4		tx
+0	D4	B4*2+$B$1	n22.0
+0	E4	SUM(B$1:B4)	n34.0
+0	F4	B4+IF(D4>5;1;0)	n6.0
+0	G4	B4	n5.0
+0	I4	SUM(B1:B1)	n12.0
+0	J4	G$4	n5.0
+0	A5		tapfel
+0	B5		n3.0
+0	C5		n4.0
+0	D5	B5*2+$B$1	n18.0
+0	E5	SUM(B$1:B5)	n37.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n7.0
+0	I5	SUM(B1:B2;B9:B10)	n21.0
+0	A6		tZitrone
+0	B6		n3.0
+0	C6		tb
+0	D6	B6*2+$B$1	n18.0
+0	E6	SUM(B$1:B6)	n40.0
+0	F6	B6+IF(D6>5;1;0)	n4.0
+0	H6	INDIRECT("B4")	n5.0
+0	I6	AVERAGE(D1:D10)	n20.9
+0	J6	H6+1	n6.0
+0	A7		tEsel
+0	B7		n3.0
+0	D7	B7*2+$B$1	n18.0
+0	E7	SUM(B$1:B7)	n43.0
+0	F7	B7+IF(D7>5;1;0)	n4.0
+0	H7	SUM(A1:D1 B1:B10)	n12.0
+0	I7	-B7%	n-0.03
+0	A8		n2.0
+0	B8		n2.5
+0	C8		tB
+0	D8	B8*2+$B$1	n17.0
+0	E8	SUM(B$1:B8)	n45.5
+0	F8	B8+IF(D8>5;1;0)	n3.5
+0	G8	SUM(3:3)	n101.0
+0	I8	"B4"&B4	tB45
+0	A9		tOfen
+0	B9		n0.0
+0	C9		n2.0
+0	D9	B9*2+$B$1	n12.0
+0	E9	SUM(B$1:B9)	n45.5
+0	F9	B9+IF(D9>5;1;0)	n1.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n319.0
+0	A10		tÄpfel
+0	B10		n-1.0
+0	C10		n1.0
+0	D10	B10*2+$B$1	n10.0
+0	F10	B10+IF(D10>5;1;0)	n0.0
+0	G10	Sheet2!B2+B2	n24.0
+0	I10	A1&A10	tzebraÄpfel
+1	B1	Sheet1!B2*A1	n10.0
+1	B2	Sheet1!B3*A2	n14.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n102.0
+1	B3	Sheet1!B4*A3	n15.0
+1	C3	SUM(Amounts)	n28.0
+1	B4	Sheet1!B5*A4	n12.0
+1	C4	Sheet1!A1	tzebra
+1	B5	Sheet1!B6*A5	n15.0
+0	C2	gone
+0	C7	gone
+## sort 0 A2:F10 2 up
+0	I1	MAX(Amounts)	n12.0
+0	A2		tÄpfel
+0	B2		n-1.0
+0	C2		n1.0
+0	D2	B2*2+$B$1	n3.0
+0	E2	SUM(B$1:B2)	n4.0
+0	F2	B2+IF(D2>5;1;0)	n-1.0
+0	G2	SUM(B3:B5)	n15.0
+0	H2	INDEX(A1:D10;4;2)	n12.0
+0	I2	SUM(Amounts)	n21.0
+0	J2	SUM(G1:I1)	n56.5
+0	A3		tOfen
+0	B3		n0.0
+0	C3		n2.0
+0	D3	B3*2+$B$1	n5.0
+0	E3	SUM(B$1:B3)	n4.0
+0	F3	B3+IF(D3>5;1;0)	n0.0
+0	G3	SUM($B$4:$B$4)	n12.0
+0	H3	SUM(B1;B3;B5)	n8.0
+0	I3	B10	n3.0
+0	J3	$G3	n12.0
+0	A4		tzebra
+0	B4		n12.0
+0	C4		n3.0
+0	D4	B4*2+$B$1	n29.0
+0	E4	SUM(B$1:B4)	n16.0
+0	F4	B4+IF(D4>5;1;0)	n13.0
+0	G4	B4	n12.0
+0	J4	G$4	n12.0
+0	A5		tapfel
+0	B5		n3.0
+0	C5		n4.0
+0	D5	B5*2+$B$1	n11.0
+0	E5	SUM(B$1:B5)	n19.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n0.0
+0	I5	SUM(B1:B2;B9:B10)	n17.0
+0	A6		töl
+0	B6		n7.0
+0	C6		ta
+0	D6	B6*2+$B$1	n19.0
+0	E6	SUM(B$1:B6)	n26.0
+0	F6	B6+IF(D6>5;1;0)	n8.0
+0	H6	INDIRECT("B4")	n12.0
+0	J6	H6+1	n13.0
+0	A7		tZitrone
+0	B7		n3.0
+0	C7		tb
+0	D7	B7*2+$B$1	n11.0
+0	E7	SUM(B$1:B7)	n29.0
+0	F7	B7+IF(D7>5;1;0)	n4.0
+0	I7	-B7%	n-0.03
+0	A8		n2.0
+0	B8		n2.5
+0	C8		tB
+0	D8	B8*2+$B$1	n10.0
+0	E8	SUM(B$1:B8)	n31.5
+0	F8	B8+IF(D8>5;1;0)	n3.5
+0	G8	SUM(3:3)	n46.0
+0	I8	"B4"&B4	tB412
+0	J8	SUM(J1:J2)	n101.0
+0	A9		n10.0
+0	B9		n10.0
+0	D9	B9*2+$B$1	n25.0
+0	E9	SUM(B$1:B9)	n41.5
+0	F9	B9+IF(D9>5;1;0)	n11.0
+0	H9	MAX(B2:C6)	n12.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n88.0
+0	A10		tEsel
+0	B10		n3.0
+0	D10	B10*2+$B$1	n11.0
+0	F10	B10+IF(D10>5;1;0)	n4.0
+0	G10	Sheet2!B2+B2	n-1.0
+0	I10	A1&A10	tBirneEsel
+1	B1	Sheet1!B2*A1	n-1.0
+1	B2	Sheet1!B3*A2	n0.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n54.0
+1	B3	Sheet1!B4*A3	n36.0
+1	C3	SUM(Amounts)	n21.0
+1	B4	Sheet1!B5*A4	n12.0
+1	B5	Sheet1!B6*A5	n35.0
+0	C10	gone
+## sort 0 A1:D10 3 down
+0	A1		tzebra
+0	B1		n12.0
+0	C1		n3.0
+0	D1	B1*2+$B$1	n36.0
+0	E1	SUM(B$1:B1)	n12.0
+0	F1	B1+IF(D1>5;1;0)	n13.0
+0	A2		n10.0
+0	B2		n10.0
+0	D2	B2*2+$B$1	n32.0
+0	E2	SUM(B$1:B2)	n22.0
+0	F2	B2+IF(D2>5;1;0)	n11.0
+0	G2	SUM(B3:B5)	n15.0
+0	H2	INDEX(A1:D10;4;2)	n5.0
+0	I2	SUM(Amounts)	n28.0
+0	A3		töl
+0	B3		n7.0
+0	C3		ta
+0	D3	B3*2+$B$1	n26.0
+0	E3	SUM(B$1:B3)	n29.0
+0	F3	B3+IF(D3>5;1;0)	n8.0
+0	G3	SUM($B$4:$B$4)	n5.0
+0	H3	SUM(B1;B3;B5)	n22.0
+0	I3	B10	n-1.0
+0	J3	$G3	n5.0
+0	A4		tBirne
+0	B4		n5.0
+0	C4		tx
+0	D4	B4*2+$B$1	n22.0
+0	E4	SUM(B$1:B4)	n34.0
+0	F4	B4+IF(D4>5;1;0)	n6.0
+0	G4	B4	n5.0
+0	I4	SUM(B1:B1)	n12.0
+0	J4	G$4	n5.0
+0	A5		tapfel
+0	B5		n3.0
+0	C5		n4.0
+0	D5	B5*2+$B$1	n18.0
+0	E5	SUM(B$1:B5)	n37.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n7.0
+0	I5	SUM(B1:B2;B9:B10)	n21.0
+0	A6		tZitrone
+0	B6		n3.0
+0	C6		tb
+0	D6	B6*2+$B$1	n18.0
+0	E6	SUM(B$1:B6)	n40.0
+0	F6	B6+IF(D6>5;1;0)	n4.0
+0	H6	INDIRECT("B4")	n5.0
+0	I6	AVERAGE(D1:D10)	n20.9
+0	J6	H6+1	n6.0
+0	A7		tEsel
+0	B7		n3.0
+0	D7	B7*2+$B$1	n18.0
+0	E7	SUM(B$1:B7)	n43.0
+0	F7	B7+IF(D7>5;1;0)	n4.0
+0	H7	SUM(A1:D1 B1:B10)	n12.0
+0	I7	-B7%	n-0.03
+0	A8		n2.0
+0	B8		n2.5
+0	C8		tB
+0	D8	B8*2+$B$1	n17.0
+0	E8	SUM(B$1:B8)	n45.5
+0	F8	B8+IF(D8>5;1;0)	n3.5
+0	G8	SUM(3:3)	n101.0
+0	I8	"B4"&B4	tB45
+0	A9		tOfen
+0	B9		n0.0
+0	C9		n2.0
+0	D9	B9*2+$B$1	n12.0
+0	E9	SUM(B$1:B9)	n45.5
+0	F9	B9+IF(D9>5;1;0)	n1.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n319.0
+0	A10		tÄpfel
+0	B10		n-1.0
+0	C10		n1.0
+0	D10	B10*2+$B$1	n10.0
+0	F10	B10+IF(D10>5;1;0)	n0.0
+0	G10	Sheet2!B2+B2	n24.0
+0	I10	A1&A10	tzebraÄpfel
+1	B1	Sheet1!B2*A1	n10.0
+1	B2	Sheet1!B3*A2	n14.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n102.0
+1	B3	Sheet1!B4*A3	n15.0
+1	C3	SUM(Amounts)	n28.0
+1	B4	Sheet1!B5*A4	n12.0
+1	C4	Sheet1!A1	tzebra
+1	B5	Sheet1!B6*A5	n15.0
+0	C2	gone
+0	C7	gone
+## sort 0 A1:F10 0 down
+0	A1		tZitrone
+0	B1		n3.0
+0	C1		tb
+0	D1	B1*2+$B$1	n9.0
+0	E1	SUM(B$1:B1)	n3.0
+0	F1	B1+IF(D1>5;1;0)	n4.0
+0	I1	MAX(Amounts)	n12.0
+0	A2		tzebra
+0	B2		n12.0
+0	C2		n3.0
+0	D2	B2*2+$B$1	n27.0
+0	E2	SUM(B$1:B2)	n15.0
+0	F2	B2+IF(D2>5;1;0)	n13.0
+0	G2	SUM(B3:B5)	n10.0
+0	H2	INDEX(A1:D10;4;2)	n0.0
+0	I2	SUM(Amounts)	n27.0
+0	J2	SUM(G1:I1)	n56.5
+0	A3		töl
+0	B3		n7.0
+0	C3		ta
+0	D3	B3*2+$B$1	n17.0
+0	E3	SUM(B$1:B3)	n22.0
+0	F3	B3+IF(D3>5;1;0)	n8.0
+0	G3	SUM($B$4:$B$4)	n0.0
+0	H3	SUM(B1;B3;B5)	n13.0
+0	I3	B10	n2.5
+0	J3	$G3	n0.0
+0	A4		tOfen
+0	B4		n0.0
+0	C4		n2.0
+0	E4	SUM(B$1:B4)	n22.0
+0	F4	B4+IF(D4>5;1;0)	n0.0
+0	G4	B4	n0.0
+0	I4	SUM(B1:B1)	n3.0
+0	J4	G$4	n0.0
+0	A5		tEsel
+0	B5		n3.0
+0	D5	B5*2+$B$1	n9.0
+0	E5	SUM(B$1:B5)	n25.0
+0	F5	B5+IF(D5>5;1;0)	n4.0
+0	G5	$B$5	n3.0
+0	H5	OFFSET(B1;2;0)	n7.0
+0	I5	SUM(B1:B2;B9:B10)	n27.5
+0	A6		tBirne
+0	B6		n5.0
+0	C6		tx
+0	D6	B6*2+$B$1	n13.0
+0	E6	SUM(B$1:B6)	n30.0
+0	F6	B6+IF(D6>5;1;0)	n6.0
+0	H6	INDIRECT("B4")	n0.0
+0	I6	AVERAGE(D1:D10)	n11.9
+0	J6	H6+1	n1.0
+0	A7		tÄpfel
+0	B7		n-1.0
+0	C7		n1.0
+0	D7	B7*2+$B$1	n1.0
+0	E7	SUM(B$1:B7)	n29.0
+0	F7	B7+IF(D7>5;1;0)	n-1.0
+0	H7	SUM(A1:D1 B1:B10)	n3.0
+0	I7	-B7%	n0.01
+0	A8		tapfel
+0	B8		n3.0
+0	C8		n4.0
+0	D8	B8*2+$B$1	n9.0
+0	E8	SUM(B$1:B8)	n32.0
+0	F8	B8+IF(D8>5;1;0)	n4.0
+0	G8	SUM(3:3)	n69.5
+0	I8	"B4"&B4	tB40
+0	J8	SUM(J1:J2)	n101.0
+0	A9		n10.0
+0	B9		n10.0
+0	D9	B9*2+$B$1	n23.0
+0	E9	SUM(B$1:B9)	n42.0
+0	F9	B9+IF(D9>5;1;0)	n11.0
+0	H9	MAX(B2:C6)	n12.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n176.0
+0	A10		n2.0
+0	B10		n2.5
+0	C10		tB
+0	D10	B10*2+$B$1	n8.0
+0	F10	B10+IF(D10>5;1;0)	n3.5
+0	G10	Sheet2!B2+B2	n26.0
+0	I10	A1&A10	tZitrone2
+1	B1	Sheet1!B2*A1	n12.0
+1	B2	Sheet1!B3*A2	n14.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n71.0
+1	B3	Sheet1!B4*A3	n0.0
+1	C3	SUM(Amounts)	n27.0
+1	B4	Sheet1!B5*A4	n12.0
+1	C4	Sheet1!A1	tZitrone
+1	B5	Sheet1!B6*A5	n25.0
+## copy 0 F1:J4 F13
+0	F13	B13+IF(D13>5;1;0)	n0.0
+0	G13	SUM(B13:B22)	n0.0
+0	H13	VLOOKUP("Ofen";A13:D22;2;0)	error
+0	I13	MAX(Amounts)	n10.0
+0	J13	G13	n0.0
+0	F14	B14+IF(D14>5;1;0)	n0.0
+0	G14	SUM(B15:B17)	n0.0
+0	H14	INDEX(A13:D22;4;2)	n0.0
+0	I14	SUM(Amounts)	n17.5
+0	J14	SUM(G13:I13)	error
+0	F15	B15+IF(D15>5;1;0)	n0.0
+0	G15	SUM($B$4:$B$4)	n-1.0
+0	H15	SUM(B13;B15;B17)	n0.0
+0	I15	B22	n0.0
+0	J15	$G15	n-1.0
+0	F16	B16+IF(D16>5;1;0)	n0.0
+0	G16	B16	n0.0
+0	H16	COUNTIF(A13:A22;"*e*")	n0.0
+0	I16	SUM(B13:B13)	n0.0
+0	J16	G$4	n-1.0
+## copy 0 F1:J4 A15
+0	G7	SUM(B:B)	error
+0	A15	#REF!	error
+0	B15	#REF!	error
+0	C15	#REF!	error
+0	D15	MAX(Amounts)	n10.0
+0	E15	B15	error
+0	A16	#REF!	error
+0	B16	#REF!	error
+0	C16	#REF!	error
+0	D16	SUM(Amounts)	n17.5
+0	E16	SUM(B15:D15)	error
+0	A17	#REF!	error
+0	B17	SUM($B$4:$B$4)	n-1.0
+0	C17	#REF!	error
+0	D17	#REF!	error
+0	E17	$G17	n0.0
+0	A18	#REF!	error
+0	B18	#REF!	error
+0	C18	#REF!	error
+0	D18	#REF!	error
+0	E18	B$4	n-1.0
+## copy 0 F5:J8 G20
+0	G20	C20+IF(E20>5;1;0)	n0.0
+0	H20	$B$5	n10.0
+0	I20	OFFSET(C16;2;0)	n0.0
+0	J20	SUM(C16:C17;C24:C25)	n0.0
+0	K20	SUM(H20:H21)	error
+0	G21	C21+IF(E21>5;1;0)	n0.0
+0	H21	C$1+$A16	error
+0	I21	INDIRECT("B4")	n-1.0
+0	J21	AVERAGE(E16:E25)	error
+0	K21	I21+1	n0.0
+0	G22	C22+IF(E22>5;1;0)	n0.0
+0	H22	SUM(C:C)	n10.0
+0	I22	SUM(B16:E16 C16:C25)	n0.0
+0	J22	-C22%	n-0.0
+0	K22	K20	error
+0	G23	C23+IF(E23>5;1;0)	n0.0
+0	H23	SUM(18:18)	n0.0
+0	I23	ROW(C19)	n19.0
+0	J23	"B4"&C19	tB4
+0	K23	SUM(K16:K17)	n0.0
+## copy 0 A1:D3 A12
+0	G7	SUM(B:B)	n55.5
+0	A12		tBirne
+0	B12		n5.0
+0	C12		tx
+0	D12	B12*2+$B$1	n15.0
+0	A13		tapfel
+0	B13		n3.0
+0	C13		n4.0
+0	D13	B13*2+$B$1	n11.0
+0	A14		tZitrone
+0	B14		n3.0
+0	C14		tb
+0	D14	B14*2+$B$1	n11.0
+## move 0 A1:D3 A20
+0	E1	SUM(B$20:B20)	n5.0
+0	F1	B20+IF(D20>5;1;0)	n6.0
+0	G1	SUM(B1:B10)	n33.5
+0	J1	G1	n33.5
+0	E2	SUM(B$20:B21)	n8.0
+0	F2	B21+IF(D21>5;1;0)	n4.0
+0	G2	SUM(B3:B5)	n9.0
+0	I2	SUM(Amounts)	n11.5
+0	J2	SUM(G1:I1)	n43.5
+0	E3	SUM(B$20:B22)	n11.0
+0	F3	B22+IF(D22>5;1;0)	n4.0
+0	H3	SUM(B20;B22;B5)	n18.0
+0	D4	B4*2+$B$20	n3.0
+0	E4	SUM(B$1:B4)	n-1.0
+0	H4	COUNTIF(A1:A10;"*e*")	n4.0
+0	I4	SUM(B20:B20)	n5.0
+0	D5	B5*2+$B$20	n25.0
+0	E5	SUM(B$1:B5)	n9.0
+0	H5	OFFSET(B20;2;0)	n3.0
+0	I5	SUM(B20:B21;B9:B10)	n23.0
+0	D6	B6*2+$B$20	n10.0
+0	E6	SUM(B$1:B6)	n11.5
+0	G6	B$20+$A20	error
+0	I6	AVERAGE(D1:D10)	n14.571428571428571
+0	D7	B7*2+$B$20	n5.0
+0	E7	SUM(B$1:B7)	n11.5
+0	H7	SUM(A20:D20 B1:B10)	error
+0	D8	B8*2+$B$20	n19.0
+0	E8	SUM(B$1:B8)	n18.5
+0	G8	SUM(3:3)	n43.0
+0	J8	SUM(J1:J2)	n77.0
+0	D9	B9*2+$B$20	n11.0
+0	E9	SUM(B$1:B9)	n21.5
+0	I9	SUM(B20:B22)*SUM(B4:B6)	n126.5
+0	J9	Sheet2!C1	n33.5
+0	D10	B10*2+$B$20	n29.0
+0	E10	SUM(B$1:B10)	n33.5
+0	G10	Sheet2!B2+B21	n9.0
+0	H10	COLUMNS(A20:D20)	n4.0
+0	I10	A20&A10	tBirnezebra
+0	A20		tBirne
+0	B20		n5.0
+0	C20		tx
+0	D20	B20*2+$B$20	n15.0
+0	A21		tapfel
+0	B21		n3.0
+0	C21		n4.0
+0	D21	B21*2+$B$20	n11.0
+0	A22		tZitrone
+0	B22		n3.0
+0	C22		tb
+0	D22	B22*2+$B$20	n11.0
+1	B1	Sheet1!B21*A1	n3.0
+1	C1	SUM(Sheet1!B1:B10)	n33.5
+1	B2	Sheet1!B22*A2	n6.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n3.0
+1	C3	SUM(Amounts)	n11.5
+1	C4	Sheet1!A20	tBirne
+0	A1	gone
+0	B1	gone
+0	C1	gone
+0	D1	gone
+0	A2	gone
+0	B2	gone
+0	C2	gone
+0	D2	gone
+0	A3	gone
+0	B3	gone
+0	C3	gone
+0	D3	gone
+## move 0 A2:A5 C20
+0	H4	COUNTIF(A1:A10;"*e*")	n4.0
+0	C20		tapfel
+0	C21		tZitrone
+0	C22		tÄpfel
+0	C23		n10.0
+0	A2	gone
+0	A3	gone
+0	A4	gone
+0	A5	gone
+## move 0 B1:B10 M1
+0	D1	M1*2+$M$1	n15.0
+0	E1	SUM(M$1:M1)	n5.0
+0	F1	M1+IF(D1>5;1;0)	n6.0
+0	G1	SUM(M1:M10)	n44.5
+0	M1		n5.0
+0	D2	M2*2+$M$1	n11.0
+0	E2	SUM(M$1:M2)	n8.0
+0	F2	M2+IF(D2>5;1;0)	n4.0
+0	G2	SUM(M3:M5)	n12.0
+0	H2	INDEX(A1:D10;4;2)	n0.0
+0	M2		n3.0
+0	D3	M3*2+$M$1	n11.0
+0	E3	SUM(M$1:M3)	n11.0
+0	F3	M3+IF(D3>5;1;0)	n4.0
+0	G3	SUM($M$4:$M$4)	n-1.0
+0	H3	SUM(M1;M3;M5)	n18.0
+0	I3	M10	n12.0
+0	M3		n3.0
+0	D4	M4*2+$M$1	n3.0
+0	E4	SUM(M$1:M4)	n10.0
+0	F4	M4+IF(D4>5;1;0)	n-1.0
+0	G4	M4	n-1.0
+0	I4	SUM(M1:M1)	n5.0
+0	M4		n-1.0
+0	D5	M5*2+$M$1	n25.0
+0	E5	SUM(M$1:M5)	n20.0
+0	F5	M5+IF(D5>5;1;0)	n11.0
+0	G5	$M$5	n10.0
+0	H5	OFFSET(M1;2;0)	n3.0
+0	I5	SUM(M1:M2;M9:M10)	n23.0
+0	M5		n10.0
+0	D6	M6*2+$M$1	n10.0
+0	E6	SUM(M$1:M6)	n22.5
+0	F6	M6+IF(D6>5;1;0)	n3.5
+0	G6	M$1+$A1	error
+0	H6	INDIRECT("B4")	n0.0
+0	J6	H6+1	n1.0
+0	M6		n2.5
+0	D7	M7*2+$M$1	n5.0
+0	E7	SUM(M$1:M7)	n22.5
+0	F7	M7+IF(D7>5;1;0)	n0.0
+0	G7	SUM(B:B)	n0.0
+0	H7	SUM(A1:D1 M1:M10)	error
+0	I7	-M7%	n-0.0
+0	M7		n0.0
+0	D8	M8*2+$M$1	n19.0
+0	E8	SUM(M$1:M8)	n29.5
+0	F8	M8+IF(D8>5;1;0)	n8.0
+0	H8	ROW(M4)	n4.0
+0	I8	"B4"&M4	tB4-1
+0	M8		n7.0
+0	D9	M9*2+$M$1	n11.0
+0	E9	SUM(M$1:M9)	n32.5
+0	F9	M9+IF(D9>5;1;0)	n4.0
+0	H9	MAX(B2:C6)	n4.0
+0	I9	SUM(M1:M3)*SUM(M4:M6)	n126.5
+0	M9		n3.0
+0	D10	M10*2+$M$1	n29.0
+0	E10	SUM(M$1:M10)	n44.5
+0	F10	M10+IF(D10>5;1;0)	n13.0
+0	G10	Sheet2!B2+M2	n9.0
+0	J10	ROWS(M1:M10)	n10.0
+0	M10		n12.0
+1	B1	Sheet1!M2*A1	n3.0
+1	C1	SUM(Sheet1!M1:M10)	n44.5
+1	B2	Sheet1!M3*A2	n6.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n30.0
+1	B3	Sheet1!M4*A3	n-3.0
+1	B4	Sheet1!M5*A4	n40.0
+1	B5	Sheet1!M6*A5	n12.5
+name	Amounts	Sheet1!$M$2:$M$6	
+0	B1	gone
+0	B2	gone
+0	B3	gone
+0	B4	gone
+0	B5	gone
+0	B6	gone
+0	B7	gone
+0	B8	gone
+0	B9	gone
+0	B10	gone
+## move 0 F1:J10 F11
+0	F11	B1+IF(D1>5;1;0)	n6.0
+0	G11	SUM(B1:B10)	n44.5
+0	H11	VLOOKUP("Ofen";A1:D10;2;0)	n0.0
+0	I11	MAX(Amounts)	n10.0
+0	J11	G11	n44.5
+0	F12	B2+IF(D2>5;1;0)	n4.0
+0	G12	SUM(B3:B5)	n12.0
+0	H12	INDEX(A1:D10;4;2)	n-1.0
+0	I12	SUM(Amounts)	n17.5
+0	J12	SUM(G11:I11)	n54.5
+0	F13	B3+IF(D3>5;1;0)	n4.0
+0	G13	SUM($B$4:$B$4)	n-1.0
+0	H13	SUM(B1;B3;B5)	n18.0
+0	I13	B10	n12.0
+0	J13	$G13	n-1.0
+0	F14	B4+IF(D4>5;1;0)	n-1.0
+0	G14	B4	n-1.0
+0	H14	COUNTIF(A1:A10;"*e*")	n7.0
+0	I14	SUM(B1:B1)	n5.0
+0	J14	G$14	n-1.0
+0	F15	B5+IF(D5>5;1;0)	n11.0
+0	G15	$B$5	n10.0
+0	H15	OFFSET(B1;2;0)	n3.0
+0	I15	SUM(B1:B2;B9:B10)	n23.0
+0	J15	SUM(G15:G16)	error
+0	F16	B6+IF(D6>5;1;0)	n3.5
+0	G16	B$1+$A1	error
+0	H16	INDIRECT("B4")	n-1.0
+0	I16	AVERAGE(D1:D10)	n13.9
+0	J16	H16+1	n0.0
+0	F17	B7+IF(D7>5;1;0)	n0.0
+0	G17	SUM(B:B)	n44.5
+0	H17	SUM(A1:D1 B1:B10)	n5.0
+0	I17	-B7%	n-0.0
+0	J17	J15	error
+0	F18	B8+IF(D8>5;1;0)	n8.0
+0	G18	SUM(3:3)	n25.0
+0	H18	ROW(B4)	n4.0
+0	I18	"B4"&B4	tB4-1
+0	J18	SUM(J11:J12)	n99.0
+0	F19	B9+IF(D9>5;1;0)	n4.0
+0	G19	SUM(Sheet2!A1:A5)	n15.0
+0	H19	MAX(B2:C6)	n10.0
+0	I19	SUM(B1:B3)*SUM(B4:B6)	n126.5
+0	J19	Sheet2!C1	n44.5
+0	F20	B10+IF(D10>5;1;0)	n13.0
+0	G20	Sheet2!B2+B2	n9.0
+0	H20	COLUMNS(A1:D1)	n4.0
+0	I20	A1&A10	tBirnezebra
+0	J20	ROWS(B1:B10)	n10.0
+0	F1	gone
+0	G1	gone
+0	H1	gone
+0	I1	gone
+0	J1	gone
+0	F2	gone
+0	G2	gone
+0	H2	gone
+0	I2	gone
+0	J2	gone
+0	F3	gone
+0	G3	gone
+0	H3	gone
+0	I3	gone
+0	J3	gone
+0	F4	gone
+0	G4	gone
+0	H4	gone
+0	I4	gone
+0	J4	gone
+0	F5	gone
+0	G5	gone
+0	H5	gone
+0	I5	gone
+0	J5	gone
+0	F6	gone
+0	G6	gone
+0	H6	gone
+0	I6	gone
+0	J6	gone
+0	F7	gone
+0	G7	gone
+0	H7	gone
+0	I7	gone
+0	J7	gone
+0	F8	gone
+0	G8	gone
+0	H8	gone
+0	I8	gone
+0	J8	gone
+0	F9	gone
+0	G9	gone
+0	H9	gone
+0	I9	gone
+0	J9	gone
+0	F10	gone
+0	G10	gone
+0	H10	gone
+0	I10	gone
+0	J10	gone
+## move 0 C5:C5 N30
+## move 0 A1:A10 A3
+0	H1	VLOOKUP("Ofen";A1:D10;2;0)	n3.0
+0	J2	SUM(G1:I1)	n57.5
+0	A3		tBirne
+0	A4		tapfel
+0	H4	COUNTIF(A3:A12;"*e*")	n7.0
+0	A5		tZitrone
+0	A6		tÄpfel
+0	G6	B$1+$A3	error
+0	A7		n10.0
+0	A8		n2.0
+0	J8	SUM(J1:J2)	n102.0
+0	A9		tOfen
+0	A10		töl
+0	I10	A3&A12	tBirnezebra
+0	A11		tEsel
+0	A12		tzebra
+1	C4	Sheet1!A3	tBirne
+0	A1	gone
+0	A2	gone
+## fill 0 F1:J2 down 20
+0	G3	SUM(B3:B12)	n36.5
+0	H3	VLOOKUP("Ofen";A3:D12;2;0)	n0.0
+0	I3	MAX(Amounts)	n10.0
+0	J3	G3	n36.5
+0	G4	SUM(B5:B7)	n12.5
+0	H4	INDEX(A3:D12;4;2)	n2.5
+0	I4	SUM(Amounts)	n17.5
+0	J4	SUM(G3:I3)	n46.5
+0	G5	SUM(B5:B14)	n34.5
+0	H5	VLOOKUP("Ofen";A5:D14;2;0)	n0.0
+0	I5	MAX(Amounts)	n10.0
+0	J5	G5	n34.5
+0	G6	SUM(B7:B9)	n10.0
+0	H6	INDEX(A5:D14;4;2)	n7.0
+0	I6	SUM(Amounts)	n17.5
+0	J6	SUM(G5:I5)	n44.5
+0	G7	SUM(B7:B16)	n22.0
+0	H7	VLOOKUP("Ofen";A7:D16;2;0)	n0.0
+0	I7	MAX(Amounts)	n10.0
+0	J7	G7	n22.0
+0	G8	SUM(B9:B11)	n15.0
+0	H8	INDEX(A7:D16;4;2)	n12.0
+0	I8	SUM(Amounts)	n17.5
+0	J8	SUM(G7:I7)	n32.0
+0	G9	SUM(B9:B18)	n15.0
+0	H9	VLOOKUP("Ofen";A9:D18;2;0)	error
+0	I9	MAX(Amounts)	n10.0
+0	J9	G9	n15.0
+0	G10	SUM(B11:B13)	n0.0
+0	H10	INDEX(A9:D18;4;2)	n0.0
+0	I10	SUM(Amounts)	n17.5
+0	J10	SUM(G9:I9)	error
+0	F11	B11+IF(D11>5;1;0)	n0.0
+0	G11	SUM(B11:B20)	n0.0
+0	H11	VLOOKUP("Ofen";A11:D20;2;0)	error
+0	I11	MAX(Amounts)	n10.0
+0	J11	G11	n0.0
+0	F12	B12+IF(D12>5;1;0)	n0.0
+0	G12	SUM(B13:B15)	n0.0
+0	H12	INDEX(A11:D20;4;2)	n0.0
+0	I12	SUM(Amounts)	n17.5
+0	J12	SUM(G11:I11)	error
+0	F13	B13+IF(D13>5;1;0)	n0.0
+0	G13	SUM(B13:B22)	n0.0
+0	H13	VLOOKUP("Ofen";A13:D22;2;0)	error
+0	I13	MAX(Amounts)	n10.0
+0	J13	G13	n0.0
+0	F14	B14+IF(D14>5;1;0)	n0.0
+0	G14	SUM(B15:B17)	n0.0
+0	H14	INDEX(A13:D22;4;2)	n0.0
+0	I14	SUM(Amounts)	n17.5
+0	J14	SUM(G13:I13)	error
+0	F15	B15+IF(D15>5;1;0)	n0.0
+0	G15	SUM(B15:B24)	n0.0
+0	H15	VLOOKUP("Ofen";A15:D24;2;0)	error
+0	I15	MAX(Amounts)	n10.0
+0	J15	G15	n0.0
+0	F16	B16+IF(D16>5;1;0)	n0.0
+0	G16	SUM(B17:B19)	n0.0
+0	H16	INDEX(A15:D24;4;2)	n0.0
+0	I16	SUM(Amounts)	n17.5
+0	J16	SUM(G15:I15)	error
+0	F17	B17+IF(D17>5;1;0)	n0.0
+0	G17	SUM(B17:B26)	n0.0
+0	H17	VLOOKUP("Ofen";A17:D26;2;0)	error
+0	I17	MAX(Amounts)	n10.0
+0	J17	G17	n0.0
+0	F18	B18+IF(D18>5;1;0)	n0.0
+0	G18	SUM(B19:B21)	n0.0
+0	H18	INDEX(A17:D26;4;2)	n0.0
+0	I18	SUM(Amounts)	n17.5
+0	J18	SUM(G17:I17)	error
+0	F19	B19+IF(D19>5;1;0)	n0.0
+0	G19	SUM(B19:B28)	n0.0
+0	H19	VLOOKUP("Ofen";A19:D28;2;0)	error
+0	I19	MAX(Amounts)	n10.0
+0	J19	G19	n0.0
+0	F20	B20+IF(D20>5;1;0)	n0.0
+0	G20	SUM(B21:B23)	n0.0
+0	H20	INDEX(A19:D28;4;2)	n0.0
+0	I20	SUM(Amounts)	n17.5
+0	J20	SUM(G19:I19)	error
+0	F21	B21+IF(D21>5;1;0)	n0.0
+0	G21	SUM(B21:B30)	n0.0
+0	H21	VLOOKUP("Ofen";A21:D30;2;0)	error
+0	I21	MAX(Amounts)	n10.0
+0	J21	G21	n0.0
+0	F22	B22+IF(D22>5;1;0)	n0.0
+0	G22	SUM(B23:B25)	n0.0
+0	H22	INDEX(A21:D30;4;2)	n0.0
+0	I22	SUM(Amounts)	n17.5
+0	J22	SUM(G21:I21)	error
+## fill 0 A1:B2 down 14
+0	G1	SUM(B1:B10)	n-40.0
+0	H1	VLOOKUP("Ofen";A1:D10;2;0)	error
+0	I1	MAX(Amounts)	n3.0
+0	J1	G1	n-40.0
+0	G2	SUM(B3:B5)	n-3.0
+0	I2	SUM(Amounts)	n-5.0
+0	J2	SUM(G1:I1)	error
+0	A3		tBirne
+0	B3		n1.0
+0	D3	B3*2+$B$1	n7.0
+0	E3	SUM(B$1:B3)	n9.0
+0	F3	B3+IF(D3>5;1;0)	n2.0
+0	H3	SUM(B1;B3;B5)	n3.0
+0	I3	B10	n-13.0
+0	A4		tapfel
+0	E4	SUM(B$1:B4)	n8.0
+0	H4	COUNTIF(A1:A10;"*e*")	n10.0
+0	A5		tBirne
+0	B5		n-3.0
+0	D5	B5*2+$B$1	n-1.0
+0	E5	SUM(B$1:B5)	n5.0
+0	F5	B5+IF(D5>5;1;0)	n-3.0
+0	G5	$B$5	n-3.0
+0	H5	OFFSET(B1;2;0)	n1.0
+0	I5	SUM(B1:B2;B9:B10)	n-16.0
+0	A6		tapfel
+0	B6		n-5.0
+0	D6	B6*2+$B$1	n-5.0
+0	E6	SUM(B$1:B6)	n0.0
+0	F6	B6+IF(D6>5;1;0)	n-5.0
+0	I6	AVERAGE(D1:D10)	n-3.0
+0	A7		tBirne
+0	B7		n-7.0
+0	D7	B7*2+$B$1	n-9.0
+0	E7	SUM(B$1:B7)	n-7.0
+0	F7	B7+IF(D7>5;1;0)	n-7.0
+0	G7	SUM(B:B)	n-160.0
+0	I7	-B7%	n0.07
+0	A8		tapfel
+0	B8		n-9.0
+0	D8	B8*2+$B$1	n-13.0
+0	E8	SUM(B$1:B8)	n-16.0
+0	F8	B8+IF(D8>5;1;0)	n-9.0
+0	G8	SUM(3:3)	n7.0
+0	J8	SUM(J1:J2)	error
+0	A9		tBirne
+0	B9		n-11.0
+0	D9	B9*2+$B$1	n-17.0
+0	E9	SUM(B$1:B9)	n-27.0
+0	F9	B9+IF(D9>5;1;0)	n-11.0
+0	H9	MAX(B2:C6)	n4.0
+0	I9	SUM(B1:B3)*SUM(B4:B6)	n-81.0
+0	J9	Sheet2!C1	n-40.0
+0	A10		tapfel
+0	B10		n-13.0
+0	D10	B10*2+$B$1	n-21.0
+0	E10	SUM(B$1:B10)	n-40.0
+0	F10	B10+IF(D10>5;1;0)	n-13.0
+0	G10	Sheet2!B2+B2	n5.0
+0	I10	A1&A10	tBirneapfel
+0	A11		tBirne
+0	B11		n-15.0
+0	A12		tapfel
+0	B12		n-17.0
+0	A13		tBirne
+0	B13		n-19.0
+0	A14		tapfel
+0	B14		n-21.0
+0	A15		tBirne
+0	B15		n-23.0
+0	A16		tapfel
+0	B16		n-25.0
+1	C1	SUM(Sheet1!B1:B10)	n-40.0
+1	B2	Sheet1!B3*A2	n2.0
+1	C2	SUM(Sheet1!$B$2:$D$4)	n29.0
+1	C3	SUM(Amounts)	n-5.0
+1	B4	Sheet1!B5*A4	n-12.0
+1	B5	Sheet1!B6*A5	n-25.0
+## fill 0 D1:E3 down 14
+0	D11	B11*2+$B$1	n5.0
+0	E11	SUM(B$1:B11)	n44.5
+0	D12	B12*2+$B$1	n5.0
+0	E12	SUM(B$1:B12)	n44.5
+0	D13	B13*2+$B$1	n5.0
+0	E13	SUM(B$1:B13)	n44.5
+0	D14	B14*2+$B$1	n5.0
+0	E14	SUM(B$1:B14)	n44.5
+0	D15	B15*2+$B$1	n5.0
+0	E15	SUM(B$1:B15)	n44.5
+0	D16	B16*2+$B$1	n5.0
+0	E16	SUM(B$1:B16)	n44.5
+0	D17	B17*2+$B$1	n5.0
+0	E17	SUM(B$1:B17)	n44.5
+## fill 0 F1:G3 right 3
+0	H1	D1+IF(F1>5;1;0)	n16.0
+0	I1	SUM(D1:D10)	n139.0
+0	J1	F1+IF(H1>5;1;0)	n7.0
+0	H2	D2+IF(F2>5;1;0)	n11.0
+0	I2	SUM(D3:D5)	n39.0
+0	J2	F2+IF(H2>5;1;0)	n5.0
+0	H3	D3+IF(F3>5;1;0)	n11.0
+0	I3	SUM($B$4:$B$4)	n-1.0
+0	J3	F3+IF(H3>5;1;0)	n5.0
+0	G8	SUM(3:3)	n43.0
+0	J8	SUM(J1:J2)	n12.0

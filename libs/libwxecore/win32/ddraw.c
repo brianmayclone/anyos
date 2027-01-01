@@ -57,6 +57,8 @@ static const struct {
 enum { VERSIONS = sizeof versions / sizeof *versions };
 static const u32 unknown_iid[] = {0, 0, 0xc0, 0x46000000};
 static const char adapter[] = "WXE software rasterizer";
+// The only adapter by its own name. NULL stands for the same one.
+static const u32 adapter_guid[] = {0x57584501, 0x4d4f4e49, 0x544f5231, 0x44524157};
 static const u32 xrgb[] = {32, 0x40, 0, 32, 0xff0000, 0xff00, 0xff, 0};
 
 static u32 CALL retain(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
@@ -110,7 +112,15 @@ u32 WIN(DirectDrawEnumerateExA, 12)
         return BAD;
     char description[sizeof adapter], name[] = "\\\\.\\DISPLAY1";
     __builtin_memcpy(description, adapter, sizeof adapter);
-    callback(NULL, description, name, context, 1);
+    // The primary display comes without a monitor. A program that looks for the
+    // adapter of a monitor copies the GUID that belongs to it.
+    char primary[sizeof adapter], display[] = "display";
+    __builtin_memcpy(primary, adapter, sizeof adapter);
+    if (callback(NULL, primary, display, context, 0) && flags & 1) { // DDENUM_ATTACHEDSECONDARYDEVICES
+        u32 guid[4];
+        __builtin_memcpy(guid, adapter_guid, sizeof guid);
+        callback(guid, description, name, context, 1);
+    }
     return 0;
 }
 typedef int(CALL *EnumOld)(const u32 *, char *, char *, void *);
@@ -130,7 +140,7 @@ static u32 create(const u32 *guid, Draw **out, void *const *vt, void *outer) {
         return 0x80040110;
     if (U(guid) == 1)
         return DDERR(563); // DDCREATE_HARDWAREONLY
-    if (guid && U(guid) != 2)
+    if (guid && U(guid) != 2 && __builtin_memcmp(guid, adapter_guid, 16))
         return DDERR(561);
     Draw *d = malloc(sizeof *d);
     if (!d)

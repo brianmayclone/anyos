@@ -47,9 +47,26 @@ static u32 start_needed(const u16 *list, u32 depth) {
     return 0;
 }
 
+static u32 pack_arguments(ServiceArgs *to, const u16 *name, u32 count, const u16 **args, u32 *units) {
+    to->count = count + 1;
+    u32 used = 0;
+    for (u32 i = 0; i <= count; ++i) {
+        const u16 *arg = i ? args[i - 1] : name;
+        if (!arg) return INVALID;
+        u32 chars = length(arg, ARG_UNITS - used);
+        if (chars >= ARG_UNITS - used) return 206;
+        __builtin_memcpy(to->data + used, arg, 2 * (chars + 1));
+        used += chars + 1;
+    }
+    *units = used;
+    return 0;
+}
+
 static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u16 **args, u32 depth) {
     if (cfg->start == 4)
         return 1058;
+    if (driver(cfg->type))
+        return 1275; // ERROR_DRIVER_BLOCKED: anyOS never loads one
     if (cfg->type != 16 || (cfg->start != 2 && cfg->start != 3))
         return UNSUPPORTED;
     if (cfg->account && *cfg->account && !equal(cfg->account, L"LocalSystem"))
@@ -75,22 +92,8 @@ static u32 launch_service(const u16 *name, const Config *cfg, u32 count, const u
     else {
         packet->image = (Handle)image;
         packet->tail = (Handle)tail;
-        packet->args.count = count + 1;
-        u32 used = 0;
-        for (u32 i = 0; i <= count; ++i) {
-            const u16 *arg = i ? args[i - 1] : name;
-            if (!arg) {
-                err = INVALID;
-                break;
-            }
-            u32 chars = length(arg, ARG_UNITS - used);
-            if (chars >= ARG_UNITS - used) {
-                err = 206;
-                break;
-            }
-            __builtin_memcpy(packet->args.data + used, arg, 2 * (chars + 1));
-            used += chars + 1;
-        }
+        u32 used;
+        err = pack_arguments(&packet->args, name, count, args, &used);
         if (!err)
             err = WxeService(SC_START, (Handle)name, (Handle)packet, 4 + 2 * used);
     }
@@ -114,13 +117,26 @@ static u32 start_service(const u16 *name, u32 count, const u16 **args, u32 depth
         HeapFree(heap, 0, cfg);
     return err;
 }
+// An ordinary account only names the service. The kernel takes everything else
+// from the registry and checks the list of the service.
+static u32 request_service(const u16 *name, u32 count, const u16 **args) {
+    Handle heap = GetProcessHeap();
+    StartPacket *packet = HeapAlloc(heap, 8, sizeof(StartPacket));
+    if (!packet) return 8;
+    u32 used, err = pack_arguments(&packet->args, name, count, args, &used);
+    if (!err) err = WxeService(SC_REQUEST, (Handle)name, (Handle)packet, 4 + 2 * used);
+    HeapFree(heap, 0, packet);
+    return err;
+}
 int WIN(StartServiceW, 12) StartServiceW(Handle h, u32 count, const u16 **args) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, 0x10, name))
         return 0;
     if (count > ARGUMENTS || (count && !args))
         return fail(INVALID);
-    u32 err = start_service(name, count, args, 0);
+    u32 identity;
+    if (!principal(&identity)) return fail(DENIED);
+    u32 err = administrator(identity) ? start_service(name, count, args, 0) : request_service(name, count, args);
     return err ? fail(err) : 1;
 }
 
@@ -159,6 +175,7 @@ static struct {
     ServiceHandlerEx extended;
     void *context;
     u32 accepted; // dwControlsAccepted of the last status
+    u32 state;    // dwCurrentState of the last status, 0 before the first
 } dispatcher;
 extern u32 wxe_desktop_session(void);
 
@@ -201,8 +218,10 @@ int WIN(SetServiceStatus, 8) SetServiceStatus(Handle handle, const u32 *status) 
     if (!status)
         return fail(INVALID);
     u32 err = WxeService(SC_STATUS, (Handle)status, 0, 0);
-    if (!err)
+    if (!err) {
         __atomic_store_n(&dispatcher.accepted, status[2], __ATOMIC_RELEASE);
+        __atomic_store_n(&dispatcher.state, status[1], __ATOMIC_RELEASE);
+    }
     return err ? fail(err) : 1;
 }
 static u32 __stdcall service_worker(void *arg) {
@@ -246,7 +265,9 @@ static u32 serve_controls(Handle thread, u32 seen) {
         if (err == NO_ACTIVE_SERVICE)
             return 0;
         if (err == 997) {
-            u32 result = dispatch_wait(thread, 10);
+            u32 result = 258;
+            if (thread) result = dispatch_wait(thread, 10);
+            else Sleep(10);
             if (result == 258) {
                 watch_session(&seen, &tick);
                 err = 0;
@@ -258,8 +279,14 @@ static u32 serve_controls(Handle thread, u32 seen) {
             err = WxeService(SC_POLL, (Handle)&code, 0, 0);
             if (err == NO_ACTIVE_SERVICE)
                 return 0;
-            if (err == 997)
-                return 1067;
+            // A service runs on without this thread until it reports its end.
+            // Those of .NET return from ServiceMain once they have started.
+            if (err == 997) {
+                if (!__atomic_load_n(&dispatcher.state, __ATOMIC_ACQUIRE)) return 1067;
+                thread = 0;
+                err = 0;
+                continue;
+            }
         }
         if (err)
             return err;
@@ -332,6 +359,7 @@ static int dispatch_service(ServiceMain main, ServiceMainA ansi) {
     enter();
     dispatcher.active = 1;
     dispatcher.accepted = 0;
+    dispatcher.state = 0;
     leave();
     u32 session = wxe_desktop_session();
     Handle thread = CreateThread(NULL, 0, service_worker, work, 0, NULL);

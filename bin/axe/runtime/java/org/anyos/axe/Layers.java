@@ -44,6 +44,40 @@ final class Layers extends Canvas {
         }
     }
 
+    // A RecordingCanvas belongs to one view. Software drawing shares the
+    // window canvas. Use the bounds that View.draw installs after save and
+    // translation, before intersection with damage or application clips.
+    private final ViewBounds bounds = new ViewBounds();
+
+    private static boolean viewClip() {
+        // View.draw -> clipRect -> viewClip. Other clips only restrict paint.
+        return dalvik.system.VMStack.getStackClass2() == android.view.View.class;
+    }
+
+    @Override public boolean clipRect(int left, int top, int right, int bottom) {
+        boolean visible = super.clipRect(left, top, right, bottom);
+        if (viewClip()) bounds.enter(getSaveCount(), right - left, bottom - top);
+        return visible;
+    }
+
+    @Override public void restoreToCount(int count) {
+        super.restoreToCount(count);
+        bounds.restore(count);
+    }
+
+    @Override public void restore() {
+        super.restore();
+        bounds.restore(getSaveCount());
+    }
+
+    @Override public int getWidth() {
+        return bounds.width != 0 ? bounds.width : super.getWidth();
+    }
+
+    @Override public int getHeight() {
+        return bounds.height != 0 ? bounds.height : super.getHeight();
+    }
+
     @Override public void drawRenderNode(RenderNode node) {
         Rect seen = new Rect();
         if (!node.hasDisplayList() || !getClipBounds(seen)) return;

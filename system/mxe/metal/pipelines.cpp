@@ -5,8 +5,8 @@
 #include <string.h>
 
 namespace metal {
-static bool stage(const MXEMetalFunction &f, const char *varyings, Stage &s, std::string &layout, std::string &error) {
-  Device *d = device(); MXEShader x; mxe_air_translate(f.code, f.bytes, f.name ? f.name : "", varyings, &x); if (x.error) { error = std::string(f.name ? f.name : "function") + ": " + x.error; mxe_air_free(&x); return false; }
+static bool stage(const MXEMetalFunction &f, const char *varyings, bool several, Stage &s, std::string &layout, std::string &error) {
+  Device *d = device(); MXEShader x; mxe_air_translate(f.code, f.bytes, f.name ? f.name : "", varyings, several, &x); if (x.error) { error = std::string(f.name ? f.name : "function") + ": " + x.error; mxe_air_free(&x); return false; }
   VkShaderModuleCreateInfo m{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; m.codeSize = x.count * 4; m.pCode = x.words; bool ok = d->good(d->CreateShaderModule(d->device, &m, nullptr, &s.module)); layout = x.layout; s.name = f.name ? f.name : ""; s.group_memory = x.group_memory;
   if (ok && x.constant_bytes) { s.constants = buffer(x.constant_bytes); ok = s.constants; if (ok) memcpy(s.constants->contents, x.constants, x.constant_bytes); } mxe_air_free(&x); if (!ok) { error = "the graphics driver does not take the function"; return false; }
   std::istringstream lines(layout); std::string line; while (std::getline(lines, line)) {
@@ -24,8 +24,8 @@ static bool set(Stage &s, VkShaderStageFlags who) {
 }
 
 Pipeline *pipeline(const MXEMetalPipeline &m, std::string &error) {
-  Device *d = device(); if (!d || d->lost) { error = "the graphics device is gone"; return nullptr; } auto *p = new (std::nothrow) Pipeline; if (!p) return nullptr; p->kernel = !m.draws; p->made = m; std::string first, second; bool ok = stage(m.first, "", p->stages[0], first, error) && (p->kernel || !m.fragment.code || stage(m.fragment, first.c_str(), p->stages[1], second, error));
-  for (Place &x : p->stages[1].places) p->fetches |= x.what == 'c'; if (ok && p->fetches && (!d->fetch || m.samples > 1)) { error = d->fetch ? "functions that read a target with several samples are not supported" : "the graphics driver cannot read a target while drawing"; ok = false; }
+  Device *d = device(); if (!d || d->lost) { error = "the graphics device is gone"; return nullptr; } auto *p = new (std::nothrow) Pipeline; if (!p) return nullptr; p->kernel = !m.draws; p->made = m; std::string first, second; bool ok = stage(m.first, "", false, p->stages[0], first, error) && (p->kernel || !m.fragment.code || stage(m.fragment, first.c_str(), m.samples > 1, p->stages[1], second, error));
+  for (Place &x : p->stages[1].places) p->fetches |= x.what == 'c'; if (ok && p->fetches && (!d->fetch || (m.samples > 1 && !d->each_sample))) { error = d->fetch ? "the graphics driver cannot read each sample of a target while drawing" : "the graphics driver cannot read a target while drawing"; ok = false; }
   ok = ok && set(p->stages[0], p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT) && set(p->stages[1], VK_SHADER_STAGE_FRAGMENT_BIT);
   if (ok) { VkDescriptorSetLayout sets[] = {p->stages[0].set, p->stages[1].set}; VkPushConstantRange r[] = {{VkShaderStageFlags(p->kernel ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT), 0, 8}, {VK_SHADER_STAGE_FRAGMENT_BIT, 8, 8}}; VkPipelineLayoutCreateInfo l{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; l.setLayoutCount = 2; l.pSetLayouts = sets; l.pushConstantRangeCount = p->kernel ? 1 : 2; l.pPushConstantRanges = r; ok = d->good(d->CreatePipelineLayout(d->device, &l, nullptr, &p->layout)); }
   for (auto &a : p->made.attributes) if (a.format && a.buffer < 31) p->vertex_buffers |= 1u << a.buffer;

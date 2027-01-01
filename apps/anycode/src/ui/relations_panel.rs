@@ -130,7 +130,6 @@ impl RelationsPanel {
             self.turn.set((usize::MAX, 0));
         }
         let mut place = alloc::vec![0u32; tree.nodes.len()];
-        let mut icons: Vec<(&str, Option<ui::Icon>)> = Vec::new();
         for index in tree.rows() {
             let node = &tree.nodes[index];
             let text = label(node);
@@ -141,12 +140,7 @@ impl RelationsPanel {
             place[index] = row;
             self.rows.push(Some(index));
             let (icon, tint) = suggest::symbol_icon(node.relative.kind);
-            if !icons.iter().any(|i| i.0 == icon) {
-                icons.push((icon, ui::Icon::system(icon, ui::IconType::Outline, tint, 16)));
-            }
-            if let Some(icon) = icons.iter().find(|i| i.0 == icon).and_then(|i| i.1.as_ref()) {
-                self.tree.set_node_icon(row, &icon.pixels, icon.width, icon.height);
-            }
+            self.tree.set_node_symbol(row, icon, tint);
             if node.again {
                 self.tree.set_node_text_color(row, tc.text_secondary);
             }

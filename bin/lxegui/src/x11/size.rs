@@ -45,6 +45,8 @@ pub(super) struct Changes {
     /// The window got a size that its program refused. It returns to the
     /// nearest allowed one when the user has let go.
     settle: Cell<Option<u32>>,
+    /// The program or the user wants the window maximized
+    maximal: Cell<bool>,
     /// When the program last learned a size
     told: Cell<u32>,
 }
@@ -129,14 +131,16 @@ impl Display {
     }
 
     /// A window that already fills the desktop gets a smaller size first, so
-    /// there is one to return to.
+    /// there is one to return to. Some programs ask twice. The desktop ignores
+    /// the second time, so the window must not get smaller again.
     pub(super) fn ask_to_maximize(&mut self, xid: u32, on: bool) -> Result<()> {
         let s = self.tree.get(xid)?;
         let (w, h) = (s.w as u32, s.h as u32);
         let view = &self.views[&xid];
         let (left, top, aw, ah) = self.desktop.area;
         let title = view.title();
-        if let Some((x, y, w, h)) = size_to_return(on, (w, h), (aw, ah.saturating_sub(title))) {
+        let first = !view.changes.maximal.replace(on);
+        if let Some((x, y, w, h)) = size_to_return(on && first, (w, h), (aw, ah.saturating_sub(title))) {
             let (lw, lh) = self.desktop.logical(w, h);
             view.move_client((left + x) as i32, (top + title + y) as i32, self.desktop.scale);
             view.window.resize(lw, lh);
@@ -148,6 +152,7 @@ impl Display {
     /// The compositor has already changed the frame. Programs only learn the
     /// state, and later the size. They draw their own buttons after it.
     fn maximized_by_user(&mut self, fd: u32, xid: u32, on: bool) -> Result<()> {
+        self.views[&xid].changes.maximal.set(on);
         let axes = [b"_NET_WM_STATE_MAXIMIZED_HORZ".as_slice(), b"_NET_WM_STATE_MAXIMIZED_VERT"]
             .map(|name| self.state.atom(name).unwrap_or(0));
         let Some((atom, _, updated)) = self.state.change_wm_state(xid, on as u32, axes) else {

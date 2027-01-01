@@ -28,6 +28,25 @@ pub(super) fn board(s: &mut GameState, at: Cell) {
     }
 }
 
+/// Sit down on the bench at the lake and look over the water.
+pub(super) fn sit(s: &mut GameState, at: Cell) {
+    if s.player.seat.is_some() {
+        return;
+    }
+    match &mut s.session {
+        Session::Guest { client, .. } => client.send(ToServer::Touch(at)),
+        _ if s.sim.sit(HOST, at) => {}
+        _ => return,
+    }
+    (s.player.yaw, s.player.pitch) = (core::f32::consts::PI, 0.1);
+}
+
+/// Whether the own seat is the one at the lake.
+pub fn rests(s: &GameState) -> bool {
+    let cove = s.sim.world.lines.cove();
+    s.player.seat.is_some_and(|(at, _)| cove.is_some_and(|c| c.sits(at).is_some()))
+}
+
 /// Step on the craft of somebody else. False if none is in view.
 pub fn join_craft(s: &mut GameState) -> bool {
     if s.player.seat.is_some() {
@@ -90,6 +109,10 @@ pub fn ride(s: &mut GameState) {
         None => {
             s.player.jump = false;
             let engine = engine(s).is_some();
+            if s.sim.world.lines.cove().is_some_and(|c| c.sits(at).is_some()) {
+                s.player.seat = Some((at, course));
+                return;
+            }
             say(s, "", t(crate::touch::say(if engine { "W S: drive, A D: switches, H: whistle, X: uncouple, V: look from outside, space: get off" } else { "W A S D: steer, V: look from outside, space: get off" })));
         }
     }

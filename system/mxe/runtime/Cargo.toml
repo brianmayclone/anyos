@@ -12,6 +12,7 @@ libmacho = { path = "../../../libs/libmacho" }
 libimage = { path = "../../../libs/libimage", features = ["host"] }
 libpdf = { path = "../../../libs/libpdf", features = ["host"] }
 libtls = { path = "../../../libs/libtls", features = ["host"] }
+libuserdirs = { path = "../../../libs/libuserdirs" }
 libdmg = { path = "../../../libs/libdmg", features = ["host"] }
 
 [features]

@@ -902,7 +902,7 @@ bail:
 			jp = vforkexec(cmd, argv, path, cmdentry.u.index);
 			break;
 		}
-		shellexec(argv, path, cmdentry.u.index);
+		shellexec(argv, path, cmdentry.u.index, NULL);
 		/* NOTREACHED */
 
 	case CMDBUILTIN:
@@ -1127,11 +1127,16 @@ truecmd(int argc, char **argv)
 int
 execcmd(int argc, char **argv)
 {
-	if (argc > 1) {
+	char *name = NULL;
+
+	/* Not in POSIX, but bash, ksh and zsh have it. */
+	while (nextopt("a:"))
+		name = optionarg;
+	if (*argptr) {
 		iflag = 0;		/* exit on error */
 		mflag = 0;
 		optschanged();
-		shellexec(argv + 1, pathval(), 0);
+		shellexec(argptr, pathval(), 0, name);
 	}
 	return 0;
 }

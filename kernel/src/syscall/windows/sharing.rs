@@ -68,7 +68,8 @@ pub(super) fn completion(handle: u64, op: u64, ptr: u64) -> Result<(), u32> {
             }
         }
         5 => {
-            let file = file()?;
+            // A folder may also be watched by a call that blocks.
+            let file = io(fd).ok_or(6u32)?;
             if !file.list_directory || !super::super::syscall_capability_allowed(super::super::SYS_READDIR) {
                 return Err(5);
             }
@@ -582,12 +583,22 @@ pub(super) fn granted(desired: u32) -> u32 {
         .fold(desired & FILE_ALL | 0x10_0080, |all, (_, rights)| all | rights)
 }
 
+/// The rights that CreatePipe gives to the end of an anonymous pipe.
+pub(super) fn pipe_rights(fd: u32) -> Option<u32> {
+    use crate::fs::fd_table::FdKind;
+    match crate::task::scheduler::current_fd_get(fd)?.kind {
+        FdKind::PipeRead { .. } => Some(0x12_0189), // reading and FILE_WRITE_ATTRIBUTES
+        FdKind::PipeWrite { .. } => Some(0x12_0196), // writing and FILE_READ_ATTRIBUTES
+        _ => None,
+    }
+}
+
 /// The granted rights of an open file, or the number of handles to it in all
 /// Windows processes.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(fd: u32, count: bool) -> Result<u32, u32> {
     if !count {
-        return with_open(fd, |file| Ok(file.rights(fd)));
+        return with_open(fd, |file| Ok(file.rights(fd))).or_else(|error| pipe_rights(fd).ok_or(error));
     }
     let io = io(fd).ok_or(6u32)?;
     let handles = WXE_PROCESSES.lock().iter().flat_map(|p| p.open_files.iter().flatten())

@@ -4,6 +4,8 @@
 use alloc::format;
 use libanyui_client as ui;
 
+mod thanks;
+
 anyos_std::entry!(main);
 
 const WIN_W: u32 = 380;
@@ -37,9 +39,14 @@ fn main() {
     }
     anyos_std::i18n::init();
 
+    // Cards that have really worked with the driver of their maker
+    let mut cards = libdevices::at_work::all();
+    cards.retain(|c| c.done > 0);
+    let extra = cards.len() as u32 * 2 * 36;
+
     let tc = ui::theme::colors();
     let flags = ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE;
-    let win = ui::Window::new_with_flags(anyos_std::i18n::t("About anyOS"), -1, -1, WIN_W, WIN_H, flags);
+    let win = ui::Window::new_with_flags(anyos_std::i18n::t("About anyOS"), -1, -1, WIN_W, WIN_H + extra, flags);
 
     // ── Root view ────────────────────────────────────────────────────
     let root = ui::View::new();
@@ -50,7 +57,7 @@ fn main() {
     // ── Logo ─────────────────────────────────────────────────────────
     let logo = ui::ImageView::new(WIN_W, 88);
     logo.set_dock(ui::DOCK_TOP);
-    logo.set_margin(0, 22, 0, 0);
+    logo.set_margin(0, 14, 0, 0);
     logo.set_scale_mode(ui::SCALE_FIT);
     logo.load_ico(LOGO, 256);
     root.add(&logo);
@@ -77,11 +84,13 @@ fn main() {
     version_label.set_text_align(ui::TEXT_ALIGN_CENTER);
     root.add(&version_label);
 
+    thanks::add(&win, &root, WIN_W);
+
     // ── System info card ─────────────────────────────────────────────
     let card = ui::Card::new();
     card.set_dock(ui::DOCK_TOP);
-    card.set_size(WIN_W, 146);
-    card.set_margin(24, 18, 24, 0);
+    card.set_size(WIN_W, 146 + extra);
+    card.set_margin(24, 10, 24, 0);
     root.add(&card);
 
     // Info rows inside the card
@@ -110,12 +119,21 @@ fn main() {
 
     let mem = format_memory(memory_bytes());
     add_info_row(&card, anyos_std::i18n::t("Memory"), &mem, 108, tc.text, tc.text_secondary);
+    let mut y = 144;
+    for c in &cards {
+        let version = if c.version.is_empty() { anyos_std::i18n::t("Unknown") } else { &c.version };
+        for (label, value) in [("Graphics", c.name.as_str()), ("Graphics driver", version)] {
+            add_info_row_divider(&card, y - 1);
+            add_info_row(&card, anyos_std::i18n::t(label), value, y, tc.text, tc.text_secondary);
+            y += 36;
+        }
+    }
 
     // ── Copyright ────────────────────────────────────────────────────
     let copyright1 = ui::Label::new("Copyright 2024-2026");
     copyright1.set_dock(ui::DOCK_TOP);
     copyright1.set_size(WIN_W, 16);
-    copyright1.set_margin(0, 20, 0, 0);
+    copyright1.set_margin(0, 14, 0, 0);
     copyright1.set_font_size(11);
     copyright1.set_text_color(tc.text_secondary);
     copyright1.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -134,7 +152,7 @@ fn main() {
     let btn_row = ui::View::new();
     btn_row.set_dock(ui::DOCK_TOP);
     btn_row.set_size(WIN_W, 50);
-    btn_row.set_margin(0, 10, 0, 0);
+    btn_row.set_margin(0, 6, 0, 0);
 
     let btn = ui::Button::new("OK");
     btn.set_position((WIN_W / 2 - 40) as i32, 10);
@@ -170,14 +188,14 @@ fn add_info_row(
 ) {
     let label = ui::Label::new(label_text);
     label.set_position(16, y + 8);
-    label.set_size(120, 20);
+    label.set_size(100, 20);
     label.set_font_size(13);
     label.set_text_color(label_color);
     card.add(&label);
 
     let value = ui::Label::new(value_text);
-    value.set_position(136, y + 7);
-    value.set_size(180, 20);
+    value.set_position(116, y + 7);
+    value.set_size(200, 20);
     value.set_font_size(13);
     value.set_text_color(value_color);
     value.set_text_align(ui::TEXT_ALIGN_RIGHT);

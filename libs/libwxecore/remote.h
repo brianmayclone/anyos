@@ -1291,6 +1291,8 @@ static u32 remote_launch(const Guid *class, const Guid *iid, void **out) {
     if (StringFromGUID2(class->bytes, key + 6, 39) != 39) return INVALID_ARG;
     __builtin_memcpy(key + 44, L"\\LocalServer32", sizeof L"\\LocalServer32");
     long err = class_string(key, NULL, line, 512);
+    // A program of the other width can serve as well.
+    if (err == 2 || err == 3) err = class_string_in(sizeof(void *) == 8 ? 0x20000 : 0x10000, key, NULL, line, 512);
     if (err == 2 || err == 3) return CLASS_NOT_REG;
     if (err) return activation_error(err);
     u32 n = 0;

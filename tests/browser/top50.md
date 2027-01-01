@@ -27,7 +27,10 @@ For faster diagnosis, pass the same repeated `--rank` arguments to each
 command. The default runs every row serially. To compare two engine builds,
 repeat only the final command on the same captured directory with
 `--binary /path/to/surf-frame` and save a separate JSONL. Compare rows with
-matching HTML hashes. The latest replay overwrites the local Surf image.
+matching HTML hashes. Regenerate older Chrome references for documents
+with CR or CRLF line endings. Earlier runs converted these to LF before
+rendering but recorded the hash of the original file. The latest replay
+overwrites the local Surf image.
 Build both variants with the same host font support and timing hooks.
 
 ## Interpretation
@@ -196,3 +199,94 @@ Median paint times were 12.229, 19.989 and 6.163 ms respectively. The
 baseline skipped the gradient. Both corrected versions produced identical
 pixel hashes and ID rectangles on all eight captures. These timings only
 describe the CPU paint path on this host for this one document.
+
+## Large CSS themes on 30 December 2026
+
+Seven of the eight 200 responses from the [identifier comparison](surf-agent-comparison.md)
+could be captured again for static replay. The separate fetch used the proposed
+Surf identifier, a simpler Accept header and only same-host HTTPS stylesheets
+without queries. The New York Times returned 403 on this fetch. Twitch had no
+linked sheets included out of one, Apple eight out of nine and Brave three out
+of three. The other four documents used inline styles alone. Reddit and Twitch
+showed little besides a loading screen. These frames exclude page scripts,
+external images and web fonts.
+
+The initial CSS variable list used to move all later entries on every insertion
+into a sorted vector. For a large first block, the new implementation sorts
+references once before copying the winning values. To compare release builds,
+pass the two surf-frame executables and optionally private snapshot folders.
+
+```bash
+python3 tests/browser/compare_theme.py "$before" "$after" "$snapshot"
+```
+
+On one pinned CPU, eight cycles in after/before/before/after order produced
+16 samples per build. Times below are medians for style resolution in µs.
+The generated cases declare names in descending order and override the first
+name. They exercise an expensive insertion order.
+
+| Sample | Before | After |
+|---|---:|---:|
+| 256 variables | 222 | 218.5 |
+| 1,024 variables | 561 | 359 |
+| 4,096 variables | 3,871 | 805.5 |
+| Brave | 23,061 | 27,754.5 |
+| DuckDuckGo | 1,459 | 1,485.5 |
+| Apple | 12,485 | 13,026.5 |
+| Bing | 2,084.5 | 2,128.5 |
+| Reddit | 322 | 326 |
+| Wikipedia | 2,636.5 | 2,500.5 |
+| Twitch | 462.5 | 468.5 |
+
+Pixels and all 106 reported ID rectangles across the seven captures matched
+between builds. The 4,096-variable case also improved from 4,093.5 to 802 µs
+in the reverse order. The public pages showed no consistent speedup. Brave
+was slower in the table above and nearly tied in the reverse run (27,692.5
+to 27,538.5 µs). These timings do not predict network load time.
+
+In the clean a71286e53c96 guest, the generated 4,096-variable page produced
+the expected 47 × 46 teal rectangle (2,162 pixels). The same local test showed
+missing glyphs for 日本語 and 中文, matching the Wikipedia replay. Each of the
+seven fonts in sysroot/System/fonts lacks those five characters according to
+fc-query. [Issue 2822](https://github.com/brianmayclone/anyos/issues/2822)
+tracks font coverage separately.
+
+## First block in quirks mode
+
+A five-pixel offset from a multiline sample also occurs with just three
+ASCII letters. To reproduce it offline, use the following document at
+1365 × 900. Repeat with `<!doctype html>` prepended for standards mode.
+
+```html
+<html><body id="body"><pre style="" id="test">abc</pre></body></html>
+```
+
+Replace both `pre` tags with the element in each row. Measure the top of
+`test` in CSS pixels, first with the empty style and then with the listed
+inline `margin-top`. Each pair gives Chrome 159 followed by Surf with the
+HTML newline fix from #2693.
+
+| Element | Quirks, default | Standards, default | Inline margin | Inline result in both modes |
+|---|---:|---:|---:|---:|
+| pre | 8 / 13 | 13 / 13 | 13px | 13 / 13 |
+| p | 8 / 16 | 16 / 16 | 16px | 16 / 16 |
+| h1 | 8 / 21 | 21 / 21 | 21px | 21 / 21 |
+
+A control `div` with `margin-top:20px` started at y = 20 in both engines
+and both modes. All 14 boxes started at x = 8 and measured 1349 px wide.
+The three top-edge differences occur only with default margins in quirks
+mode. Heights differed by 1–2 px even when the top edges agreed. These
+single-line cases isolate the position difference from newline handling.
+
+### First block after the margin correction (#2696)
+
+A local rerun at 1365 × 900 in surf-host moved the default first `pre`,
+`p` and `h1` from 13, 16 and 21 px to 8 px in quirks mode. The other
+13 positions stayed unchanged across four elements, two document modes
+and two styles (default and inline 20 px). A script changing the first
+paragraph's margin to 30 px and then 16 px also moved it to those positions.
+
+The [guest check](guest_first_margin.py) measures the block from the page
+background inside the viewport. It includes a heading whose explicit
+margin equals the browser default. This checks only the first block's
+position. It does not measure line height or compare live sites.

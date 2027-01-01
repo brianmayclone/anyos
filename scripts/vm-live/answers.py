@@ -62,6 +62,11 @@ class Lock:
     def chosen(self):
         return "hash" in self._load()
 
+    def owner(self, who):
+        """Whether this visitor chose the PIN, or may still choose it."""
+        data = self._load()
+        return "hash" not in data or data.get("who") in (who, None)
+
     def sign_in(self, pin, who):
         """The first PIN is kept. Returns the token for this browser."""
         with self.guard:

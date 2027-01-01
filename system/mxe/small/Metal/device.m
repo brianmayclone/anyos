@@ -13,7 +13,19 @@ static void surfaces(NSArray *all, const char *name) {
 void MXESurfacesBegin(NSArray *all) { surfaces(all, "MXESurfaceBegin"); }
 void MXESurfacesEnd(NSArray *all) { surfaces(all, "MXESurfaceEnd"); }
 @implementation MXEDevice
-- (NSString *)name { char t[256] = ""; CALL(NAME, t, sizeof t, 0, 0); return @(t); } - (uint64_t)mxeNumbers { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return n[0] | (uint64_t)n[1] << 32; } - (uint64_t)registryID { return 0x100001003; /* in the registry of IOKit */ } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return !n[2]; /* programs keep what only the card uses in private buffers, if it has memory of its own */ } - (NSUInteger)location { return 0; } - (NSUInteger)locationNumber { return 0; } - (uint64_t)maxTransferRate { return 0; } - (id)retain { return self; } - (oneway void)release { }
+- (NSString *)name {
+  char text[256] = "";
+  CALL(NAME, text, sizeof text, 0, 0);
+  // Only strip the transport wrapper. Device names may themselves contain parentheses.
+  static const char prefix[] = "Virtio-GPU Venus (";
+  size_t end = strlen(text);
+  if (end > sizeof prefix && !strncmp(text, prefix, sizeof prefix - 1) && text[end - 1] == ')') {
+    text[end - 1] = 0;
+    return @(text + sizeof prefix - 1);
+  }
+  return @(text);
+}
+- (uint64_t)mxeNumbers { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return n[0] | (uint64_t)n[1] << 32; } - (uint64_t)registryID { return 0x100001003; /* in the registry of IOKit */ } - (BOOL)isLowPower { return NO; } - (BOOL)isHeadless { return NO; } - (BOOL)isRemovable { return NO; } - (BOOL)hasUnifiedMemory { uint32_t n[3] = {0}; CALL(NAME, NULL, 0, n, 0); return !n[2]; /* programs keep what only the card uses in private buffers, if it has memory of its own */ } - (NSUInteger)location { return 0; } - (NSUInteger)locationNumber { return 0; } - (uint64_t)maxTransferRate { return 0; } - (id)retain { return self; } - (oneway void)release { }
 - (uint64_t)recommendedMaxWorkingSetSize { return [[NSProcessInfo processInfo] physicalMemory] / 2; } - (NSUInteger)maxBufferLength { return (NSUInteger)1 << 30; } - (NSUInteger)currentAllocatedSize { return 0; } - (NSUInteger)maxThreadgroupMemoryLength { return 32768; } - (MTLSize)maxThreadsPerThreadgroup { return (MTLSize){1024, 1024, 1024}; } - (NSUInteger)argumentBuffersSupport { return 0; } - (NSUInteger)readWriteTextureSupport { return 2; } - (NSUInteger)maxArgumentBufferSamplerCount { return 0; }
 // Families: Mac 1 and 2, Common 1 to 3. Programs for Apple's processors also see Apple 1 to 7, as on the first of these Macs. No Mac with an Intel processor had those.
 #ifdef __aarch64__

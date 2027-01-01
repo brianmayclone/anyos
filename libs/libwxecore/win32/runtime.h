@@ -20,6 +20,10 @@ static inline u32 teb(void) {
     __asm__ volatile("movl %%fs:0x18, %0" : "=r"(t));
     return t;
 }
+// Set while Wow64DisableWow64FsRedirection is active on this thread.
+#define NATIVE_FOLDER (*(u32 *)PTR(teb() + 0x850))
+// The Windows error behind errno, as __doserrno of the C runtime gives it.
+#define SYSTEM_ERRNO (*(u32 *)PTR(teb() + 0x854))
 void __stdcall Sleep(u32);
 u32 __stdcall GetTickCount(void);
 extern u32 wxe_call8(u32, u32, u32, u32, u32, u32, u32, u32, u32);
@@ -48,6 +52,8 @@ u32 __stdcall GetNextDlgTabItem(u32 dialog, u32 current, int back);
 int wxe_read_image(void *stream, u8 **bytes, u32 *size);
 int wxe_png(const u8 *p, u32 size, u32 max_side, u32 *width, u32 *height, u32 **pixels);
 
+void wxe_release_dialog_font(u32 font);
+void wxe_bind_font(u32 hwnd, u32 font);
 u32 wxe_font_message(u32 hwnd, u32 msg, u32 font);
 void wxe_release_window_dc(u32 hwnd);
 void wxe_owe_erase(u32 window, const int *rect); // see erase32.h

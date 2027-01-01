@@ -356,8 +356,9 @@ fn recoloured_symbol(pixels: &[u32], color: u32) -> Option<Vec<u32>> {
 
 /// Programs hand over a symbol for 100 % or one that already has the size of
 /// the display. The first grows with the text, the second stays as it is.
+/// Neither covers the text, also when the display changes its scale later.
 fn drawn_icon_side(given: u32, scaled: u32, room: u32) -> u32 {
-    given.max(scaled.min(room))
+    given.max(scaled).min(room)
 }
 
 impl Control for TreeView {
@@ -487,7 +488,9 @@ impl Control for TreeView {
 
             // Text
             if !node.text.is_empty() {
-                let text_color = if node.text_color != 0 {
+                // Colours of single rows are chosen for the background of the list.
+                let on_selection = is_selected && b.style.active_bg == 0;
+                let text_color = if node.text_color != 0 && !on_selection {
                     node.text_color
                 } else if is_selected && b.style.active_text != 0 {
                     b.style.active_text

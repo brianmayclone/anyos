@@ -85,16 +85,13 @@ fn format_percent(part: u64, total: u64) -> String {
 }
 
 fn format_items(files: u32, dirs: u32) -> String {
-    use anyos_std::i18n::{t, tf};
-    let files = match files {
-        1 => String::from(t("1 file")),
-        n => tf("{} files", &[&n]),
-    };
-    match dirs {
-        0 => files,
-        1 => format!("{}, {}", files, t("1 folder")),
-        n => format!("{}, {}", files, tf("{} folders", &[&n])),
+    use anyos_std::i18n::count;
+    let files = count(files as u64, "1 file", "{} files [few]", "{} files");
+    if dirs == 0 {
+        return files;
     }
+    let folders = count(dirs as u64, "1 folder", "{} folders [few]", "{} folders");
+    format!("{}, {}", files, folders)
 }
 
 fn chart_background() -> u32 {

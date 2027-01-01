@@ -1333,9 +1333,12 @@ typedef struct {
     u32 first, count, root;
     int deep;
 } Branch;
+// Every branch consumes at least one step. WiX themes query more than
+// sixteen control types in one union of single-step paths.
+enum { QUERY_STEPS = 32 };
 typedef struct {
-    Step steps[32];
-    Branch branches[16];
+    Step steps[QUERY_STEPS];
+    Branch branches[QUERY_STEPS];
     Predicate *pool;
     const u16 *bindings;
     u32 used;
@@ -1785,7 +1788,7 @@ static u32 query_branch(Object *o, const u16 **cursor, Branch *b, u32 *used, int
         }
     }
     for (;;) {
-        if (*used == 32)
+        if (*used == QUERY_STEPS)
             return INVALID;
         Step *step = &q->steps[(*used)++];
         ++b->count;

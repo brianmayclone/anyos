@@ -179,6 +179,14 @@ pub extern "C" fn anyui_tabbar_set_pinned(id: ControlId, count: u32, menu: Contr
     }
 }
 
+/// A tab that is at work shows a small turning ring in place of its icon.
+#[no_mangle]
+pub extern "C" fn anyui_tabbar_set_busy(id: ControlId, tab: u32, busy: u32) {
+    if let Some(bar) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_tabbar) {
+        bar.set_busy(tab as usize, busy != 0);
+    }
+}
+
 /// The tab that was pressed last, for its context menu. u32::MAX is none.
 #[no_mangle]
 pub extern "C" fn anyui_tabbar_get_pressed(id: ControlId) -> u32 {

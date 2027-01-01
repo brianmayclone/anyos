@@ -346,6 +346,12 @@ pub(crate) fn rename(old: &str, new: &str) -> Result<(), FsError> {
     retire(new, || super::rename(old, new))
 }
 
+/// `change` puts something else in the place of `path`. Whoever has the old file
+/// open keeps it.
+pub(super) fn replacing(path: &str, change: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
+    retire(path, change)
+}
+
 /// The same for the file behind an open description. It fails if that file does
 /// not have the name `old` any more.
 pub(crate) fn rename_open(id: u32, old: &str, new: &str) -> Result<(), FsError> {
@@ -516,6 +522,13 @@ impl Anonymous {
                 seals: if allow_sealing { 0 } else { SEAL_SEAL },
             }),
         })
+    }
+
+    /// Memory for a caller that needs no descriptor.
+    pub(crate) fn unnamed(name: &str, size: u64) -> Result<Arc<Self>, FsError> {
+        let file = Self::new(Object::empty(), Label::Memfd(String::from(name)), false);
+        file.data.lock().object.extend(size)?;
+        Ok(file)
     }
 
     pub(super) fn truncate(&self, size: u64) -> Result<(), FsError> {

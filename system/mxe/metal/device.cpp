@@ -1,48 +1,124 @@
 #include "kept.h"
 #include "shared.h"
 #include <algorithm>
+#include <memory>
 #include <new>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
 #include <vector>
 
 namespace metal {
-static Device *start(decltype(Device::driver) driver) {
-  auto *d = new (std::nothrow) Device{}; if (!d) return nullptr; d->driver = driver; auto get = [&](const char *n) { return driver(d->instance, n); };
-#define I(n) auto n = reinterpret_cast<PFN_vk##n>(get("vk" #n)); if (!n) { delete d; return nullptr; }
-  I(CreateInstance) VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO}; app.pApplicationName = "MXE"; app.apiVersion = VK_API_VERSION_1_3; VkInstanceCreateInfo in{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; in.pApplicationInfo = &app;
-  if (CreateInstance(&in, nullptr, &d->instance)) { delete d; return nullptr; }
-  I(EnumeratePhysicalDevices) I(GetPhysicalDeviceFeatures2) I(GetPhysicalDeviceProperties) I(GetPhysicalDeviceMemoryProperties) I(GetPhysicalDeviceQueueFamilyProperties) I(CreateDevice) I(GetDeviceQueue) I(EnumerateDeviceExtensionProperties)
-  uint32_t n = 1; if (EnumeratePhysicalDevices(d->instance, &n, &d->physical) < 0 || !n) { delete d; return nullptr; }
-  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p); strncpy(d->name, p.deviceName, sizeof d->name - 1); d->vendor = p.vendorID; d->model = p.deviceID; d->apart = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
-  VkQueueFamilyProperties families[16]; n = 16; GetPhysicalDeviceQueueFamilyProperties(d->physical, &n, families); uint32_t f = 0; while (f < n && (families[f].queueFlags & 3) != 3) f++; if (p.apiVersion < VK_API_VERSION_1_3 || f == n) { delete d; return nullptr; } d->family = f;
+// Each candidate gets fresh state, but all share one Vulkan instance.
+static Device *openDevice(decltype(Device::driver) driver, VkInstance instance,
+                          VkPhysicalDevice physical, PFN_vkDestroyDevice destroyDevice) {
+  auto discard = [&](Device *d) {
+    if (d->device) destroyDevice(d->device, nullptr);
+    delete d;
+  };
+  std::unique_ptr<Device, decltype(discard)> d(new (std::nothrow) Device{}, discard);
+  if (!d) return nullptr;
+  d->driver = driver;
+  d->instance = instance;
+  d->physical = physical;
+  auto get = [&](const char *n) { return driver(instance, n); };
+#define I(n) auto n = reinterpret_cast<PFN_vk##n>(get("vk" #n)); if (!n) return nullptr;
+  I(GetPhysicalDeviceFeatures2) I(GetPhysicalDeviceProperties) I(GetPhysicalDeviceMemoryProperties) I(GetPhysicalDeviceQueueFamilyProperties) I(CreateDevice) I(GetDeviceQueue) I(EnumerateDeviceExtensionProperties)
+  VkPhysicalDeviceProperties p; GetPhysicalDeviceProperties(d->physical, &p);
+  // A working Windows Vulkan driver can itself expose a CPU renderer.
+  // Keep CPU work local instead of going through the service for it.
+  if (driver == mxe_venus_proc && p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) return nullptr;
+  strncpy(d->name, p.deviceName, sizeof d->name - 1); d->vendor = p.vendorID; d->model = p.deviceID; d->apart = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; GetPhysicalDeviceMemoryProperties(d->physical, &d->memory);
+  VkQueueFamilyProperties families[16]; uint32_t n = 16; GetPhysicalDeviceQueueFamilyProperties(d->physical, &n, families); uint32_t f = 0; while (f < n && (families[f].queueFlags & 3) != 3) f++; if (p.apiVersion < VK_API_VERSION_1_3 || f == n) return nullptr; d->family = f;
   // Shaders of Metal follow addresses, so a device without them is of no use.
   VkPhysicalDeviceVulkan13Features v13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES}; VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &v13}; VkPhysicalDeviceVulkan11Features v11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &v12}; VkPhysicalDeviceFeatures2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v11};
   VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR read{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR}; VkPhysicalDeviceRasterizationOrderAttachmentAccessFeaturesEXT order{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_FEATURES_EXT};
-  uint32_t have = 0; EnumerateDeviceExtensionProperties(d->physical, nullptr, &have, nullptr); std::vector<VkExtensionProperties> list(have); EnumerateDeviceExtensionProperties(d->physical, nullptr, &have, list.data());
+  uint32_t have = 0;
+  if (EnumerateDeviceExtensionProperties(d->physical, nullptr, &have, nullptr) != VK_SUCCESS) return nullptr;
+  std::vector<VkExtensionProperties> list(have);
+  if (have && EnumerateDeviceExtensionProperties(d->physical, nullptr, &have, list.data()) != VK_SUCCESS) return nullptr;
+  list.resize(have);
   const char *reading = VK_KHR_DYNAMIC_RENDERING_LOCAL_READ_EXTENSION_NAME, *ordering = VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME; auto has = [&](const char *n) { for (const VkExtensionProperties &x : list) if (!strcmp(x.extensionName, n)) return true; return false; };
   if (has(reading)) { read.pNext = v13.pNext; v13.pNext = &read; } if (has(ordering)) { order.pNext = v13.pNext; v13.pNext = &order; }
-  GetPhysicalDeviceFeatures2(d->physical, &all); if (!v12.bufferDeviceAddress || !v13.dynamicRendering || !v12.shaderFloat16 || !v12.shaderInt8 || !v12.descriptorBindingPartiallyBound || !v11.shaderDrawParameters || !all.features.shaderInt64) { delete d; return nullptr; }
+  GetPhysicalDeviceFeatures2(d->physical, &all); if (!v12.bufferDeviceAddress || !v13.dynamicRendering || !v12.shaderFloat16 || !v12.shaderInt8 || !v12.descriptorBindingPartiallyBound || !v11.shaderDrawParameters || !all.features.shaderInt64) return nullptr;
   float first = 1; VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}; q.queueFamilyIndex = f; q.queueCount = 1; q.pQueuePriorities = &first; VkDeviceCreateInfo c{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &all}; c.queueCreateInfoCount = 1; c.pQueueCreateInfos = &q;
   const char *shared = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME, *rows = VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME, *used[4]; bool sharing = false; c.ppEnabledExtensionNames = used; 
   for (const VkExtensionProperties &x : list) { if (!strcmp(x.extensionName, shared)) { sharing = true; used[c.enabledExtensionCount++] = shared; } if (!strcmp(x.extensionName, rows)) { d->explicit_rows = true; used[c.enabledExtensionCount++] = rows; } }
-  if (has(reading)) used[c.enabledExtensionCount++] = reading; if (has(ordering)) used[c.enabledExtensionCount++] = ordering; d->fetch = read.dynamicRenderingLocalRead; d->ordered = d->fetch && order.rasterizationOrderColorAttachmentAccess;
+  if (has(reading)) used[c.enabledExtensionCount++] = reading; if (has(ordering)) used[c.enabledExtensionCount++] = ordering; d->fetch = read.dynamicRenderingLocalRead; d->each_sample = all.features.sampleRateShading; d->ordered = d->fetch && order.rasterizationOrderColorAttachmentAccess;
   // Without a graphics card, threads of the driver do the work. They get what
   // the program leaves, or its sound has gaps. They take over the priority of
   // this thread, which is lowered only if it may go up again.
   bool behind = !setpriority(PRIO_PROCESS, 0, -1) && !setpriority(PRIO_PROCESS, 0, 1);
-  VkResult made = CreateDevice(d->physical, &c, nullptr, &d->device); if (behind) setpriority(PRIO_PROCESS, 0, 0);
-  if (made) { delete d; return nullptr; } GetDeviceQueue(d->device, f, 0, &d->queue);
-#define F(n) if (!(d->n = reinterpret_cast<PFN_vk##n>(get("vk" #n)))) { delete d; return nullptr; }
+  VkDevice created;
+  VkResult made = CreateDevice(d->physical, &c, nullptr, &created); if (behind) setpriority(PRIO_PROCESS, 0, 0);
+  if (made != VK_SUCCESS) return nullptr;
+  d->device = created;
+  GetDeviceQueue(d->device, f, 0, &d->queue);
+#define F(n) if (!(d->n = reinterpret_cast<PFN_vk##n>(get("vk" #n)))) return nullptr;
   MXE_VULKAN(F)
 #undef F
 #undef I
   if (sharing) d->GetMemoryHostPointerPropertiesEXT = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(get("vkGetMemoryHostPointerPropertiesEXT"));
+  return d.release();
+}
+
+static Device *start(decltype(Device::driver) driver) {
+  auto create = reinterpret_cast<PFN_vkCreateInstance>(driver(nullptr, "vkCreateInstance"));
+  if (!create) return nullptr;
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.pApplicationName = "MXE";
+  app.apiVersion = VK_API_VERSION_1_3;
+  VkInstanceCreateInfo in{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  in.pApplicationInfo = &app;
+  VkInstance instance;
+  if (create(&in, nullptr, &instance) != VK_SUCCESS) return nullptr;
+  auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(driver(instance, "vkDestroyInstance"));
+  if (!destroy) return nullptr;
+  auto discard = [destroy](VkInstance i) { destroy(i, nullptr); };
+  std::unique_ptr<VkInstance_T, decltype(discard)> owner(instance, discard);
+  auto destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(driver(instance, "vkDestroyDevice"));
+  auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(driver(instance, "vkEnumeratePhysicalDevices"));
+  if (!destroyDevice || !enumerate) return nullptr;
+
+  // A CPU can precede a usable GPU. Refresh a growing list, but never
+  // let hotplug keep a program from reaching its local fallback.
+  std::vector<VkPhysicalDevice> devices;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    uint32_t count = 0;
+    if (enumerate(instance, &count, nullptr) != VK_SUCCESS || !count) return nullptr;
+    devices.resize(count);
+    VkResult result = enumerate(instance, &count, devices.data());
+    if (result != VK_SUCCESS && result != VK_INCOMPLETE) return nullptr;
+    devices.resize(count);
+    if (result == VK_SUCCESS) break;
+  }
+  for (auto physical : devices) {
+    if (Device *d = openDevice(driver, instance, physical, destroyDevice)) {
+      owner.release();
+      return d;
+    }
+  }
+  return nullptr;
+}
+
+// Venus reaches the graphics card through the kernel of anyOS. Without one, the processor draws.
+Device *device() {
+  static Device *d = [] {
+    Device *chosen = start(mxe_venus_proc);
+    if (!chosen) chosen = start(vk_icdGetInstanceProcAddr);
+    if (chosen) {
+      const bool venus = chosen->driver == mxe_venus_proc;
+      // The test switch changes memory handling, never the selected driver.
+      chosen->card = venus || getenv("MXE_METAL_CARD") != nullptr;
+      const char *mode = getenv("MXE_METAL");
+      if (mode && !strcmp(mode, "trace"))
+        fprintf(stderr, "MXE Metal: %s device \"%s\"\n", venus ? "Venus" : "local", chosen->name);
+    }
+    return chosen;
+  }();
   return d;
 }
-// Venus reaches the graphics card through the kernel of anyOS. Without one, the processor draws.
-Device *device() { static Device *d = [] { Device *card = start(mxe_venus_proc); if (card) { card->card = true; return card; } Device *d = start(vk_icdGetInstanceProcAddr); if (d) d->card = getenv("MXE_METAL_CARD") != nullptr; /* tests the ways of a card without one */ return d; }(); return d; }
 
 int Device::kind(uint32_t allowed, VkMemoryPropertyFlags wanted) const { for (uint32_t i = 0; i < memory.memoryTypeCount; i++) if (allowed >> i & 1 && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return int(i); return -1; }
 

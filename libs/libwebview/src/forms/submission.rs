@@ -7,16 +7,17 @@ impl WebView {
         let Some(form_id) = self.find_form_for_node(node_id) else {
             return true;
         };
-        let submitter = self.node_is_submit_button(node_id);
-        if self.submission_method(form_id, node_id).eq_ignore_ascii_case("dialog") {
-            self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::DialogSubmit {
-                submitter: submitter.then_some(node_id as i64),
-            });
-            return false;
-        }
-        self.dispatch_dom_event_and_apply(form_id, "submit", &js::EventData::Submit {
-            submitter: submitter.then_some(node_id as i64),
-        })
+        let submitter = self.node_is_submit_button(node_id).then_some(node_id as i64);
+        let dialog = self.submission_method(form_id, node_id).eq_ignore_ascii_case("dialog");
+        let event = if dialog {
+            js::EventData::DialogSubmit { submitter }
+        } else {
+            js::EventData::Submit { submitter }
+        };
+        let previous = self.dom_focus();
+        let allowed = self.dispatch_dom_event_and_apply(form_id, "submit", &event);
+        self.sync_click_focus(previous);
+        allowed && !dialog
     }
 
     /// Dispatch a cancelable `submit` event for the form containing a control.
@@ -38,6 +39,29 @@ impl WebView {
             }
         }
         dom.attr(form_id, "method").unwrap_or("GET")
+    }
+
+    /// A named child browsing context can receive a form even when its
+    /// element has no layout box. Resolve names in document order.
+    pub fn form_target_frame(&self, node: usize) -> Option<usize> {
+        let dom = self.dom()?;
+        let form = self.find_form_for_node(node)?;
+        let button = self.node_is_submit_button(node);
+        let name = dom.attr(node, "formtarget").filter(|_| button)
+            .or_else(|| dom.attr(form, "target"))?;
+        if name.is_empty() || name.starts_with('_') {
+            return None;
+        }
+        let mut stack = alloc::vec![0];
+        while let Some(id) = stack.pop() {
+            if dom.tag(id) == Some(dom::Tag::Iframe) && dom.attr(id, "name") == Some(name) {
+                return Some(id);
+            }
+            if dom.tag(id) != Some(dom::Tag::Template) && !dom.is_shadow_root(id) {
+                stack.extend(dom.get(id).children.iter().rev().copied());
+            }
+        }
+        None
     }
 
     /// Find the form action URL, method, and enctype for a submit button identified by DOM node_id.
@@ -166,12 +190,26 @@ impl WebView {
                 ));
                 continue;
             }
+            if tag == Some(dom::Tag::Select) && dom.attr(id, "multiple").is_none()
+                && controls.get(&id).is_none_or(|fc| fc.control_id == 0)
+            {
+                let choice = dom::single_selection(id, |n, key| dom.attr(n, key),
+                    &dom.select_option_nodes(id), |n| dom.get(n).parent);
+                if let Some(option) = choice {
+                    let group = dom.get(option).parent.filter(|&p| p != id);
+                    if dom.attr(option, "disabled").is_none() && !group.is_some_and(|p| dom.attr(p, "disabled").is_some()) {
+                        let value = dom.attr(option, "value").map_or_else(|| String::from(dom.text_content(option).trim()), String::from);
+                        data.push((String::from(name), value));
+                    }
+                }
+                continue;
+            }
             let Some(fc) = controls.get(&id) else {
                 // Not on the page, for example display:none. It counts all the same.
                 let value = match tag {
                     Some(dom::Tag::Button) => None,
                     Some(dom::Tag::Select) => {
-                        let options = Self::select_option_nodes(dom, id);
+                        let options = dom.select_option_nodes(id);
                         options.iter().find(|&&option| dom.attr(option, "selected").is_some()).or(options.first())
                             .map(|&option| dom.attr(option, "value").map_or_else(|| String::from(dom.text_content(option).trim()), String::from))
                     }
@@ -195,37 +233,13 @@ impl WebView {
                     let val = core::str::from_utf8(&buf[..len as usize]).unwrap_or("");
                     data.push((String::from(name), String::from(val)));
                 }
-                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week => {
+                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time
+                | FormFieldKind::DatetimeLocal => {
                     if fc.control_id == 0 {
                         continue;
                     }
-                    // DatePicker stores packed u32: unpack to ISO date string.
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let val = format_packed_date(packed, fc.kind);
-                    data.push((String::from(name), val));
-                }
-                FormFieldKind::Time => {
-                    if fc.control_id == 0 {
-                        continue;
-                    }
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let val = format_packed_time(packed);
-                    data.push((String::from(name), val));
-                }
-                FormFieldKind::DatetimeLocal => {
-                    if fc.control_id == 0 {
-                        continue;
-                    }
-                    let ctrl = ui::Control::from_id(fc.control_id);
-                    let packed = ctrl.get_state();
-                    let date_part = format_packed_date(packed, FormFieldKind::Date);
-                    let time_part = format_packed_time(packed);
-                    let mut val = date_part;
-                    val.push('T');
-                    val.push_str(&time_part);
-                    data.push((String::from(name), val));
+                    let packed = ui::Control::from_id(fc.control_id).get_state();
+                    data.push((String::from(name), picked_date(packed, dom.attr(id, "value").unwrap_or(""), fc.kind)));
                 }
                 FormFieldKind::Color => {
                     if fc.control_id == 0 {
@@ -274,14 +288,14 @@ impl WebView {
                     if fc.control_id == 0 {
                         let checked = dom.attr(fc.node_id, "checked").is_some();
                         if checked {
-                            let val = dom.attr(fc.node_id, "value").unwrap_or("");
+                            let val = dom.attr(fc.node_id, "value").unwrap_or("on");
                             data.push((String::from(name), String::from(val)));
                         }
                         continue;
                     }
                     let ctrl = ui::Control::from_id(fc.control_id);
                     if ctrl.get_state() != 0 {
-                        let val = dom.attr(fc.node_id, "value").unwrap_or("");
+                        let val = dom.attr(fc.node_id, "value").unwrap_or("on");
                         data.push((String::from(name), String::from(val)));
                     }
                 }
@@ -297,7 +311,7 @@ impl WebView {
                 }
                 FormFieldKind::Select => {
                     if fc.control_id == 0 {
-                        let option_nodes = Self::select_option_nodes(dom, fc.node_id);
+                        let option_nodes = dom.select_option_nodes(fc.node_id);
                         let mut selected_value = None;
                         for option_id in option_nodes {
                             if dom.attr(option_id, "selected").is_some() {

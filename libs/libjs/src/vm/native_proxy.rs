@@ -618,49 +618,25 @@ pub fn reflect_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub fn reflect_set_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let proto = args.get(1).cloned().unwrap_or(JsValue::Null);
-    let new_proto = match &proto {
-        JsValue::Object(p) => Some(JsValue::Object(p.clone())),
-        JsValue::Array(a) => Some(JsValue::Array(a.clone())),
-        JsValue::Function(f) => Some(JsValue::Function(f.clone())),
-        JsValue::Null => None,
-        _ => {
-            let err = vm.make_type_error("Object prototype may only be an Object or null");
-            vm.throw_native(err);
-            return JsValue::Undefined;
-        }
-    };
-    match &target {
-        JsValue::Object(obj) => {
-            super::native_object::object_set_prototype_of(vm, &[target.clone(), proto.clone()]);
-            if vm.pending_exception.is_some() {
-                JsValue::Undefined
-            } else {
-                JsValue::Bool(true)
-            }
-        }
-        JsValue::Array(arr) => {
-            let mut a = arr.borrow_mut();
-            match new_proto {
-                Some(proto) => {
-                    a.properties
-                        .insert(String::from("__proto__"), Property::hidden(proto));
-                }
-                None => {
-                    a.properties
-                        .insert(String::from("__proto__"), Property::hidden(JsValue::Null));
-                }
-            }
-            JsValue::Bool(true)
-        }
-        JsValue::Function(func) => {
-            func.borrow_mut().object_proto = new_proto;
-            JsValue::Bool(true)
-        }
-        _ => {
-            let err = vm.make_type_error("Reflect.setPrototypeOf called on non-object");
-            vm.throw_native(err);
-            JsValue::Undefined
-        }
+    if !matches!(proto, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) | JsValue::Null) {
+        let err = vm.make_type_error("Object prototype may only be an Object or null");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
+    if !matches!(target, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let err = vm.make_type_error("Reflect.setPrototypeOf called on non-object");
+        vm.throw_native(err);
+        return JsValue::Undefined;
+    }
+    // A refusal is an answer here, not an error.
+    if vm.prototype_closes_circle(&target, &proto) {
+        return JsValue::Bool(false);
+    }
+    super::native_object::object_set_prototype_of(vm, &[target, proto]);
+    if vm.pending_exception.is_some() {
+        JsValue::Undefined
+    } else {
+        JsValue::Bool(true)
     }
 }
 

@@ -4,7 +4,6 @@
 // through the interface of anyOS and offers no functions while WxeVulkanCard
 // says no. wxe-vulkan.dll then computes on the processor, inside the program.
 #include "card.h"
-#include "factory.h"
 
 __declspec(dllimport) uintptr_t LoadLibraryW(const uint16_t *);
 __declspec(dllimport) int FreeLibrary(uintptr_t);
@@ -12,7 +11,7 @@ __declspec(dllimport) int SwitchToThread(void);
 __declspec(dllimport) void *GetProcAddress(uintptr_t, const char *);
 __declspec(dllimport) unsigned WxeVenusCaps(unsigned *, unsigned);
 
-enum { ONLY_A_CARD = 1u << 31 }; // Otherwise the graphics service would answer.
+enum { ONLY_A_CARD = 1u << 31 }; // Otherwise the processor would answer as well.
 enum { UNKNOWN, CARD, PROCESSOR };
 static unsigned choice;
 
@@ -61,9 +60,6 @@ void card_find(void) {
 }
 // The adapter of a device whose creator did not name one.
 Object *card_adapter(void) {
-    static DxBackend card = {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1, NULL, NULL};
-    const AdapterDesc *found = WxeVulkanCard() ? dx_venus_adapter(0) : NULL;
-    if (!found) return &dx_backends[0].adapter;
-    __atomic_store_n(&card.venus, found, __ATOMIC_RELEASE);
-    return &card.adapter;
+    DxBackend *first = WxeVulkanCard() ? dx_first_venus() : NULL;
+    return first ? &first->adapter : &dx_backends[0].adapter;
 }

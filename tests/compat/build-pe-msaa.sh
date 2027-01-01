@@ -22,7 +22,8 @@ build_msaa() {
     make_imports user32 RegisterClassExW@4 CreateWindowExW@48 DefWindowProcW@16 DestroyWindow@4
     make_imports ole32 CoInitializeEx@8 CoUninitialize@0 CoCreateInstance@20 CoTaskMemFree@4
     make_imports oleaut32 SysAllocStringLen@8 SysStringLen@4 SysFreeString@4
-    make_imports oleacc AccessibleObjectFromWindow@16
+    make_imports oleacc AccessibleObjectFromWindow@16 CreateStdAccessibleObject@16 \
+        LresultFromObject@12 ObjectFromLresult@16 WindowFromAccessibleObject@8
     clang --target="$target-pc-windows-msvc" -O2 -ffreestanding -fno-stack-protector \
         -Wall -Wextra -Werror -c "$(dirname "$0")/windows_msaa.c" -o "$work/msaa.obj"
     lld-link /machine:"$machine" /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" \

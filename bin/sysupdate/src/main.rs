@@ -5,7 +5,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
-use libdevices::{drivers, model, windows};
+use libdevices::{display, drivers, model, windows};
 use libtls::crypto;
 mod release;
 mod retired;
@@ -14,8 +14,10 @@ use release::{verify, KEY_BYTES};
 
 anyos_std::entry!(main);
 
+mod driver_folder;
 mod driver_index;
 mod driver_update;
+mod package_file;
 mod windows_update;
 mod transaction;
 use libupdate::manifest::{self, version};
@@ -23,6 +25,28 @@ use libupdate::manifest::{self, version};
 const RELEASES: &str = "https://api.github.com/repos/brianmayclone/anyos/releases/latest";
 const CURRENT: &str = env!("ANYOS_VERSION");
 type Result<T> = core::result::Result<T, &'static str>;
+
+/// Held while the stored drivers change. Only administrators can open it.
+const DRIVERS: &str = "/System/Drivers/nt.lock";
+/// Wait a moment until no other updater holds this file. The answer holds it
+/// until it is dropped. A lock ends with its process, so none stays behind.
+fn only_one(path: &str) -> Result<fs::File> {
+    /// Rights for the owner only
+    const MINE: u16 = 0xF00;
+    if fs::lstat(path, &mut [0; 7]) != 0 {
+        fs::write_bytes(path, b"").map_err(|_| "storage")?;
+        if fs::chmod(path, MINE) != 0 {
+            return Err("storage");
+        }
+    }
+    for _ in 0..50 {
+        if let Ok(file) = fs::File::open_with(path, fs::O_EXLOCK) {
+            return Ok(file);
+        }
+        process::sleep(200);
+    }
+    Err("busy")
+}
 
 fn main() {
     if let Err(code) = run() {
@@ -113,15 +137,35 @@ fn run() -> Result<()> {
             _ => windows_update::run(address),
         };
     }
+    if matches!(action, "driver-add" | "driver-remove") {
+        return driver_folder::run(raw);
+    }
     if action.starts_with("driver-") {
         return driver_update::run(action, args);
     }
-    let install = matches!(action, "install" | "install-local");
+    let mut args = args.peekable();
+    if action == "install-all" {
+        // One question for all of it, so nothing here ends the rest.
+        if process::getuid() != 0 {
+            return Err("admin");
+        }
+        while let Some(address) = args.next_if(|s| s.as_bytes().get(2) == Some(&b':')) {
+            println!("DRIVER NEXT");
+            if let Err(code) = windows_update::install(address) {
+                println!("UPDATE ERROR {}", code);
+            }
+        }
+        if args.peek().is_none() {
+            return Ok(());
+        }
+        println!("DRIVER NEXT");
+    }
+    let install = matches!(action, "install" | "install-all" | "install-local");
     if install && process::getuid() != 0 {
         return Err("admin");
     }
     let local = match action {
-        "check" | "install" => None,
+        "check" | "install" | "install-all" => None,
         "check-local" | "install-local" => Some(
             args.next()
                 .filter(|s| s.starts_with('/') && s.len() <= 215)

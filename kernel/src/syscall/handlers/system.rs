@@ -669,17 +669,7 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             bytes.len() as u32
         }
         // Commit of the kernel sources, with "+" when they were changed.
-        22 => {
-            let source = crate::boot::SOURCE.as_bytes();
-            if buf_size == 0 || source.is_empty() {
-                return source.len() as u32;
-            }
-            if buf_ptr == 0 || (buf_size as usize) < source.len()
-                || !copy_to_user_bytes(buf_ptr, source, source.len()) {
-                return u32::MAX;
-            }
-            source.len() as u32
-        }
+        22 => copy_text(crate::boot::SOURCE, buf_ptr, buf_size),
         // What programs keep awake: 1 display, 2 system. Reading uses up
         // requests that count once, so this is for the session only.
         23 => {
@@ -706,8 +696,33 @@ pub fn sys_sysinfo(cmd: u32, buf_ptr: u64, buf_size: u32) -> u32 {
             }
             if copy_to_user_bytes(buf_ptr, &out, 40) { 40 } else { u32::MAX }
         }
+        // Version of this kernel. The system can be newer if an update could
+        // not replace the kernel.
+        26 => copy_text(option_env!("ANYOS_VERSION").unwrap_or(""), buf_ptr, buf_size),
+        // The length of the record, which is only written if it fits.
+        #[cfg(target_arch = "x86_64")]
+        27 => {
+            // It would tell others when somebody types.
+            if crate::task::scheduler::current_thread_capabilities() & crate::task::capabilities::CAP_DEVICE == 0 {
+                return u32::MAX;
+            }
+            let record = crate::arch::x86::power::wakeups::record();
+            if buf_size as usize >= record.len() && !copy_to_user_bytes(buf_ptr, &record, record.len()) {
+                return u32::MAX;
+            }
+            record.len() as u32
+        }
         _ => u32::MAX,
     }
+}
+
+/// The length of `text`, which goes to the program if it gave a buffer.
+fn copy_text(text: &str, buf_ptr: u64, buf_size: u32) -> u32 {
+    let fits = buf_ptr != 0 && buf_size as usize >= text.len();
+    if buf_size != 0 && !text.is_empty() && !(fits && copy_to_user_bytes(buf_ptr, text.as_bytes(), text.len())) {
+        return u32::MAX;
+    }
+    text.len() as u32
 }
 
 // =========================================================================
@@ -829,6 +844,7 @@ pub fn sys_kbd_set_layout(layout_id: u32) -> u32 {
     match crate::drivers::layout::layout_id_from_u32(layout_id) {
         Some(id) => {
             crate::drivers::layout::set_layout(id);
+            crate::drivers::input::accent::forget();
             crate::serial_println!("Keyboard layout changed to {:?}", id);
             0
         }
@@ -1114,10 +1130,10 @@ fn orderly_end() {
 /// Full shutdown sequence with proper device teardown:
 ///   Phase 0: Ask Linux programs to end and wait for them, at most 10 seconds
 ///   Phase 1: Sync filesystems (while all processes still have valid handles)
-///   Phase 2: Halt all other CPUs (prevents cascade-kills / scheduler interference)
+///   Phase 2: Stop all remaining user threads
 ///   Phase 3: Show shutdown/reboot screen (direct framebuffer write)
-///   Phase 4: Kill all remaining user threads
-///   Phase 5: Final filesystem sync (flush kernel-side caches)
+///   Phase 4: Final filesystem sync, still with all CPUs: they do the writing
+///   Phase 5: Halt all other CPUs
 ///   Phase 6: Power off or reboot (with robust fallback chain)
 ///
 /// This function does not return.
@@ -1133,6 +1149,8 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     #[cfg(target_arch = "x86_64")]
     {
         crate::drivers::module::own::leaving();
+        crate::drivers::module::graphics_trial::leaving();
+        crate::drivers::network::selection::leaving();
         orderly_end();
     }
 
@@ -1142,6 +1160,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     // ── Phase 1: First filesystem sync ──
     // Sync while processes are still alive so their pending writes are flushed.
     crate::serial_println!("kernel: syncing filesystems...");
+    super::last_sync::limit(is_reboot);
     crate::fs::vfs::end_writeback();
     crate::fs::vfs::sync_all();
     crate::serial_println!("kernel: filesystems synced");
@@ -1156,37 +1175,19 @@ pub fn sys_shutdown(mode: u32) -> u32 {
         }
     }
 
-    // ── Phase 2: Halt all other CPUs ──
-    // Do this BEFORE killing threads so no other CPU can schedule, cascade-kill,
-    // or interfere with our shutdown sequence. After this we are single-threaded.
-    crate::serial_println!("kernel: halting other CPUs...");
-    let calm = crate::fs::vfs::calm();
-    crate::arch::hal::halt_other_cpus();
-    // Their threads wait for the locks of `calm` and would take them along.
-    #[cfg(target_arch = "x86_64")]
-    crate::arch::x86::smp::wait_for_halted_cpus();
-    crate::arch::hal::disable_interrupts();
-    drop(calm);
-
-    // ── Phase 3: Show shutdown/reboot screen ──
-    // Write directly to framebuffer. Other CPUs are halted, compositor is frozen,
-    // so this is safe and the screen will be visible immediately.
-    if !drawn {
-        crate::serial_println!("kernel: displaying {} screen...", action);
-        crate::drivers::shutdown_screen::show();
-    }
-
-    // ── Phase 4: Stop all remaining user threads ──
-    // Threads of the kernel go on, they may hold what the last sync needs.
-    let stopped = crate::task::scheduler::stop_user_threads();
-    crate::serial_println!("kernel: stopped {} threads", stopped);
-
-    // ── Phase 5: Final filesystem sync ──
-    // Flush any remaining kernel-side block cache and storage write caches.
-    crate::serial_println!("kernel: final filesystem sync...");
-    crate::fs::vfs::sync_all();
+    // ── Phases 2 to 5 ──
+    super::last_sync::finish(|| {
+        if !drawn {
+            crate::serial_println!("kernel: displaying {} screen...", action);
+            crate::drivers::shutdown_screen::show();
+        }
+    });
     crate::serial_println!("kernel: done");
+    leave(is_reboot)
+}
 
+/// Power off or restart. Only this processor still runs.
+pub(super) fn leave(is_reboot: bool) -> ! {
     // ── Phase 6: Power off or reboot ──
     #[cfg(target_arch = "x86_64")]
     {
@@ -1226,6 +1227,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
 ///   5. Triple fault (load empty IDT, trigger #UD → CPU reset)
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn reboot_now() -> ! {
+    crate::drivers::serial::finish();
     // Spin helper: brief delay to let the hardware react
     fn spin_brief() {
         for _ in 0..1_000_000u32 {

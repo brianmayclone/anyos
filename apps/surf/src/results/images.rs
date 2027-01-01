@@ -91,7 +91,8 @@ pub(crate) fn handle_image_done(
         return false;
     }
 
-    let _ = headers;
+    let own_origin = !net_worker::from_other_origin(&headers)
+        && st.tabs[tab_index].current_url.as_ref().is_some_and(|page| crate::http::same_origin(page, &url));
     let mut needs_layout = false;
     if let Some(decoded_raster) = decoded_raster {
         if let Some(black_ratio_ppm) = decoded_raster.suspicious_black_ppm {
@@ -119,22 +120,17 @@ pub(crate) fn handle_image_done(
         let alias_count = image_srcs.len().saturating_sub(1);
         let width = decoded_raster.width;
         let height = decoded_raster.height;
-        let mut pixels = decoded_raster.pixels;
-        let last_idx = image_srcs.len().saturating_sub(1);
-        for (idx, image_src) in image_srcs.into_iter().enumerate() {
-            let pixels_for_src = if idx == last_idx {
-                core::mem::take(&mut pixels)
-            } else {
-                pixels.clone()
-            };
-            let webview = &mut st.tabs[tab_index].webview;
-            needs_layout |= if decoded_raster.ratio_only {
-                webview.add_ratio_only_svg(&image_src, pixels_for_src, width, height)
-            } else {
-                webview.add_image_and_get_layout_effect(&image_src, pixels_for_src, width, height)
-            };
-            webview.set_drawing(&image_src, decoded_raster.drawing.clone());
-            st.tabs[tab_index].webview.image_finished(&image_src);
+        let pixels = decoded_raster.pixels;
+        let webview = &mut st.tabs[tab_index].webview;
+        needs_layout |= if decoded_raster.ratio_only {
+            webview.add_ratio_only_svg(&src, pixels, width, height)
+        } else {
+            webview.add_image_and_get_layout_effect(&src, pixels, width, height)
+        };
+        webview.set_drawing(&src, decoded_raster.drawing);
+        webview.image_finished_from(&src, own_origin);
+        for other in &image_srcs[1..] {
+            needs_layout |= webview.share_image(&src, other).unwrap_or(false);
         }
         if alias_count > 0 {
             crate::surf_log!(

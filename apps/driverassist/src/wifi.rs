@@ -83,11 +83,13 @@ fn name(network: &BssInfo) -> &str {
     core::str::from_utf8(&network.ssid[..network.ssid_len]).unwrap_or("")
 }
 
-/// Networks that can be joined with at most a password, the strongest first.
-fn networks() -> Vec<BssInfo> {
+/// Networks that can be joined with at most a password, the strongest first, and
+/// whether one is missing because this adapter does not know its protection.
+fn networks() -> (Vec<BssInfo>, bool) {
     let mut all = radio::wifi_scan_results(128);
     all.iter().for_each(remember);
     all.sort_by_key(|n| core::cmp::Reverse(n.rssi));
+    let missing = all.iter().any(|n| n.security.personal() && !radio::wifi_supports(n.security));
     let mut out: Vec<BssInfo> = Vec::new();
     for network in all {
         let simple = network.security.personal() || network.security == WifiSecurity::Open;
@@ -99,7 +101,7 @@ fn networks() -> Vec<BssInfo> {
             out.push(network);
         }
     }
-    out
+    (out, missing)
 }
 
 /// Overwrites the password in memory.
@@ -269,15 +271,18 @@ impl Form {
                     self.enable(true);
                     self.note.set_text(match radio::wifi_refusal() {
                         Some(WifiRefusal::Password | WifiRefusal::Handshake) => t("That did not work. Check the password.", "Das hat nicht geklappt. Prüfe das Passwort."),
-                        Some(WifiRefusal::Association) => t("No answer. Move closer to the router.", "Keine Antwort. Gehe näher an den Router."),
+                        Some(WifiRefusal::Association) => t("No answer or refused. Move closer or check the router.", "Keine Antwort oder abgelehnt. Gehe näher oder prüfe den Router."),
+                        Some(WifiRefusal::Unsupported) => t("Not supported yet. Set the router to WPA2 or WPA2/WPA3.", "Noch nicht unterstützt. Wähle im Router WPA2 oder WPA2/WPA3."),
                         _ => t("That did not work. Try again or choose another one.", "Das hat nicht geklappt. Versuche es nochmal oder nimm ein anderes."),
                     });
                     return;
                 }
-                let all = networks();
+                let (all, missing) = networks();
                 let mut items = String::from(t("Choose a network", "Netzwerk auswählen"));
                 all.iter().for_each(|n| items.push_str(&format!("|{}", name(n))));
-                self.note.set_text(if all.is_empty() { t("No network was found.", "Es wurde kein Netzwerk gefunden.") } else { "" });
+                self.note.set_text(if missing {
+                    t("Your network is missing? Set the router to WPA2 or WPA2/WPA3.", "Dein Netz fehlt? Wähle im Router WPA2 oder WPA2/WPA3.")
+                } else if all.is_empty() { t("No network was found.", "Es wurde kein Netzwerk gefunden.") } else { "" });
                 *self.networks.borrow_mut() = all;
                 self.list.set_items(&items);
                 self.list.set_selected_index(0);

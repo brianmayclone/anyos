@@ -27,9 +27,13 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) { NSViewNotSizable, NS
 - (BOOL)isDescendantOf:(NSView *)v; - (nullable NSView *)viewWithTag:(NSInteger)t; - (nullable NSView *)hitTest:(NSPoint)p; - (BOOL)mouse:(NSPoint)p inRect:(NSRect)r; - (BOOL)acceptsFirstMouse:(nullable NSEvent *)e;
 - (NSPoint)convertPoint:(NSPoint)p fromView:(nullable NSView *)v; - (NSPoint)convertPoint:(NSPoint)p toView:(nullable NSView *)v; - (NSRect)convertRect:(NSRect)r fromView:(nullable NSView *)v; - (NSRect)convertRect:(NSRect)r toView:(nullable NSView *)v; - (NSSize)convertSize:(NSSize)s fromView:(nullable NSView *)v; - (NSSize)convertSize:(NSSize)s toView:(nullable NSView *)v;
 - (void)resizeSubviewsWithOldSize:(NSSize)s; - (void)resizeWithOldSuperviewSize:(NSSize)s; - (void)layout; - (void)layoutSubtreeIfNeeded;
++ (nullable NSView *)focusView;
+- (void)lockFocus;
+- (BOOL)lockFocusIfCanDraw;
+- (void)unlockFocus;
 - (void)drawRect:(NSRect)r; - (void)display; - (void)displayIfNeeded; @property (strong, nullable) CALayer *layer; - (CALayer *)makeBackingLayer; @property (readonly) BOOL wantsUpdateLayer; - (void)updateLayer;
 - (void)setNeedsDisplayInRect:(NSRect)r;
-- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewDidChangeBackingProperties; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
+- (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewDidChangeBackingProperties; - (void)viewDidChangeEffectiveAppearance; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
 - (void)invalidateIntrinsicContentSize; - (void)updateTrackingAreas; - (void)resetCursorRects;
 @end
 APPKIT_EXTERN NSNotificationName const NSViewFrameDidChangeNotification, NSViewBoundsDidChangeNotification;
@@ -55,9 +59,10 @@ typedef NS_OPTIONS(NSUInteger, NSWindowOcclusionState) { NSWindowOcclusionStateV
 @property NSWindowStyleMask styleMask;
 @property NSInteger level;
 @property NSSize minSize, maxSize, contentMinSize, contentMaxSize;
+@property NSSize minFullScreenContentSize, maxFullScreenContentSize;
 @property (copy, nullable) NSColor *backgroundColor;
 @property CGFloat alphaValue;
-@property BOOL releasedWhenClosed, hasShadow, acceptsMouseMovedEvents, documentEdited, hidesOnDeactivate, opaque;
+@property BOOL releasedWhenClosed, hasShadow, acceptsMouseMovedEvents, documentEdited, canHide, hidesOnDeactivate, opaque;
 @property (readonly, getter=isVisible) BOOL visible;
 @property (readonly, getter=isKeyWindow) BOOL keyWindow;
 @property (readonly, getter=isMainWindow) BOOL mainWindow;

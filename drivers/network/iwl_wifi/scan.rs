@@ -232,7 +232,9 @@ pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
         return None;
     }
     let status = word(data, 12);
-    if status & 0x80b != 3 || !matches!(status & 0x700, 0 | 0x700) {
+    // Bit 3 names a key of the firmware. It can be set for a frame that is still
+    // encrypted, so only bit 11 (decrypted) counts. CCMP checks the content.
+    if status & 0x803 != 3 || !matches!(status & 0x700, 0 | 0x700) {
         return None;
     }
     let length = usize::from(u16::from_le_bytes([data[0], data[1]]));
@@ -260,10 +262,16 @@ pub(super) fn downlink(rx: Layout, data: &mut [u8]) -> Option<&[u8]> {
 pub(super) fn permitted(security: libwifi::WifiSecurity, mpdu: &[u8]) -> bool {
     use libwifi::WifiSecurity::*;
     match (security, mpdu.first(), mpdu.get(1)) {
-        (Open | Wpa2Personal, Some(0xb0 | 0), Some(0)) => true,
+        (Open | Wpa2Personal | Transition | Wpa3Personal, Some(0xb0 | 0), Some(0)) => true,
         (Open, Some(8), Some(1)) => true,
-        (Wpa2Personal, Some(8), Some(0x41)) => (48..=1548).contains(&mpdu.len()),
-        (Wpa2Personal, Some(8), Some(1)) => {
+        // Protected farewell or session query
+        (Wpa2Personal | Transition | Wpa3Personal, Some(0xc0 | 0xd0), Some(0x40)) => {
+            (42..=1548).contains(&mpdu.len())
+        }
+        (Wpa2Personal | Transition | Wpa3Personal, Some(8), Some(0x41)) => {
+            (48..=1548).contains(&mpdu.len())
+        }
+        (Wpa2Personal | Transition | Wpa3Personal, Some(8), Some(1)) => {
             mpdu.len() >= 36 && mpdu[24..32] == [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e]
         }
         _ => false,
@@ -313,6 +321,7 @@ pub(crate) struct Transport<'a> {
     queues: super::traffic::Queues,
     chain: u32,
     soc: [u32; 2],
+    regions: usize,
     associated: bool,
     scanning: bool,
     done: bool,
@@ -349,6 +358,7 @@ impl<'a> Transport<'a> {
             queues: Default::default(),
             chain: 0,
             soc: ctx.soc,
+            regions: ctx.regions,
             associated: false,
             scanning: false,
             done: false,
@@ -787,7 +797,10 @@ impl Transport<'_> {
             || self.bound.is_some()
             || !matches!(
                 security,
-                libwifi::WifiSecurity::Open | libwifi::WifiSecurity::Wpa2Personal
+                libwifi::WifiSecurity::Open
+                    | libwifi::WifiSecurity::Wpa2Personal
+                    | libwifi::WifiSecurity::Transition
+                    | libwifi::WifiSecurity::Wpa3Personal
             )
         {
             return Err("Intel WLAN unsupported profile or channel");
@@ -799,7 +812,8 @@ impl Transport<'_> {
             .ok_or("Intel WLAN selected AP no longer matches")?;
         let local = self.station.ok_or("Intel WLAN missing station address")?;
         self.chain = info.tx & info.tx.wrapping_neg();
-        self.setup = Some((Config::new(info, board, self.receiver.gen3, local, target)?, 0));
+        let tables = (self.receiver.six_ghz, self.regions);
+        self.setup = Some((Config::new(info, board, tables, local, target)?, 0));
         self.advance_station(bus)
     }
 
@@ -918,7 +932,7 @@ impl Transport<'_> {
             || !self.selected.is_some_and(|peer| {
                 mpdu[4..10] == peer && (self.associated || mpdu[16..22] == peer)
             })
-            || (mpdu[0] == 8) != self.associated
+            || matches!(mpdu[0], 8 | 0xc0 | 0xd0) != self.associated
         {
             return Err("Intel WLAN station frame outside association");
         }

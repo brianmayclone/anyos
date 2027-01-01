@@ -228,17 +228,17 @@ pub(in crate::syscall::linux) fn init(flags: u32) -> u64 {
         flags,
     )
 }
-fn handle(fd: u32) -> Result<Arc<Object>, i32> {
+fn handle(fd: u32) -> Result<(u32, Arc<Object>), i32> {
     let FdKind::LinuxEvent { id } = scheduler::current_fd_get(fd).ok_or(EBADF)?.kind else {
         return Err(EINVAL);
     };
-    lookup(id).ok_or(EBADF)
+    Ok((id, lookup(id).ok_or(EBADF)?))
 }
 pub(in crate::syscall::linux) fn add(fd: u32, ptr: u64, mask: u32) -> u64 {
     if mask & 0xfff == 0 || (mask & MASK_CREATE != 0 && mask & MASK_ADD != 0) {
         return linux_err(EINVAL);
     }
-    let obj = match handle(fd) {
+    let (_, obj) = match handle(fd) {
         Ok(obj) => obj,
         Err(e) => return linux_err(e),
     };
@@ -301,7 +301,7 @@ pub(in crate::syscall::linux) fn add(fd: u32, ptr: u64, mask: u32) -> u64 {
     wd as u64
 }
 pub(in crate::syscall::linux) fn remove(fd: u32, wd: u32) -> u64 {
-    let obj = match handle(fd) {
+    let (id, obj) = match handle(fd) {
         Ok(obj) => obj,
         Err(e) => return linux_err(e),
     };
@@ -312,6 +312,8 @@ pub(in crate::syscall::linux) fn remove(fd: u32, wd: u32) -> u64 {
     if !s.remove(wd) {
         return linux_err(EINVAL);
     }
+    drop(s);
+    super::notify(Source::Event(id));
     0
 }
 pub(in crate::syscall::linux) fn active() -> bool {
@@ -325,11 +327,19 @@ fn emit(path: &str, mask: u32, cookie: u32, new: Option<&str>) {
         .lock()
         .iter()
         .filter(|h| matches!(h.object.as_ref(), Object::Inotify(_)))
-        .map(|h| h.object.clone())
+        .map(|h| (h.id, h.object.clone()))
         .collect();
-    for h in handles {
-        if let Object::Inotify(n) = h.as_ref() {
-            n.0.lock().deliver(path, mask, cookie, new);
+    for (id, object) in handles {
+        if let Object::Inotify(n) = object.as_ref() {
+            let changed = {
+                let mut state = n.0.lock();
+                let before = state.sequence;
+                state.deliver(path, mask, cookie, new);
+                state.sequence != before
+            };
+            if changed {
+                super::notify(Source::Event(id));
+            }
         }
     }
 }

@@ -445,7 +445,7 @@ pub(super) fn attach(p: &PciDevice, domain: &'static Domain) -> Option<&'static 
         ready: AtomicBool::new(false),
     }));
     STARTS.lock().push(engine);
-    if scheduler::spawn_worker(self::engine, 65, "nt_usb") == 0 {
+    if scheduler::spawn_worker(self::engine, context::DRIVERS, "nt_usb") == 0 {
         STARTS.lock().retain(|e| !core::ptr::eq(*e, engine));
         return None;
     }
@@ -668,7 +668,7 @@ static LOOKING: AtomicU32 = AtomicU32::new(0);
 pub(crate) fn arrived(dev: &UsbDevice) {
     if suitable(dev) {
         LOOKING.fetch_add(1, Ordering::AcqRel);
-        if scheduler::spawn_worker(look, 50, "nt_usb_new") == 0 {
+        if scheduler::spawn_worker(look, context::DRIVERS, "nt_usb_new") == 0 {
             LOOKING.fetch_sub(1, Ordering::AcqRel);
         }
     }

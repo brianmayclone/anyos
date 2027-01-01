@@ -198,6 +198,7 @@ static u32 one_response(Http *p) {
     notice(p, 0x80, &n, sizeof n);
     return progress(p, INET_RECEIVED, &n, sizeof n) ? 0 : 12017;
 }
+static u32 prepare_decoder(Http *p);
 static u32 receive_core(Http *p) {
     if (!p->sent || p->received || !p->rx || p->tx)
         return 12019;
@@ -268,38 +269,51 @@ static u32 receive_core(Http *p) {
     }
     p->remaining = 0;
     p->eof = 0;
+    u32 error = prepare_decoder(p);
+    if (error) return error;
     p->received = 1;
     return 0;
 }
 // In place of a length, see http.rs and http_response.rs
 #define TIMED_OUT 0xfffffffeu
 #define KEPT 0xfffffffdu
+static u32 next_chunk(Http *p, u32 *size) {
+    u32 count;
+    if (!read_all(p->rx, &count, 4))
+        return 12030;
+    if (count > 8192 && count != KEPT)
+        return count == TIMED_OUT ? 12002 : 12030;
+    if (!count || count == KEPT) {
+        if (count)
+            pool_give(p);
+        else
+            hang_up(p);
+        count = 0;
+    }
+    *size = count;
+    return 0;
+}
+#include "http_decode.h"
 static u32 available(Http *p) {
     if (!p->received)
         return 12019;
-    if (!p->remaining && !p->eof) {
-        u32 count;
-        if (!read_all(p->rx, &count, 4))
-            return 12030;
-        if (count > 8192 && count != KEPT)
-            return count == TIMED_OUT ? 12002 : 12030;
-        if (!count || count == KEPT) {
-            p->eof = 1;
-            if (count)
-                pool_give(p);
-            else
-                hang_up(p);
-            count = 0;
-        }
-        p->remaining = count;
-    }
-    return 0;
+    if (p->remaining || p->eof)
+        return 0;
+    if (p->decoder)
+        return decode_chunk(p);
+    u32 error = next_chunk(p, &p->remaining);
+    if (!error && !p->remaining)
+        p->eof = 1;
+    return error;
 }
 static u32 read_core(Http *p, void *data, u32 cap, u32 *done) {
     u32 e = available(p), n = p->remaining < cap ? p->remaining : cap;
     if (e)
         return e;
-    if (!read_all(p->rx, data, n))
+    if (p->decoder && n) {
+        __builtin_memcpy(data, p->decoder->output + p->decoder->offset, n);
+        p->decoder->offset += n;
+    } else if (n && !read_all(p->rx, data, n))
         return 12030;
     p->remaining -= n;
     *done = n;
@@ -321,6 +335,7 @@ static u32 internet_core(Http *p, const void *data, u32 size) {
         return e;
     if ((e = authorize(p, p->user, p->password ? p->password : "")))
         return e;
+    reset_decoder(p);
     hang_up(p);
     p->sent = p->received = p->eof = 0;
     p->remaining = 0;
@@ -467,6 +482,7 @@ static int submit(Handle h, const u16 *headers, u32 n, const void *body, u32 siz
     if (p->sent && !p->received)
         return end(p, 12019);
     // The same request may be sent again, for example with credentials.
+    reset_decoder(p);
     hang_up(p);
     p->sent = p->received = p->eof = 0;
     p->remaining = 0;

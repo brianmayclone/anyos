@@ -2,21 +2,55 @@
 //! Kernel functions with access to the system: files, timers, memory for
 //! devices, work items, clocks and notifications.
 //!
-//! Drivers read files from their own package and write none. Notifications,
-//! counters and crash reports are accepted, but nothing here produces or
-//! reads them.
+//! Drivers read files from their own package and write none. Counters and
+//! crash reports are accepted, but nothing here produces or reads them.
+pub(super) use pnp::Notifications;
+
+pub(super) fn end_notifications(domain: &Domain) {
+    domain.registrations.lock().end();
+    pnp::end(domain);
+}
+
+unsafe extern "win64" fn close(handle: u64) -> u32 {
+    if events::owns(handle) {
+        return events::close(handle);
+    }
+    if super::executive::process::owns(handle) {
+        return super::executive::process::close(handle);
+    }
+    if links::owns(handle) { links::close(handle) } else { files::close(handle) }
+}
+
+pub(super) mod bugcheck;
+mod cancel;
+mod clock;
+pub(super) mod files;
+mod interfaces;
+mod links;
+pub(super) mod notifications;
+pub(super) mod mdl;
+mod power;
+mod pnp;
+pub(super) mod sections;
+pub(super) mod work;
+
+pub(super) use interfaces::{aliases, create_link, delete_link, interface_id, owner, resolve_link, Interface};
+
 use super::{
+    wddm::{active_display, pci_name},
+    executive::{events, work as layout},
     context::{self, Context, Domain},
     kernel,
     library,
     memory::{self, Run},
     ndis::{describe, pieces},
-    objects::unicode,
+    package_file,
     storport::{field, set},
     wdf::call,
 };
+use core::sync::atomic::{AtomicU32, Ordering};
 use crate::{arch::x86::pit, sync::spinlock::Spinlock, task::scheduler};
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 
 const OK: u32 = 0;
 const UNSUPPORTED: u32 = 0xc000_00bb;
@@ -36,6 +70,24 @@ extern "win64" fn one() -> u64 {
 extern "win64" fn unsupported() -> u32 {
     UNSUPPORTED
 }
+unsafe extern "win64" fn system_information(class: u32, out: *mut u8, bytes: u32, needed: *mut u32) -> u32 {
+    if class != super::firmware::CLASS {
+        crate::serial_println!("NT driver: system information {} is not there", class);
+        return UNSUPPORTED;
+    }
+    if out.is_null() && bytes != 0 {
+        return INVALID;
+    }
+    let room = if bytes == 0 { &mut [][..] } else { core::slice::from_raw_parts_mut(out, bytes as usize) };
+    let asked = room.get(..12).map(|r| alloc::format!("{}", r.escape_ascii()));
+    use crate::arch::x86::acpi_pm;
+    let (status, whole) = super::firmware::answer(room, |name| acpi_pm::table(&name, 0));
+    crate::serial_println!("NT driver: firmware table {:?}: {:#x}, {} bytes", asked, status, whole);
+    if !needed.is_null() {
+        needed.write(whole as u32);
+    }
+    status
+}
 extern "win64" fn not_found() -> u32 {
     NOT_FOUND
 }
@@ -47,180 +99,6 @@ extern "win64" fn bad_handle() -> u32 {
 }
 extern "win64" fn no_entries() -> u32 {
     0x8000_001a
-}
-
-// ---- files --------------------------------------------------------------------------
-struct File {
-    handle: u64,
-    data: Vec<u8>,
-    position: usize,
-    folder: bool,
-}
-static FILES: Spinlock<Vec<File>> = Spinlock::new(Vec::new());
-fn keep(data: Vec<u8>, folder: bool) -> u64 {
-    let mut files = FILES.lock();
-    let handle = (1..).map(|i| 0x4_0000 + i * 4).find(|h| files.iter().all(|f| f.handle != *h));
-    let handle = handle.unwrap_or(0);
-    files.push(File { handle, data, position: 0, folder });
-    handle
-}
-unsafe extern "win64" fn close(handle: u64) -> u32 {
-    FILES.lock().retain(|f| f.handle != handle);
-    OK
-}
-/// Only the last part of a path counts. It names a file of the package.
-unsafe fn open(out: *mut u64, object: *const u8, status: *mut u64, write: bool) -> u32 {
-    let path = unicode(field(object, 0x10));
-    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
-    let plain = !name.is_empty() && !name.starts_with('.') && !name.contains(':');
-    let result = if write {
-        Err(DENIED)
-    } else {
-        plain.then(|| super::package_file(name)).flatten().ok_or(NOT_FOUND)
-    };
-    let code = match result {
-        Ok(data) => {
-            out.write(keep(data, false));
-            OK
-        }
-        Err(code) => {
-            crate::serial_println!("NT driver: file {} refused with {:#x}", name, code);
-            code
-        }
-    };
-    if !status.is_null() {
-        status.write(code.into());
-        status.add(1).write(u64::from(code == OK)); // opened
-    }
-    code
-}
-#[allow(clippy::too_many_arguments)]
-unsafe extern "win64" fn create_file(
-    out: *mut u64,
-    _access: u32,
-    object: *const u8,
-    status: *mut u64,
-    _size: u64,
-    _attributes: u32,
-    _share: u32,
-    disposition: u32,
-    _options: u32,
-    _ea: u64,
-    _ea_bytes: u32,
-) -> u32 {
-    // Replacing, creating and truncating change the file.
-    open(out, object, status, matches!(disposition, 0 | 2 | 4 | 5))
-}
-unsafe extern "win64" fn open_file(
-    out: *mut u64,
-    _access: u32,
-    object: *const u8,
-    status: *mut u64,
-    _share: u32,
-    _options: u32,
-) -> u32 {
-    open(out, object, status, false)
-}
-#[allow(clippy::too_many_arguments)]
-unsafe extern "win64" fn read_file(
-    handle: u64,
-    event: *mut u8,
-    _apc: u64,
-    _context: u64,
-    status: *mut u64,
-    out: *mut u8,
-    bytes: u32,
-    offset: *const i64,
-    _key: u64,
-) -> u32 {
-    let mut files = FILES.lock();
-    let Some(f) = files.iter_mut().find(|f| f.handle == handle && !f.folder) else {
-        return BAD_HANDLE;
-    };
-    // Minus two stands for the current position.
-    let wanted = if offset.is_null() { -1 } else { offset.read() };
-    let start = usize::try_from(wanted).unwrap_or(f.position);
-    let n = f.data.len().saturating_sub(start).min(bytes as usize);
-    let code = if n == 0 && bytes != 0 { 0xc000_0011 } else { OK }; // STATUS_END_OF_FILE
-    if n > 0 {
-        out.copy_from_nonoverlapping(f.data.as_ptr().add(start), n);
-        f.position = start + n;
-    }
-    status.write(code.into());
-    status.add(1).write(n as u64);
-    drop(files);
-    if event as u64 >= 0xffff_8000_0000_0000 {
-        kernel::set_event(event);
-    }
-    code
-}
-unsafe extern "win64" fn query_file(
-    handle: u64,
-    status: *mut u64,
-    out: *mut u8,
-    bytes: u32,
-    class: u32,
-) -> u32 {
-    let files = FILES.lock();
-    let Some(f) = files.iter().find(|f| f.handle == handle) else { return BAD_HANDLE };
-    // Basic, standard, position
-    let need = match class {
-        4 => 0x28,
-        5 => 0x18,
-        14 => 8,
-        _ => return 0xc000_0003, // STATUS_INVALID_INFO_CLASS
-    };
-    if bytes < need {
-        return TOO_SMALL;
-    }
-    out.write_bytes(0, need as usize);
-    match class {
-        4 => set(out, 0x20, if f.folder { 0x10u32 } else { 0x80 }),
-        5 => {
-            set(out, 0x00, f.data.len().next_multiple_of(4096) as u64);
-            set(out, 0x08, f.data.len() as u64);
-            set(out, 0x10, 1u32);
-            set(out, 0x15, u8::from(f.folder));
-        }
-        _ => set(out, 0, f.position as u64),
-    }
-    status.write(OK.into());
-    status.add(1).write(need.into());
-    OK
-}
-unsafe extern "win64" fn change_file(
-    handle: u64,
-    status: *mut u64,
-    from: *const u8,
-    bytes: u32,
-    class: u32,
-) -> u32 {
-    let mut files = FILES.lock();
-    let Some(f) = files.iter_mut().find(|f| f.handle == handle) else { return BAD_HANDLE };
-    if class != 14 || bytes < 8 {
-        return DENIED;
-    }
-    f.position = field::<i64>(from, 0).max(0) as usize;
-    status.write(OK.into());
-    status.add(1).write(0);
-    OK
-}
-unsafe extern "win64" fn driver_folder(_driver: u64, _kind: u32, _flags: u32, out: *mut u64) -> u32 {
-    out.write(keep(Vec::new(), true));
-    OK
-}
-unsafe extern "win64" fn driver_path(_driver: u64, out: *mut u8) -> u32 {
-    let path = "\\SystemRoot\\System32\\drivers\\driver.sys";
-    let text: Vec<u16> = path.encode_utf16().chain([0]).collect();
-    let p = memory::allocate(text.len() * 2);
-    if p.is_null() {
-        return NO_MEMORY;
-    }
-    p.copy_from_nonoverlapping(text.as_ptr().cast(), text.len() * 2);
-    set(out, 0, text.len() as u16 * 2 - 2);
-    set(out, 2, text.len() as u16 * 2);
-    set(out, 8, p as u64);
-    OK
 }
 
 // ---- timers -------------------------------------------------------------------------------
@@ -273,6 +151,21 @@ unsafe extern "win64" fn timer_delete(key: u64, _cancel: u8, _wait: u8, _: u64) 
     memory::free(key as *mut u8);
     was
 }
+/// The timer of a device object calls its routine once a second.
+const SECOND: u64 = 10_000_000;
+extern "win64" fn device_timer(device: u64, run: u64, argument: u64) -> u32 {
+    let Some(domain) = context::domain() else { return INVALID };
+    let mut timers = domain.timers.lock();
+    timers.retain(|t| t.key != device);
+    timers.push(Timer { key: device, run, argument, due: 0, period: SECOND });
+    OK
+}
+extern "win64" fn device_timer_start(device: u64) {
+    with_timer(device, |t| t.due = pit::elapsed_100ns() + SECOND);
+}
+extern "win64" fn device_timer_stop(device: u64) {
+    with_timer(device, |t| t.due = 0);
+}
 /// Run what is due, on the service thread of the device.
 pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
     let now = pit::elapsed_100ns();
@@ -286,7 +179,7 @@ pub(super) unsafe fn run_timers(domain: &Domain, context: &Context) -> bool {
         .collect()
     };
     for t in &ready {
-        context.at(2, || call!(t.run, t.key, t.argument));
+        domain.routine(|| context.at(2, || call!(t.run, t.key, t.argument)));
     }
     !ready.is_empty()
 }
@@ -306,49 +199,67 @@ unsafe extern "win64" fn interrupt_time(counter: *mut u64) -> u64 {
 unsafe extern "win64" fn copy_time(from: *const u64, out: *mut u64) {
     out.write(from.read());
 }
-extern "win64" fn clock_step() -> u32 {
-    156_250
-}
-unsafe extern "win64" fn resolutions(longest: *mut u32, shortest: *mut u32, now: *mut u32) {
-    for (out, v) in [(longest, 156_250), (shortest, 10_000), (now, 10_000)] {
-        out.write(v);
-    }
-}
-extern "win64" fn resolution() -> u32 {
-    10_000
-}
 extern "win64" fn thread_number() -> u64 {
     scheduler::current_tid().into()
 }
 
 // ---- work items ----------------------------------------------------------------------------------
-/// Device object, then the routine and its argument
+/// Same opaque layout as IoInitializeWorkItem, with the device first.
 unsafe extern "win64" fn work_allocate(device: u64) -> *mut u8 {
-    let p = memory::allocate(0x20);
+    let p = memory::allocate(layout::size() as usize);
     if !p.is_null() {
-        set(p, 0, device);
+        layout::initialize(device, p);
     }
     p
 }
-unsafe extern "win64" fn work_queue(p: *mut u8, run: u64, _queue: u32, argument: u64) {
-    set(p, 0x08, run);
-    set(p, 0x10, argument);
-    kernel::spawn(work_run as *const () as u64, p as u64, 0);
+fn submit(item: work::Item) {
+    match context::domain() {
+        Some(domain) => super::workers::push(domain, item),
+        None => crate::serial_println!("NT driver: work item without a device"),
+    }
 }
-unsafe extern "win64" fn work_run(p: *mut u8, _: u64) {
-    call!(field::<u64>(p, 0x08), field::<u64>(p, 0), field::<u64>(p, 0x10), p);
+
+/// On another thread of the driver, which holds no lock of the caller
+fn later(routine: unsafe extern "win64" fn(u64)) {
+    submit(work::Item::own(routine));
 }
 
 // ---- memory for devices -------------------------------------------------------------------------------
-static RUNS: Spinlock<Vec<Run>> = Spinlock::new(Vec::new());
-unsafe extern "win64" fn contiguous(
+struct Given {
+    run: Run,
+    /// How often we look at it ourselves
+    held: u32,
+    ended: bool,
+}
+static RUNS: Spinlock<Vec<Given>> = Spinlock::new(Vec::new());
+/// How often drivers wanted memory without a cache, with one, write combining, or else
+static WISHES: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+/// Addresses without memory behind them, for which drivers wanted the place
+pub(super) static NOWHERE: AtomicU32 = AtomicU32::new(0);
+/// What drivers have now, for the log
+pub(super) fn runs_given() -> alloc::string::String {
+    let all = RUNS.lock();
+    let places = || all.iter().map(|g| (g.run.physical(), g.run.bytes as u64));
+    let (count, bytes) = (all.len(), places().map(|(_, n)| n).sum::<u64>());
+    let (low, high) = (places().map(|(at, _)| at).min(), places().map(|(at, n)| at + n).max());
+    drop(all);
+    alloc::format!(
+        "{} pieces, {:#x} bytes, from {:#x} to {:#x}, wanted without cache, with, combining, else: {:?}, {} addresses without memory",
+        count, bytes, low.unwrap_or(0), high.unwrap_or(0), WISHES, NOWHERE.load(Ordering::Relaxed)
+    )
+}
+pub(super) unsafe extern "win64" fn contiguous(
     bytes: usize,
     _lowest: u64,
     highest: u64,
     boundary: u64,
-    _cache: u32,
+    cache: u32,
 ) -> u64 {
-    let Some(run) = Run::new(bytes) else { return 0 };
+    WISHES[cache.min(3) as usize].fetch_add(1, Ordering::Relaxed);
+    let Some(run) = Run::new(bytes) else {
+        crate::serial_println!("NT driver: no {:#x} bytes of memory in one piece", bytes);
+        return 0;
+    };
     let first = run.physical();
     let last = first + bytes as u64 - 1;
     let crossed = boundary != 0 && first / boundary != last / boundary;
@@ -357,11 +268,49 @@ unsafe extern "win64" fn contiguous(
         return 0;
     }
     let address = run.ptr as u64;
-    RUNS.lock().push(run);
+    RUNS.lock().push(Given { run, held: 0, ended: false });
     address
 }
-unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
-    RUNS.lock().retain(|r| r.ptr as u64 != address);
+/// Where memory that drivers got from `contiguous` is seen. None if any part of
+/// it is something else. It stays until `given_back`, even if the driver frees it.
+pub(super) fn given(physical: u64, bytes: u64) -> Option<u64> {
+    let end = physical.checked_add(bytes).filter(|_| bytes != 0)?;
+    let mut all = RUNS.lock();
+    let inside = |g: &&mut Given| physical >= g.run.physical() && end <= g.run.physical() + g.run.bytes as u64;
+    let given = all.iter_mut().filter(|g| !g.ended).find(inside)?;
+    given.held += 1;
+    Some(given.run.ptr as u64 + (physical - given.run.physical()))
+}
+/// `address`: as `given` returned it. False if it is something else.
+pub(super) fn given_back(address: u64) -> bool {
+    let_run_go(address, |run| run.ptr as u64)
+}
+/// The same by its place in memory
+pub(super) fn given_back_at(physical: u64) -> bool {
+    let_run_go(physical, Run::physical)
+}
+fn let_run_go(address: u64, start: impl Fn(&Run) -> u64) -> bool {
+    let mut all = RUNS.lock();
+    let inside = |g: &Given| (start(&g.run)..start(&g.run) + g.run.bytes as u64).contains(&address);
+    let Some(i) = all.iter().position(|g| g.held != 0 && inside(g)) else { return false };
+    all[i].held -= 1;
+    if all[i].held == 0 && all[i].ended {
+        let gone = all.swap_remove(i);
+        drop(all);
+        drop(gone);
+    }
+    true
+}
+pub(super) unsafe extern "win64" fn contiguous_free(address: u64, _bytes: usize, _cache: u32) {
+    let mut all = RUNS.lock();
+    let Some(i) = all.iter().position(|g| g.run.ptr as u64 == address && !g.ended) else { return };
+    if all[i].held != 0 {
+        all[i].ended = true;
+        return;
+    }
+    let gone = all.swap_remove(i);
+    drop(all);
+    drop(gone);
 }
 pub(super) unsafe extern "win64" fn mdl_allocate(address: u64, bytes: u32, _: u8, _: u8, _irp: u64) -> *mut u8 {
     let pages = ((address & 4095) + u64::from(bytes)).div_ceil(4096) as usize;
@@ -379,7 +328,28 @@ pub(super) unsafe extern "win64" fn mdl_build(p: *mut u8) {
     describe(p, field::<u64>(p, 0x20) + u64::from(field::<u32>(p, 0x2c)), field(p, 0x28));
     set(p, 0, next);
 }
+/// Kernel memory stays where it is, so locking only names its pages.
+unsafe extern "win64" fn mdl_lock(p: *mut u8, _mode: u8, _operation: u32) {
+    mdl_build(p);
+}
+unsafe extern "win64" fn contiguous_simple(bytes: usize, highest: u64) -> u64 {
+    contiguous(bytes, 0, highest, 0, 1)
+}
+unsafe extern "win64" fn contiguous_simple_free(address: u64) {
+    contiguous_free(address, 0, 1);
+}
+/// No debugger listens.
+static DEBUGGER: u8 = 0;
+static NO_DEBUGGER: u8 = 1;
+
+/// A work item is no list: what stands at the place of its marks is an address.
+unsafe extern "win64" fn work_free(p: *mut u8) {
+    memory::free(p);
+}
 pub(super) unsafe extern "win64" fn mdl_free(p: *mut u8) {
+    if !p.is_null() && field::<u16>(p, 0x0a) & super::wddm::guards::REGISTERS != 0 {
+        super::objects::unmap_io(field(p, 0x18), 0);
+    }
     memory::free(p);
 }
 extern "win64" fn pool3(_flags: u64, bytes: usize, _tag: u32, _more: u64, _count: u32) -> *mut u8 {
@@ -515,19 +485,13 @@ unsafe extern "win64" fn named_event(_name: u64, handle: *mut u64) -> *mut u8 {
     }
     p
 }
-extern "win64" fn cancel_unlock(level: u8) {
-    context::lower(level);
-}
-extern "win64" fn raise_status(status: u32) -> ! {
-    crate::serial_println!("NT driver: raised {:#x}", status);
-    context::abandon("driver raised an exception")
-}
 
 // ---- system facts ------------------------------------------------------------------------------------------------
 static BUILD: u32 = 0xf000_0000 | memory::BUILD;
 static PROCESSORS: u32 = 1;
 static WIDE: u32 = 1;
-static KIND: u64 = 1;
+static KIND: u64 = super::executive::handles::THREAD;
+static EVENT_KIND: u64 = super::executive::handles::EVENT;
 /// Only the part of the stack that is surely there
 extern "win64" fn stack_limits(low: *mut u64, high: *mut u64) {
     let here = &raw const low as u64;
@@ -578,88 +542,69 @@ unsafe extern "win64" fn registration(out: *mut u64) -> u32 {
     out.write(1);
     OK
 }
-#[allow(clippy::too_many_arguments)]
-unsafe extern "win64" fn device_notification(
-    _kind: u32,
-    _flags: u32,
-    _data: u64,
-    _driver: u64,
-    _run: u64,
-    _context: u64,
-    out: *mut u64,
-) -> u32 {
-    registration(out)
-}
-/// No device offers an interface to others: a list with no entry
-unsafe extern "win64" fn interfaces(_guid: u64, _device: u64, _flags: u32, out: *mut *mut u8) -> u32 {
-    let p = memory::allocate(4);
-    out.write(p);
-    if p.is_null() { NO_MEMORY } else { OK }
-}
-unsafe extern "win64" fn new_interface(_device: u64, guid: *const u8, _name: u64, out: *mut u8) -> u32 {
-    let name: String = alloc::format!("\\??\\anyos#{:08x}", field::<u32>(guid, 0));
-    let text: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let p = memory::allocate(text.len() * 2);
-    if p.is_null() {
-        return NO_MEMORY;
-    }
-    p.copy_from_nonoverlapping(text.as_ptr().cast(), text.len() * 2);
-    set(out, 0, text.len() as u16 * 2 - 2);
-    set(out, 2, text.len() as u16 * 2);
-    set(out, 8, p as u64);
-    OK
-}
-
 pub(super) fn find(name: &str) -> Option<u64> {
     let f = match name {
         // Data that drivers read directly
         "NtBuildNumber" => &raw const BUILD as usize,
         "KeNumberProcessors" => &raw const PROCESSORS as usize,
         "Mm64BitPhysicalAddress" => &raw const WIDE as usize,
-        "PsThreadType" | "ExEventObjectType" => &raw const KIND as usize,
-        "ZwCreateFile" => create_file as *const () as usize,
-        "ZwOpenFile" => open_file as *const () as usize,
-        "ZwReadFile" => read_file as *const () as usize,
+        "KdDebuggerEnabled" => &raw const DEBUGGER as usize,
+        "KdDebuggerNotPresent" => &raw const NO_DEBUGGER as usize,
+        "MmAllocateContiguousMemory" => contiguous_simple as *const () as usize,
+        "MmFreeContiguousMemory" => contiguous_simple_free as *const () as usize,
+        "MmProbeAndLockPages" => mdl_lock as *const () as usize,
+        "PsThreadType" => &raw const KIND as usize,
+        "ExEventObjectType" => &raw const EVENT_KIND as usize,
+        "ZwCreateFile" => files::create_file as *const () as usize,
+        "ZwOpenFile" => files::open_file as *const () as usize,
+        "ZwReadFile" => files::read_file as *const () as usize,
+        "ZwFlushBuffersFile" => files::flush_file as *const () as usize,
         "ZwWriteFile" | "ZwCreateKey" => denied as *const () as usize,
-        "ZwQueryInformationFile" => query_file as *const () as usize,
-        "ZwSetInformationFile" => change_file as *const () as usize,
+        "ZwQueryInformationFile" => files::query_file as *const () as usize,
+        "ZwSetInformationFile" => files::change_file as *const () as usize,
+        "ZwOpenSymbolicLinkObject" => links::open as *const () as usize,
+        "ZwQuerySymbolicLinkObject" => links::query as *const () as usize,
         "ZwClose" => close as *const () as usize,
-        "IoGetDriverDirectory" => driver_folder as *const () as usize,
-        "IoQueryFullDriverPath" => driver_path as *const () as usize,
-        "ZwQueryFullAttributesFile"
-        | "ZwOpenSymbolicLinkObject"
-        | "IoGetDeviceObjectPointer"
+        "IoGetDriverDirectory" => files::driver_folder as *const () as usize,
+        "IoQueryFullDriverPath" => files::driver_path as *const () as usize,
+        "ZwQueryFullAttributesFile" => files::file_facts as *const () as usize,
+        "IoGetDeviceObjectPointer"
         | "RtlQueryRegistryValues" => not_found as *const () as usize,
         // No key and no device can be opened, so no handle fits.
-        "ZwSetValueKey" | "ZwDeleteValueKey" | "ZwDeviceIoControlFile"
-        | "ZwQuerySymbolicLinkObject" => bad_handle as *const () as usize,
+        "ZwSetValueKey" | "ZwDeleteValueKey" | "ZwDeviceIoControlFile" => bad_handle as *const () as usize,
         "ZwEnumerateKey" | "ZwEnumerateValueKey" => no_entries as *const () as usize,
-        "ZwQuerySystemInformation"
-        | "IoWMIExecuteMethod"
+        "ZwQuerySystemInformation" => system_information as *const () as usize,
+        "PoRequestPowerIrp" => power::request as *const () as usize,
+        "IoWMIExecuteMethod"
         | "IoWMISetNotificationCallback"
         | "IoVolumeDeviceToDosName"
         | "IoConnectInterrupt"
         | "IoConnectInterruptEx"
-        | "PoRequestPowerIrp"
         | "WerLiveKernelCreateReport"
         | "WerLiveKernelOpenDumpFile"
         | "WerLiveKernelSubmitReport"
         | "WerLiveKernelCancelReport" => unsupported as *const () as usize,
         "ExGetFirmwareEnvironmentVariable" => no_variable as *const () as usize,
+        "IoInitializeTimer" => device_timer as *const () as usize,
+        "IoStartTimer" => device_timer_start as *const () as usize,
+        "IoStopTimer" => device_timer_stop as *const () as usize,
         "ExAllocateTimer" => timer_allocate as *const () as usize,
         "ExSetTimer" => timer_set as *const () as usize,
         "ExCancelTimer" => timer_cancel as *const () as usize,
         "ExDeleteTimer" => timer_delete as *const () as usize,
-        "ExQueryTimerResolution" => resolutions as *const () as usize,
-        "ExSetTimerResolution" => resolution as *const () as usize,
+        "ExQueryTimerResolution" => clock::query as *const () as usize,
+        "ExSetTimerResolution" => clock::request as *const () as usize,
         "KeQuerySystemTimePrecise" => system_time as *const () as usize,
         "KeQueryInterruptTimePrecise" => interrupt_time as *const () as usize,
         "ExSystemTimeToLocalTime" => copy_time as *const () as usize,
-        "KeQueryTimeIncrement" => clock_step as *const () as usize,
+        "KeQueryTimeIncrement" => clock::increment as *const () as usize,
         "PsGetCurrentThreadId" => thread_number as *const () as usize,
         "IoAllocateWorkItem" => work_allocate as *const () as usize,
-        "IoQueueWorkItemEx" | "IoQueueWorkItem" => work_queue as *const () as usize,
-        "IoFreeWorkItem" | "IoFreeMdl" => mdl_free as *const () as usize,
+        "ExQueueWorkItem" => work::executive as *const () as usize,
+        "IoQueueWorkItem" => work::io as *const () as usize,
+        "IoQueueWorkItemEx" => work::io_ex as *const () as usize,
+        "IoFreeWorkItem" => work_free as *const () as usize,
+        "IoFreeMdl" => mdl_free as *const () as usize,
         "MmAllocateContiguousMemorySpecifyCache" => contiguous as *const () as usize,
         "MmFreeContiguousMemorySpecifyCache" => contiguous_free as *const () as usize,
         "IoAllocateMdl" => mdl_allocate as *const () as usize,
@@ -672,35 +617,37 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "KeAcquireGuardedMutex" => mutex_enter as *const () as usize,
         "KeReleaseGuardedMutex" => mutex_leave as *const () as usize,
         "IoCreateSynchronizationEvent" => named_event as *const () as usize,
-        "IoReleaseCancelSpinLock" => cancel_unlock as *const () as usize,
-        "ExRaiseStatus" => raise_status as *const () as usize,
+        "IoCancelIrp" => cancel::cancel as *const () as usize,
+        "IoAcquireCancelSpinLock" => cancel::acquire as *const () as usize,
+        "IoReleaseCancelSpinLock" => cancel::release as *const () as usize,
+        "ProbeForRead" => super::wddm::visit::probe_read as *const () as usize,
+        "ProbeForWrite" => super::wddm::visit::probe_write as *const () as usize,
+        "ExRaiseStatus" => super::seh::raise_status as *const () as usize,
+        "ExRaiseAccessViolation" => super::seh::raise_violation as *const () as usize,
         "IoGetStackLimits" => stack_limits as *const () as usize,
         "KeQueryLogicalProcessorRelationship" => processor_relations as *const () as usize,
         "IoGetDeviceNumaNode" => node as *const () as usize,
         "RtlCaptureContext" => capture as *const () as usize,
         "PcwRegister" | "PcwCreateInstance" => registration as *const () as usize,
-        "IoRegisterPlugPlayNotification" => device_notification as *const () as usize,
-        "IoGetDeviceInterfaces" => interfaces as *const () as usize,
-        "IoRegisterDeviceInterface" => new_interface as *const () as usize,
-        // Registered or locked, as far as the driver can tell
-        "KeRegisterBugCheckReasonCallback"
-        | "KeDeregisterBugCheckReasonCallback"
-        | "MmLockPagableDataSection" => one as *const () as usize,
-        "MmUnlockPagableImageSection"
-        | "PcwUnregister"
+        "IoRegisterPlugPlayNotification" => pnp::register as *const () as usize,
+        "IoUnregisterPlugPlayNotification" => pnp::unregister as *const () as usize,
+        "IoUnregisterPlugPlayNotificationEx" => pnp::unregister_ex as *const () as usize,
+        "IoSetDeviceInterfaceState" => interfaces::enable as *const () as usize,
+        "IoGetDeviceInterfaces" => interfaces::list as *const () as usize,
+        "IoRegisterDeviceInterface" => interfaces::register as *const () as usize,
+        "KeRegisterBugCheckReasonCallback" => bugcheck::register as *const () as usize,
+        "KeDeregisterBugCheckReasonCallback" => bugcheck::deregister as *const () as usize,
+        "MmLockPagableDataSection" => sections::lock as *const () as usize,
+        "MmUnlockPagableImageSection" => sections::unlock as *const () as usize,
+        "MmUnlockPages" => mdl::unlock as *const () as usize,
+        "MmUnmapLockedPages" => mdl::unmap as *const () as usize,
+        "PcwUnregister"
         | "PcwCloseInstance"
-        | "IoUnregisterPlugPlayNotification"
-        | "IoUnregisterPlugPlayNotificationEx"
-        | "IoSetDeviceInterfaceState"
-        | "ExNotifyCallback"
         | "WerLiveKernelCloseHandle"
-        // Bytes of a crash dump, a request, or one to cancel: none
+        // Bytes of a crash dump or a request: none
         | "KeCapturePersistentThreadState"
         | "IoBuildDeviceIoControlRequest"
-        | "IoCancelIrp"
         // Memory stays in place, caches are coherent, one processor
-        | "MmUnlockPages"
-        | "MmUnmapLockedPages"
         | "KeFlushIoBuffers"
         | "KeSetSystemAffinityThreadEx"
         | "KeSetTargetProcessorDpcEx"
@@ -709,10 +656,11 @@ pub(super) fn find(name: &str) -> Option<u64> {
         | "IoDisconnectInterrupt"
         | "IoDisconnectInterruptEx"
         | "PoStartNextPowerIrp"
-        | "ObDereferenceObjectDeferDelete"
-        | "ProbeForRead"
-        | "ProbeForWrite" => zero as *const () as usize,
-        _ => return super::library::find(name).or_else(|| super::support::find(name)),
+        | "ObDereferenceObjectDeferDelete" => zero as *const () as usize,
+        _ => return notifications::find(name)
+            .or_else(|| super::library::find(name))
+            .or_else(|| super::support::find(name))
+            .or_else(|| super::rtl::find(name)),
     };
     Some(f as u64)
 }
@@ -725,7 +673,14 @@ pub(super) fn find_network(name: &str) -> Option<u64> {
     let f = match name {
         "GetIfEntry2" | "GetUnicastIpAddressEntry" | "GetUnicastIpAddressTable"
         | "NotifyUnicastIpAddressChange" => unsupported as *const () as usize,
-        "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
+        // No other module of the network can find a driver here.
+        "NmrRegisterProvider" | "NmrDeregisterProvider" | "NmrWaitForProviderDeregisterComplete" => {
+            unsupported as *const () as usize
+        }
+        // Sockets inside the kernel: a driver gets none.
+        "WskRegister" | "WskCaptureProviderNPI" => unsupported as *const () as usize,
+        "WskDeregister" | "WskReleaseProviderNPI"
+        | "NmrProviderDetachClientComplete" | "CancelMibChangeNotify2" | "FreeMibTable" => zero as *const () as usize,
         _ => return None,
     };
     Some(f as u64)

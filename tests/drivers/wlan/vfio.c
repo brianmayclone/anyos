@@ -65,7 +65,7 @@ void host_frame(const uint8_t *m, uint32_t n, uint16_t mhz, int8_t dbm, bool dec
 }
 void host_scan_done(bool aborted) { scanning = false; printf("scan %s\n", aborted ? "aborted" : "complete"); }
 void host_sent(uint32_t c, bool ok) { }
-void host_link_lost(void) { }
+void host_link_lost(bool restart) { }
 
 #endif
 static void stuck(int signal) { void *at[24]; int n = backtrace(at, 24); backtrace_symbols_fd(at, n, 2); _exit(3); }

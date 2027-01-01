@@ -6,8 +6,12 @@ pub mod confinement_tests;
 pub mod restriction_tests;
 #[cfg(target_arch = "x86_64")]
 pub mod open_file_tests;
+#[cfg(target_arch = "x86_64")]
+pub mod places_tests;
 pub mod windows_setup_tests;
+pub mod draw_only_tests;
 pub mod driver_visit_tests;
+pub mod first_account_tests;
 pub mod linux_admin_tests;
 pub mod local_only_tests;
 #[cfg(feature = "visit-drivers")]

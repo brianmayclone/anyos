@@ -100,6 +100,13 @@ public class Main extends Activity {
             Settings.canDrawOverlays(this);
             Settings.System.canWrite(this);
         });
+        // Every device has these, so apps read them without a value to fall back to.
+        on("usual settings", () -> {
+            Settings.Global.getInt(getContentResolver(), Settings.Global.AUTO_TIME);
+            Settings.Global.getInt(getContentResolver(), Settings.Global.AUTO_TIME_ZONE);
+            for (String scale : new String[] {Settings.Global.WINDOW_ANIMATION_SCALE, Settings.Global.TRANSITION_ANIMATION_SCALE, Settings.Global.ANIMATOR_DURATION_SCALE})
+                check(Settings.Global.getFloat(getContentResolver(), scale) == 1, scale);
+        });
         answer("speech", d -> new android.speech.tts.TextToSpeech(this, status -> d.countDown()));
         on("speech recognition", () -> android.speech.SpeechRecognizer.isRecognitionAvailable(this));
         on("speech recognizer", () -> {

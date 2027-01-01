@@ -35,7 +35,7 @@ pub(super) fn report(vm: &mut Vm, source: &str, error: &JsValue) {
     let event = build_event_object(vm, "error", &EventData::None, window.clone(), false, true);
     let details = [
         ("message", JsValue::String(message.into())),
-        ("filename", JsValue::String(address.into())),
+        ("filename", JsValue::String(address.clone().into())),
         ("lineno", JsValue::Number(0.)),
         ("colno", JsValue::Number(0.)),
         ("error", error.clone()),
@@ -62,6 +62,11 @@ pub(super) fn report(vm: &mut Vm, source: &str, error: &JsValue) {
     }
     window.set_hidden_property(ACTIVE.into(), JsValue::Bool(false));
     if !handled && !event.get_property("defaultPrevented").to_boolean() {
+        let name = match error {
+            JsValue::Object(_) => vm.get_property_with_proto(error, "name").to_js_string(),
+            _ => String::new(),
+        };
+        problems::uncaught(&name);
         vm.console_output.push(line);
     }
 }

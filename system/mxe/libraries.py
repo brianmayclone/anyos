@@ -278,7 +278,8 @@ class Builder:
         zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
         flags = ["-w", "-D_FILE_OFFSET_BITS=64", *self.system]
         bzip2 = self.objects("bzip2", [party / f"bzip2/{n}.c" for n in ("blocksort", "bzlib", "compress", "crctable", "decompress", "huffman", "randtable")], flags)
-        self.program("/usr/bin/sw_vers", self.objects("programs", [HERE / "programs/sw_vers.c"], self.system))
+        for name in ("sw_vers", "login"):
+            self.program(f"/usr/bin/{name}", self.objects("programs", [HERE / f"programs/{name}.c"], self.system))
         self.program("/usr/bin/bzip2", bzip2 + self.objects("bzip2", [party / "bzip2/bzip2.c"], flags))
         ssl = party / "bearssl"
         ssl = self.objects("bearssl", sorted((ssl / "src").rglob("*.c")), ["-fvisibility=hidden", "-I", ssl / "inc", "-I", ssl / "src", *self.system])
@@ -311,7 +312,7 @@ class Builder:
         self.codec()
         # Small libraries of the system: one source file each.
         single = {f.stem: self.objects("lib", [f], self.system) for f in sorted((HERE / "lib").glob("*.c"))}
-        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "swift.c", "systemlog.c", "notify.c", "rights.c", "processes.c")], [*self.system, "-fno-builtin"])
+        more = self.objects("more", [HERE / "system" / s for s in ("more.c", "files.c", "complex.c", "old.c", "swift.c", "systemlog.c", "notify.c", "rights.c", "processes.c", "xdr.c")], [*self.system, "-fno-builtin"])
         bear = party / "bearssl"
         more += self.objects("more", [HERE / "system/cryptor.c"], ["-I", bear / "inc", *self.system, "-fno-builtin"])
         more += self.objects("bearssl", [bear / "src" / f"{n}.c" for n in ("symcipher/aes_ct64", "symcipher/aes_ct64_enc", "symcipher/aes_ct64_dec", "symcipher/aes_ct64_cbcenc", "symcipher/aes_ct64_cbcdec",
@@ -485,8 +486,8 @@ class Builder:
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
         services = self.root / f"{FRAMEWORKS}/ApplicationServices.framework/ApplicationServices".lstrip("/")
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "events", "layers", "surfaces", "cells", "values", "drag", "print", "opengl", "opener", "passwords"):
-            extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in {"opengl": ["CoreVideo"], "passwords": ["Security"]}.get(name, [])]
+        for name in ("appkit", "popupfocus", "nib", "documents", "table", "image", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "events", "layers", "surfaces", "cells", "values", "drag", "clipboard", "print", "opengl", "opener", "passwords"):
+            extra = [services] if name in ("print", "shapes") else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("WebKit", "Carbon", "Security", "MediaAccessibility")] if name == "pieces" else [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in {"opengl": ["CoreVideo"], "passwords": ["Security"]}.get(name, [])]
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, *extra, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit, *extra]), "-o", out / name)
         metal = self.root / f"{FRAMEWORKS}/Metal.framework/Metal".lstrip("/")
@@ -498,8 +499,9 @@ class Builder:
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *shown]), "-o", out / name)
         kit = self.root / f"{FRAMEWORKS}/MetalKit.framework/MetalKit".lstrip("/")
-        parts = self.objects("test", [source / "metalview.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / "metalview")
+        for name in ("metalview", "metalshow"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+            run("ld64.lld", *common, *parts, kit, appkit, *shown, core, objc, self.libsystem(parts, [cxx, abi, objc, core, kit, appkit, *shown]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         accelerate = self.root / f"{FRAMEWORKS}/Accelerate.framework/Accelerate".lstrip("/")
         parts = self.objects("test", [source / "arrays.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
@@ -522,7 +524,8 @@ class Builder:
         run("ld64.lld", *common, *parts, *film, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *film]), "-o", out / "encode")
         for name in ("network", "remote", "service", "undo", "xmltree", "xpc"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-            run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
+            extra = [self.root / f"{FRAMEWORKS}/SystemConfiguration.framework/SystemConfiguration".lstrip("/")] if name == "network" else []
+            run("ld64.lld", *common, *parts, *extra, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *extra]), "-o", out / name)
         services = self.root / f"{FRAMEWORKS}/CoreServices.framework/CoreServices".lstrip("/")
         parts = self.objects("test", [source / "watch.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, services, core, objc, self.libsystem(parts, [cxx, abi, objc, core, services]), "-o", out / "watch")
@@ -544,7 +547,7 @@ class Builder:
         parts = self.objects("test", [source / "libs.c"], ["-I", HERE / "xml", "-I", party / "expat/lib", "-I", party / "libxml2/include", "-I", party / "libxslt", "-I", party / "sqlite",
                              "-I", HERE / "ffi", "-I", party / f"libffi/src/{'aarch64' if ARCH == 'arm64' else 'x86'}", *self.system])
         run("ld64.lld", *common, *parts, *libs, self.libsystem(parts, libs), "-o", out / "libs")
-        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "ports", "zones", "quick", "limit", "ownhost", "many", "swap", "lockin"):
+        for name in ("signals", "faults", "exceptions", "share", "fork", "confined", "more", "xdr", "langinfo", "ports", "zones", "quick", "limit", "newcode", "collate", "ownhost", "many", "swap", "lockin"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

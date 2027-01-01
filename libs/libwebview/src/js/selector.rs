@@ -11,6 +11,7 @@
 //! outside the grammar are errors, which libraries rely on to try their own.
 
 mod names;
+mod validity;
 pub(crate) use names::is_valid;
 
 use crate::css::{AttrOp, Nth};
@@ -621,7 +622,7 @@ impl<'t> Tree<'t> {
             let Some(parent) = self.parent(select) else { return false };
             select = parent;
         }
-        if !self.is_tag(select, "select") || self.has(select, "multiple")
+        if !self.is_tag(select, "select") || self.has(select, "multiple") || self.has(select, crate::dom::SELECT_EMPTY)
             || self.attr(select, "size").and_then(|size| size.trim().parse::<u32>().ok()).is_some_and(|size| size > 1)
         {
             return false;
@@ -730,10 +731,20 @@ impl<'t> Tree<'t> {
             State::Default => self.is_tag(id, "option") && self.has(id, "selected")
                 || self.typed(id, &["checkbox", "radio"]) && self.has(id, "checked"),
             State::Valid | State::Invalid | State::InRange | State::OutOfRange => {
+                if matches!(state, State::Valid | State::Invalid)
+                    && (self.live || !self.query.pending.attributes.is_empty())
+                {
+                    if self.is_tag(id, "select") && !self.has(id, "multiple") {
+                        return self.select_valid(id) == (state == State::Valid);
+                    }
+                    if self.one_of(id, &["form", "fieldset"]) {
+                        return self.form_valid(id) == (state == State::Valid);
+                    }
+                }
                 let Some(real) = self.real(id) else { return false };
                 let field = |id: usize| matches!(self.dom.tag(id), Some(Tag::Input | Tag::Select | Tag::Textarea));
                 if field(real) {
-                    let result = crate::dom::validate_form_control(self.dom, real);
+                    let result = crate::dom::validate_with_attrs(self.dom, real, |key| self.attr(id, key));
                     let outside = result.range_underflow || result.range_overflow;
                     return match state {
                         State::Valid => result.is_valid(),

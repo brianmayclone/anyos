@@ -691,7 +691,8 @@ chamber, the chest and the map (`[forger/reload] charts same=true`).
 `--front` looks to where a storm front comes up, breaks and stays. `--ice`
 lets a lake freeze over, cuts a hole and breaks through in the thaw. `--burrow`
 goes down a pit into a tunnel, by day alone and with a torch, and ends at a
-shore. `--story=flock` shows sheep and wolves, `--story=glass` a house of glass
+shore. `--hillside` digs into slopes, stands close to the wall and looks along
+it, where only rock may be seen. `--story=flock` shows sheep and wolves, `--story=glass` a house of glass
 in winter and the mail train. `--peaks`
 shows distant mountains for eight seconds each at noon, with a low sun in the
 south and in the north, at night, before a front and in the storm. `--ship
@@ -883,6 +884,18 @@ place. `forger_saves.rs` checks that the number of deaths and a death that was n
 confirmed yet are saved. By hand: a saved world with `survival` and `y` 170 begins
 with a fall; the text, the line in the chat and the number have to appear, and
 Enter or a click leads back to the first place.
+
+## The own hands at work
+
+`--showcase --hands --hour=11` (requires `scenes`) digs one block again and again
+from the same place, six seconds each, resting for the first of them: dirt with
+bare hands, a log with the axe, stone with the pickaxe, stone broken off after a
+moment, log and stone in turns, stone in a tunnel with the nose to the wall, and a
+log with bare hands. Then it begins anew. Each part is announced in the output.
+
+`forger_swing.rs` checks which tool belongs to which material, that the last blow
+breaks the block at every frame rate, that breaking off strikes nothing, that one
+tool goes down before the next comes up, and that nothing reaches into a wall.
 
 ## Volcanoes and lava
 

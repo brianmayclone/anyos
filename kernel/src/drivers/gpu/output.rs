@@ -407,3 +407,61 @@ pub enum DisplayEvent {
         remap: bool,
     },
 }
+
+/// displayd stores settings by EDID. Prefer the original key when free.
+/// Distinguish identical panels by their connector, never by the selected
+/// mode, scale or primary flag. Zero means no settings.
+pub fn settings_key(hash: u64, connector: u32, mut used: impl FnMut(u64) -> bool) -> u64 {
+    if hash == 0 || !used(hash) {
+        return hash;
+    }
+    let mut identity = [0u8; 12];
+    identity[..8].copy_from_slice(&hash.to_le_bytes());
+    identity[8..].copy_from_slice(&connector.to_le_bytes());
+    let mut key = edid_hash(&identity);
+    // At most MAX_OUTPUTS - 1 other entries can be occupied.
+    while key == 0 || used(key) {
+        key = key.wrapping_add(1);
+    }
+    key
+}
+
+/// State for the registered display for successive snapshots of connected outputs.
+pub struct SettingsKeys {
+    previous: [(u32, u64, u64); MAX_OUTPUTS],
+}
+
+impl SettingsKeys {
+    pub const fn new() -> Self {
+        Self {
+            previous: [(0, 0, 0); MAX_OUTPUTS],
+        }
+    }
+
+    /// Reserve all continuing connections before assigning newcomers, even
+    /// when a new connector precedes a surviving twin in the driver's list.
+    /// Forget absent connections. A lone panel moved to a different port
+    /// must still find its existing EDID-only profile.
+    pub fn assign(&mut self, outputs: &[(u32, u64)]) -> [u64; MAX_OUTPUTS] {
+        let mut keys = [0; MAX_OUTPUTS];
+        for (i, &(id, hash)) in outputs.iter().enumerate() {
+            if let Some(&(_, _, key)) = self
+                .previous
+                .iter()
+                .find(|&&(port, raw, _)| port == id && raw == hash)
+            {
+                if !keys.contains(&key) {
+                    keys[i] = key;
+                }
+            }
+        }
+        self.previous.fill((0, 0, 0));
+        for (i, &(id, hash)) in outputs.iter().enumerate() {
+            if keys[i] == 0 {
+                keys[i] = settings_key(hash, id, |key| keys.contains(&key));
+            }
+            self.previous[i] = (id, hash, keys[i]);
+        }
+        keys
+    }
+}

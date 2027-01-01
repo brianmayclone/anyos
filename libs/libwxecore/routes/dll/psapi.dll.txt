@@ -3,6 +3,7 @@ GetPerformanceInfo=forward:kernel32.dll!K32GetPerformanceInfo
 EnumProcesses=forward:wxegdi.dll!K32EnumProcesses
 EnumProcessModules=forward:kernel32.dll!K32EnumProcessModules
 EnumProcessModulesEx=forward:kernel32.dll!K32EnumProcessModulesEx
+GetModuleBaseNameA=forward:kernel32.dll!K32GetModuleBaseNameA
 GetModuleBaseNameW=forward:kernel32.dll!K32GetModuleBaseNameW
 GetProcessMemoryInfo=forward:kernel32.dll!K32GetProcessMemoryInfo
 GetModuleFileNameExA=forward:kernel32.dll!K32GetModuleFileNameExA

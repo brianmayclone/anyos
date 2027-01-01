@@ -216,6 +216,12 @@ pub fn rasterize_triangle(
             let row_base = py as u32 * fb_width;
 
             for px in span_left..=span_right {
+                // Advance even when a depth test or the fragment shader rejects this pixel.
+                let weights = (w0, w1, w2);
+                w0 += a12;
+                w1 += a20;
+                w2 += a01;
+                let (w0, w1, w2) = weights;
                 // Safety check (float precision at span edges)
                 if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
                     // Barycentric coordinates
@@ -235,9 +241,6 @@ pub fn rasterize_triangle(
                             1.0
                         };
                         if !fragment::depth_test(depth, current_depth, depth_func) {
-                            w0 += a12;
-                            w1 += a20;
-                            w2 += a01;
                             continue;
                         }
                     }
@@ -245,9 +248,6 @@ pub fn rasterize_triangle(
                     // Perspective-correct interpolation weight
                     let inv_w = bary0 * inv_w0c + bary1 * inv_w1c + bary2 * inv_w2c;
                     if inv_w.abs() < 1e-10 {
-                        w0 += a12;
-                        w1 += a20;
-                        w2 += a01;
                         continue;
                     }
                     // Fast reciprocal approximation (1 cycle vs ~20 for division)
@@ -316,11 +316,6 @@ pub fn rasterize_triangle(
                         }
                     }
                 }
-
-                // Step edge functions right (+1 pixel)
-                w0 += a12;
-                w1 += a20;
-                w2 += a01;
             }
         }
 

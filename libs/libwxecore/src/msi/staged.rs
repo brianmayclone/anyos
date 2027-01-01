@@ -15,7 +15,7 @@ impl Content for Input<'_> {
         match self {
             Self::Memory(bytes) => bytes.len(),
             Self::Staged { len, .. } | Self::External { len, .. } => *len,
-            Self::Manifest(_) => 0,
+            Self::Manifest(_) | Self::Edited => 0,
         }
     }
 
@@ -28,9 +28,18 @@ impl Content for Input<'_> {
             Self::Staged { at, read_at, .. } => {
                 read_at(at.checked_add(offset)?, out).then_some(())?;
             }
-            Self::External { .. } | Self::Manifest(_) => return None,
+            Self::External { .. } | Self::Manifest(_) | Self::Edited => return None,
         }
         Some(())
+    }
+
+    fn verify_image(&self) -> Option<()> {
+        if let Self::External { id, files, .. } = self {
+            // Loose, streamed external and already installed files have no
+            // cabinet bytes in the preflight index.
+            return files.memory(id).map_or(Some(()), super::pe_checksum::verify);
+        }
+        super::pe_checksum::verify(self)
     }
 
     fn whole(&self, path: &str) -> Option<Vec<u8>> {
@@ -143,7 +152,7 @@ pub(crate) fn apply_phased<T: Source>(
     mode: Mode,
     hook: impl FnMut(Phase) -> bool,
 ) -> Result<(), &'static str> {
-    let dir = format!("Program Files (x86)/{}", package.directory);
+    let dir = format!("{}/{}", super::store::current(), package.directory);
     let root = format!("{drive}/{dir}");
     let cache = package.multi_root.then_some(dir.as_str());
     let in_cache = |name: &str| match cache {
@@ -156,7 +165,13 @@ pub(crate) fn apply_phased<T: Source>(
     let mut files: Vec<_> = package
         .files
         .iter()
-        .map(|(name, data)| (name, data.input()))
+        .map(|(name, data)| {
+            let path = if package.multi_root { name.clone() } else { format!("{dir}/{name}") };
+            let edited = matches!(mode, Mode::Verify) && package.ini.iter().any(|change| {
+                change.path.get(3..).is_some_and(|p| p.replace('\\', "/").eq_ignore_ascii_case(&path))
+            });
+            (name, if edited { Input::Edited } else { data.input() })
+        })
         .collect();
     for (name, data) in &package.generated {
         files.push((name, Input::Memory(data)));
@@ -204,6 +219,10 @@ mod tests {
             readonly: vec![],
             fonts: Vec::new(),
             services: Vec::new(),
+            started: Vec::new(),
+            obsolete: Vec::new(),
+            lasting: Vec::new(),
+            ini: Vec::new(),
             script: vec![],
             registry: vec![],
             name: "Demo".into(),
@@ -214,6 +233,7 @@ mod tests {
             source: None,
             scope: None,
             rows: vec![],
+            kept: Default::default(),
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],

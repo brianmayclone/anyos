@@ -1054,6 +1054,8 @@ pub struct ComputedStyle {
     /// and percentages inherit the computed pixel value instead.
     pub line_height_factor: Option<i32>,
     pub margin_top: i32,
+    /// The winning top margin came from the user-agent sheet.
+    pub(crate) ua_margin_top: bool,
     pub margin_right: i32,
     pub margin_bottom: i32,
     pub margin_left: i32,

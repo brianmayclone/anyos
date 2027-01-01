@@ -25,6 +25,67 @@ pub static SUITE: TestSuite = TestSuite {
         },
         // ── ACPI ──────────────────────────────────────────────────────────────
         TestCase {
+            name: "crashed_graphics_card_loses_the_memory",
+            run: crate::drivers::gpu::adapters::test_cut_off,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_drivers_copy_only_memory",
+            run: crate::drivers::nt::test_copies,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "crashes_in_windows_drivers",
+            run: crate::drivers::nt::test_crashes,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "work_items_of_windows_drivers",
+            run: crate::drivers::nt::test_work_items,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_take_turns",
+            run: crate::drivers::nt::test_turns,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_stand_in_line",
+            run: crate::drivers::nt::test_line,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "new_threads_of_windows_drivers",
+            run: crate::drivers::nt::test_new_thread,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "programs_beside_a_windows_driver_in_a_loop",
+            run: crate::drivers::nt::test_loop_beside_programs,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "threads_of_windows_drivers_have_their_own_object",
+            run: crate::drivers::nt::test_thread_objects,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "waiting_output_leaves_the_processor_to_threads",
+            run: |ctx| {
+                ctx.expect_true(
+                    crate::drivers::serial::kunit_share(),
+                    "waiting output leaves the processor to a thread that computes",
+                );
+            },
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "waiting_output_goes_out_before_the_power_does",
+            run: |ctx| {
+                ctx.expect_true(crate::drivers::serial::kunit_finish(), "nothing waits when the power goes off");
+            },
+        },
+        TestCase {
             name: "power_button_without_a_desktop",
             run: test_power_button_without_a_desktop,
         },
@@ -34,6 +95,10 @@ pub static SUITE: TestSuite = TestSuite {
                 let result = crate::drivers::storage::scsi::test_formats();
                 ctx.expect_true(result.is_ok(), result.err().unwrap_or(""));
             },
+        },
+        TestCase {
+            name: "wakeups_need_the_device_capability",
+            run: test_wakeups_need_the_device_capability,
         },
         TestCase {
             name: "acpi_present",
@@ -117,6 +182,93 @@ fn test_power_button_without_a_desktop(ctx: &mut TestContext) {
         ctx.expect_true(!alone(7, 0, 900_000), "a desktop decides itself");
         ctx.expect_true(!alone(0, 900_000, 930_000), "the desktop may come back");
         ctx.expect_true(alone(0, 900_000, 960_000), "it did not come back");
+        // One press that the firmware reports in two ways
+        use crate::arch::x86::acpi_pm::events::repeated;
+        let last = core::sync::atomic::AtomicU64::new(0);
+        ctx.expect_true(!repeated(&last, 0), "the first press");
+        ctx.expect_true(repeated(&last, 60), "its second report");
+        ctx.expect_true(!repeated(&last, 160), "another press");
+        late_wake_button(ctx);
+        methods_for_graphics(ctx);
+    }
+    let _ = ctx;
+}
+
+/// The report of the button that woke the computer may come after the rest.
+#[cfg(target_arch = "x86_64")]
+fn late_wake_button(ctx: &mut TestContext) {
+    use crate::arch::x86::{acpi_pm::{events::*, sleep::{lately, ENDED}}, pit};
+    use core::sync::atomic::Ordering::Relaxed;
+    ctx.expect_true(!lately(0, 500), "never slept");
+    ctx.expect_true(lately(5000, 5999), "within the second");
+    ctx.expect_true(!lately(5000, 6000), "after the second");
+    let buttons = || core::iter::from_fn(take).filter(|e| matches!(e.0, POWER_BUTTON | SLEEP_BUTTON)).count();
+    let before = ENDED.load(Relaxed);
+    buttons();
+    ENDED.store(pit::real_ms_since_boot().max(1), Relaxed);
+    anyos_power_event(POWER_BUTTON, 0);
+    anyos_power_event(SLEEP_BUTTON, 0);
+    ctx.expect_eq(buttons(), 0, "the button that woke it does nothing more");
+    // Not the power button: without a desktop it may turn the computer off.
+    ENDED.store(0, Relaxed);
+    anyos_power_event(SLEEP_BUTTON, 0);
+    ctx.expect_eq(buttons(), 1, "a later press counts");
+    ENDED.store(before, Relaxed);
+}
+
+/// The firmware of QEMU describes its graphics card. The power worker asks it for a method
+/// there, as for the driver of a maker.
+#[cfg(target_arch = "x86_64")]
+fn methods_for_graphics(ctx: &mut TestContext) {
+    use crate::arch::x86::{acpi_pm::{events, methods::*}, pit};
+    use crate::{sync::spinlock::Spinlock, task::scheduler};
+    ctx.expect_true(served(5, 9, false), "another thread");
+    ctx.expect_true(!served(9, 9, false), "the worker would wait for itself");
+    ctx.expect_true(!served(5, 9, true), "nobody serves while switching off");
+    ctx.expect_true(!served(5, 0, false), "without a worker");
+    let card = crate::drivers::pci::devices().into_iter().find(|p| p.class_code == 3 && p.bus == 0);
+    let Some(card) = card.filter(|_| events::ready() && events::methods()) else {
+        crate::serial_println!("    [NOTE] no method was asked for: no card on the first bus, or no events");
+        return;
+    };
+    let ask = |method: &[u8]| {
+        let call = alloc::sync::Arc::new(Call {
+            path: alloc::vec![u32::from(card.device) << 16 | u32::from(card.function)],
+            method: method.into(),
+            input: alloc::vec::Vec::new(),
+            count: 0,
+            room: 64,
+            answer: Spinlock::new(None),
+        });
+        if !hand_in(&call) {
+            return None;
+        }
+        for _ in 0..200 {
+            if let Some(answer) = call.answer.lock().take() {
+                return Some((answer.end, answer.count, answer.bytes));
+            }
+            scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 100));
+        }
+        None
+    };
+    let known = ask(b"_S3D\0");
+    crate::serial_println!("    firmware method of the card: {:?}", known);
+    ctx.expect_true(known == Some((End::Done, 1, 8)), "the method gives one number");
+    ctx.expect_true(ask(b"ZZZZ\0") == Some((End::NoMethod, 0, 0)), "a method that is not there");
+}
+
+/// The times of keys and threads are not for every program.
+fn test_wakeups_need_the_device_capability(ctx: &mut TestContext) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use crate::{syscall::handlers::sys_sysinfo, task::{capabilities::CAP_DEVICE, scheduler}};
+        let (tid, before) = (scheduler::current_tid(), scheduler::current_thread_capabilities());
+        scheduler::set_thread_capabilities(tid, before & !CAP_DEVICE);
+        ctx.expect_eq(sys_sysinfo(27, 0, 0), u32::MAX, "without the capability");
+        scheduler::set_thread_capabilities(tid, before | CAP_DEVICE);
+        let length = sys_sysinfo(27, 0, 0);
+        ctx.expect_true(length != u32::MAX && length > 8 * 23 && length % 8 == 0, "with it, the length");
+        scheduler::set_thread_capabilities(tid, before);
     }
     let _ = ctx;
 }

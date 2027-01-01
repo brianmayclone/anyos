@@ -5,6 +5,8 @@
 
 use anyos_std::{authorization::Action, driver_visit, format, fs, println, process, sys, String, Vec};
 
+mod packages;
+
 anyos_std::entry!(main);
 
 const STORE: &str = "/System/Drivers/modules";
@@ -15,9 +17,16 @@ Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl retry NAME         Load a driver of a visit again that was switched off
        driverctl wifi-test BUS SLOT FUNCTION   Test once on the next boot (decimal)
        driverctl wifi-cancel BUS SLOT FUNCTION Cancel a pending test
+       driverctl wifi-always on|off|status BUS SLOT FUNCTION   Use it at every start, while it is connected
        driverctl i915-status        Show the one-boot selection and request number
        driverctl i915-test BUS SLOT FUNCTION   Test the supplied i915 module once
        driverctl i915-cancel BUS SLOT FUNCTION NUMBER   Cancel that request (decimal)
+       driverctl i915-always on|off|status     Use it at every start, once a test shows the desktop
+       driverctl package-install BB:DD.F FILE.inf   Store the Windows driver package of a device
+       driverctl package-remove BB:DD.F   Remove that package
+       driverctl graphics-use on|off BB:DD.F   Use the stored graphics driver of a card
+       driverctl package-try BB:DD.F      Test a stored graphics package once, at the next start
+       driverctl package-cancel BB:DD.F   Call that test off
        driverctl list               Show the installed drivers
        driverctl log NAME           Show what a driver printed
 
@@ -42,12 +51,24 @@ fn main() {
         ["remove", name] => remove(name),
         ["retry", name] => retry(name),
         ["list"] => list(),
+        ["package-install", place, _, ..] => {
+            let path = file.trim_start_matches('"')[place.len()..].trim();
+            packages::install(line, place, path.trim_matches('"'))
+        }
+        ["graphics-start"] => packages::start(),
+        ["graphics-use", word, place] => packages::choose(line, word, place),
+        ["graphics-watch", place] => packages::watch(place),
+        ["package-setup", ..] => packages::setup(file),
+        ["package-remove", place] => packages::remove(line, place),
+        ["package-try", place] => packages::test(line, place, true),
+        ["package-cancel", place] => packages::test(line, place, false),
         ["i915-status"] => graphics_status(),
         ["i915-test", bus, slot, function] => graphics_change(bus, slot, function, None),
         ["i915-cancel", bus, slot, function, number] => {
             let Ok(number) = number.parse() else { process::exit(1) };
             graphics_change(bus, slot, function, Some(number))
         }
+        ["i915-always", word] => graphics_always(word),
         [verb @ ("wifi-test" | "wifi-cancel"), bus, slot, function] => {
             let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
                 process::exit(1)
@@ -65,6 +86,12 @@ fn main() {
                 }
                 Err(code) => fail("Could not change the Wi-Fi driver choice.", code),
             }
+        }
+        ["wifi-always", word @ ("on" | "off" | "status"), bus, slot, function] => {
+            let (Ok(bus), Ok(slot), Ok(function)) = (bus.parse(), slot.parse(), function.parse()) else {
+                process::exit(1)
+            };
+            wifi_always([bus, slot, function], word)
         }
         // The same for programs.
         ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
@@ -288,6 +315,58 @@ fn graphics_status() -> bool {
         Err(code) => return fail("Cannot verify the i915 test request.", code),
     }
     true
+}
+
+fn graphics_always(word: &str) -> bool {
+    use anyos_std::graphics_trial::{always, set_always, Always};
+    let on = match word {
+        "on" => true,
+        "off" => false,
+        "status" => {
+            println!("{}", match always() {
+                Ok(None) => "off",
+                Ok(Some(Always::On)) => "on",
+                Ok(Some(Always::Trying)) => "on, this start is not confirmed yet",
+                Ok(Some(Always::Failed)) => "off, the last start with it did not get as far as a sign-in",
+                Ok(Some(Always::Changed)) => "off, the card or the driver has changed since",
+                Err(code) => return fail("Cannot read the setting.", code),
+            });
+            return true;
+        }
+        _ => {
+            println!("{USAGE}");
+            return false;
+        }
+    };
+    match set_always(on) {
+        Ok(()) => true,
+        Err(-16 | -19) if on => {
+            println!("error: The i915 driver does not show the desktop now. Test it first with driverctl i915-test.");
+            false
+        }
+        Err(code) => fail("Could not change the setting.", code),
+    }
+}
+
+fn wifi_always(at: [u8; 3], word: &str) -> bool {
+    use anyos_std::wifi_trial::{always, set_always, Always};
+    if word == "status" {
+        println!("{}", match always(at) {
+            None => "off",
+            Some(Always::On) => "on",
+            Some(Always::Trying) => "on, this start is not confirmed yet",
+            Some(Always::Failed) => "off, the driver did not work at a start",
+        });
+        return true;
+    }
+    match set_always(at, word == "on") {
+        Ok(()) => true,
+        Err(-16) => {
+            println!("error: The built-in Wi-Fi driver is not connected now. Test it first and connect to a network.");
+            false
+        }
+        Err(code) => fail("Could not change the setting.", code),
+    }
 }
 
 fn graphics_change(bus: &str, slot: &str, function: &str, cancel: Option<u64>) -> bool {

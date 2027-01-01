@@ -36,7 +36,10 @@ int WIN(ShowWindowAsync, 8) ShowWindowAsync(u32 h, int mode) {
 // The keyboard follows the native host, so this is its state now.
 int WIN(GetKeyboardState, 4) GetKeyboardState(u8 *state) {
     if (!state) return fail(87);
-    for (int i = 0; i < 256; ++i) state[i] = GetKeyState(i) < 0 ? 0x80 : 0;
+    for (int i = 0; i < 256; ++i) {
+        short value = GetKeyState(i);
+        state[i] = (value < 0 ? 0x80 : 0) | (value & 1);
+    }
     return 1;
 }
 // The session selects the layout, applications can only confirm it.
@@ -67,12 +70,10 @@ static int __stdcall point_window(u32 h, int data) {
     return 0;
 }
 u32 WIN(WindowFromPoint, 8) WindowFromPoint(int x, int y) {
-    u32 __stdcall GetWindow(u32, u32);
+    u32 wxe_child_at(u32 root, const int *point); // mouse_target32.h
     PointSearch search = {x, y, 0};
     EnumWindows((EnumChildProc)point_window, (int)U(&search));
-    for (u32 child = search.found ? GetWindow(search.found, 5) : 0; child;) // GW_CHILD
-        child = GetWindow(child, point_window(child, (int)U(&search)) ? 2 : 5); // GW_HWNDNEXT
-    return search.found;
+    return search.found ? wxe_child_at(search.found, (const int[]){x, y}) : 0;
 }
 
 // WXE has no configurable delivery between integrity levels. Never report
@@ -115,7 +116,6 @@ int WIN(PhysicalToLogicalPointForPerMonitorDPI, 8) PhysicalToLogicalPointForPerM
 }
 
 // Base units belong to the system font: average width and character height.
-int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
 int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
     if (!wxe_own_window(h)) return fail(1400);
     if (bar < 0 || bar > 3) return fail(87);

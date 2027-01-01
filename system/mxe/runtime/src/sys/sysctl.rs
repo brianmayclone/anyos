@@ -80,6 +80,7 @@ fn by_name(name: &str) -> Option<Value> {
         "kern.osproductversion" => Text(PRODUCT.into()),
         "kern.version" => Text(format!("Darwin Kernel Version {RELEASE} (MXE on anyOS)")),
         "kern.hostname" => Text(hostname()),
+        "kern.usrstack64" => Long(super::pthread::main_stack_top() as i64),
         "kern.argmax" => Int(1 << 20),
         "kern.maxfilesperproc" | "kern.maxfiles" => Int(10240),
         "kern.maxproc" => Int(4096),
@@ -181,10 +182,10 @@ pub unsafe extern "C" fn sysctlbyname(name: *const c_char, out: *mut u8, len: *m
     answer(value, out, len)
 }
 
-const NUMBERS: [(c_int, c_int, &str); 23] = [
+const NUMBERS: [(c_int, c_int, &str); 24] = [
     (1, 1, "kern.ostype"), (1, 2, "kern.osrelease"), (1, 4, "kern.version"), (1, 6, "kern.maxproc"),
     (1, 7, "kern.maxfiles"), (1, 8, "kern.argmax"), (1, 10, "kern.hostname"), (1, 21, "kern.boottime"),
-    (1, 29, "kern.maxfilesperproc"), (1, 65, "kern.osversion"), (6, 1, "hw.machine"), (6, 2, "hw.model"), (6, 27, "hw.product"),
+    (1, 29, "kern.maxfilesperproc"), (1, 59, "kern.usrstack64"), (1, 65, "kern.osversion"), (6, 1, "hw.machine"), (6, 2, "hw.model"), (6, 27, "hw.product"),
     (6, 3, "hw.ncpu"), (6, 4, "hw.byteorder"), (6, 7, "hw.pagesize"), (6, 24, "hw.memsize"), (6, 25, "hw.activecpu"),
     (6, 16, "hw.cachelinesize"), (6, 17, "hw.l1icachesize"), (6, 18, "hw.l1dcachesize"), (6, 20, "hw.l2cachesize"), (2, 5, "vm.swapusage"),
 ];

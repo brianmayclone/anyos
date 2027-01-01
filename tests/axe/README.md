@@ -17,6 +17,19 @@ for a different set of pinned apps. The test minimizes the window after
 the first hit, clicks the icon and checks the score bar and planet motion
 in two screenshots after restoration.
 
+### Drawing inside a smaller view (#2897)
+
+Run the host case in `layers-host/ViewBoundsTest.java` with its header commands.
+Install the `viewbounds` test app on AXE and check for `VIEW_BOUNDS_OK`.
+It compares the canvas with a nested view, including a smaller application clip,
+restoration of the enclosing view, a resize and a request for a partial redraw.
+
+In Fossify Calendar 1.12.2 on the 420 × 629 desktop window, select December
+2026 with Sunday as the first day of the week. Add an all-day event on the
+30th. Check that the sixth row is visible. Click the event and then the date,
+returning to the month after each. Both must open December 30 with the event.
+Click the Wednesday one row below and check January 6, 2027.
+
 ### Orbit launch timing (#2789)
 
 In the coordinated quiet window, use the same test checkout for both
@@ -233,6 +246,14 @@ folder of an app that ran on the host. Put it as `axe-import` into the empty dat
 new run: the app has to show the same accounts, the log says `AXE_IMPORTED`, and the archive is
 gone. An archive that was cut short must end the app and stay where it is.
 
+## edit
+
+Adds a line to a text file of the user. Start it and pick a file in Documents, then open
+the same file with it from the Finder: each time the log shows `EDIT_DONE good`, no line
+with `FAILED`, and the Finder shows the file with the new lines. The first start also
+saves `Music/of the app.wav`. Open that with the app too: `EDIT_DONE good song`, listed 1.
+For another account the files do not exist.
+
 ## ARM64 translators
 
 `scripts/build_a64.py OUT` builds the library. `arm64/check.sh` tests it,
@@ -257,7 +278,8 @@ folder. It then counts as a library of Go and answers faults itself.
 `bridge/program.cpp` is an ARM64 program. `axe-arm64 PROGRAM PROGRAM PROGRAM`, with
 `libaxe.so` preloaded, starts it, and it starts itself through `execve`, `execv`, `execvp`,
 `posix_spawn` and `posix_spawnp`. Then it forks 400 times while three threads create
-and run new code at places in memory that change hands. It ends with `all ok`.
+and run new code at places in memory that change hands. At last four threads run a function
+that changes 500 times, and each has to get every version. It ends with `all ok`.
 
 ## Textures of phones
 
@@ -603,11 +625,14 @@ These tests did not cover an update with the same package name.
 ## Media collection
 
 `media/` is a small app too. Build `paths.c` as `lib/ABI/libpaths.so`, once for x86-64 and
-once for ARM64, and package it with `Main.java`. It saves, finds, renames and deletes a
+once for ARM64, and package it with `Main.java` and `Other.java`. It saves, finds, renames and deletes a
 picture, announces a file and then looks for music of the user. With songs in the home
 folder and permission given, it also reads one by address, by path and from native code, and
 checks that it cannot change or delete it. The window shows `Passed`, the log ends with
-`MEDIA_TEST failures=0`.
+`MEDIA_TEST failures=0`. Open a song with it too, once without permission for music and once
+with a song that is in the home folder, and with a file from its own `Music`: it has a path and is in the collection once, also for a
+second process of the app. Start it once more after a run in which it saw songs of the user but
+opened none: their folder has to stay closed.
 
 ## Drag and drop
 
@@ -658,6 +683,41 @@ describe. It ends with `NAMES_OK`, without the library with a fault.
 - `clumsy/` closes itself and throws an error while it cleans up. It has to end with code 0 and
   without a message.
 - `vpn/` asks for a VPN. The answer is no, a message says why, and the app goes on: `VPN_TEST_OK`.
+
+## OpenGL ES and Vulkan on the same renderer (#2323)
+
+Use the software model of the [graphics service](../../docs/graphics-api.md#with-a-driver-that-is-made-for-windows).
+Build the Android probe with the shaders from `tests/graphics/vulkan_probe/build.sh`.
+Use the Android NDK root here. The driver build uses its LLVM bin directory.
+
+```sh
+bash tests/graphics/vulkan_probe/build-android.sh "$PROBE" "$NDK" "$OUT/apk"
+python3 tests/compat/windows_graphics_service.py --disk "$IMAGE" --kernel "$KERNEL" \
+  --service "$SERVICE" --driver "$SOFTWARE_DLL" --as-card "$MODEL_DLL" \
+  --android "$OUT/apk/Orbit.apk" --android-venus "$VENUS" --output "$OUT/card"
+```
+
+Use a clean UEFI image with AXE and WXE, the graphics service executable,
+the software Vulkan DLL and the shim built from `tests/compat/windows_vulkan_as_card.c`.
+If the base predates the graphics worker, also pass `--wxe "$WXE"` from the
+matching kernel build. An absent worker export invalidates both tests.
+The guest unpacks Android by playing Orbit. It replaces Orbit and, optionally,
+`vulkan.venus.so` in the disposable overlay. Omit `--android-venus` to test
+the driver shipped with the image. Repeat in a fresh output directory with
+`--broken` in place of `--as-card "$MODEL_DLL"` to test failure at startup.
+
+For a third run, omit both `--as-card` and `--broken`. This leaves a working
+Windows CPU driver in the service. Check that the service loads llvmpipe
+and that Android uses local Lavapipe without taking a worker. This case
+requires a graphics service that distinguishes CPU drivers from cards.
+
+Check `android.log` and `verify.log`. ANGLE draws four quadrants into a 16 × 8
+EGL pbuffer. The app compares all RGBA pixels before doing 20 compute and
+triangle passes through the Vulkan loader. Both APIs must report the same
+device. The card model must use Venus and start more service workers.
+With the broken driver the app must use local Lavapipe without starting
+more Windows workers. All three runs must close the window with status zero.
+These tests do not cover hot removal or measure hardware performance.
 
 ## Many threads with Vulkan
 
@@ -904,3 +964,169 @@ Android version line. The two files contain synthetic data.
 | 0.5.6143 | Passed | Matched | Preserved | Preserved | 20,326 ms |
 | 0.5.5874 | Passed | Matched | Preserved | Preserved | 37,601 ms |
 | 0.5.5768 | Passed | Matched | Preserved | Preserved | 13,691 ms |
+
+## own
+
+An app keeps files in Pictures, Download and DCIM. In anyOS they have to be in
+`/Users/NAME/Pictures`, `Downloads` and `Pictures/DCIM`. Put a file
+`Downloads/taken.txt` there first: it stays as it is, the one of the app is
+called `taken (1).txt`. The first start ends with `OWN_DONE FIRST good`, its
+second process with `OWN_DONE OTHER good`. Then delete
+`Pictures/Own/user deletes this.txt`, write `newer` into `Pictures/Own/old.txt`
+and open the app again. After `OWN_ASK` allow the pictures: `OWN_DONE SECOND good`.
+The lines with `speed` tell how long 500 small files take.
+
+Before the first start there also have to be files as the update leaves them:
+
+    Pictures/of-user.png                      any picture, one of the user
+    Pictures/Own files/of-before.png          any picture
+    Downloads/Own files/7-before.txt          a line that starts with `before`
+
+and in the store of the account (`~/.axe-store/apps`, for the administrator
+`/System/axe/store/apps`) the record `org.anyos.test.own.files`, with a tab
+between name and place:
+
+    AXE-FILES-1
+    0/Pictures/Before/of-before.png	Pictures/Own files/of-before.png
+    downloads/7-before.txt	Downloads/Own files/7-before.txt
+
+### Clipboard (#2868)
+
+Build and sign the small app in [clipboard](clipboard) with the test key.
+Use a fresh offline desktop with the English UI at 1024×768. Open the APK
+in Finder and install it. When the input field appears in the upright
+window, run [axe_clipboard.exercise](../compat/axe_clipboard.py) with the
+guest and its QMP socket. It uses Surf's address field as a text source
+and never navigates. Keep the screenshots private.
+
+Check the counter after focusing the app, selecting, pasting, clearing
+the app clipboard and pasting again. Expect 0, 0, 1, 1, 2. Compare the
+two pasted fields with the selected sample in Surf. Replay the pixel
+comparisons with `python3 tests/compat/axe_clipboard.py OUTPUT`. They
+check for changes and identical repeated text. Read the actual digits
+and sample separately. This covers one Android activity in one process.
+
+For the UTF-8 limit, start the fixture fresh and run
+`axe_clipboard.exercise_large(guest)`. It sends Ctrl+C and Ctrl+V twice.
+First the fixture copies exactly 1 MiB, including ñ and a supplementary
+character. Then it attempts to replace the first character with €,
+increasing the UTF-8 size by one byte. After each copy it clears the
+Android clipboard and checks that it is empty. Each paste must bring back
+the entire original string from the desktop. Expect `AXE_CLIP` messages
+in order with `1 cleared`, `2 restored`, `3 cleared`, `4 restored`.
+
+## Local APKs on an offline desktop
+
+On 1 January 2027 the x86-64 LXE image at `5647ae911dbe` ran on a fresh
+NVMe overlay with four CPUs, 6 GiB of RAM and no network adapter. This was
+a technical check with the root account. The Store and personal accounts
+were outside its scope.
+
+Check each APK against the F-Droid metadata before placing it in
+`/Users/Shared` in the overlay. Run `axe install-local /Users/Shared/app0.apk`
+for the first package and repeat with the next file number. Confirm
+installation in the dialog. Check the package in `AXE_LOCAL_SAVED` and
+`AXE_BIND`, inspect the window after `AXE_WINDOW_READY`, then close it and
+check for `AXE_WINDOW_CLOSED 0` before proceeding.
+
+| File | Package | Version | APK SHA-256 prefix | First screen |
+|---|---|---|---|---|
+| app0.apk | com.ezpnix.writeon | 1.8 | 42029e49b64a | Terms of service, left unaccepted |
+| app1.apk | com.nickspatties.timeclock | 1.0.1 | 6b3b19d49bea | Clock with a blank task |
+| app2.apk | com.serwylo.lexica | 3.13.1 | 255d26352ab1 | New Game, English (US), Sprint |
+
+All three opened at 420 × 629 and closed with status 0.
+
+A second run on a fresh overlay used the same packages. In Time Clock,
+enter `sample`, press **Start**, wait for the counter to advance, press
+**Stop** and open **List**. The counter and the entry for `sample` both
+showed 00:00:05. In Lexica, **New Game** opened a 4 × 4 board. The
+countdown advanced from 2:54 to 2:52 and the word count stayed at 0/276.
+The test did not submit a word or verify scoring.
+
+A separate fresh overlay of the same image used the same offline procedure.
+Each window reached 420 × 629 and closed with status 0. For Ching Machine,
+the window displayed an application error. The package contains
+`assets/www/index.html`, but the test did not establish how the app maps
+its local URL to this file.
+
+| File | Package | Version | APK SHA-256 prefix | First screen |
+|---|---|---|---|---|
+| app0.apk | felixwiemuth.lincal | 1.3.1 | 8193977ebc4c | Welcome dialog |
+| app1.apk | io.github.dlbeswick.kreuungching | 1.19 | f92585044655 | WebView error for `https://localhost/index.html` |
+| app2.apk | com.orgzlyrevived | 1.26.0 | 784dbc823a0a | What's New dialog |
+
+In a separate offline test with UID 1000 on the same base, we installed
+Orgzly Revived 1.26.0 with a development AXE Java archive and WebView
+service. Dismiss **What's New**, close the navigation drawer and choose
+**+** in **Notebooks**. Enter `sample`, confirm, open that notebook and
+choose **+**. Enter `example` in **Title** and press Enter. The notebook
+listed `example` and showed **Note created**. The app closed with status 0.
+The subsequent WebView test in this guest failed during service startup.
+The Orgzly check only covered the notebook and note list.
+
+## Android archive decoding (#3159)
+
+Run the host checks with Rust and the `xz` command on PATH. The optional
+last check needs the original Android archives from an x86-64 build.
+
+```sh
+rustc --edition 2021 -O --test tests/axe/xz.rs -o build/axe-xz
+build/axe-xz
+AXE_ARCHIVES=build/sysroot/System/share/axe build/axe-xz --ignored --nocapture android_parts
+```
+
+The last check streams each archive with AXE's 16 MiB dictionary limit,
+reads through the end of the stream and compares every byte with `xz -dc`.
+The timer includes copying the decoded bytes. It excludes reading the
+archive, running the reference decoder and comparing the results.
+
+In a fresh guest, record `AXE_UNPACKED` separately. It includes the
+parallel workers, package checks and filesystem writes. After that marker,
+use [axe_start.py](../compat/axe_start.py) with the serial receive times
+of a single Orbit launch. Verify motion, a hit and a clean exit with
+[axe_guest.py](../compat/axe_guest.py). The time to the first app window
+excludes preparing the environment.
+
+For #3159, an optimized host binary read all 23 compressed parts into
+memory before timing. Each pass consumed the stream in 1 MiB chunks
+without copying them to a second buffer. The original and revised decoders
+each returned 704,593,920 bytes per pass. The run order was old/new,
+new/old, old/new. The original took 10,509, 10,646 and 10,310 ms.
+The revision took 8,296, 8,256 and 8,279 ms. The median fell by 21%.
+These are decoder timings. They exclude the work of installing the files.
+
+### Write volume and scheduling during setup (#3159)
+
+Four fresh NVMe overlays of LXE base `5647ae911dbe` used 4 vCPUs, 6 GiB
+of RAM and the same UI library. The launchers had identical temporary
+counters around each worker's `File::write` call. Rows are in run order.
+Setup is the guest's `AXE_UNPACKED` time. Decode and write are sums of
+elapsed milliseconds across four workers and can overlap. Orbit is the
+separate launch after setup, rounded to milliseconds.
+
+| Decoder | Setup ms | Decode ms | Write ms | Ready | Running | Blocked | Orbit ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Revised | 8634 | 16084 | 5543 | 246 | 90 | 156 | 886 |
+| Original | 10027 | 21355 | 3526 | 228 | 46 | 129 | 1072 |
+| Original | 6620 | 15625 | 2954 | 91 | 21 | 113 | 740 |
+| Revised | 5266 | 11653 | 2721 | 108 | 28 | 67 | 598 |
+
+The file count, write count, bytes returned and short write count matched
+for each of the 23 archives across all runs. Each run created 1,983 regular
+files and issued 5,643 writes for 702,795,544 bytes with zero short writes.
+The larger host total includes tar headers and padding. Orbit moved, counted
+a hit and closed with status 0 in every guest.
+
+The coordinator sampled thread states after 10 ms sleeps. It kept only
+workers still in the same write when the snapshot finished, discarding
+86 observations that crossed a call boundary. Of 1,323 retained samples,
+673 were ready for a CPU, 465 blocked and 185 running. Longer calls are
+more likely to be sampled. These counts show waiting inside the measured
+intervals. They cannot assign exact wait durations or identify the cause
+of a block. Kernel work and physical device traffic were not measured.
+
+The revised decoder had higher summed write time in one pair and lower
+in the other. Setup finished sooner in both pairs, but an earlier pair
+without thread sampling took 6,651 ms with the original and 6,766 ms with
+the revision. Guest load varied, so no fixed setup speedup follows.

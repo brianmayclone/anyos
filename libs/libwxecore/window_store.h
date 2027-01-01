@@ -23,7 +23,7 @@ static void window_store_leave(WindowStore *s) {
     __atomic_clear(&s->busy, __ATOMIC_RELEASE);
 }
 
-unsigned wxe_release_window_store(WindowStore *s) {
+unsigned API wxe_release_window_store(WindowStore *s) {
     unsigned refs = __atomic_sub_fetch(&s->iface.refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
         while (s->head) {
@@ -63,7 +63,7 @@ static unsigned window_variant_copy(FileVariant *out, const FileVariant *v) {
         unsigned char *dst = CoTaskMemAlloc(n);
         if (!dst) return 0x8007000e;
         for (unsigned i = 0; i < n; ++i) dst[i] = src[i];
-        *out = (FileVariant){type, (uintptr_t)dst, 0};
+        *out = (FileVariant){.type = type, .value = (uintptr_t)dst};
         return 0;
     }
     default:
@@ -78,7 +78,7 @@ static WindowEntry **window_property(WindowStore *s, const FileProperty *key) {
     return p;
 }
 
-static unsigned window_store_count(WindowStore *s, unsigned *out) {
+static unsigned API window_store_count(WindowStore *s, unsigned *out) {
     if (!out) return BAD_PTR;
     unsigned n = 0;
     window_store_enter(s);
@@ -88,7 +88,7 @@ static unsigned window_store_count(WindowStore *s, unsigned *out) {
     return 0;
 }
 
-static unsigned window_store_at(WindowStore *s, unsigned i, FileProperty *out) {
+static unsigned API window_store_at(WindowStore *s, unsigned i, FileProperty *out) {
     if (!out) return BAD_PTR;
     window_store_enter(s);
     WindowEntry *e = s->head;
@@ -99,7 +99,7 @@ static unsigned window_store_at(WindowStore *s, unsigned i, FileProperty *out) {
     return hr;
 }
 
-static unsigned window_store_get(WindowStore *s, const FileProperty *key, FileVariant *out) {
+static unsigned API window_store_get(WindowStore *s, const FileProperty *key, FileVariant *out) {
     if (!out || !key) return BAD_PTR;
     *out = (FileVariant){0};
     window_store_enter(s);
@@ -109,7 +109,7 @@ static unsigned window_store_get(WindowStore *s, const FileProperty *key, FileVa
     return hr;
 }
 
-static unsigned window_store_set(WindowStore *s, const FileProperty *key, const FileVariant *v) {
+static unsigned API window_store_set(WindowStore *s, const FileProperty *key, const FileVariant *v) {
     if (!key || !v) return BAD_PTR;
     WindowEntry *item = NULL;
     if ((uint16_t)v->type) {
@@ -136,7 +136,7 @@ static unsigned window_store_set(WindowStore *s, const FileProperty *key, const 
     return 0;
 }
 
-static unsigned window_store_commit(WindowStore *s) {
+static unsigned API window_store_commit(WindowStore *s) {
     (void)s;
     return 0; // A window store is in memory and updates are immediate.
 }

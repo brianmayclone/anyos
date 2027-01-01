@@ -30,6 +30,7 @@ pub mod compiler;
 pub mod rasterizer;
 mod geometry;
 pub mod thread_pool;
+mod worker;
 pub mod simd;
 pub mod fxaa;
 pub mod svga3d;

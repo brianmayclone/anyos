@@ -135,7 +135,6 @@ int WIN(ShowWindowAsync, 8) ShowWindowAsync(uintptr_t h, int mode) {
 }
 
 // Base units belong to the system font: average width and character height.
-int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
 
 
 DISPATCH_IMPORT int FlsFree(u32);

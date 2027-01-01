@@ -15,6 +15,8 @@ use ui::Widget;
 
 use crate::layout;
 
+mod others;
+
 pub fn read_avatar_path() -> Option<String> {
     let s = libconf_schema::profile("settings").read_string("avatar")?;
     if s.is_empty() {
@@ -68,9 +70,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     if !process::is_directory_user(uid) {
         build_password_card(&panel);
     }
+    others::build(&panel, uid);
     let card = layout::build_auto_card(&panel);
     let row = layout::build_setting_row(&card, i18n::either("Internet Accounts", "Internetaccounts"), true);
-    let manage = ui::Button::new(i18n::either("Manage…", "Verwalten…"));
+    let manage = ui::Button::new(i18n::either("Manage…", "Verwalten …"));
     manage.set_dock(ui::DOCK_RIGHT);
     manage.set_margin(8, 8, 0, 8);
     manage.set_size(130, 28);
@@ -78,30 +81,21 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     row.add(&manage);
     layout::build_separator(&card);
     let row = layout::build_setting_row(&card, i18n::either("Directory accounts", "Domänenkonten"), false);
-    if uid == 0 {
-        let open = ui::Button::new("AD / LDAP…");
-        open.set_dock(ui::DOCK_RIGHT);
-        open.set_margin(8, 8, 0, 8);
-        open.set_size(130, 28);
-        open.on_click(move |_| {
-            let tid = process::launch_app_quiet_args("/Applications/Settings.app", "settings --directory");
-            if tid == 0 || tid == u32::MAX {
-                let message = i18n::either("Could not open directory accounts.", "Domänenkonten konnten nicht geöffnet werden.");
-                ui::MessageBox::show(ui::MessageBoxType::Alert, message, None);
-            }
-        });
-        row.add(&open);
-    } else {
-        let msg = ui::Label::new(i18n::either("Manage as root", "Als root verwalten"));
-        msg.set_dock(ui::DOCK_RIGHT);
-        msg.set_size(170, 20);
-        msg.set_margin(8, 12, 0, 0);
-        msg.set_text_align(ui::TEXT_ALIGN_RIGHT);
-        msg.set_padding(0, 2, 0, 0);
-        msg.set_font_size(13);
-        msg.set_text_color(layout::text_dim());
-        row.add(&msg);
-    }
+    let open = ui::Button::new(i18n::either("AD / LDAP…", "AD / LDAP …"));
+    open.set_dock(ui::DOCK_RIGHT);
+    open.set_margin(8, 8, 0, 8);
+    open.set_size(130, 28);
+    open.on_click(|_| {
+        let (program, args) = anyos_std::authorization::as_admin("/Applications/Settings.app/Settings", "settings --directory");
+        let tid = process::spawn(&program, &args);
+        if tid == 0 || tid == u32::MAX {
+            let message = i18n::either("Could not open directory accounts.", "Domänenkonten konnten nicht geöffnet werden.");
+            ui::MessageBox::show(ui::MessageBoxType::Alert, message, None);
+        } else {
+            process::detach(tid);
+        }
+    });
+    row.add(&open);
 
     parent.add(&panel);
     panel.id()
@@ -263,12 +257,18 @@ fn build_password_card(panel: &ui::View) {
     btn.set_dock(ui::DOCK_RIGHT);
     btn.set_margin(8, 8, 0, 8);
     btn.set_size(110, 28);
-    btn.on_click(|_| open_password_dialog());
+    btn.on_click(|_| open_password_dialog(None));
     row.add(&btn);
 }
 
-fn open_password_dialog() {
-    let win = ui::Window::new(i18n::t("Change Password"), -1, -1, 380, 240);
+/// For another account the rescue account needs no old password.
+fn open_password_dialog(other: Option<others::Account>) {
+    let title = match &other {
+        Some(account) => i18n::tf("New password for {}", &[&account.shown]),
+        None => i18n::t("Change Password").to_string(),
+    };
+    let shift = if other.is_some() { 58 } else { 0 };
+    let win = ui::Window::new(&title, -1, -1, 380, 240 - shift as u32);
 
     let root = ui::View::new();
     root.set_dock(ui::DOCK_FILL);
@@ -288,15 +288,19 @@ fn open_password_dialog() {
         l
     };
 
-    let l_old = mk_label(i18n::t("Current Password"), y);
-    root.add(&l_old);
-    y += 20;
     let f_old = ui::TextField::new();
     f_old.set_password_mode(true);
-    f_old.set_position(pad, y);
-    f_old.set_size(field_w, field_h);
+    if other.is_none() {
+        let l_old = mk_label(i18n::t("Current Password"), y);
+        root.add(&l_old);
+        y += 20;
+        f_old.set_position(pad, y);
+        f_old.set_size(field_w, field_h);
+        y += field_h as i32 + 10;
+    } else {
+        f_old.set_visible(false);
+    }
     root.add(&f_old);
-    y += field_h as i32 + 10;
 
     let l_new = mk_label(i18n::t("New Password"), y);
     root.add(&l_new);
@@ -318,80 +322,79 @@ fn open_password_dialog() {
     root.add(&f_confirm);
 
     let cancel = ui::Button::new(i18n::t("Cancel"));
-    cancel.set_position(pad, 200);
+    cancel.set_position(380 - pad - 210, 200 - shift);
     cancel.set_size(90, 28);
-    let win_id_c = win.id();
-    cancel.on_click(move |_| {
-        ui::Control::from_id(win_id_c).remove();
-    });
+    cancel.on_click(move |_| win.destroy());
     root.add(&cancel);
 
     let ok = ui::Button::new(i18n::t("Change"));
-    ok.set_position(380 - pad - 110, 200);
+    ok.set_position(380 - pad - 110, 200 - shift);
     ok.set_size(110, 28);
+    ok.set_color(layout::accent());
     let old_id = f_old.id();
     let new_id = f_new.id();
-    confirm_id_setup(&ok, old_id, new_id, f_confirm.id(), win.id());
+    let first = if other.is_some() { f_new } else { f_old };
+    confirm_id_setup(&ok, old_id, new_id, f_confirm.id(), win, other);
     root.add(&ok);
 
     win.add(&root);
-    f_old.focus();
+    first.focus();
 }
 
-fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, win_id: u32) {
+fn confirm_id_setup(ok: &ui::Button, old_id: u32, new_id: u32, confirm_id: u32, win: ui::Window, other: Option<others::Account>) {
     ok.on_click(move |_| {
-        let mut buf = [0u8; 128];
-        let len = ui::Control::from_id(old_id).get_text(&mut buf);
-        let old_pw = core::str::from_utf8(&buf[..len as usize])
-            .unwrap_or("")
-            .to_string();
-
-        let mut buf2 = [0u8; 128];
-        let len2 = ui::Control::from_id(new_id).get_text(&mut buf2);
-        let new_pw = core::str::from_utf8(&buf2[..len2 as usize])
-            .unwrap_or("")
-            .to_string();
-
-        let mut buf3 = [0u8; 128];
-        let len3 = ui::Control::from_id(confirm_id).get_text(&mut buf3);
-        let confirm_pw = core::str::from_utf8(&buf3[..len3 as usize])
-            .unwrap_or("")
-            .to_string();
-
-        if new_pw.is_empty() {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Alert,
-                i18n::t("New password cannot be empty."),
-                Some(i18n::t("OK")),
-            );
-            return;
+        let mut typed = [[0u8; 128]; 3];
+        let ids = [old_id, new_id, confirm_id];
+        let lens = [0, 1, 2].map(|i| (ui::Control::from_id(ids[i]).get_text(&mut typed[i]) as usize).min(128));
+        let text = |i: usize| core::str::from_utf8(&typed[i][..lens[i]]).unwrap_or("");
+        let result = change_password(text(0), text(1), text(2), other.as_ref());
+        for byte in typed.as_flattened_mut() {
+            unsafe { core::ptr::write_volatile(byte, 0) };
         }
-        if new_pw != confirm_pw {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Alert,
-                i18n::t("New password and confirmation do not match."),
-                Some(i18n::t("OK")),
-            );
-            return;
-        }
-
-        let username = unsafe { CURRENT_USERNAME.clone() }.unwrap_or_default();
-        let rc = users::chpasswd(&username, &old_pw, &new_pw);
-        if rc == 0 {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Info,
-                i18n::t("Password changed."),
-                Some(i18n::t("OK")),
-            );
-            ui::Control::from_id(win_id).remove();
-        } else {
-            ui::MessageBox::show(
-                ui::MessageBoxType::Alert,
-                i18n::t("Could not change password.\nCheck the current password and try again."),
-                Some(i18n::t("OK")),
-            );
+        let (kind, message) = match result {
+            Ok(()) => (ui::MessageBoxType::Info, "Password changed."),
+            Err(why) => (ui::MessageBoxType::Alert, why),
+        };
+        ui::MessageBox::show(kind, i18n::t(message), Some(i18n::t("OK")));
+        if result.is_ok() {
+            win.destroy();
         }
     });
+}
+
+fn change_password(old: &str, new: &str, again: &str, other: Option<&others::Account>) -> Result<(), &'static str> {
+    if new.is_empty() {
+        return Err("New password cannot be empty.");
+    }
+    if new != again {
+        return Err("New password and confirmation do not match.");
+    }
+    // The kernel would cut it off without a word.
+    if new.len() > 64 {
+        return Err("The password is too long.");
+    }
+    // The same as for a new account
+    if other.is_some() && new.chars().count() < 4 {
+        return Err("The password has at least 4 characters.");
+    }
+    if other.is_some_and(|account| !others::same(account)) {
+        return Err("Could not change password.");
+    }
+    let own = unsafe { CURRENT_USERNAME.clone() }.unwrap_or_default();
+    match users::chpasswd(other.map_or(&own, |account| &account.name), old, new) {
+        0 => {}
+        users::NOT_SAVED => return Err("The new password could not be saved.\nYour current password still works."),
+        _ if other.is_some() => return Err("Could not change password."),
+        _ => return Err("Could not change password.\nCheck the current password and try again."),
+    }
+    // The hint belonged to the old password.
+    match other {
+        Some(account) => others::forget_hint(account),
+        None => {
+            let _ = libconf_schema::profile("settings").write_string("password_hint", "");
+        }
+    }
+    Ok(())
 }
 
 // ── Avatar rendering ────────────────────────────────────────────────────────

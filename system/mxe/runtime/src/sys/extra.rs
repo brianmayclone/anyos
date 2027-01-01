@@ -278,6 +278,11 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
         }
         return n as c_int;
     }
+    // A denied sound request is different from a machine without an output.
+    // Keep this internal result in sync with sound.h.
+    if matches!(*libc::__errno_location(), libc::EACCES | libc::EPERM) {
+        return -2;
+    }
     static FILE: Mutex<Option<(File, Instant, u64)>> = Mutex::new(None);
     let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
     if file.is_none() {

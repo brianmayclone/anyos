@@ -97,12 +97,31 @@ fn confined() -> bool {
 
 /// The process that owns a window, if the caller may address it.
 fn owner<'a>(table: &'a [WxeProcessState], pd: u64, hwnd: u64) -> Option<&'a WxeProcessState> {
+    other(table, pd, 0, |p| root(&p.ui, hwnd).is_some())
+}
+
+/// The same for looking at a window and for messages to it, which includes
+/// windows without a surface. An approved installation also reaches the windows
+/// of the account that has asked for it: setup programs ask the one that started
+/// them to open the program without their rights. Never the other way.
+/// `asker` is `scheduler::current_asker`, taken before the table is locked.
+fn reached<'a>(table: &'a [WxeProcessState], pd: u64, hwnd: u64, asker: u16) -> Option<&'a WxeProcessState> {
+    other(table, pd, asker, |p| root(&p.ui, hwnd).is_some() || helper(&p.helper_windows, hwnd).is_some())
+}
+
+fn other<'a>(
+    table: &'a [WxeProcessState], pd: u64, asker: u16, holds: impl Fn(&WxeProcessState) -> bool,
+) -> Option<&'a WxeProcessState> {
     let caller = table.iter().find(|p| p.pd == pd)?;
     let (_, uid) = caller.identity?;
     table.iter().find(|p| {
-        p.pd != pd && p.session == caller.session && p.identity.is_some_and(|(_, user)| user == uid)
-            && root(&p.ui, hwnd).is_some()
+        p.pd != pd && p.session == caller.session && p.identity.is_some_and(|(_, user)| same_side(user, uid, asker))
+            && holds(p)
     })
+}
+
+pub(crate) fn same_side(user: u16, uid: u16, asker: u16) -> bool {
+    user == uid || asker != 0 && user == asker
 }
 
 /// True for a live window of another process of the same user and session.
@@ -110,8 +129,8 @@ pub(super) fn is_foreign(pd: u64, hwnd: u64) -> bool {
     hwnd != 0 && !confined() && owner(&WXE_PROCESSES.lock(), pd, hwnd).is_some()
 }
 
-/// Live top-level window that is `hwnd` or contains it. Helper windows are
-/// numbered per process and cannot be addressed from outside.
+/// Live top-level window that is `hwnd` or contains it. Helper windows have
+/// no surface and are not among them.
 fn root(d: &Desktop, hwnd: u64) -> Option<&WindowState> {
     d.windows.iter().find(|w| {
         !w.close_sent && w.quit.is_none() && w.host != 0
@@ -312,6 +331,19 @@ struct Placement {
     input: u32,
 }
 
+/// Placement and paint delivery must agree on the destination of a loan.
+/// Call outside the process table lock.
+pub(super) fn visible_container(hwnd: u64) -> Option<(WindowState, Option<ChildClass>)> {
+    let (window, child, _) = find(hwnd)?;
+    let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
+    if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
+        || child.is_some_and(|c| !c.visible)
+    {
+        return None;
+    }
+    Some((window, child))
+}
+
 /// Only for the compositor. False if the host's window is not embedded.
 pub(crate) fn placement(host: u32, out: u64) -> bool {
     let own = {
@@ -323,14 +355,8 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
     };
     let Some((own, lent)) = own else { return false };
     let place = (|| {
-        let (window, child, _) = find(own.embedded)?;
+        let (window, child) = visible_container(own.embedded)?;
         let scale = |shm| word(shm, core::mem::offset_of!(Surface, coordinate_scale)).map(|v| v.max(100));
-        let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
-        if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
-            || child.is_some_and(|c| !c.visible)
-        {
-            return None;
-        }
         let mut area = if own.embedded == window.shm as u64 {
             [0, 0, window.width as i32, window.height as i32]
         } else {
@@ -362,21 +388,49 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
     helpers::copy_to_user_bytes(out, bytes_of(&place), core::mem::size_of::<Placement>())
 }
 
+fn class_name(process: &WxeProcessState, atom: u64) -> [u16; 256] {
+    let name = atom.checked_sub(0xc000)
+        .and_then(|i| process.classes.get(i as usize))
+        .map_or("Static", |c| c.name.as_str());
+    let mut class = [0; 256];
+    for (unit, value) in class[..255].iter_mut().zip(name.encode_utf16()) {
+        *unit = value;
+    }
+    class
+}
+
+/// A window without a surface: message-only or a hidden popup of no size.
+fn inspect_helper(process: &WxeProcessState, window: &HelperWindow) -> Info {
+    let (size, at) = (helper_extent(window.creation[4]), helper_extent(window.creation[5]));
+    let area = |at: u64| [at as i32, (at >> 32) as i32, size as i32, (size >> 32) as i32];
+    Info {
+        // HWND_MESSAGE is no window.
+        parent: if (window.creation[3] as i32) < 0 { 0 } else { window.creation[3] },
+        pid: process.identity.map_or(0, |(pid, _)| pid),
+        tid: window.owner,
+        style: window.creation[6] as u32,
+        extended: window.creation[9] as u32,
+        window: area(at),
+        client: area(at),
+        visible: 0,
+        child: 0,
+        dpi_context: window.dpi_context,
+        class: class_name(process, window.class_atom),
+    }
+}
+
 fn inspect(pd: u64, hwnd: u64) -> Result<Info, u32> {
-    let mut class = [0u16; 256];
-    let (window, child, pid) = {
+    let asker = scheduler::current_asker();
+    let (window, child, pid, class) = {
         let table = WXE_PROCESSES.lock();
-        let process = owner(&table, pd, hwnd).ok_or(1400u32)?;
+        let process = reached(&table, pd, hwnd, asker).ok_or(1400u32)?;
+        if let Some(window) = helper(&process.helper_windows, hwnd) {
+            return Ok(inspect_helper(process, window));
+        }
         let window = *root(&process.ui, hwnd).ok_or(1400u32)?;
         let child = child_info(process, hwnd);
         let atom = child.map_or(window.class_atom, |c| c.atom);
-        let name = atom.checked_sub(0xc000)
-            .and_then(|i| process.classes.get(i as usize))
-            .map_or("Static", |c| c.name.as_str());
-        for (unit, value) in class[..255].iter_mut().zip(name.encode_utf16()) {
-            *unit = value;
-        }
-        (window, child, process.identity.map_or(0, |(pid, _)| pid))
+        (window, child, process.identity.map_or(0, |(pid, _)| pid), class_name(process, atom))
     };
     let field = |offset| word(window.shm, offset).ok_or(1400u32);
     if field(core::mem::offset_of!(Surface, closed))? != 0 {
@@ -438,7 +492,6 @@ fn query(pd: u64, hwnd: u64, out: u64) -> Result<(), u32> {
 /// the regular path, which also reports invalid handles.
 pub(super) fn geometry(pd: u64, nr: u32, hwnd: u64, ptr: u64) -> Option<u64> {
     if hwnd == 0 || hwnd >= HELPER_BASE
-        || scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
         || desktop(pd, |d| root(d, hwnd).is_some())?
     {
         return None;
@@ -474,10 +527,13 @@ fn send(pd: u64, ptr: u64, data: u64) -> Result<u64, u32> {
     } else {
         helpers::copy_user_bytes(data, size, DATA_LIMIT).ok_or(998u32)?
     };
+    let asker = scheduler::current_asker();
     let (target, receiver) = {
         let table = WXE_PROCESSES.lock();
-        let process = owner(&table, pd, header.hwnd).ok_or(1400u32)?;
-        (root(&process.ui, header.hwnd).ok_or(1400u32)?.owner, process.pd)
+        let process = reached(&table, pd, header.hwnd, asker).ok_or(1400u32)?;
+        let thread = root(&process.ui, header.hwnd).map(|w| w.owner)
+            .or_else(|| helper(&process.helper_windows, header.hwnd).map(|w| w.owner));
+        (thread.ok_or(1400u32)?, process.pd)
     };
     let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
     header.ticket = ticket;
@@ -649,7 +705,7 @@ pub(super) fn waiting() -> bool {
 fn narrow(pd: u64, op: u32, a2: u64, a3: u64, a4: u64) -> Result<u64, u32> {
     let capacity = (a4 as usize).min(DATA_LIMIT);
     match op {
-        QUERY | SEND if confined() => Err(1400),
+        QUERY | SEND | EMBED if confined() => Err(1400),
         QUERY => query(pd, a2, a3).map(|()| 1),
         SEND => {
             let ticket = send(pd, a2, a3)?;
@@ -666,6 +722,8 @@ fn narrow(pd: u64, op: u32, a2: u64, a3: u64, a4: u64) -> Result<u64, u32> {
             cancel(read_header(a2)?.ticket);
             Ok(1)
         }
+        EMBED => embed(pd, a2, a3),
+        CONTAINER => Ok(container(pd, a2)),
         _ => Err(87),
     }
 }

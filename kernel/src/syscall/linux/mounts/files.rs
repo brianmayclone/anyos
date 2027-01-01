@@ -64,7 +64,7 @@ pub(super) fn bind_before_pivot(
         return Err(EOPNOTSUPP);
     }
     let mut table = ns.bindings.lock();
-    if table.len() == MAX_BINDS {
+    if used(&table) >= MAX_BINDS {
         return Err(ENOMEM);
     }
     if pivoted(&table)
@@ -79,7 +79,7 @@ pub(super) fn bind_before_pivot(
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
-        buried: false,
+        hides: Hidden::Nothing,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,

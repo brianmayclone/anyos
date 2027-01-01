@@ -208,6 +208,9 @@ fn resolve_exfat_inner(
                 if !leaf.is_empty() {
                     super::follow::not_a_link(true)?;
                 }
+                if super::follow::leaves_home(path_to(path, idx), uid, &next_path) {
+                    return Err(FsError::PermissionDenied);
+                }
                 super::protected::alias(path, &next_path, leaf)?;
             }
             return resolve_exfat_inner(exfat, &next_path, follow_last, depth + 1, write_leaf);
@@ -238,6 +241,13 @@ fn resolve_exfat_inner(
     }
 
     Err(FsError::NotFound)
+}
+
+/// `path` up to its part number `idx`
+fn path_to(path: &str, idx: usize) -> &str {
+    let end = path.split('/').filter(|part| !part.is_empty()).nth(idx)
+        .map_or(path.len(), |part| part.as_ptr() as usize - path.as_ptr() as usize + part.len());
+    &path[..end]
 }
 
 fn resolve_symlink_target_path(components: &[&str], idx: usize, target: &str) -> String {

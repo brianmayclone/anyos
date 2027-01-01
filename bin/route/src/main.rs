@@ -73,15 +73,10 @@ fn show_routes() {
 }
 
 fn set_default_gateway(ip: [u8; 4]) {
-    let mut cfg = [0u8; 24];
-    if net::get_config(&mut cfg) != 0 {
-        println!("route: failed to read active config");
+    if net::set_router(ip) != 0 {
+        println!("route: the running configuration was not changed");
         return;
     }
-    cfg[8..12].copy_from_slice(&ip);
-    let mut live = [0u8; 16];
-    live.copy_from_slice(&cfg[..16]);
-    net::set_config(&live);
 
     let persisted = update_interface_field(26, &ip);
     println!(
@@ -99,15 +94,10 @@ fn set_default_gateway(ip: [u8; 4]) {
 }
 
 fn set_dns(ip: [u8; 4]) {
-    let mut cfg = [0u8; 24];
-    if net::get_config(&mut cfg) != 0 {
-        println!("route: failed to read active config");
+    if net::set_name_server(ip) != 0 {
+        println!("route: the running configuration was not changed");
         return;
     }
-    cfg[12..16].copy_from_slice(&ip);
-    let mut live = [0u8; 16];
-    live.copy_from_slice(&cfg[..16]);
-    net::set_config(&live);
 
     let persisted = update_interface_field(30, &ip);
     println!(

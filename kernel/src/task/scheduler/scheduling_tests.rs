@@ -671,6 +671,31 @@ pub(crate) fn busy_user_handoff(ctx: &mut TestContext) {
     ctx.expect_true(sched.user_handoff_target(0, running) == Some(1), "mandatory migration takes precedence");
 }
 
+/// The same for a thread that never ran.
+pub(crate) fn stranded_start(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let mut thread = kunit_make_pinned_user_thread(ThreadState::Ready, 0, 0);
+    thread.is_user = false;
+    let priority = thread.priority;
+    let tid = sched.add_thread(thread);
+    let idx = sched.threads.len() - 1;
+    // As if it had been given to the second CPU. The tests run on one.
+    sched.remove_from_all_queues(tid);
+    sched.threads[idx].last_cpu = 1;
+    sched.threads[idx].affinity_cpu = 1;
+    sched.per_cpu[1].run_queue.enqueue(tid, priority);
+    // Far from the limit, so that a slow computer changes nothing
+    sched.evacuate(1, 10_000, false);
+    ctx.expect_true(sched.per_cpu[1].run_queue.contains(tid), "it has not waited long yet");
+    sched.threads[idx].woken_at = sched.threads[idx].woken_at.map(|at| at.wrapping_sub(50));
+    sched.evacuate(1, 10, false);
+    rescue::MOVED.store(0, Ordering::Relaxed);
+    rescue::LEFT.store(0, Ordering::Relaxed);
+    ctx.expect_false(sched.per_cpu[1].run_queue.contains(tid), "a new thread leaves it as well");
+    ctx.expect_eq(kunit_count_tid_in_runqueues(&sched, tid), 1usize, "queued once");
+    ctx.expect_true(sched.threads[idx].last_cpu != 1, "its new CPU owns it");
+}
+
 /// Work beside a CPU that does not wake up goes on elsewhere, but never a
 /// thread that was interrupted inside the kernel.
 pub(crate) fn stranded_work(ctx: &mut TestContext) {

@@ -44,7 +44,7 @@ fn read_pairs(path: &str) -> Vec<(String, String)> {
     out
 }
 
-fn write_pairs(path: &str, pairs: &[(String, String)]) {
+fn write_pairs(path: &str, pairs: &[(String, String)]) -> bool {
     let mut text = String::new();
     for (k, v) in pairs {
         text.push_str(k);
@@ -52,7 +52,7 @@ fn write_pairs(path: &str, pairs: &[(String, String)]) {
         text.push_str(v);
         text.push('\n');
     }
-    let _ = anyos_std::fs::write_bytes(path, text.as_bytes());
+    anyos_std::fs::write_bytes(path, text.as_bytes()).is_ok()
 }
 
 /// UID ↔ remote item id table of one account.
@@ -74,7 +74,7 @@ impl MessageMap {
                 entries.push((uid, v));
             }
         }
-        Self { path, entries, next_uid: max + 1, dirty: false }
+        Self { path, entries, next_uid: max.saturating_add(1), dirty: false }
     }
 
     /// Server id of `uid`; `None` for unknown and local-only messages.
@@ -94,12 +94,17 @@ impl MessageMap {
         self.entries.iter().any(|(_, r)| r == remote_id)
     }
 
+    pub fn reserve_uid(&mut self) -> Option<u32> {
+        let uid = self.next_uid;
+        self.next_uid = uid.checked_add(1)?;
+        self.dirty = true;
+        Some(uid)
+    }
+
     /// Allocate a fresh UID for `remote_id`.
     pub fn insert(&mut self, remote_id: &str) -> u32 {
-        let uid = self.next_uid;
-        self.next_uid += 1;
+        let Some(uid) = self.reserve_uid() else { return 0 };
         self.entries.push((uid, String::from(remote_id)));
-        self.dirty = true;
         uid
     }
 
@@ -109,7 +114,7 @@ impl MessageMap {
             Some(e) => e.1 = String::from(remote_id),
             None => self.entries.push((uid, String::from(remote_id))),
         }
-        self.next_uid = self.next_uid.max(uid + 1);
+        self.next_uid = self.next_uid.max(uid.saturating_add(1));
         self.dirty = true;
     }
 
@@ -122,10 +127,19 @@ impl MessageMap {
         if !self.dirty {
             return;
         }
-        let pairs: Vec<(String, String)> =
+        let mut pairs: Vec<(String, String)> =
             self.entries.iter().map(|(u, r)| (format!("{}", u), r.clone())).collect();
-        write_pairs(&self.path, &pairs);
-        self.dirty = false;
+        // Older readers also derive the next UID from the largest entry.
+        // Preserve that bound after a rejected insert or removal of the last UID.
+        let last = self.next_uid - 1;
+        if last != 0 && !self.entries.iter().any(|(uid, _)| *uid >= last) {
+            pairs.push((format!("{}", last), String::from(LOCAL_ONLY)));
+        }
+        if write_pairs(&self.path, &pairs) {
+            self.dirty = false;
+        } else {
+            crate::applog::error("", "Could not save Exchange message IDs");
+        }
     }
 }
 

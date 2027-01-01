@@ -11,6 +11,8 @@ use ui::Widget;
 
 use crate::{layout, zone_picker};
 
+mod computer_name;
+
 // ── Public entry point ──────────────────────────────────────────────────────
 
 /// Build the General settings panel inside `parent`. Returns the panel View ID.
@@ -27,7 +29,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     );
 
     build_computer_info(&panel);
-    build_hostname_card(&panel);
+    computer_name::build_card(&panel);
     build_user_card(&panel);
     build_preferences_card(&panel);
     build_keyboard_card(&panel);
@@ -47,123 +49,6 @@ fn build_computer_info(panel: &ui::View) {
     layout::build_info_row(&card, i18n::t("Kernel"), "x86_64-anyos", false);
     layout::build_separator(&card);
     layout::build_info_row(&card, i18n::t("Architecture"), "x86_64", false);
-}
-
-// ── Hostname card ───────────────────────────────────────────────────────────
-
-fn build_hostname_card(panel: &ui::View) {
-    let card = layout::build_auto_card(panel);
-
-    // Current hostname display
-    let mut host_buf = [0u8; 64];
-    let hlen = sys::get_hostname(&mut host_buf);
-    let hostname = if hlen != u32::MAX && hlen > 0 {
-        core::str::from_utf8(&host_buf[..hlen as usize]).unwrap_or("anyOS Computer")
-    } else {
-        "anyOS Computer"
-    };
-
-    let row = layout::build_setting_row(&card, i18n::t("Hostname"), true);
-
-    let val_lbl = ui::Label::new(hostname);
-    val_lbl.set_position(196, 12);
-    val_lbl.set_size(200, 20);
-    val_lbl.set_text_color(layout::text_dim());
-    val_lbl.set_font_size(13);
-    row.add(&val_lbl);
-
-    let val_id = val_lbl.id();
-    let btn = ui::Button::new(i18n::t("Rename..."));
-    btn.set_dock(ui::DOCK_RIGHT);
-    btn.set_margin(8, 8, 0, 8);
-    btn.set_size(90, 28);
-    btn.on_click(move |_| {
-        open_rename_dialog(val_id);
-    });
-    row.add(&btn);
-}
-
-fn open_rename_dialog(hostname_label_id: u32) {
-    let win = ui::Window::new(i18n::t("Rename Computer"), -1, -1, 360, 180);
-    let win_id = win.id();
-
-    let root = ui::View::new();
-    root.set_dock(ui::DOCK_FILL);
-    root.set_color(layout::bg());
-
-    // Instruction
-    let instr = ui::Label::new(i18n::t("Enter a new name for this computer:"));
-    instr.set_dock(ui::DOCK_TOP);
-    instr.set_size(320, 24);
-    instr.set_font_size(13);
-    instr.set_text_color(layout::text());
-    instr.set_margin(20, 20, 20, 0);
-    root.add(&instr);
-
-    // Text field with current hostname pre-filled
-    let tf = ui::TextField::new();
-    tf.set_dock(ui::DOCK_TOP);
-    tf.set_size(320, 28);
-    tf.set_margin(20, 8, 20, 0);
-    tf.set_placeholder(i18n::t("Hostname"));
-    // Pre-fill with current hostname
-    let mut cur = [0u8; 64];
-    let clen = sys::get_hostname(&mut cur);
-    if clen != u32::MAX && clen > 0 {
-        if let Ok(text) = core::str::from_utf8(&cur[..clen as usize]) {
-            tf.set_text(text);
-        }
-    }
-    root.add(&tf);
-
-    // Button row
-    let btn_row = ui::View::new();
-    btn_row.set_dock(ui::DOCK_TOP);
-    btn_row.set_size(320, 36);
-    btn_row.set_margin(20, 16, 20, 20);
-
-    let tf_id = tf.id();
-    let lbl_id = hostname_label_id;
-    let wid = win_id;
-
-    let ok_btn = ui::Button::new(i18n::t("Rename"));
-    ok_btn.set_position(0, 0);
-    ok_btn.set_size(100, 32);
-    ok_btn.on_click(move |_| {
-        let ctrl = ui::Control::from_id(tf_id);
-        let mut buf = [0u8; 64];
-        let len = ctrl.get_text(&mut buf) as usize;
-        if len > 0 {
-            if let Ok(text) = core::str::from_utf8(&buf[..len]) {
-                sys::set_hostname(text);
-                // Update the label in the main window
-                let lbl = ui::Control::from_id(lbl_id);
-                lbl.set_text(text);
-            }
-        }
-        let w: ui::Window = unsafe { core::mem::transmute(wid) };
-        w.destroy();
-    });
-    btn_row.add(&ok_btn);
-
-    let wid2 = win_id;
-    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
-    cancel_btn.set_position(110, 0);
-    cancel_btn.set_size(100, 32);
-    cancel_btn.on_click(move |_| {
-        let w: ui::Window = unsafe { core::mem::transmute(wid2) };
-        w.destroy();
-    });
-    btn_row.add(&cancel_btn);
-
-    root.add(&btn_row);
-    win.add(&root);
-
-    let wid3 = win_id;
-    win.on_close(move |_| {
-        let w: ui::Window = unsafe { core::mem::transmute(wid3) };
-        w.destroy();
-    });
 }
 
 // ── User card ───────────────────────────────────────────────────────────────
@@ -322,21 +207,13 @@ fn build_keyboard_card(panel: &ui::View) {
 
 // ── Language card ──────────────────────────────────────────────────────────
 
-const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
-const LANG_NAMES: &str = "English|Deutsch|Français|Italiano|Schwizerdütsch";
-
 fn build_language_card(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
 
     // Determine currently active language
     let current = i18n::lang();
-    let mut selected_idx: u32 = 0;
-    for (i, code) in LANG_CODES.iter().enumerate() {
-        if *code == current {
-            selected_idx = i as u32;
-            break;
-        }
-    }
+    let (names, ids) = i18n::language_choices();
+    let selected_idx = ids.iter().position(|&id| i18n::LANG_CODES[id] == current).unwrap_or(0) as u32;
 
     // DropDown for language selection
     let row = ui::View::new();
@@ -351,7 +228,7 @@ fn build_language_card(panel: &ui::View) {
     lbl.set_font_size(13);
     row.add(&lbl);
 
-    let dd = ui::DropDown::new(LANG_NAMES);
+    let dd = ui::DropDown::new(&names);
     dd.set_dock(ui::DOCK_FILL);
     dd.set_margin(196, 8, 0, 8);
     dd.set_size(240, 28);
@@ -359,8 +236,8 @@ fn build_language_card(panel: &ui::View) {
 
     dd.on_selection_changed(move |e| {
         let idx = e.index as usize;
-        if idx < LANG_CODES.len() {
-            let code = LANG_CODES[idx];
+        if let Some(&id) = ids.get(idx) {
+            let code = i18n::LANG_CODES[id];
             if libconf_schema::profile("settings")
                 .write_string("language", code)
                 .is_err()

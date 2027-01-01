@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::fd::AsRawFd;
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 
 pub enum Start {
     Main(usize),
@@ -159,9 +159,37 @@ fn dirname(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |(dir, _)| dir)
 }
 
+// Shared by the loader and file operations, including calls while DYLD is held.
+static PRIVATE_FRAMEWORKS: OnceLock<String> = OnceLock::new();
+
+fn framework_folder(program: &str) -> Option<String> {
+    // The executable may itself be in a helper app nested in a framework.
+    let (outer, _) = program.split_once(".app/Contents/")?;
+    Some(format!("{outer}.app/Contents/Frameworks"))
+}
+
+/// Keep the entire versioned name of a framework shipped with this app.
+/// A missing file still falls through to the original absolute path.
+pub fn private_framework(name: &str) -> Option<String> {
+    let rest = name.strip_prefix("/Library/Frameworks/")?;
+    let folder = PRIVATE_FRAMEWORKS.get()?;
+    let mut parts = rest.split_terminator('/');
+    let framework = parts.next()?;
+    if framework.strip_suffix(".framework")?.is_empty() || parts.any(|p| matches!(p, "" | "." | "..")) {
+        return None;
+    }
+    let path = format!("{folder}/{rest}");
+    // Keep Versions/Current links visible to lstat, but only within this framework.
+    let resolved = std::fs::canonicalize(&path).ok()?;
+    resolved.starts_with(format!("{folder}/{framework}")).then_some(path)
+}
+
 pub fn start(path: &str) -> Result<Start, Fail> {
     let mut dyld = lock();
     dyld.main_dir = dirname(path).to_string();
+    if let Some(folder) = framework_folder(path) {
+        let _ = PRIVATE_FRAMEWORKS.set(folder);
+    }
     let main = dyld.load(path)?;
     dyld.finish()?;
     if let Some(class) = &dyld.missing_class {
@@ -326,6 +354,7 @@ impl Dyld {
             }
         }
         for path in candidates {
+            let path = private_framework(&path).unwrap_or(path);
             if let Ok(path) = std::fs::canonicalize(&path) {
                 let (images, rpaths) = (self.images.len(), self.rpaths.len());
                 let index = self.load(&path.to_string_lossy()).inspect_err(|_| self.forget(images, rpaths))?;

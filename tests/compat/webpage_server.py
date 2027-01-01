@@ -8,6 +8,14 @@ PAGES = {
     "/start": "<title>Start page</title><body style='font-family:sans-serif;background:#dbe9f7'>"
               "<h1>A page in the WebBrowser control</h1><form>Name <input value=Text> <button>Send</button></form>",
     "/leave": "<title>Leaving</title><script>setTimeout(()=>location='/redirect',300)</script>",
+    "/bridge-start": """<title>Local start</title>
+        <script>
+        window.chrome.webview.addEventListener('message', event => {
+            if (event.data === 'ping') window.chrome.webview.postMessage('pong');
+        });
+        window.addEventListener('load', () => window.chrome.webview.postMessage('ready'));
+        </script>""",
+    "/bridge-target": "<title>Local target</title>",
 }
 
 
@@ -25,6 +33,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/redirect":
             self.answer(302, "", [("Location", "wxe-done:answer?code=7")])
+        elif self.path == "/bridge-hop":
+            self.answer(302, "", [("Location", "/bridge-target")])
         elif self.path in PAGES:
             self.answer(200, PAGES[self.path])
         else:
@@ -35,4 +45,7 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, f"<title>{body} {self.headers.get('X-Wxe', '-')}</title>")
 
 
-ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 8795), Handler).serve_forever()
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8795
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        server.serve_forever()

@@ -140,15 +140,12 @@ impl SearchPanel {
         let tc = ui::theme::colors();
         self.clear();
         self.set_status(status);
-        let icon = ui::Icon::system("file", ui::IconType::Outline, tc.text_secondary, 16);
         for file in results.chunk_by(|a, b| a.file_path == b.file_path) {
             let path = &file[0].file_path;
             let node = self.results_tree.add_root(&format!("{} ({})", crate::util::path::basename(path), file.len()));
             self.results_tree.set_node_style(node, STYLE_BOLD);
             self.results_tree.set_node_text_color(node, tc.text);
-            if let Some(icon) = &icon {
-                self.results_tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            self.results_tree.set_node_symbol(node, "file", tc.text_secondary);
             self.rows.push((path.clone(), None));
             for result in file {
                 let line = self.results_tree.add_child(node, &format!("{}  {}", result.line_number, result.line_text.trim_end()));

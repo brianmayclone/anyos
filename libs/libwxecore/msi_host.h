@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// A PE32 action runs under the same caller in a separate WXE process.
+// An action of the other width runs under the same caller in a separate WXE
+// process: a 32-bit setup program can install a package for 64 bits.
 // Only package bytes, a single export name, and bounded property data are
 // sent. Wire fields never contain pointers, native paths or commands. The
 // child reads a large package from the open file of its parent instead, which
 // waits and always sets the position before it reads.
-enum { HOST_MODE = 63, HOST_FILE = 64, PACKAGE_STREAM = 2, MAX_PLACES = 4 * LIMIT };
+enum { HOST_MODE = 63, HOST_FILE = 64, HOST_CONTINUE = 128, PACKAGE_STREAM = 2, MAX_PLACES = 4 * LIMIT };
 // Sizes of what follows: package, name of the function, property changes,
 // resolved folders and entries of the cost plan. All of it comes from the same
 // version of this library, so a plan has the same layout on both sides.
@@ -103,9 +104,9 @@ static unsigned receive_changes(unsigned h, unsigned fd, unsigned units, unsigne
     return error;
 }
 
-#ifdef _M_IX86
-IMPORT unsigned GetModuleHandleA(const char *);
-IMPORT void *GetProcAddress(unsigned, const char *);
+// The host: takes the package from its caller and runs one function.
+IMPORT uintptr_t GetModuleHandleW(const Unit *);
+IMPORT void *GetProcAddress(uintptr_t, const char *);
 
 // The folders and component states that CostFinalize has settled.
 static unsigned receive_costs(unsigned session, unsigned fd, unsigned places, unsigned entries) {
@@ -166,11 +167,12 @@ unsigned API WxeMsiActionHost(void) {
     }
     unsigned invoked = 0;
     if (!status) {
-        unsigned module = GetModuleHandleA("Action.dll");
+        uintptr_t module = GetModuleHandleW(L"Action.dll");
         typedef unsigned(API *Callback)(unsigned);
         Callback action = module ? (Callback)GetProcAddress(module, entry) : NULL;
         invoked = action != NULL;
-        status = action ? call_custom_action(action, session) : 1603;
+        const int ignore = !script && (header.mode & HOST_CONTINUE);
+        status = action ? call_custom_action(action, session, ignore) : ignore ? 0 : 1603;
     }
     // An action of the script reports its result only.
     struct PropertyBlock result = {0};
@@ -183,17 +185,27 @@ unsigned API WxeMsiActionHost(void) {
     discard(result.text);
     return sent ? 0 : 1603;
 }
-#else
+
+// The caller, with the program of the host for the other width.
 #include "msi_host.inc"
+#ifdef _M_IX86
+extern uint64_t wxe_call_wide(unsigned, unsigned, uint64_t, uint64_t, unsigned);
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#define WxePipe(fds, flags) wxe_call(0x2a3, (uintptr_t)(fds), flags, 0, 0)
+#define WxeDescriptor(fd, op, flags) wxe_call(0x2a4, fd, op, flags, 0)
+#define WxeSpawnChild(app, args, wide, fds) (unsigned)wxe_call_wide(0x29f, (uintptr_t)(app), (uintptr_t)(args), wide, (uintptr_t)(fds))
+#define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, (uintptr_t)(code), detach, 0)
+#else
 IMPORT unsigned WxePipe(unsigned *, unsigned);
 IMPORT unsigned WxeDescriptor(uintptr_t, unsigned, unsigned);
 IMPORT unsigned WxeSpawnChild(const Unit *, const Unit *, unsigned, const unsigned *);
 IMPORT unsigned WxePollChild(unsigned, unsigned *, unsigned);
+#endif
 IMPORT void Sleep(unsigned);
 IMPORT int CreateDirectoryW(const Unit *, const void *);
 IMPORT int RemoveDirectoryW(const Unit *);
 
-static unsigned exchange_action(unsigned session, const Unit *host, const char *entry) {
+static unsigned exchange_action(unsigned session, const Unit *host, const char *entry, int ignore_result) {
     struct PropertyBlock props = {0};
     unsigned status = snapshot_changes(session, &props);
     if (status)
@@ -229,6 +241,7 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
     const struct CostPlan *plan = state->cost;
     struct HostHeader header = {db->size, n, props.units, state->script_mode | (db->backed ? HOST_FILE : 0u),
                                 0, plan ? plan->count : 0};
+    if (ignore_result) header.mode |= HOST_CONTINUE;
     for (struct Override *p = state->props->directories; p; p = p->next)
         header.places += p->units;
     int sent = tid && header.places <= MAX_PLACES &&
@@ -264,4 +277,3 @@ static unsigned exchange_action(unsigned session, const Unit *host, const char *
     }
     return status;
 }
-#endif

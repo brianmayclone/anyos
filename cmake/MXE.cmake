@@ -114,8 +114,8 @@ if(MXE_READY)
     VERBATIM
   )
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
-       "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
-       "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libpdf/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]" "${CMAKE_SOURCE_DIR}/libs/libfasttext/*.c" "${CMAKE_SOURCE_DIR}/libs/libraster/*.[ch]")
+       "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libuserdirs/src/*.rs"
+       "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/libs/libpdf/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]" "${CMAKE_SOURCE_DIR}/libs/libfasttext/*.c" "${CMAKE_SOURCE_DIR}/libs/libraster/*.[ch]" "${CMAKE_SOURCE_DIR}/libs/aos/*.inc")
   # A new sysroot needs the licence texts even when both libraries are built.
   set(MXE_LICENSES)
   foreach(_mxe_part IN LISTS MXE_A64 MXE_MESA MXE_VENUS MXE_VIDEO)

@@ -30,6 +30,14 @@ use crate::hashmap::HashMap;
 use crate::{env, fs, json};
 use alloc::string::String;
 
+mod languages;
+pub use languages::{polish_month, CODES as LANG_CODES};
+
+/// Drop-down labels and their stable IDs. English is built in.
+pub fn language_choices() -> (String, alloc::vec::Vec<usize>) {
+    languages::choices(|lang| fs::stat(&json_path(lang), &mut [0; 7]) == 0)
+}
+
 /// Path to the system-wide language preference file.
 const LANG_CONF_PATH: &str = "/System/settings/language.conf";
 
@@ -184,6 +192,14 @@ pub fn tf(key: &str, args: &[&dyn core::fmt::Display]) -> String {
     out
 }
 
+/// Translate a count. Only look up the additional form when the language
+/// needs it. Fall back to the regular plural if the catalogue lacks it.
+pub fn count(n: u64, one: &str, few: &str, many: &str) -> String {
+    let key = crate::quantity::count_key(n, lang(), one, few, many);
+    let key = if key == few && t(key) == key { many } else { key };
+    tf(key, &[&n])
+}
+
 /// The name to show for an entry of the folder `dir`. Programs and folders of
 /// the system appear in the language of the user, without ".app".
 pub fn shown_name<'a>(dir: &str, name: &'a str, is_dir: bool) -> &'a str {
@@ -221,6 +237,36 @@ pub fn decimal(tenths: u64) -> String {
 /// The day of a local time for people to read.
 pub fn date(time: &crate::timezone::DateTime) -> String {
     crate::quantity::date(time.year, time.month, time.day, lang())
+}
+
+/// The day of a date without its year, "24. Dez" or "24 Dec".
+pub fn day_and_month(time: &crate::timezone::DateTime) -> String {
+    let dot = if matches!(lang(), "de" | "gsw") { "." } else { "" };
+    alloc::format!("{}{} {}", time.day, dot, month_short(time.month))
+}
+
+/// The number of a day in front of the name of its month. Only the first day
+/// is an ordinal in French and Italian.
+pub fn day_of_month(day: u32) -> String {
+    match (lang(), day) {
+        ("fr", 1) => "1er".into(),
+        ("it", 1) => "1º".into(),
+        _ => alloc::format!("{day}"),
+    }
+}
+
+/// The first letters of a month. In French, some months need four.
+pub fn month_short(month: u32) -> String {
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    let name = t(MONTHS[(month as usize).saturating_sub(1).min(11)]);
+    match lang() {
+        "fr" => name.to_lowercase().chars().take(if matches!(month, 1 | 2 | 6 | 7) { 4 } else { 3 }).collect(),
+        "it" | "es" | "pl" => name.to_lowercase().chars().take(3).collect(),
+        _ => name.chars().take(3).collect(),
+    }
 }
 
 /// A stored time, "2026-12-24 08:15:30", for people to read.

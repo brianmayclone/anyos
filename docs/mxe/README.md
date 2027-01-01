@@ -22,21 +22,28 @@ tracked in issue #2224.
 | CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing, files, bundles, starting other programs, regular expressions, predicates, JSON, operation queues, property lists, keyed archives, formatters for numbers, dates, durations and sizes, attributed texts) | the Foundation test passes in the guest; predicates cannot be archived |
 | CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; pages of PDF files are drawn without their text; written PDF files have text as outlines and no shadows; no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
-| ImageIO (PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
+| ImageIO (PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures and colours) | the image test passes in the guest; catalogs: no vector pictures, pictures have no dark variants |
 | AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no dragging out of tables, no promised files; of interface files only the compact format (`NIBArchive`) |
 | Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM, AAC in both directions through `AudioConverter`) | the sound test passes in the guest, the sound card records the right tones; AAC by FFmpeg in `libmxe_codec.dylib`, no other compressed formats, no HE-AAC when encoding, no effect units |
 | Recording (CoreAudio device, unit of the device, queues, `AVCaptureSession` for sound; no cameras yet) | `tests/compat/mxe_record.py` passes in the guest with Intel and ARM64 code; anyOS asks at every recording, and until you allow it the program hears silence. If a program closes the microphone and opens it again within two seconds, that is the same recording. Audacity (ARM64) recorded a tone and played it without a gap; on a loaded development computer the whole virtual machine needed about 90 % of one processor meanwhile. Only programs that use AppKit can record. The test bench has a synthetic microphone, a real one was not tested |
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
+| Fixed single-selection matrices (`NSMatrix`, #2918) | The nib test loads both archive formats and selects cells by position, tag and a synthetic mouse event. Multiple selection and resizing the grid are unsupported. |
+| System fonts (#2933) | AppKit and Core Text share the regular and bold default system fonts for the lifetime of the process. Other sizes and named fonts retain their ordinary ownership rules. |
+| Legacy WebKit views (#2924) | A `WebView` accepts a weak frame load delegate through an outlet or a direct setter. R 4.6.2 on ARM64 passes the four delegate assignments. Each load is reported to the delegate as failed; page rendering and navigation remain unsupported. |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
 | OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Drag and drop with the desktop | files and text into and out of the views of a program; the test passes in the guest |
 | Printing (`NSPrintOperation`, PDF from views, print dialog; the `PM` functions, which programs with Qt use) | the test prints two copies on a test printer and saves a PDF file in the guest, DB Browser for SQLite prints a table; only what was confirmed in the dialog reaches the printer; views that a program adds to the dialog are not shown; not tried with a real printer |
-| Metal | on Vulkan, for now with the processor; the Metal test passes on the host with Intel and ARM64 code; in progress, see [architecture](architecture.md#metal) |
+| Metal | Vulkan through the graphics service or local CPU rendering. [RTX 5090 test](#metal) and [implementation limits](architecture.md#metal) |
 | Films (VideoToolbox, CoreMedia, CoreVideo) | H.264, HEVC and ProRes are decoded, H.264 and ProRes encoded; the tests pass on the host, and DaVinci Resolve exports H.264 in the guest; no encoder for HEVC |
 | Accelerate | arrays, Fourier transforms, filters, BLAS and LAPACK; the tests pass on the host; no sparse matrices |
 | Foundation: XML | documents as a tree with XPath, and piece by piece; entities outside of the document are never loaded; no check against a DTD |
 | Foundation: network | `NSURLSession` and `NSURLConnection`; no services of the local network (Bonjour) |
+| AppKit documents | [NSDocument tests](../../tests/mxe/documents.m) cover subclasses, edit tracking, registration by file URL and closing a document with window controllers. Each controller stores its own autosave interval (#2908). The [text tests](../../tests/mxe/textedit.m) cover new, opened and saved documents and the question about unsaved changes. Autosave and versions are outside this implementation. |
+| Text views with own drawing | A view that overrides `drawRect:` cannot be the text area of the desktop. [textedit.m](../../system/mxe/appkit/textedit.m) then handles keys, mouse, selection and undo, and only the visible part of a long text has a picture. [Tests](../../tests/mxe/textedit.m) cover it together with files of documents. |
+| AppKit text editors | [Editor tests](../../tests/mxe/documents.m) cover glyph storage callbacks, custom glyph generation, scroll view ruler layout and redraw requests from text view subclasses. The text layout keeps one slot per UTF-16 code unit. Rulers support ticks and custom drawing. Marker editing and line number synchronization with native text controls are untested. |
+| Text layout queries | The first text container uses one continuous CoreText frame even when an editor permits noncontiguous layout. Rectangle queries use the leading and trailing edges of the UTF-16 units. Queries without additional layout return an empty range until a matching frame is available (#2912). |
 | Other frameworks | many are missing or have only a part, see the lists of each program |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
@@ -50,6 +57,7 @@ tracked in issue #2224.
 | Bluetooth, location, MIDI, screen recording, text recognition, `AVAssetReader`, voices, printers through CUPS | the interfaces exist and report that nothing is there |
 | `SMAppService`, `FileProvider`, GSS | the interfaces exist and report that nothing is there |
 | `Network` | the state of the network, connections over TCP can be opened and closed; no transfer of data, no TLS |
+| `SystemConfiguration` | Dynamic store sessions accept options and retain the callback context. The store is empty and sends no change notifications. |
 | Libraries of macOS: libcurl, zlib, ncurses, ICU, libxml2, libxslt, expat, SQLite, libffi | built from the free sources |
 | `AVAudioPlayer` | uncompressed WAV files |
 | Installer packages (`.pkg`, also inside a `.dmg`) | after a check of the signature their applications are installed, and the files that all users share go to `/Library/Application Support`; scripts, drivers, services and command line tools of a package are left out; no packages in Apple's newer archive format |
@@ -104,6 +112,44 @@ Not supported: system calls of a program without libSystem, code for the
 pointer authentication of `arm64e`, and pages of 16 KB (`getpagesize` answers
 4096).
 
+### Metal
+
+MXE translates Metal commands to Vulkan. On 1 January 2027, a VM running
+anyOS 0.7.11604 used a physical GeForce RTX 5090 through the NVIDIA Windows
+driver. A test build of the graphics service (`--trace-submits`) identified
+`nvoglv64.dll` as the module handling the first successful nonempty Vulkan
+submission from each program.
+
+| Program | Result in run `mxe02` |
+|---|---|
+| x86_64 Metal probe | Four pixels and 32 compute values matched in 16.808 ms. |
+| ARM64 Metal probe | Four pixels and 32 compute values matched in 31.759 ms. |
+| Shotcut 26.11.15 (ARM64) | A local clip played. Two frames differed at 15,836 pixels inside the preview. |
+
+The probe times cover command encoding through readback in one run and exclude
+shader compilation. With the card driver absent, both probes used local
+software rendering. The hardware check rejects the CPU renderer even when it
+runs through the graphics service.
+
+**Driver shutdown remains open.** The driver did not stop within 46.8 seconds.
+The test harness cut off the run and returned status 1. See
+[the hardware record](../hardware-tests.md) and [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
+
+### Measuring Metal presentation
+
+Set `MXE_METAL=trace` before starting a program. Each active `CAMetalLayer`
+reports its cumulative frame rate and longest gap in milliseconds about once
+per second. The first handoff starts the clock. Each subsequent handoff adds
+one interval, including time spent waiting for the application and copying
+the image back. The picture number identifies the end of the longest gap.
+These are layer updates. Multiple updates may reach the same monitor refresh,
+and a player may update its interface between video frames.
+
+Run `mxe run /Users/Shared/metalshow --show` with the test executable copied
+to that location. It draws for 18 seconds and checks a changing corner pixel
+in every presented surface. Check the device trace and the service worker's
+submission module separately. CPU rendering can also pass the pixel check.
+
 ### OpenGL
 
 `mxe-host` contains Mesa's llvmpipe, which draws on the processor. Programs get
@@ -133,7 +179,25 @@ The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 bundle is then written to a hidden folder and renamed when it is complete, so
 an interrupted installation leaves no half application under its name.
 
-Of an installer package MXE takes the applications and nothing else. On macOS a
+An app can start with a script if its first line names a Mach-O interpreter
+inside the same bundle, for example
+`#!/Applications/Reader.app/Contents/MacOS/Helper -f`. MXE checks the
+architecture of that file. It passes the optional argument, the script path
+and each document path separately. The interpreter must be a regular file.
+
+A PKG can also supply the interpreter or a library in a separate framework.
+MXE checks the script and the direct, required Mach-O dependencies for paths
+under `/Library/Frameworks`. It copies each required framework from the same
+package to the app's own `Contents/Frameworks`. Version links must stay inside
+that framework. A missing required version stops installation.
+
+The loader and file lookups use this private copy for the original absolute
+paths. Updating or removing the app leaves other apps' copies alone. MXE does
+not install frameworks system-wide or discover additional frameworks loaded
+only by a library or plug-in.
+
+MXE takes applications and shared files under `/Library/Application Support`.
+On macOS a
 package may bring drivers, services and scripts that run with the rights of the
 system. MXE never unpacks or runs those scripts, and the window says so
 before and after the installation. `mxe info` lists what is left out. A package without an application is refused.
@@ -180,6 +244,46 @@ the damaged one and cancel at the first installer dialog for both files.
    prompt. Check that the installer reports that nothing changed. The reason
    should end with a single period, including in German at 100%, 150% and
    200% display scale in both light and dark mode.
+
+### Manufacturer downloads
+
+Use a disposable guest. Open Surf from the Dock. Keep the files in the
+account's Downloads folder throughout. Test the following two links by
+clicking the filename on the publisher's page.
+
+1. Save [Blender 3.6.0 for Apple Silicon](https://download.blender.org/release/Blender3.6/)
+   (`blender-3.6.0-macos-arm64.dmg`) as `Blender übung (1).dmg`.
+2. Save [Python 3.13.5](https://www.python.org/ftp/python/3.13.5/)
+   (`python-3.13.5-macos11.pkg`) under its original name.
+3. For each completed item, open it with one click and with a double-click
+   in Surf's download list. Check which window is in front. Close the
+   installer between attempts. Use the folder icon to reveal the file in
+   Finder and double-click the same file there.
+4. Check the program name, version and architecture. Install Blender from
+   Finder, check its entry in the app launcher, then restart anyOS and
+   check the entry again. Record the access prompt separately from startup.
+
+On anyOS 0.6.9436 with LXE, root installed Blender and reached its access
+prompt from the launcher before and after restart. Access was declined.
+The installer rejected Python's IDLE.app as non-Mach-O from both locations.
+Both downloads matched the sizes and SHA-256 digests published by
+[Blender](https://download.blender.org/release/Blender3.6/blender-3.6.0.sha256)
+and [Python](https://www.python.org/ftp/python/3.13.5/python-3.13.5-macos11.pkg.sigstore).
+
+On a separate installation from the 0.6.9436 ISO, the first administrator
+account (UID 1000) downloaded both packages in Surf. Double-clicking
+`Blender übung (1).dmg` in Finder installed Blender. Open reached the
+access prompt. No permissions were granted. Opening the Python package
+from either Surf or Finder reproduced the rejection. The first line of
+`IDLE.app/Contents/MacOS/IDLE` names an interpreter under
+`/Library/Frameworks/Python.framework`. The adjacent `Python` is a link
+to that external file in a separate component of the package.
+
+Double-clicking either item in Surf left the installer behind the browser.
+Selecting the installer in the Dock brought it forward. A single click on
+a second Python download named `Python übung (1).pkg` brought the installer
+to the front. A double-click at the same position reproduced
+[the focus problem](https://github.com/brianmayclone/anyos/issues/2861).
 
 ### Documents
 

@@ -251,8 +251,9 @@ pub(super) fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prep
     let result = libjs::vm::builtins::run_prepared_script(vm, source);
     libjs::vm::modules::leave_script(vm, outer);
     doc.set_property("currentScript".into(), previous);
-    if let Err(message) = result {
-        anyos_std::println!("[js] inserted script: {}", message);
+    if result.is_err() {
+        // Without the message, which can hold words of the page.
+        anyos_std::println!("[js] inserted script failed");
     }
 }
 

@@ -202,6 +202,21 @@ pub fn is_chosen(ending: &str) -> bool {
     path.zip(client()).is_some_and(|(path, mut client)| client.get(RegistryScope::User, &path).is_ok())
 }
 
+/// The program that the user, or else the administrator, chose for a type.
+pub(crate) fn chosen(mime: &str) -> Option<String> {
+    let (path, mut client) = mime_path(mime).zip(client())?;
+    SCOPES.iter().find_map(|&scope| client.get(scope, &path).ok().and_then(text).filter(|app| exists(app)))
+}
+
+/// Stores the choice of the user, or takes it back.
+pub(crate) fn choose(mime: &str, app: Option<&str>) -> bool {
+    let Some((path, mut client)) = mime_path(mime).zip(client()) else { return false };
+    match app {
+        Some(app) => client.set(RegistryScope::User, &path, ConfValue::String(app.into())).is_ok(),
+        None => client.del(RegistryScope::User, &path).is_ok() || client.get(RegistryScope::User, &path).is_err(),
+    }
+}
+
 /// Tells confd that a bundle was installed, changed or removed. It reads the
 /// bundle itself. An `Applications` folder stands for everything in it.
 pub fn refresh(path: &str) -> bool {

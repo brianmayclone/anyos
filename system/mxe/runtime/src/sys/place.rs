@@ -55,6 +55,9 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
     if name.starts_with(b"/System/Library/") {
         return framework(path);
     }
+    if name.starts_with(b"/Library/Frameworks/") {
+        return companion(path);
+    }
     let own = |name: &[u8]| CString::new([crate::dyld::library_root().as_bytes(), name].concat()).ok().filter(|p| exists(p));
     let Some(folder) = FOLDERS.iter().find(|f| name.starts_with(f)) else {
         // Use bundled data and command directories only when absent on the system.
@@ -70,6 +73,9 @@ pub fn find(path: &CStr) -> Cow<'_, CStr> {
     let errno = unsafe { *libc::__errno_location() };
     let tool = &name[folder.len()..];
     let found = own(name).or_else(|| {
+        if tool == b"aos" {
+            return Some(crate::aos::PROGRAM.to_owned()).filter(|p| exists(p));
+        }
         let program: &[u8] = if SHELLS.contains(&tool) { b"/bin/sh" } else if !folder.ends_with(b"sbin/") && TOOLS.contains(&tool) { b"/usr/bin/toybox" } else { return None };
         own(program)
     });
@@ -83,4 +89,19 @@ pub unsafe fn with<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -
         return super::names::with(path, f);
     }
     super::names::with(find(CStr::from_ptr(path)).as_ptr(), f)
+}
+
+fn companion(path: &CStr) -> Cow<'_, CStr> {
+    let errno = unsafe { *libc::__errno_location() };
+    let found = path.to_str().ok().and_then(crate::dyld::private_framework).and_then(|p| CString::new(p).ok());
+    unsafe { *libc::__errno_location() = errno };
+    found.map_or(Cow::Borrowed(path), Cow::Owned)
+}
+
+/// Link queries must not substitute a system command with its MXE implementation.
+pub unsafe fn with_companion<T>(path: *const c_char, f: impl FnOnce(*const c_char) -> T) -> T {
+    if path.is_null() || !CStr::from_ptr(path).to_bytes().starts_with(b"/Library/Frameworks/") {
+        return super::names::with(path, f);
+    }
+    super::names::with(companion(CStr::from_ptr(path)).as_ptr(), f)
 }

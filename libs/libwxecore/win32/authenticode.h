@@ -54,6 +54,9 @@ typedef struct {
     // They have no revocation check, so set this only for a caller that asked
     // for none.
     int legacy;
+    // For a caller that wants one: what the list of ISSUER says about SUBJECT.
+    // Accepts the profile of authenticode_vendor.h, but not a revoked chain.
+    uint32_t (*revoked)(const AuthCertificate *issuer, const AuthCertificate *subject);
     // Lists of the code signing authorities of 2024: Microsoft Code Signing
     // below root2011, Microsoft Windows Code Signing below root.
     Bytes signing2024_crl[2];
@@ -65,6 +68,9 @@ typedef struct {
     const Bytes *purposes;
     // For WINTRUST_SIGNATURE_SETTINGS, NULL without them
     AuthChoice *choice;
+    // Last list of the time stamp authority that ended in 2025. The one of today
+    // has the same name and another key, so each list counts only for its own.
+    Bytes timestamp2010_crl;
 } AuthStore;
 // SHA-256 values that the signature of an MSIX package covers.
 typedef struct {

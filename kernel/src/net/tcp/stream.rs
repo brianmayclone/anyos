@@ -7,6 +7,7 @@ use super::{
     tcb::*,
 };
 use crate::arch::hal::timer_current_ticks;
+use crate::ipc::watch::{notify, Source};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Copy)]
@@ -143,6 +144,7 @@ pub(crate) fn unreachable(
     let waiting = core::mem::take(&mut t.waiting_tid);
     super::util::remove_slot_hash(stack, table, id);
     drop(connections);
+    notify(Source::Tcp(id as u32));
     if waiting != 0 {
         crate::task::scheduler::try_wake_thread(waiting);
     }
@@ -690,6 +692,7 @@ pub(crate) fn shutdown(id: u32, key: u64) -> bool {
         t.stream.closing = true;
     }
     pump_in(stack, id, key);
+    notify(Source::Tcp(id));
     true
 }
 
@@ -945,6 +948,9 @@ pub(super) fn tick(stack: &NetworkNamespace, id: u32, key: u64) {
         super::util::remove_slot_hash(stack, table, id as usize);
     }
     drop(connections);
+    if action == Maintenance::Expire {
+        notify(Source::Tcp(id));
+    }
     if wake != 0 {
         crate::task::scheduler::try_wake_thread(wake);
     }

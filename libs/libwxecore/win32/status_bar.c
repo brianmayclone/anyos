@@ -7,6 +7,8 @@ int __stdcall DrawIconEx(uintptr_t, int, int, uintptr_t, int, int, u32, uintptr_
 int __stdcall SaveDC(uintptr_t);
 int __stdcall RestoreDC(uintptr_t, int);
 int __stdcall IntersectClipRect(uintptr_t, int, int, int, int);
+uintptr_t __stdcall CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
+u32 __stdcall GetDpiForWindow(uintptr_t);
 
 enum { MOST_PARTS = 256, SIMPLE_PART = 255, OWNER_DRAWN = 0x1000, NO_BORDERS = 0x100, ICON_SIZE = 16 };
 enum { PART_GAP = 2, BAR_TOP = 2, SBN_SIMPLEMODECHANGE = -880 };
@@ -19,7 +21,7 @@ typedef struct {
 typedef struct {
     Part *parts, simple;
     int count, minimum, line, is_simple, ansi, placing;
-    uintptr_t font;
+    uintptr_t font, own_font; // given by the program, and what the bar takes without one
     u32 back; // CLR_DEFAULT is the color of the desktop
 } StatusBar;
 typedef struct {
@@ -30,8 +32,15 @@ typedef struct {
 } DrawItem; // DRAWITEMSTRUCT
 typedef struct { NoticeHeader header; uintptr_t item, data; int x, y; intptr_t hit; } MouseNotice; // NMMOUSE
 
+// The font of messages of the system in the size of the window, not the small
+// one that other controls start with.
+static uintptr_t message_font(uintptr_t h) {
+    const int dpi = (int)GetDpiForWindow(h);
+    return CreateFontW(-(12 * (dpi < 96 ? 96 : dpi) + 48) / 96, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, L"Segoe UI");
+}
+static uintptr_t bar_font(const StatusBar *s) { return s->font ? s->font : s->own_font; }
 static void measure(StatusBar *s) {
-    text_width(s->font, L"Ag", &s->line);
+    text_width(bar_font(s), L"Ag", &s->line);
     if (s->line <= 0) s->line = 16;
 }
 static int bar_height(const StatusBar *s) {
@@ -47,7 +56,7 @@ static int part_rect(uintptr_t h, const StatusBar *s, int index, int *r) {
     GetClientRect(h, client);
     r[0] = index ? s->parts[index - 1].right + PART_GAP : 0;
     r[1] = BAR_TOP;
-    r[2] = s->parts[index].right < 0 ? client[2] : s->parts[index].right;
+    r[2] = s->parts[index].right == -1 ? client[2] : s->parts[index].right;
     r[3] = client[3];
     if (r[2] < r[0]) r[2] = r[0];
     return 1;
@@ -129,7 +138,7 @@ static void draw_part(uintptr_t h, const StatusBar *s, uintptr_t dc, const Part 
 }
 static void paint(uintptr_t h, const StatusBar *s, uintptr_t target) {
     Sheet sheet;
-    if (!open_sheet(&sheet, h, target, s->font)) return;
+    if (!open_sheet(&sheet, h, target, bar_font(s))) return;
     box(sheet.dc, 0, 0, sheet.width, sheet.height, s->back == 0xff000000u ? GetSysColor(COLOR_FACE) : s->back);
     SetBkMode(sheet.dc, 1);
     if (s->is_simple) {
@@ -164,9 +173,9 @@ uintptr_t __stdcall wxe_status_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr
         const struct { void *data; uintptr_t module, menu, parent; int size[4]; u32 style; const u16 *name; } *made = (const void *)l;
         s = allocate(sizeof *s);
         if (!s) return UINTPTR_MAX;
-        *s = (StatusBar){.back = 0xff000000u};
+        *s = (StatusBar){.back = 0xff000000u, .own_font = message_font(h)};
         s->parts = allocate(sizeof *s->parts);
-        if (!s->parts) return release(s), UINTPTR_MAX;
+        if (!s->parts) return DeleteObject(s->own_font), release(s), UINTPTR_MAX;
         s->count = 1, s->parts->right = -1;
         SetWindowLongPtrW(h, 0, (uintptr_t)s);
         if (made && made->name) set_text(h, s, 0, made->name, 0);
@@ -180,6 +189,7 @@ uintptr_t __stdcall wxe_status_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr
     case 0x82: // WM_NCDESTROY
         SetWindowLongPtrW(h, 0, 0);
         forget_parts(s, 0);
+        DeleteObject(s->own_font);
         release(s->simple.text), release(s->simple.tip), release(s->parts), release(s);
         return 0;
     case 5: place(h, s); return 0;
@@ -193,7 +203,7 @@ uintptr_t __stdcall wxe_status_bar_proc(uintptr_t h, u32 m, uintptr_t w, uintptr
     case 0x318: paint(h, s, w); return 0; // WM_PRINTCLIENT
     case 0x14: return 1;
     case 0x30: s->font = w; measure(s); place(h, s); return 0;
-    case 0x31: return s->font;
+    case 0x31: return bar_font(s);
     case 0x0c: return set_text(h, s, 0, (const void *)l, 0);
     case 0x0d: return give_text(s->parts->text, (void *)l, (int)w, 0);
     case 0x0e: return text_length(s->parts) & 0xffff;

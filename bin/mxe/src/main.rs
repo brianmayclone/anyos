@@ -49,6 +49,8 @@ fn environment() -> Result<Vec<String>, String> {
     let len = process::getusername(process::getuid(), &mut name) as usize;
     let user = name.get(..len).and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("root").trim_end_matches('\0');
     let home = private::home(variable("HOME"), user);
+    // Before the program makes them with other rights.
+    anyos_std::user_dirs::ensure();
     private::prepare(&home)?;
     let mut list = Vec::from([
         format!("HOME={}", home),
@@ -79,7 +81,7 @@ fn environment() -> Result<Vec<String>, String> {
 
 /// The status of the program. An error if it was not started, because its
 /// settings would not be safe.
-fn run(words: &[&str]) -> Result<u32, String> {
+fn run(words: &[&str], script: Option<(&str, usize)>) -> Result<u32, String> {
     let mut stat = [0u32; 7];
     for (path, message) in [(HOST, "the macOS runtime is not installed"), (words[0], "no such file")] {
         if fs::stat(path, &mut stat) != 0 {
@@ -89,6 +91,11 @@ fn run(words: &[&str]) -> Result<u32, String> {
     }
     anyos_std::i18n::init(); // before the environment, which names the language
     let mut env = environment()?;
+    // A script may restart its interpreter with different options. Only the
+    // final arguments supplied by the caller are document candidates.
+    if let Some((bundle, documents)) = script {
+        env.push(format!("MXE_SCRIPT_DOCUMENTS={documents}:{bundle}/Contents/"));
+    }
     let (listener, name) = desktop::listen().unzip();
     let mut keys = None;
     if let Some(name) = name {
@@ -118,7 +125,7 @@ fn run(words: &[&str]) -> Result<u32, String> {
 
 /// The same for the command line.
 fn run_here(words: &[&str]) -> ! {
-    process::exit(run(words).unwrap_or_else(|message| {
+    process::exit(run(words, None).unwrap_or_else(|message| {
         println!("mxe: {}", message);
         126
     }))
@@ -128,7 +135,7 @@ fn run_here(words: &[&str]) -> ! {
 /// makes the bundle the working folder. Without files the command line is empty,
 /// otherwise it begins with the path of the bundle, with or without quotes.
 fn launched(line: &str) -> Option<(String, String)> {
-    let mut dir = [0u8; 256];
+    let mut dir = [0u8; 512];
     let len = fs::getcwd(&mut dir) as usize;
     let dir = core::str::from_utf8(dir.get(..len)?).ok()?.trim_end_matches('\0');
     if !dir.ends_with(".app") {
@@ -155,7 +162,21 @@ fn opened(line: &str) -> Option<(&str, &str)> {
 /// Hands over to the installed `mxe`, so that copies need no update.
 fn launch(dir: &str, files: &str) -> ! {
     let tid = process::spawn_here("/System/bin/mxe", &format!("mxe launch \"{}\" {}", dir, files));
-    process::exit(if tid == 0 || tid == u32::MAX { 126 } else { process::waitpid(tid) })
+    if tid == 0 || tid == u32::MAX {
+        // Launch runs with the bundle's permissions. Without System access
+        // it cannot even start the installed MXE that normally reports errors.
+        const CAP_PROCESS: u32 = 1 << 5;
+        let name = dir.rsplit('/').next().unwrap_or(dir).trim_end_matches(".app");
+        let reason = if process::get_capabilities() & CAP_PROCESS == 0 {
+            "This app needs System access to start macOS programs. Check its permissions in Settings under Apps."
+        } else {
+            "The background process could not start."
+        };
+        println!("MXE_LAUNCH_REFUSED {} tid={}", name, process::getpid());
+        window::refused(dir, name, reason);
+        process::exit(126);
+    }
+    process::exit(process::waitpid(tid))
 }
 
 /// The folder of the user.
@@ -191,9 +212,21 @@ fn open(app: &str, files: &[&str]) -> Result<u32, String> {
             return Ok(0);
         }
     }
-    let mut args = Vec::from([program.as_str()]);
-    args.extend_from_slice(files);
-    run(&args)
+    run_bundle(&program, files)
+}
+
+fn run_bundle(program: &str, files: &[&str]) -> Result<u32, String> {
+    use libdmg::Source;
+    let mut head = [0; 4096];
+    let image = install::Image::open(program)?;
+    let len = image.len().min(head.len() as u64) as usize;
+    image.read_at(0, &mut head[..len]).map_err(|e| format!("{}", e))?;
+    drop(image);
+    let args = libmxecore::arguments(&head[..len], program, files).map_err(|e| format!("{}", e))?;
+    let script = program.split_once("/Contents/")
+        .filter(|_| head[..len].starts_with(b"#!"))
+        .map(|(bundle, _)| (bundle, files.len()));
+    run(&args.iter().map(String::as_str).collect::<Vec<_>>(), script)
 }
 
 fn main() {
@@ -218,11 +251,9 @@ fn main() {
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
         ["run", _, ..] => run_here(&words[1..]),
-        ["open", app, ..] => install::program(app).map(|program| {
-            let mut args = Vec::from([program.as_str()]);
-            args.extend_from_slice(&words[2..]);
-            run_here(&args)
-        }),
+        ["open", app, ..] => install::program(app)
+            .and_then(|program| run_bundle(&program, &words[2..]))
+            .map(|status| process::exit(status)),
         ["helper", name, program] => {
             desktop::help(name, program);
             Ok(())

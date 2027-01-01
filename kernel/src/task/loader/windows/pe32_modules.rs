@@ -60,11 +60,14 @@ impl Module {
         if names != 0 {
             let labels = offset(data, info, read_u32(data, dir + 32)?, 4 * names)?;
             let indices = offset(data, info, read_u32(data, dir + 36)?, 2 * names)?;
+            // Many labels can share one long text. Bound what they take together.
+            let mut room: usize = 8 << 20;
             for i in 0..names {
                 let index = read_u16(data, indices + 2 * i)? as usize;
                 let address = *self.ordinals.get(index).ok_or(BAD)?;
                 if address != 0 {
-                    let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, 256)?;
+                    let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, MAX_SYMBOL_BYTES)?;
+                    room = room.checked_sub(name.len()).ok_or(BAD)?;
                     self.named.insert(name, address);
                 }
             }
@@ -167,6 +170,13 @@ pub(super) fn load(
         let mut data = file.read().map_err(|_| BAD)?;
         let mut info = inspect_pe(&data, true)?;
         if !info.i386 || !info.is_dll {
+            // Report the import, not the directory of the installation.
+            crate::serial_verbose_println!(
+                "wxe pe32: rejected import {:?}: {} {}",
+                name,
+                if info.i386 { "PE32" } else { "PE32+" },
+                if info.is_dll { "DLL" } else { "EXE" }
+            );
             return Err("wxe: expected PE32 DLL");
         }
         budget = budget

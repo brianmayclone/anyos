@@ -40,6 +40,13 @@ fn offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Result<usize
     rva_to_file_offset(data, info, rva, len).ok_or(BAD)
 }
 
+/// How many places 64 KiB apart a moved program can get. A setup program of some
+/// hundred megabytes maps its own file again, which needs one large gap. So a
+/// large image moves within 16 MiB, as every program does on Windows.
+fn places(info: &PeImageInfo) -> u32 {
+    if info.size_of_image as u64 > 64 << 20 { 256 } else { 2048 }
+}
+
 /// Only programs with the DYNAMIC_BASE flag may be moved. Others can contain
 /// addresses that their relocations do not list, as code of a launcher that was
 /// added later. A program also moves when its address is not free in WXE.
@@ -55,6 +62,12 @@ fn rebase_at(data: &mut [u8], info: &mut PeImageInfo, base: u64) -> Result<(), &
     // inspect_pe already enforces a 64 KiB null guard and image alignment.
     // A non-relocatable main EXE may occupy the remaining low interval,
     // keeping the shared DLIB area and the existing DLL policy intact.
+    if info.is_dll && info.position_independent {
+        // A library that says it can move and has no fixups, for example one
+        // that only holds resources or text of other API sets.
+        info.image_base = base;
+        return Ok(());
+    }
     let can_move = info.reloc_rva != 0 && info.reloc_size != 0;
     if !can_move {
         let end = info.image_base + info.size_of_image as u64;
@@ -111,7 +124,7 @@ fn exports(data: &[u8], info: &PeImageInfo) -> Result<BTreeMap<String, u32>, &'s
         {
             return Err(BAD);
         }
-        let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, 256)?;
+        let name = read_cstr_rva(data, info, read_u32(data, labels + 4 * i)?, MAX_SYMBOL_BYTES)?;
         if name == "Wxe32Missing"
             && !tls::section_contains(
                 data,
@@ -152,6 +165,7 @@ fn system(dll: &str) -> bool {
             | "kbdsg.dll"
             | "kbdfr.dll"
             | "kbdpl1.dll"
+            | "kbdsp.dll"
             | "d3d9.dll"
             | "ddraw.dll"
             | "dsound.dll"
@@ -159,6 +173,8 @@ fn system(dll: &str) -> bool {
             | "d3d11.dll"
             | "dxgi.dll"
             | "cfgmgr32.dll"
+            | "newdev.dll"
+            | "sfc.dll"
             | "propsys.dll"
             | "avifil32.dll"
             | "avicap32.dll"
@@ -211,6 +227,7 @@ fn system(dll: &str) -> bool {
             | "winspool.drv"
             | "mpr.dll"
             | "sensapi.dll"
+            | "winscard.dll"
             | "dwrite.dll"
             | "dwmapi.dll"
             | "msctf.dll"
@@ -226,6 +243,7 @@ fn system(dll: &str) -> bool {
             | "xinput9_1_0.dll"
             | "pdh.dll"
             | "psapi.dll"
+            | "dbghelp.dll"
             | "wsock32.dll"
             | "imm32.dll"
             | "secur32.dll"
@@ -247,7 +265,7 @@ fn system(dll: &str) -> bool {
 /// Libraries a setup program installs or a program brings along. Their file
 /// wins, the runtime only stands in where there is none.
 fn installable(dll: &str) -> bool {
-    dll == "vcruntime140.dll"
+    matches!(dll, "vcruntime140.dll" | "dbghelp.dll")
 }
 
 fn link(
@@ -300,7 +318,7 @@ fn link(
             let mut symbol = 0;
             let resolved = if raw & (1 << 31) == 0 {
                 let rva = raw.checked_add(2).ok_or(BAD)?;
-                let text = read_cstr_rva(data, info, rva, 256)?;
+                let text = read_cstr_rva(data, info, rva, MAX_SYMBOL_BYTES)?;
                 symbol = info.image_base + rva as u64;
                 exports
                     .get(&text)
@@ -316,10 +334,16 @@ fn link(
             } else if let Some(base) = mapped {
                 crate::syscall::windows::resolve_user_export_by_ordinal(base, raw as u16, 0)
                     .map(|a| a as u32)
-            } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
-                exports.get("InitCommonControls").copied()
-            } else if dll == "comctl32.dll" && raw == 0x8000_017d {
-                exports.get("LoadIconWithScaleDown").copied()
+            } else if dll == "comctl32.dll" {
+                // Keep the dynamic imports in win32/runtime.c in sync.
+                match raw & 0x7fff_ffff {
+                    17 => exports.get("InitCommonControls"),
+                    344 => exports.get("TaskDialog"),
+                    345 => exports.get("TaskDialogIndirect"),
+                    381 => exports.get("LoadIconWithScaleDown"),
+                    _ => None,
+                }
+                .copied()
             } else if dll == "shell32.dll" && raw == 0x8000_00a5 {
                 exports.get("SHCreateDirectory").copied()
             } else if dll == "shell32.dll" && raw == 0x8000_02a8 {
@@ -354,6 +378,7 @@ fn link(
                     8 => exports.get("MsiCloseHandle"),
                     17 => exports.get("MsiCreateRecord"),
                     18 => exports.get("MsiDatabaseApplyTransformA"),
+                    19 => exports.get("MsiDatabaseApplyTransformW"),
                     31 => exports.get("MsiDatabaseOpenViewA"),
                     32 => exports.get("MsiDatabaseOpenViewW"),
                     33 => exports.get("MsiDoActionA"),
@@ -385,6 +410,7 @@ fn link(
                     82 => exports.get("MsiGetUserInfoW"),
                     87 => exports.get("MsiInstallProductA"),
                     88 => exports.get("MsiInstallProductW"),
+                    89 => exports.get("MsiLocateComponentA"),
                     90 => exports.get("MsiLocateComponentW"),
                     91 => exports.get("MsiOpenDatabaseA"),
                     92 => exports.get("MsiOpenDatabaseW"),
@@ -443,12 +469,16 @@ fn link(
                     193 => exports.get("MsiUseFeatureExW"),
                     195 => exports.get("MsiGetFileVersionW"),
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
+                    204 => exports.get("MsiEnumRelatedProductsA"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
                     206 => exports.get("MsiSetFeatureAttributesA"),
+                    209 => exports.get("MsiSourceListClearAllW"),
+                    232 => exports.get("MsiOpenPackageExW"),
                     238 => exports.get("MsiRemovePatchesW"),
                     246 => exports.get("MsiEnumProductsExW"),
                     248 => exports.get("MsiGetProductInfoExW"),
                     256 => exports.get("MsiSourceListAddSourceExW"),
+                    266 => exports.get("MsiSourceListGetInfoW"),
                     281 => exports.get("MsiSetExternalUIRecord"),
                     _ => None,
                 }
@@ -479,6 +509,12 @@ fn link(
                 match raw & 0x7fff_ffff {
                     3 => exports.get("ADsGetObject"),
                     9 => exports.get("ADsOpenObject"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll == "dwmapi.dll" {
+                match raw & 0x7fff_ffff {
+                    102 => exports.get("DwmEnableComposition"),
                     _ => None,
                 }
                 .copied()
@@ -714,10 +750,11 @@ pub(super) fn load(
     pd: PhysAddr,
     mut info: PeImageInfo,
     path: &str,
-    args: &str,
+    line: args::CommandLine<'_>,
     environment: Option<Vec<String>>,
     place: crate::syscall::windows::background::Place,
 ) -> Result<super::super::LoadResult, &'static str> {
+    let args = line.args;
     let mut runtime = crate::fs::vfs::read_file_to_vec(RUNTIME_PATH)
         .map_err(|_| "wxe: missing SysWOW64 runtime")?;
     let mut rt = inspect_pe(&runtime, true)?;
@@ -735,7 +772,7 @@ pub(super) fn load(
         return Err(INVALID_ENTRY);
     }
     if !keeps_base(&info) {
-        let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(2048)) * 65536;
+        let base = PROGRAM_LOAD_ADDR + u64::from(random_page_offset(places(&info))) * 65536;
         rebase_at(&mut data, &mut info, base)?;
     }
     let mut pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
@@ -811,7 +848,7 @@ pub(super) fn load(
         modules.len()
     );
     let image = native_to_windows_image_path(path);
-    let command = build_windows_command_line(&image, args);
+    let command = line.text(&image);
     let nt_build = crate::syscall::windows::child_nt_build();
     let variables = variables::Block::new(VARIABLES, &env, 4).ok_or("wxe: environment too large")?;
     pages += allocate(pd, VARIABLES, (variables.bytes.len() as u64).div_ceil(PAGE_SIZE))?;
@@ -946,6 +983,15 @@ pub(super) fn load(
     })
 }
 
+/// LoadLibrary of a program, such as the library with the code of a .NET
+/// program: only its pages are wanted. As on Windows nothing in it runs and
+/// its imports stay as they are in the file.
+fn as_loaded_program(info: &mut PeImageInfo) {
+    info.entry_rva = 0;
+    info.tls_rva = 0;
+    info.tls_size = 0;
+}
+
 fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
     // Drive C links to libraries of the system.
     let file = match super::image::Library32::open(path) {
@@ -954,9 +1000,12 @@ fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
         _ => return Err("wxe: PE32 plugin access denied"),
     };
     let data = file.read().map_err(|_| BAD)?;
-    let info = inspect_pe(&data, true)?;
-    if !info.i386 || !info.is_dll {
+    let mut info = inspect_pe(&data, true)?;
+    if !info.i386 {
         return Err("wxe: not an i386 DLL");
+    }
+    if !info.is_dll {
+        as_loaded_program(&mut info);
     }
     if info.size_of_image > 128 << 20 {
         return Err("wxe: PE32 plugin image exceeds 128 MiB");
@@ -979,6 +1028,9 @@ pub(crate) fn plugin_dependency32(
     loop {
         let at = chain.last().map_or(path, |(_, p)| p.as_str());
         let (data, info) = read_plugin(at)?;
+        if !info.is_dll {
+            break;
+        }
         modules::bind(assemblies, app, &data, &info);
         let beside = at.rsplit_once('/').map_or("", |(dir, _)| dir);
         let mut next = None;
@@ -1027,7 +1079,7 @@ pub(crate) fn load_plugin32(
 ) -> Result<(WxeProcessModuleInit, u64, Bound), &'static str> {
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (mut data, mut info) = read_plugin(path)?;
-    let uses = modules::dependencies(&data, &info, false)?;
+    let uses = if info.is_dll { modules::dependencies(&data, &info, false)? } else { Vec::new() };
     let size = align_up(info.size_of_image as u64, PAGE_SIZE);
     let from = end.max(0x3000_0000);
     let free = |from| crate::memory::vma::image_gap(pd, from, size, RUNTIME);
@@ -1063,7 +1115,9 @@ pub(crate) fn load_plugin32(
     };
     let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     let result = (|| {
-        link(pd, &data, &info, None, &imports.0, &[], loaded, &mut imports.1)?;
+        if info.is_dll {
+            link(pd, &data, &info, None, &imports.0, &[], loaded, &mut imports.1)?;
+        }
         if let Some(idx) = index {
             copy_to_user_pd(pd, base + idx as u64, &slot.to_le_bytes());
         }

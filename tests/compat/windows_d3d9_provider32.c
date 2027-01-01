@@ -107,6 +107,11 @@ void mainCRTStartup(void) {
     Object *d3d = Direct3DCreate9(32), *device = 0;
     CHECK(d3d);
     CHECK(!CALL(d3d, 5, U, U, void *)(d3d, 0, 0, identifier));
+    // The VirGL provider identifies its virtual adapter as a GTX 970.
+    U version[4];
+    __builtin_memcpy(version, identifier + 1056, sizeof version);
+    CHECK(version[2] == 0x10de && version[3] == 0x13c2);
+    CHECK(version[1] == (9 << 16 | 18) && version[0] == (13 << 16 | 4052));
     OutputDebugStringA("ADAPTER ");
     OutputDebugStringA(identifier + 512);
     OutputDebugStringA("\n");

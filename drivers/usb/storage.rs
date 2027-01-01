@@ -31,18 +31,9 @@ struct Cbw {
     cb: [u8; 16],  // SCSI command block
 }
 
-/// USB mass storage Command Status Wrapper (13 bytes).
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-struct Csw {
-    signature: u32, // 0x53425355
-    tag: u32,
-    data_residue: u32,
-    status: u8, // 0=Passed, 1=Failed, 2=Phase Error
-}
+mod csw;
 
 const CBW_SIGNATURE: u32 = 0x43425355;
-const CSW_SIGNATURE: u32 = 0x53425355;
 const CBW_FLAG_IN: u8 = 0x80;
 const CBW_FLAG_OUT: u8 = 0x00;
 
@@ -67,7 +58,7 @@ const BOUNCE_SIZE: usize = BOUNCE_PAGES * 4096;
 /// Per-device state for a USB mass storage device.
 struct UsbStorageDevice {
     uas: Option<uas::Pipes>,
-    uas_pending: bool,
+    uas_slot: uas::CommandSlot,
     usb_addr: u8,
     controller: ControllerType,
     speed: UsbSpeed,
@@ -153,12 +144,10 @@ fn alloc_disk_id() -> Option<u8> {
     None
 }
 
-pub fn flush(disk_id: u8) -> Option<bool> {
-    let mut devices = USB_STORAGE_DEVICES.lock();
-    let dev = devices.iter_mut().find(|d| d.disk_id == disk_id)?;
-    if dev.is_cdrom {
-        return Some(true);
-    }
+mod target;
+pub(crate) use target::flush;
+
+fn synchronize(dev: &mut UsbStorageDevice) -> Result<u32, &'static str> {
     let tag = dev.next_tag();
     let mut cb = [0; 16];
     cb[0] = 0x35; // SYNCHRONIZE CACHE (10)
@@ -171,11 +160,8 @@ pub fn flush(disk_id: u8) -> Option<bool> {
         cb_length: 10,
         cb,
     };
-    Some(
-        send_command(dev, &command)
-            .and_then(|_| finish_command(dev, tag))
-            .is_ok(),
-    )
+    send_command(dev, &command)?;
+    finish_command(dev, tag)
 }
 
 fn alloc_cdrom_index() -> u64 {
@@ -208,14 +194,7 @@ fn uas_reply(dev: &UsbStorageDevice, endpoint: u8) -> Result<uas::Reply, &'stati
 
 fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static str> {
     if let Some(pipes) = dev.uas {
-        // USB_STORAGE_DEVICES serializes I/O. Only reuse tag 1 after
-        // consuming the matching completion. A failed transfer remains
-        // quarantined until unplug instead of retrying an ambiguous write.
-        if dev.uas_pending {
-            return Err("UAS previous command incomplete");
-        }
-        dev.uas_pending = true;
-        let command = uas::command(cbw.cb);
+        let command = dev.uas_slot.begin(cbw.cb)?;
         unsafe {
             core::ptr::copy_nonoverlapping(
                 command.as_ptr(),
@@ -237,19 +216,8 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
             return Err("UAS short command");
         }
         if dev.speed == UsbSpeed::High && cbw.data_transfer_length != 0 {
-            let expected = if cbw.flags == CBW_FLAG_IN {
-                uas::Reply::ReadReady
-            } else {
-                uas::Reply::WriteReady
-            };
-            match uas_reply(dev, pipes.status)? {
-                response if response == expected => (),
-                uas::Reply::Complete(_) => {
-                    dev.uas_pending = false;
-                    return Err("UAS missing data phase");
-                }
-                _ => return Err("UAS wrong data direction"),
-            }
+            let response = uas_reply(dev, pipes.status)?;
+            dev.uas_slot.ready(response, cbw.flags == CBW_FLAG_IN)?;
         }
         return Ok(());
     }
@@ -281,17 +249,8 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
 /// transfer length and the final SCSI status separately.
 fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, &'static str> {
     if let Some(pipes) = dev.uas {
-        match uas_reply(dev, pipes.status)? {
-            uas::Reply::Complete(status) => {
-                dev.uas_pending = false;
-                return if status == 0 {
-                    Ok(0)
-                } else {
-                    Err("UAS SCSI status")
-                };
-            }
-            _ => return Err("UAS missing completion"),
-        }
+        let response = uas_reply(dev, pipes.status)?;
+        return dev.uas_slot.finish(response);
     }
     // CSW at cbw_csw_phys + 64 (avoid overlap with CBW)
     let csw_phys = dev.cbw_csw_phys + 64;
@@ -303,22 +262,14 @@ fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, 
         dev.max_packet_in,
         &mut dev.toggle_in,
         csw_phys,
-        13,
+        csw::SIZE,
     )?;
-    if read != 13 {
-        return Err("CSW short read");
+    if read > csw::SIZE {
+        return Err("CSW oversized read");
     }
-    let csw: Csw = unsafe { core::ptr::read_unaligned(dma_ptr(csw_phys).cast::<Csw>()) };
-    if csw.signature != CSW_SIGNATURE {
-        return Err("CSW bad signature");
-    }
-    if csw.tag != expected_tag {
-        return Err("CSW tag mismatch");
-    }
-    if csw.status != 0 {
-        return Err("CSW command failed");
-    }
-    Ok(csw.data_residue)
+    // Only expose bytes returned by this transfer, never a previous status.
+    let bytes = unsafe { core::slice::from_raw_parts(dma_ptr(csw_phys), read) };
+    csw::residue(bytes, expected_tag)
 }
 
 // ── SCSI Commands ────────────────────────────────
@@ -958,7 +909,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
 
     let mut stor_dev = UsbStorageDevice {
         uas,
-        uas_pending: false,
+        uas_slot: uas::CommandSlot::default(),
         usb_addr: dev.address,
         controller: dev.controller,
         speed: dev.speed,
@@ -990,7 +941,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             ready = true;
             break;
         }
-        if stor_dev.uas_pending {
+        if stor_dev.uas_slot.pending() {
             // No valid completion, so retrying the same tag is unsafe.
             return false;
         }
@@ -1004,7 +955,7 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
             }
         }
         crate::serial_verbose_println!("  USB Storage: not ready (attempt {})", attempt + 1);
-        crate::arch::x86::pit::delay_ms(delay_ms);
+        super::settle_ms(delay_ms);
     }
     // An optical drive without a disc is kept, a disc may follow. An empty
     // card reader is not. Most drives only say in INQUIRY what they are.
@@ -1139,9 +1090,11 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         blockdev::auto_mount_removable(disk_id);
 
         crate::serial_verbose_println!(
-            "  USB Storage: registered as disk {} (hd{})",
+            "  USB Storage: registered as disk {} (hd{}) controller={:?} protocol={:#04x}",
             disk_id,
-            disk_id
+            disk_id,
+            dev.controller,
+            iface.protocol
         );
     }
     true

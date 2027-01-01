@@ -608,6 +608,8 @@ pub fn remove(id: &str) -> Result<()> {
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
         fs::unlink(&format!("{store}/apps/{id}.folders"));
+        // What it made in the folders of the user stays there, as theirs.
+        fs::unlink(&format!("{store}/apps/{id}.files"));
     }
     // The launcher made this folder, with the same rights. Root needs none.
     if process::getuid() != 0 {

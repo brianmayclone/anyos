@@ -167,6 +167,14 @@ pub unsafe fn report_host(signal: c_int, address: usize, ip: usize, sp: usize) {
     let places = std::iter::once(&ip).chain(words).filter(|w| (start..&raw const etext as usize).contains(*w));
     let places: String = places.take(90).map(|w| format!(" {:#x}", w - start)).collect();
     eprintln!("mxe: signal {signal} at {address:#x} within MXE:{places}");
+    // What the program had called, and with what.
+    let t = CURRENT.get();
+    if !t.is_null() {
+        let x: [u64; 4] = std::array::from_fn(|n| (*t).x(n));
+        eprintln!("mxe: the program called with {x:#x?}");
+        let link = crate::sys::signal::Link::new((*t).x(SP) as usize, (*t).x(29) as usize, (*t).x(LINK) as usize);
+        crate::sys::extra::tell_calls_from("signal", &link.frame);
+    }
 }
 
 extern "C" fn fetch(_: *mut c_void, address: u64, word: *mut u32) -> c_int {
@@ -182,8 +190,8 @@ extern "C" fn system_call(_: *mut c_void, _: *mut Cpu, _: u32) {
 extern "C" fn code_changed(_: *mut c_void, _: *mut Cpu, address: u64, length: usize) {
     discard(address as usize, length)
 }
-/// What one thread translated, others take over. That is only for the code of
-/// images, which stays as it is, and not for what a program writes at run time.
+/// All threads run the same translations. What goes into the file is only the
+/// code of images, which stays as it is, and not what a program writes at run time.
 static CACHE: OnceLock<usize> = OnceLock::new();
 fn cache() -> *mut c_void {
     *CACHE.get_or_init(|| unsafe { a64_cache_create() } as usize) as *mut c_void
@@ -324,9 +332,12 @@ pub fn add_image(from: usize, size: usize) {
     IMAGES.write().unwrap().push((from as u64, (from + size) as u64));
 }
 
-/// Code in this range is new.
+/// Code in this range is new. All threads have the same translations, so one of
+/// them is enough: this one if it runs code of the program, as it may go on there.
 pub fn discard(address: usize, length: usize) {
-    for &thread in THREADS.lock().unwrap().iter() {
+    let threads = THREADS.lock().unwrap();
+    let own = CURRENT.get() as usize;
+    if let Some(&thread) = threads.iter().find(|t| **t == own).or(threads.first()) {
         unsafe { a64_discard((*(thread as *const Thread)).cpu, address as u64, length) };
     }
 }
@@ -335,7 +346,7 @@ unsafe fn create() -> &'static Thread {
     let place = Box::leak(Box::<Thread>::new_uninit());
     let config = Config {
         size: size_of::<Config>(), user: place.as_mut_ptr().cast(), svc: system_call, fetch, code_changed,
-        cache_size: 256 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
+        cache_size: 512 << 20, cache: cache(), stable, verify: 0, exact_faults: 1, call: called,
     };
     let cpu = {
         let _making = MAKING.read();
@@ -459,6 +470,9 @@ const WORDS: usize = 24; // the most that a call passes on the stack
 std::arch::global_asm!(
     // rdi: function, rsi: Registers, rdx: words of the stack
     ".globl mxe_call_native, mxe_enter_guest", ".hidden mxe_call_native, mxe_enter_guest",
+    // SysV already has the four words in the right registers.
+    ".globl mxe_call_words", ".hidden mxe_call_words",
+    "mxe_call_words:", "jmp r8",
     "mxe_call_native:",
     "push rbp", "mov rbp, rsp", "push rbx", "sub rsp, 216",
     "mov rbx, rsi", "mov r11, rdi",
@@ -491,7 +505,28 @@ std::arch::global_asm!(
 );
 extern "C" {
     fn mxe_call_native(function: usize, registers: *mut Registers, stack: *const u64);
+    fn mxe_call_words(a: u64, b: u64, c: u64, d: u64, function: usize) -> u64;
     fn mxe_enter_guest();
+}
+
+unsafe fn leave_guest(t: &Thread) {
+    t.set_busy(false);
+    while crate::sys::signal::waiting() {
+        t.set_busy(true);
+        interrupted(t);
+        t.set_busy(false);
+    }
+}
+
+/// Fixed signatures with at most four integer or pointer arguments and
+/// a single word result (or void). No vectors or stack arguments to copy.
+unsafe fn call_words(t: &Thread, function: usize) {
+    // A signal handler can reuse the guest registers once busy is clear.
+    let [a, b, c, d] = std::array::from_fn(|i| t.x(i));
+    leave_guest(t);
+    let result = mxe_call_words(a, b, c, d, function);
+    t.set_busy(true);
+    t.set(0, result);
 }
 
 unsafe fn call_native(t: &Thread, function: usize) {
@@ -503,12 +538,7 @@ unsafe fn call_native(t: &Thread, function: usize) {
         std::ptr::copy_nonoverlapping(stack, copy.as_mut_ptr(), (end - sp) / 8);
         stack = copy.as_ptr();
     }
-    t.set_busy(false);
-    while crate::sys::signal::waiting() {
-        t.set_busy(true);
-        interrupted(t);
-        t.set_busy(false);
-    }
+    leave_guest(t);
     mxe_call_native(function, &mut r, stack);
     t.set_busy(true);
     t.set(0, r.x[0]);
@@ -742,8 +772,8 @@ enum Special {
     List { function: usize, at: usize, unnamed: bool, scan: bool },
     /// Two floats, which x86-64 returns in one register.
     Floats,
-    /// These arguments are addresses whose upper byte ARM64 ignores.
-    Addresses(&'static [usize]),
+    /// Short integer calls. The listed arguments can have tagged addresses.
+    Words(&'static [usize]),
 }
 
 /// `va_list` of x86-64 without any registers left. The memory of an ARM64
@@ -765,13 +795,13 @@ impl Special {
                 }
                 call_native(t, function)
             }
-            Special::Addresses(arguments) => {
+            Special::Words(arguments) => {
                 for &n in arguments {
                     if let Some(plain) = tags::without(t.x(n)) {
                         t.set(n, plain);
                     }
                 }
-                call_native(t, function)
+                call_words(t, function)
             }
             Special::Integers(from) => {
                 for n in from..(from + 2).min(8) {
@@ -829,7 +859,9 @@ const FUNCTIONS: &[(&str, &[usize])] = &[
     ("_dyld_register_func_for_add_image", &[0]), ("_mxe_register_func_for_start_image", &[0]),
 ];
 /// C++ marks the names of some types in the upper byte, and programs use them as text.
-const ADDRESSES: &[(&str, &[usize])] = &[
+const WORD_CALLS: &[(&str, &[usize])] = &[
+    ("malloc", &[]), ("calloc", &[]), ("realloc", &[]), ("free", &[]), ("fread", &[]), ("fwrite", &[]),
+    ("mxe_memcpy", &[]), ("mxe_memmove", &[]), ("mxe_memset", &[]), ("mxe_memcmp", &[]), ("mxe_strlen", &[]), ("mxe_strncmp", &[]),
     ("strlen", &[0]), ("strcmp", &[0, 1]), ("strncmp", &[0, 1]), ("strcasecmp", &[0, 1]), ("strncasecmp", &[0, 1]), ("strnlen", &[0]),
     ("strcpy", &[0, 1]), ("strncpy", &[0, 1]), ("strcat", &[0, 1]), ("strdup", &[0]), ("strndup", &[0]), ("strstr", &[0, 1]), ("strchr", &[0]), ("strrchr", &[0]),
     ("strlcpy", &[0, 1]), ("strlcat", &[0, 1]), ("memcpy", &[0, 1]), ("memmove", &[0, 1]), ("memcmp", &[0, 1]), ("memchr", &[0]),
@@ -857,8 +889,8 @@ fn specials() -> &'static HashMap<usize, Special> {
         for &(name, arguments) in FUNCTIONS {
             table.extend(find(name).map(|f| (f, Special::Functions(arguments))));
         }
-        for &(name, arguments) in ADDRESSES {
-            table.extend(find(name).map(|f| (f, Special::Addresses(arguments))));
+        for &(name, arguments) in WORD_CALLS {
+            table.extend(find(name).map(|f| (f, Special::Words(arguments))));
         }
         for &(name, from) in INTEGERS {
             table.extend(find(name).map(|f| (f, Special::Integers(from))));

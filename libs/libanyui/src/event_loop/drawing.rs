@@ -1,8 +1,10 @@
 //! From changed controls to a frame on the screen: layout, transitions, painting
 //! into the buffer of the window and handing it to the compositor.
 
+use alloc::vec::Vec;
 use crate::{compositor, control};
 use crate::control::ControlId;
+use crate::event_loop::callbacks::PendingCallback;
 use crate::event_loop::FRAME_ACK_TIMEOUT_MS;
 use crate::event_loop::damage::{
     blit_back_buffer_scroll, clear_back_buffer_rect, find_scroll_blit_damage,
@@ -10,6 +12,7 @@ use crate::event_loop::damage::{
     sync_rendered_scroll_offsets,
 };
 use crate::event_loop::painting::render_tree;
+use crate::event_loop::damage::changed_part;
 use crate::event_loop::tree::clear_dirty;
 use crate::state::AnyuiState;
 
@@ -30,6 +33,23 @@ pub(crate) fn lay_out(st: &mut AnyuiState) {
     }
 }
 
+/// Lists that show other rows than before, if their program wants to know.
+/// It runs before painting, so nobody sees rows that are not filled in yet.
+pub(crate) fn scrolled_lists(st: &mut AnyuiState) -> Vec<PendingCallback> {
+    let mut pending = Vec::new();
+    if st.needs_repaint {
+        for ctrl in &mut st.controls {
+            let Some(slot) = ctrl.get_event_callback(control::EVENT_SCROLL) else { continue };
+            let id = ctrl.id();
+            let grid = control::cast_mut::<crate::controls::data_grid::DataGrid>(ctrl, control::ControlKind::DataGrid);
+            if grid.is_some_and(|grid| grid.shows_other_rows()) {
+                pending.push(PendingCallback { sample: None, id, event_type: control::EVENT_SCROLL, cb: slot.cb, userdata: slot.userdata });
+            }
+        }
+    }
+    pending
+}
+
 /// Moves all running transitions of controls on.
 pub(crate) fn advance_motion(st: &mut AnyuiState, now: u32) {
     let due = st.motion_clock.wait_ms(now) == Some(0);
@@ -42,7 +62,7 @@ pub(crate) fn advance_motion(st: &mut AnyuiState, now: u32) {
             }
             let step = ctrl.advance_motion(now);
             active |= step.active;
-            if crate::controls::scroll_view::bar_state(ctrl).1 {
+            if crate::controls::scroll_view::bar_state(ctrl).1 || changed_part(ctrl).is_some() {
                 st.needs_repaint = true;
             }
             if step.changed {
@@ -187,7 +207,7 @@ fn paint_window(st: &mut AnyuiState, wi: usize, win_id: ControlId, sw: u32, sh: 
         );
         blit_back_buffer_scroll(back_buf, sw, sh, scroll_damage);
 
-        for rect in scroll_exposed_rects(scroll_damage).iter().flatten() {
+        for rect in scroll_exposed_rects(scroll_damage, sw, sh).iter().flatten() {
             if let Some((dx, dy, dw, dh)) = scale_and_clamp_rect(*rect, sw, sh) {
                 clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
                 let surf = full_surf.with_clip(dx, dy, dw, dh);

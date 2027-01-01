@@ -173,6 +173,8 @@ pub struct RequestTiming {
     pub decode_ms: u32,
     pub reused_connection: bool,
     pub redirects: u32,
+    /// A redirect led to another origin, even if a later one led back.
+    pub left_origin: bool,
 }
 
 pub enum FetchError {
@@ -361,15 +363,24 @@ pub struct ConnPool {
     pub(crate) referrer: libwebview::js::Referrer,
     /// How the current request treats files.
     pub(crate) files: Files,
+    /// How far the current request is: 1 connected, 2 answered.
+    pub(crate) step: Option<alloc::sync::Arc<core::sync::atomic::AtomicU32>>,
 }
 
 impl ConnPool {
+    fn reached(&self, step: u32) {
+        if let Some(shared) = &self.step {
+            shared.fetch_max(step, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     pub fn new() -> Self {
         ConnPool {
             entries: Vec::new(),
             dns_cache: Vec::new(),
             referrer: Default::default(),
             files: Files::Read,
+            step: None,
         }
     }
 
@@ -1082,6 +1093,10 @@ fn script_load(
         progress,
     );
     pool.close_all();
+    crate::problems::request(&request.method, result.as_ref().map(|response| response.status));
+    if let Ok(response) = &result {
+        crate::other_browser::answered(&request.referrer.document, &url, response.status);
+    }
     let response = result.ok()?;
     if !matches!(request.method.as_str(), "GET" | "HEAD" | "OPTIONS") && (200..400).contains(&response.status) {
         invalidate_script(&key);
@@ -1208,6 +1223,7 @@ fn fetch_once(
                 }
             };
         timing.reused_connection = timing.reused_connection || from_pool;
+        pool.reached(1);
 
         // 2. Build and send the request.
         let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| (s.body.as_slice(), None));
@@ -1287,6 +1303,7 @@ fn fetch_once(
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
+        pool.reached(2);
 
         // 4. Parse status + headers.
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
@@ -1319,6 +1336,7 @@ fn fetch_once(
             }
             if let Some(location) = find_header_value(header_str, "location") {
                 current = resolve_url(&current, location);
+                timing.left_origin |= !same_origin(&current, url);
                 if destination == FetchDestination::SameOriginGet
                     && (url.scheme != current.scheme
                         || !url.host.eq_ignore_ascii_case(&current.host)
@@ -1496,6 +1514,7 @@ pub fn fetch_post(
                 }
             };
         timing.reused_connection = timing.reused_connection || from_pool;
+        pool.reached(1);
 
         // Use POST on first request, but follow redirects as GET.
         let request = if redirect_n == 0 {
@@ -1552,6 +1571,7 @@ pub fn fetch_post(
         timing.wait_ms = timing
             .wait_ms
             .wrapping_add(anyos_std::sys::uptime_ms().wrapping_sub(header_wait_start));
+        pool.reached(2);
 
         let header_str = core::str::from_utf8(&response_buf[..header_end]).unwrap_or("");
         let (status, _reason) = parse_status_line(header_str);

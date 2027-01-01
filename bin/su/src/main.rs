@@ -51,7 +51,7 @@ fn main() -> u32 {
     // Update environment variables so the shell (and its children) see the
     // correct identity.
     let home = if uid == 0 {
-        anyos_std::String::from("/")
+        anyos_std::user_dirs::home().unwrap_or_default()
     } else {
         format!("/Users/{}", resolved)
     };

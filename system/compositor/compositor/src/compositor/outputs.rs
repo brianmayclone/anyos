@@ -140,26 +140,29 @@ impl Compositor {
 
         // Secondary outputs own separate logical buffers. Primary mode
         // changes and rotation are handled together by resize_fb.
+        // A new mode can bring new image memory, so map it again. A mirror
+        // keeps its entry until it shows an image of its own.
         for o in self.outputs.iter_mut().skip(1) {
-            let new_rot = anyos_std::display::get_rotation(o.id) as u8;
-            if new_rot == o.rotation {
+            if !infos.iter().any(|i| i.id == o.id && i.is_connected() && !i.is_mirror()) {
                 continue;
             }
-            let (hw_w, hw_h) = if o.rotation == 1 || o.rotation == 3 {
-                (o.fb_height, o.fb_width)
-            } else {
-                (o.fb_width, o.fb_height)
+            let Some(fb) = anyos_std::display::map_fb(o.id) else {
+                continue;
             };
-            let (logical_w, logical_h) = if new_rot == 1 || new_rot == 3 {
-                (hw_h, hw_w)
+            o.fb_ptr = fb.fb_addr as *mut u32;
+            o.fb_pitch = fb.pitch;
+            o.rotation = anyos_std::display::get_rotation(o.id) as u8;
+            let (logical_w, logical_h) = if o.rotation == 1 || o.rotation == 3 {
+                (fb.height, fb.width)
             } else {
-                (hw_w, hw_h)
+                (fb.width, fb.height)
             };
-            o.fb_width = logical_w;
-            o.fb_height = logical_h;
-            o.back_buffer = alloc::vec![0u32; (logical_w * logical_h) as usize];
+            if (logical_w, logical_h) != (o.fb_width, o.fb_height) {
+                o.fb_width = logical_w;
+                o.fb_height = logical_h;
+                o.back_buffer = alloc::vec![0u32; (logical_w * logical_h) as usize];
+            }
             o.damage = Rect::new(0, 0, logical_w, logical_h);
-            o.rotation = new_rot;
         }
 
         // Pass 1: mark vanished and drop their outputs entry. Skip
@@ -577,6 +580,7 @@ impl Compositor {
                     continue;
                 };
 
+                let opacity = layer.opacity as u32;
                 let bb = &mut self.outputs[oi].back_buffer;
                 let dst_stride = ow as usize;
                 // Defensive cap: an owned-pixels layer with width*height
@@ -602,12 +606,15 @@ impl Compositor {
                         if src_idx >= src_cap {
                             continue;
                         }
-                        let p = unsafe { core::ptr::read(src_pixels.add(src_idx)) };
+                        let mut p = unsafe { core::ptr::read(src_pixels.add(src_idx)) };
+                        if opacity < 255 {
+                            p = super::blend::fade(p, opacity);
+                        }
 
                         let a = p >> 24;
                         bb[dst_idx] = if a == 0 {
                             bb[dst_idx]
-                        } else if !layer.opaque && a < 255 {
+                        } else if (!layer.opaque || opacity < 255) && a < 255 {
                             let inv = 255 - a;
                             let dr = (bb[dst_idx] >> 16) & 0xFF;
                             let dg = (bb[dst_idx] >> 8) & 0xFF;

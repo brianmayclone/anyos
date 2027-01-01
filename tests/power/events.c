@@ -35,6 +35,18 @@ void anyos_power_event(uacpi_u32 kind, uacpi_u32 value)
     seen[events].kind = kind;
     seen[events++].value = value;
 }
+static uint32_t keys[8];
+static unsigned pressed;
+void anyos_firmware_key(uacpi_u32 code) { assert(pressed < 8); keys[pressed++] = code; }
+static unsigned buttons[2], sources[256];
+static uint8_t handler_kinds[256];
+void anyos_event_source(uacpi_u16 number, uacpi_u8 handler, uacpi_u8 edge)
+{
+    assert(number < 256);
+    ++sources[number];
+    handler_kinds[number] = (uint8_t)(handler << 1 | (edge != 0));
+}
+void anyos_event_button(uacpi_u32 sleep) { ++buttons[sleep]; }
 void anyos_connect_sci(void) { connected = 1; }
 uacpi_u32 anyos_ec_query(void)
 {
@@ -175,10 +187,106 @@ static void expect(uint32_t kind, uint32_t value)
     events = 0;
 }
 
-int main(int argc, char **argv)
+/* The controller announces `number` with this value. */
+static void intel(uint8_t number, uint8_t value)
 {
-    assert(argc == 2);
-    FILE *in = fopen(argv[1], "rb");
+    ec[0x22] = value;
+    controller(number);
+}
+static void expect_key(uint32_t code)
+{
+    if (pressed != 1 || keys[0] != code || events) {
+        fprintf(stderr, "expected key %#x, got %u keys (%#x) and %u events\n", code, pressed, keys[0], events);
+        abort();
+    }
+    pressed = 0;
+}
+static uint64_t named(const char *path)
+{
+    uacpi_u64 value;
+    assert(uacpi_eval_simple_integer(UACPI_NULL, path, &value) == UACPI_STATUS_OK);
+    return value;
+}
+static void set(const char *method, uint64_t value)
+{
+    uacpi_namespace_node *node;
+    assert(uacpi_namespace_node_find(UACPI_NULL, "\\_SB.HIDD", &node) == UACPI_STATUS_OK);
+    assert(event_call(node, method, 1, value, 0, UACPI_NULL) == UACPI_STATUS_OK);
+}
+/* Intel's two interfaces for buttons */
+static void intel_buttons(void)
+{
+    /* Switched on with _DSM where it offers that, and with methods otherwise. */
+    assert(named("\\_SB.HIDD.ON") == 1 && named("\\_SB.HIDD.ARR") == 0x1f);
+    assert(named("\\_SB.HIDD.LODS") == 1 && named("\\_SB.VBTN.LODS") == 1);
+    static const struct { uint8_t key; uint32_t event, code; } table[] = {
+        {8, EVENT_WIRELESS, 0}, {9, EVENT_POWER_BUTTON, 0}, {11, EVENT_SLEEP_BUTTON, 0},
+        {19, EVENT_BRIGHTNESS_UP, 0}, {20, EVENT_BRIGHTNESS_DOWN, 0},
+        {3, 0, 0x45}, {4, 0, 0x147}, {5, 0, 0x14f}, {6, 0, 0x149}, {7, 0, 0x151},
+        {16, 0, 0x120}, {17, 0, 0x130}, {18, 0, 0x12e},
+    };
+    for (unsigned i = 0; i < sizeof table / sizeof *table; i++) {
+        intel(0x41, table[i].key);
+        if (!table[i].event) { expect_key(table[i].code); continue; }
+        assert(!pressed && events == 1 && seen[0].kind == table[i].event);
+        events = 0;
+    }
+    intel(0x41, 0); /* nothing pressed */
+    assert(!events && !pressed);
+    intel(0x41, 13); /* has two meanings */
+    expect(EVENT_UNKNOWN, 13);
+    /* Separate buttons on both devices. Releases and the position of a
+     * convertible do nothing. 0x86 is no brightness key here. */
+    static const uint8_t silent[] = {0xc3, 0xc5, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xcf, 0x86};
+    for (unsigned i = 0; i < sizeof silent; i++) {
+        intel(0x40, silent[i]);
+        intel(0x42, silent[i]);
+        assert(!events && !pressed);
+    }
+    for (uint8_t query = 0x40; query <= 0x42; query += 2) {
+        intel(query, 0xc2);
+        expect_key(0x15b);
+        intel(query, 0xc4);
+        expect_key(0x130);
+        intel(query, 0xc6);
+        expect_key(0x12e);
+    }
+    intel(0x40, 0xce);
+    expect(EVENT_POWER_BUTTON, 0);
+    intel(0x42, 0xc0);
+    expect(EVENT_POWER_BUTTON, 0);
+    intel(0x42, 0xce); /* the number of the other device */
+    assert(!events && !pressed);
+
+    /* After sleep everything is switched on again. */
+    set("SETO", 0);
+    intel_keys_start();
+    assert(named("\\_SB.HIDD.ON") == 1 && named("\\_SB.VBTN.LODS") == 2);
+    /* Without separate buttons only power is taken from them. */
+    set("SETC", 0);
+    intel_keys_start();
+    intel(0x40, 0xc4);
+    assert(!events && !pressed);
+    intel(0x40, 0xce);
+    expect(EVENT_POWER_BUTTON, 0);
+    /* Older firmware without _DSM functions: the methods alone */
+    intel_keys.functions = 0;
+    assert(hid_write(HID_ENABLE, "HDSM", 1) && named("\\_SB.HIDD.ON") == 0x11);
+    intel(0x41, 17);
+    expect_key(0x130);
+    /* An unknown mode is left alone. */
+    set("SETM", 1);
+    intel_keys_start();
+    assert(!intel_keys.filter_on);
+    intel(0x41, 17);
+    intel(0x40, 0xce);
+    assert(!events && !pressed);
+}
+
+/* A computer with the firmware from this file */
+static void load(const char *path)
+{
+    FILE *in = fopen(path, "rb");
     assert(in);
     dsdt_len = fread(dsdt, 1, sizeof dsdt, in);
     fclose(in);
@@ -209,6 +317,13 @@ int main(int argc, char **argv)
     fadt.gpe0_blk_len = 4;
     checksum(&fadt, sizeof fadt, 9);
     ec[0x21] = 1;
+}
+
+#ifndef WMI_TEST
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    load(argv[1]);
 
     uacpi_u32 found;
     anyos_request_power();
@@ -220,8 +335,8 @@ int main(int argc, char **argv)
     assert(anyos_events_start() == 1);
     assert(pm[4] & 1);
     assert(anyos_lid_state() == 2);
-    /* lid, ThinkPad keys, no IdeaPad (switched off), panel, controller */
-    assert((anyos_events_summary() & 0xff) == (1 | 2 | 8 | 16));
+    /* lid, ThinkPad keys, no IdeaPad (switched off), panel, controller, Intel */
+    assert((anyos_events_summary() & 0xff) == (1 | 2 | 8 | 16 | 32 | 64));
     uacpi_u64 mask;
     assert(uacpi_eval_simple_integer(UACPI_NULL, "\\_SB.EC0.HKEY.MASK", &mask) == UACPI_STATUS_OK);
     assert(mask == 0x0800801A);
@@ -261,6 +376,12 @@ int main(int argc, char **argv)
     controller(0x99); /* and one without a method */
     assert(events == 2 && !queries);
     events = 0;
+    /* Every event was counted with its source: the button in the fixed
+     * registers, the one behind event 5 and the controller behind event 6. */
+    assert(buttons[0] == 1 && !buttons[1] && sources[5] == 1 && sources[6] == 10);
+    assert(handler_kinds[5] >> 1 == 1 && handler_kinds[6] == (2 << 1 | 1));
+
+    intel_buttons();
 
     assert(event_bus.levels == 5 && anyos_panel_level() == 50);
     assert(anyos_panel_set(80) && anyos_panel_level() == 75);
@@ -280,6 +401,7 @@ int main(int argc, char **argv)
     assert(!anyos_power_none());
     assert(!anyos_power_init(read_ec, write_ec) && anyos_power_none());
     uacpi_state_reset();
-    puts("PASS power button, controller queries, lid, adapter, allowed speeds, ThinkPad keys and brightness");
+    puts("PASS power button, controller queries, lid, adapter, allowed speeds, ThinkPad keys, Intel buttons and brightness");
     return 0;
 }
+#endif

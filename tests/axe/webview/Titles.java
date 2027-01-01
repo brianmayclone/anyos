@@ -7,6 +7,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 /** Check the title reported by the service before and after a DOM change. */
@@ -50,6 +51,20 @@ public class Titles extends Activity {
         page.getSettings().setJavaScriptEnabled(true);
         root.addView(page, new FrameLayout.LayoutParams(400, 300));
         setContentView(root);
+        page.setWebViewClient(new WebViewClient() {
+            private boolean finished;
+
+            @Override public void onPageFinished(WebView view, String url) {
+                if (finished || view != page || Looper.myLooper() != Looper.getMainLooper()
+                        || !Main.BASE.equals(url) || !url.equals(view.getUrl())
+                        || !"Page of a program".equals(view.getTitle()) || view.getProgress() != 100) {
+                    Log.e("WEBVIEW_TEST", "WEBVIEW_FAILED completion");
+                    return;
+                }
+                finished = true;
+                Log.i("WEBVIEW_TEST", "WEBVIEW_FINISHED_OK initial");
+            }
+        });
         page.setWebChromeClient(new WebChromeClient() {
             private int count;
             private int completions;

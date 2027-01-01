@@ -4,9 +4,13 @@ gnome-builder	git
 gnome-builder	meson
 kdevelop	build-essential
 kdevelop	cmake
+lyx	texlive-fonts-recommended
+lyx	texlive-latex-recommended
 octave	fonts-freefont-otf
 openttd	openttd-opengfx
 prusa-slicer	locales-all
 ristretto	tumbler
 vim-gui-common	vim-gtk3
+wxmaxima	gnuplot-x11
+wxmaxima	maxima-share
 xboard	fairymax

@@ -11,6 +11,24 @@ macro_rules! serial_verbose_println {
 mod dhcp;
 #[path = "../../kernel/src/net/types.rs"]
 mod types;
+mod lease {
+    pub use crate::times::Times;
+}
+mod times {
+    #[derive(Clone, Copy)]
+    pub struct Times;
+    impl Times {
+        pub fn new(_: Option<u32>, _: Option<u32>, _: Option<u32>) -> Option<Self> {
+            None
+        }
+    }
+}
+fn uptime_ms() -> u64 {
+    0
+}
+fn next_station(_: u64, _: types::Ipv4Addr) -> Option<types::MacAddr> {
+    None
+}
 static GENERATION: AtomicU64 = AtomicU64::new(1);
 static CHANGE_ON_REQUEST: AtomicBool = AtomicBool::new(false);
 static CLOCK: AtomicU32 = AtomicU32::new(0);
@@ -21,6 +39,7 @@ mod arch {
         pub fn timer_current_ticks() -> u32 {
             crate::CLOCK.fetch_add(1, Ordering::Relaxed)
         }
+        pub fn timer_frequency_hz() -> u64 { 1000 }
     }
 }
 fn physical_generation() -> u64 {
@@ -58,6 +77,8 @@ mod udp {
     }
     static QUEUE: Mutex<Vec<Datagram>> = Mutex::new(Vec::new());
     static BOUND: AtomicBool = AtomicBool::new(false);
+    /// So many questions still get lost.
+    pub static LOST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     pub fn bind(_: u16) -> bool {
         !BOUND.swap(true, Ordering::Relaxed)
     }
@@ -76,6 +97,9 @@ mod udp {
     ) -> bool {
         assert_eq!(generation, physical_generation());
         let request_kind = request[242];
+        if LOST.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+            return true;
+        }
         let mut reply = vec![0; 244];
         reply[0..3].copy_from_slice(&[2, 1, 6]);
         reply[4..8].copy_from_slice(&request[4..8]);
@@ -115,4 +139,9 @@ fn obsolete_ack_cannot_complete_exchange() {
     CHANGE_ON_REQUEST.store(false, Ordering::Relaxed);
     assert!(dhcp::discover(Some(1)).is_err());
     assert_eq!(dhcp::discover(Some(2)).unwrap().generation, 2);
+    // A link that has just come up can lose one question, not more.
+    udp::LOST.store(1, Ordering::Relaxed);
+    assert!(dhcp::discover(Some(2)).is_ok());
+    udp::LOST.store(2, Ordering::Relaxed);
+    assert!(dhcp::discover(Some(2)).is_err());
 }

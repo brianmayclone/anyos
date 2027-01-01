@@ -7,6 +7,9 @@ section .text
 global _wxe_call
 _wxe_call:
     jmp 0x2b:long_mode
+global _wxe_call_wide
+_wxe_call_wide:
+    jmp 0x2b:long_mode_wide
 global _wxe_call8
 _wxe_call8:
     jmp 0x2b:long_mode8
@@ -22,6 +25,19 @@ long_mode:
     mov r8d, [rsp + 16]
     mov r9d, [rsp + 20]
     syscall
+    jmp back
+; wxe_call_wide(service, 32-bit a, 64-bit b, 64-bit c, 32-bit d) with the
+; upper half of the result in EDX
+long_mode_wide:
+    mov esp, esp
+    mov eax, [rsp + 4]
+    mov r10d, [rsp + 8]
+    mov rdx, [rsp + 12]
+    mov r8, [rsp + 20]
+    mov r9d, [rsp + 28]
+    syscall
+    mov rdx, rax
+    shr rdx, 32
     jmp back
 
 ; Place DWORD arguments 5 and up above the return slot and shadow space at
@@ -149,6 +165,9 @@ _wxe_continue:
 extern _%1
 global __libm_sse2_%1_precise
 __libm_sse2_%1_precise:
+; The universal CRT has the same functions under a shorter name.
+global ___libm_sse2_%1
+___libm_sse2_%1:
     pushad
     sub esp, 128
     movsd [esp], xmm0
@@ -181,6 +200,7 @@ sse2_math tan
 sse2_math asin
 sse2_math acos
 sse2_math atan
+sse2_math atan2
 
 ; Immutable WNDPROC entries. Only replace HWND, preserving the original
 ; stack, return address and remaining arguments for the stdcall dispatcher.
@@ -195,6 +215,21 @@ _wxe_atl_entries:
     align 16, db 0xcc
 %assign atl_index atl_index+1
 %endrep
+
+; MSVC x86 compiler helper. EAX holds the function's exception handler.
+; The caller removes this registration in its own epilogue. Its saved
+; frame pointer occupies the slot used by the call's return address.
+global __EH_prolog
+__EH_prolog:
+    push dword -1
+    push eax
+    push dword [fs:0]
+    mov eax, [esp+12]
+    mov [esp+12], ebp
+    lea ebp, [esp+12]
+    mov [fs:0], esp
+    push eax
+    ret
 
 ; MSVC _JUMP_BUFFER: EBP EBX EDI ESI ESP EIP, the SEH registration and its
 ; try level, a cookie and the compiler's unwind function with its data.

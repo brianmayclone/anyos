@@ -5,10 +5,9 @@
 #import "textsystem.h"
 
 typedef struct { NSRange range; NSRect fragment, used; CGFloat start, base; CTLineRef line; } Line;
-enum { CONTROL_GLYPH = 0xffffff };
 static const CGFloat ENDLESS = 1e7;
 
-@interface MXELayout : NSObject { @public CTFrameRef frame; Line *lines; NSUInteger count; NSRect last; CGFloat width, padding; NSFont *font; }
+@interface MXELayout : NSObject { @public CTFrameRef frame; Line *lines; NSUInteger count; NSRect last; CGFloat width, padding; BOOL dark; NSFont *font; }
 @end
 @implementation MXELayout
 - (void)dealloc { if (frame) CFRelease(frame); free(lines); [font release]; [super dealloc]; }
@@ -46,15 +45,18 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
   [m removeAttribute:(id)kCTBackgroundColorAttributeName range:NSMakeRange(0, [m length])];
   return m;
 }
-- (MXELayout *)_layout {
+- (MXELayout *)_layoutCreatingIfNeeded:(BOOL)create {
+  if (!create && !_made) return nil;
   NSTextContainer *c = [_containers firstObject];
   NSFont *f = c && c->_view ? [c->_view font] : nil;
   if (!f) f = [NSFont fontWithName:@"Helvetica" size:12];
   const CGFloat padding = c ? c->_padding : 0, width = c && c->_size.width > 0 && c->_size.width < 1e6 ? fmax(1, c->_size.width - 2 * padding) : ENDLESS;
-  if (_made && _made->width == width && _made->padding == padding && [_made->font isEqual:f]) return _made;
+  // The lines hold the colors as they were, and many of them follow the look of the desktop.
+  if (_made && _made->width == width && _made->padding == padding && _made->dark == display.dark && [_made->font isEqual:f]) return _made;
+  if (!create) return nil;
   [_made release];
   MXELayout *m = _made = [[MXELayout alloc] init];
-  m->width = width; m->padding = padding; m->font = [f retain];
+  m->width = width; m->padding = padding; m->dark = display.dark; m->font = [f retain];
   CGFloat bottom = 0;
   if ([_storage length]) {
     CTFramesetterRef setter = CTFramesetterCreateWithAttributedString((CFAttributedStringRef)[self _text:f]);
@@ -96,6 +98,40 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
   return m;
 }
 
+- (MXELayout *)_layout { return [self _layoutCreatingIfNeeded:YES]; }
+
+// A single range spans the first and last intersecting glyph, including
+// the intervening text when a narrow rectangle crosses several lines.
+- (NSRange)_glyphsInRect:(NSRect)box container:(NSTextContainer *)c create:(BOOL)create {
+  if (!c || c != _containers.firstObject || NSIsEmptyRect(box) || !_storage.length) return NSMakeRange(0, 0);
+  MXELayout *m = [self _layoutCreatingIfNeeded:create];
+  if (!m) return NSMakeRange(0, 0);
+  __block NSUInteger first = NSNotFound, end = 0;
+  for (NSUInteger k = 0; k < m->count; k++) {
+    const Line *l = &m->lines[k];
+    if (NSMinY(l->fragment) >= NSMaxY(box)) break;
+    if (NSMaxY(l->fragment) <= NSMinY(box)) continue;
+    // The following character may share a cluster or run in the opposite
+    // direction. Use both edges of this unit from the shaped line.
+    __block CGFloat left = 0;
+    CTLineEnumerateCaretOffsets(l->line, ^(double x, CFIndex i, bool leading, bool *stop) {
+      if (leading) { left = x + l->start; return; }
+      CGFloat right = x + l->start;
+      if (fmax(left, right) > NSMinX(box) && fmin(left, right) < NSMaxX(box)) {
+        if (first == NSNotFound) first = i;
+        end = i + 1;
+      }
+    });
+  }
+  return first == NSNotFound ? NSMakeRange(0, 0) : NSMakeRange(first, end - first);
+}
+- (NSRange)glyphRangeForBoundingRect:(NSRect)box inTextContainer:(NSTextContainer *)c {
+  return [self _glyphsInRect:box container:c create:YES];
+}
+- (NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(NSRect)box inTextContainer:(NSTextContainer *)c {
+  return [self _glyphsInRect:box container:c create:NO];
+}
+
 // ---- Numbers of glyphs and characters
 
 - (NSUInteger)numberOfGlyphs { return [_storage length]; }
@@ -109,20 +145,6 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
 - (NSUInteger)firstUnlaidCharacterIndex { return [_storage length]; }
 - (NSUInteger)firstUnlaidGlyphIndex { return [_storage length]; }
 
-- (NSUInteger)getGlyphs:(uint32_t *)out range:(NSRange)r {
-  r = inside(r, [_storage length]);
-  NSString *s = [_storage string];
-  for (NSUInteger i = r.location; i < NSMaxRange(r); i++) {
-    unichar c[2] = {[s characterAtIndex:i], 0};
-    CGGlyph g[2] = {0, 0};
-    NSFont *f = [_storage attribute:NSFontAttributeName atIndex:i effectiveRange:NULL];
-    const BOOL pair = (c[0] & 0xfc00) == 0xd800 && i + 1 < [s length];
-    if (pair) c[1] = [s characterAtIndex:i + 1];
-    if (c[0] >= 32) CTFontGetGlyphsForCharacters((CTFontRef)(f ? f : [NSFont fontWithName:@"Helvetica" size:12]), c, g, pair ? 2 : 1);
-    *out++ = c[0] < 32 ? CONTROL_GLYPH : g[0];
-  }
-  return r.length;
-}
 - (uint32_t)glyphAtIndex:(NSUInteger)i { uint32_t g = 0; [self getGlyphs:&g range:NSMakeRange(i, 1)]; return g; }
 - (NSUInteger)getGlyphsInRange:(NSRange)r glyphs:(uint32_t *)g characterIndexes:(NSUInteger *)c glyphInscriptions:(NSUInteger *)how elasticBits:(BOOL *)e bidiLevels:(unsigned char *)levels {
   r = inside(r, [_storage length]);
@@ -265,8 +287,8 @@ static CGFloat offset(const Line *l, NSUInteger i) { return CTLineGetOffsetForSt
 // ---- Everything is laid out when it is needed
 
 - (CGFloat)defaultBaselineOffsetForFont:(NSFont *)f { return ceil([f ascender]); }
-- (void)ensureLayoutForGlyphRange:(NSRange)r {}
-- (void)ensureLayoutForCharacterRange:(NSRange)r {}
+- (void)ensureLayoutForGlyphRange:(NSRange)r { if (r.location < _storage.length) [self _layout]; }
+- (void)ensureLayoutForCharacterRange:(NSRange)r { [self ensureLayoutForGlyphRange:r]; }
 - (void)ensureGlyphsForGlyphRange:(NSRange)r {}
 - (void)ensureGlyphsForCharacterRange:(NSRange)r {}
 - (void)invalidateLayoutForCharacterRange:(NSRange)r actualCharacterRange:(NSRange *)a { if (a) *a = r; [self _forget]; }

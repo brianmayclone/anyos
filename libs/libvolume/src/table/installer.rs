@@ -80,7 +80,7 @@ fn destinations_table(d: &impl Disk, table: &Table) -> Result<Vec<Destination>> 
     if let Some(g) = &table.gpt {
         let slots = empty_slots(g);
         if slots >= 2 {
-            for (start, sectors) in table.gaps() {
+            for (start, sectors) in table.layout().gaps() {
                 add(start, start + sectors, None);
             }
         }

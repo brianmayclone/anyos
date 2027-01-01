@@ -6,9 +6,11 @@ mod blocking;
 mod datagram;
 mod datagram_options;
 mod own;
+pub(super) mod receive_many;
 mod dual_stack;
 mod message;
 mod ipv4_errors;
+mod ip_options;
 #[cfg(target_arch = "x86_64")]
 mod linux_admin;
 pub(super) mod proc_net;
@@ -18,6 +20,8 @@ use blocking::Side;
 use message::Message;
 mod route;
 mod uevent;
+mod wakes;
+pub(super) use wakes::{wakes, Wakes};
 #[cfg(target_arch = "x86_64")]
 pub(super) use linux_admin::unix_user;
 pub(crate) use rights::Rights;
@@ -1370,7 +1374,7 @@ fn pair_read_bounded(rx: u32, ptr: u64, n: usize, nonblock: bool, info: &mut Opt
     }
     let mut bytes = alloc::vec![0; n];
     let actual = anon_pipe::read_with_info(rx, &mut bytes, nonblock, true, info);
-    if actual == anon_pipe::INTERRUPTED { return linux_err(EINTR); }
+    if actual == anon_pipe::INTERRUPTED { return linux_err(ERESTARTSYS); }
     if actual == u32::MAX {
         return linux_err(EAGAIN);
     }
@@ -1423,7 +1427,7 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
         if !packet { return 0; }
         return match anon_pipe::write_with_info(tx, &[], nonblock, true, info, nosignal) {
             anon_pipe::FULL => linux_err(EAGAIN),
-            anon_pipe::INTERRUPTED => linux_err(EINTR),
+            anon_pipe::INTERRUPTED => linux_err(ERESTARTSYS),
             u32::MAX => linux_err(32),
             _ => 0,
         };
@@ -1441,7 +1445,7 @@ pub(super) fn pair_send_data(tx: u32, packet: bool, data: Payload, len: u64, non
         return linux_err(EFAULT);
     };
     match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info, nosignal) {
-        anon_pipe::INTERRUPTED => linux_err(EINTR),
+        anon_pipe::INTERRUPTED => linux_err(ERESTARTSYS),
         u32::MAX => linux_err(32), // EPIPE
         0 => linux_err(EAGAIN),
         n => n as u64,
@@ -1539,6 +1543,9 @@ pub(super) fn linux_setsockopt(
         Ok(id) => id,
         Err(e) => return linux_err(e),
     };
+    if level == 0 && optname == ip_options::IP_OPTIONS {
+        return ip_options::clear(id, optlen);
+    }
     let tcp = || socket_entry(id).is_some_and(|s| {
         matches!(s.kind, LinuxSocketKind::InetStream | LinuxSocketKind::Inet6Stream)
     });
@@ -1594,6 +1601,9 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
     let len = unsafe { core::ptr::read_unaligned(optlen as *const i32) };
     if len < 0 {
         return linux_err(EINVAL);
+    }
+    if level == 0 && optname == ip_options::IP_OPTIONS {
+        return ip_options::read(socket_id, optlen);
     }
     if level == SOL_SOCKET && optname == SO_PEERCRED {
         let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };
@@ -1958,7 +1968,8 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             let (input, output) = stream::sequence(tcp_id);
-            let mut revents = 0;
+            // The other side sends nothing more, whatever is left to read.
+            let mut revents = if input >> 32 != 0 { events & 0x2000 } else { 0 }; // POLLRDHUP
             if events & POLLOUT != 0 {
                 match stream::writable(tcp_id, entry.stream_key) {
                     Ok(true) => revents |= POLLOUT,
@@ -2174,23 +2185,6 @@ pub(super) fn connection(socket_id: u32) -> Option<u32> {
     connection_of(&socket_entry(socket_id)?)
 }
 
-/// What wakes a thread that waits for a socket.
-pub(super) enum Wakes {
-    /// The channels of a connected Unix socket.
-    Pair { rx: u32, tx: u32 },
-    /// A listening Unix socket.
-    Listener(u32),
-}
-
-pub(super) fn wakes(socket_id: u32) -> Option<Wakes> {
-    match socket_entry(socket_id)?.state {
-        LinuxSocketState::UnixPair { rx, tx, .. } => Some(Wakes::Pair { rx, tx }),
-        LinuxSocketState::UnixBound { token } => Some(Wakes::Listener(token)),
-        LinuxSocketState::UnixDatagram(own) => Some(Wakes::Pair { rx: own.rx, tx: own.tx }),
-        _ => None,
-    }
-}
-
 fn connection_of(entry: &LinuxSocketEntry) -> Option<u32> {
     match entry.state {
         LinuxSocketState::TcpConnected { tcp_id, .. } | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => Some(tcp_id),
@@ -2261,6 +2255,8 @@ fn socket_set_state(socket_id: u32, state: LinuxSocketState) -> bool {
         _ => {}
     }
     table[idx].state = state;
+    drop(table);
+    wakes::changed(socket_id);
     true
 }
 
@@ -2458,6 +2454,8 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
                 remote_port,
                 connected,
             };
+            drop(table);
+            wakes::changed(socket_id);
             Ok(port)
         }
         LinuxSocketState::UdpV6 {
@@ -2472,6 +2470,8 @@ fn ensure_udp_bound(socket_id: u32) -> Result<u16, i32> {
                 remote_port,
                 connected,
             };
+            drop(table);
+            wakes::changed(socket_id);
             Ok(port)
         }
         _ => {
@@ -2617,6 +2617,15 @@ pub(crate) fn native_unix(op: u64, fd: u32, ptr: u64, len: u64) -> u32 {
     let Ok(id) = fd_socket_id(fd) else { return linux_err(EBADF) as u32; };
     let Some(entry) = socket_entry(id) else { return linux_err(EBADF) as u32; };
     let result = match (op, entry.state) {
+        // Sleep until there is something to read or the peer has gone, at most
+        // for `len` milliseconds. 1 for both, 0 after the time.
+        (21, LinuxSocketState::UnixPair { rx, packet: false, .. }) => {
+            let ticks = (len.min(1000) * crate::arch::hal::timer_frequency_hz() as u64).div_ceil(1000) as u32;
+            match anon_pipe::wait_readable(rx, crate::arch::hal::timer_current_ticks().wrapping_add(ticks)) {
+                Some(ready) => ready as u64,
+                None => linux_err(EINTR),
+            }
+        }
         // Bytes together with descriptors, see NativeMessage.
         #[cfg(target_arch = "x86_64")]
         (6, LinuxSocketState::UnixPair { rx, packet: false, .. }) =>

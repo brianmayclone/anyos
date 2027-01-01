@@ -20,8 +20,8 @@ def save(before, after, interleaved=b""):
             + commit("/.copy-17873-0", after, True))
 
 
-def exited(status):
-    return f"lxe exit: tid=42 parent=17873 code={status} waiter=0\r\n".encode()
+def exited(status, program="lxe"):
+    return f"spawn: '/System/bin/{program}' -> T42 (flat)\nlxe exit: tid=42 parent=17873 code={status} waiter=0\r\n".encode()
 
 
 class CommandHistory(unittest.TestCase):
@@ -30,7 +30,9 @@ class CommandHistory(unittest.TestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
         self.guest = Guest.__new__(Guest)
-        self.guest.log = "guest.log"
+        self.guest.offset = 0
+        self.guest.log = Mock()
+        self.guest.log.stat.return_value.st_size = 0
         self.guest.done = rb"lxe exit: tid=\d+ parent=17873 code=0 "
         self.guest.history = 6732
         self.guest.enter = Mock()
@@ -79,7 +81,7 @@ class CommandHistory(unittest.TestCase):
 
     def test_utf8_bytes_are_not_extra_keys(self):
         command = "ls /tmp/ä"
-        self.guest.wait.side_effect = [save(6774, 6785) + exited(1)]
+        self.guest.wait.side_effect = [save(6774, 6785) + exited(1, "ls")]
         with self.assertRaisesRegex(RuntimeError, "returned 1"):
             self.guest.command(command)
         self.guest.enter.assert_called_once_with(command)

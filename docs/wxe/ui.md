@@ -10,14 +10,29 @@ LLVM and runs both programs from the guest terminal.
 * `MessageBoxA` and `MessageBoxW` start a native `wxeui` dialog and wait
   for its Win32 button ID. The guest test checks Yes and Cancel with Enter
   and Escape. The helper accepts button groups 0 through 6.
+* With a menu attached, PE32 and PE32+ programs can let the default window
+  procedure handle F10, Alt alone and Alt plus a menu access key. It sends
+  `WM_SYSCOMMAND` with `SC_KEYMENU` to the top-level window. The application
+  may handle the key or the command itself. Otherwise the desktop opens the
+  program menu or the menu marked by `&`. Shift+F10 keeps its context menu.
+  Build both probes with `tests/compat/build-pe-menu-keys.sh build/menu`
+  and run `python3 tests/compat/windows_system_keys.py build/menu-run build/menu/menu{32,64}.exe`
+  on a base with both WXE and the compositor updated.
 * The menu of a PE32+ window appears in the menu bar of the desktop, not
   inside the window. `CreateWindowEx`, the window class and `SetMenu` set
   it. In the idle time after an input the program receives `WM_INITMENU` and
   `WM_INITMENUPOPUP`; the menu is sent again when something changed. A choice
   arrives as `WM_COMMAND`. Windows without a menu keep the menu of the desktop.
   Owner-drawn items and bitmaps are not supported there yet.
+* `GetMenuItemRect` measures visible titles on an attached menu bar by
+  position. It reports the logical single row above the client area in
+  screen coordinates. It uses the system menu height and measures the
+  text without access key markers. These coordinates describe the Windows
+  layout. The desktop draws the actual menu at the top of the screen.
+  Popup menus and owner-drawn sizes are outside this check.
 * `TrackPopupMenu` and `TrackPopupMenuEx` of a PE32+ program open real menus with
   submenus, check and radio marks, keys, access keys and owner-drawn items.
+  Several menus can show the same submenu.
   Bitmaps, the area to keep free and `MNS_NOTIFYBYPOS` are not supported.
   Test: `tests/compat/windows_popup_menu.c`.
 * `UpdateLayeredWindow` and `UpdateLayeredWindowIndirect` show a top-level
@@ -429,25 +444,109 @@ Import resolution alone does not demonstrate a working API. General
 control coverage, full GDI raster operations and complex application frameworks remain outside this tested
 subset. The tables below describe the intended extended API.
 
-## Win64 OpenGL and WGL
+<a id="win64-opengl-and-wgl"></a>
 
-The image contains an OpenGL library for 64-bit programs: Mesa 25.0.7 under
+## Windows OpenGL and WGL
+
+The image contains OpenGL libraries for 32-bit and 64-bit programs: Mesa 25.0.7 under
 the MIT license, built from source by
-[stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). It draws on the
-graphics card through VirGL, or on the processor (`softpipe`, slow) when the
-guest has none. `/System/share/wxe` holds `opengl32.dll` and
+[stage-opengl.sh](../../scripts/wxe-mesa/stage-opengl.sh). Both widths use one WGL provider
+with Zink, VirGL and softpipe. `/System/share/wxe` holds `opengl32.dll` and
 `wxe_gallium_wgl.dll`. `C:\Windows\System32` has links to them that every start
 of a program checks. A library in the folder of a program comes first, and a
 file that someone else put into `System32` stays.
 
-The first build of the image needs the x86-64 packages listed for
+For PE32, the files have a `_32` suffix in the system store and their
+ordinary names under `C:\Windows\SysWOW64`. Each width has its own cache
+and toolchain check. The first build needs the corresponding MinGW packages listed for
 [Direct3D 11](directx.md). The result is kept in `~/.cache/anyos/wxe-opengl`.
 Without the tools CMake prints a warning and leaves the library out, as
-`-DANYOS_WXE_OPENGL=OFF` does. 32-bit programs have no OpenGL library yet.
+`-DANYOS_WXE_OPENGL=OFF` does.
 
 GDI forwards pixel format selection and buffer swaps to the loaded
 `opengl32.dll`. The WXE window host presents the resulting DIB surface on a
 successful swap.
+
+### Choosing an OpenGL renderer
+
+When opening the first WGL screen, Mesa tries Zink on an integrated or
+discrete Vulkan GPU. The graphics queue must support Windows presentation
+and the device must offer a swapchain. A CPU device behind Venus is still
+a CPU. Without a suitable device or when Zink initialization fails, WGL
+tries VirGL and then softpipe. It keeps the chosen renderer for the process.
+This does not migrate a running context after a device is lost.
+
+To try a renderer for one program, put the option before its path.
+
+```text
+wxe run --env WXE_OPENGL=direct c:/t/gears.exe
+wxe run --env WXE_OPENGL=zink c:/t/gears.exe
+```
+
+`direct` skips Vulkan. `zink` also allows a software Vulkan device for
+testing. If it cannot start, the same direct fallback applies. Omit the
+option to use automatic selection. The two processes can use different
+renderers without changing the links in the Windows system directories.
+
+### 32-bit OpenGL on the Windows desktop
+
+Compile [windows_wgl32.c](../../tests/graphics/windows_wgl32.c) with i686
+and x86_64 MinGW GCC and `-Os -static -lgdi32 -luser32`. Pass `direct` or
+`zink` to the probe to require the corresponding GL renderer (exit 24 on
+mismatch). Without an argument it reports the renderer and checks the
+pixels for either path. For example, with the Khronos loader installed,
+run `wxe run --env WXE_OPENGL=zink c:/t/route32.exe zink`. To test
+fallback in an image without the loader, keep the same environment and
+change only the last argument to `direct`.
+
+On the 0.6.9171
+base (`a71286e53c96`, QEMU VGA), PE32 failed loading OpenGL with error 126.
+With the development WXE and the PE32 Mesa provider, both probes selected
+a pixel format, read blue and red from GL and the window DC across swaps,
+then released the context and exited with 0. The process DPI context call
+uses the existing policy. Per-monitor scaling remains unsupported.
+
+For the PE32 UCRT startup check (#2841), compile the same source with
+`i686-w64-mingw32-clang -O2 tests/graphics/windows_wgl32.c -lgdi32 -luser32 -o wgl.exe`.
+The program first stopped at `_set_invalid_parameter_handler`, then at
+`_fpreset` (both exit 127). With both available, the same executable passed
+both colour checks and exited with 0 using direct Mesa softpipe on a 0.6.9171
+base with the 0.6.9436 kernel, desktop components and PE32 Mesa provider
+plus the WXE and menu changes. Vulkan was unavailable in this test.
+The [CRT probes](../../tests/compat/windows_crt_numbers.c) also check x87
+precision, status and MXCSR after changing the rounding mode and resetting it.
+
+For a separate application test, unpack [Mesa demos 9.0.0](https://archive.mesa3d.org/demos/mesa-demos-9.0.0.tar.xz)
+and build in its `src` directory.
+
+```sh
+i686-w64-mingw32-gcc -Os -static -s -Iglad/include wgl/wglgears.c \
+    glad/src/glad.c glad/src/glad_wgl.c -o gears.exe -lopengl32 -lgdi32 -lwinmm
+```
+
+After `wxe setup`, use the same executable without application-local DLLs.
+
+```text
+wxe run --env WXE_OPENGL=direct c:/t/gears.exe -geometry 320x320+120+100
+wxe run --env WXE_OPENGL=zink c:/t/gears.exe -geometry 320x320+120+100
+```
+
+On the same QEMU VGA base with the combined Mesa build, development WXE
+and the Khronos loader, the 32-bit demo reported the following frame rates.
+Each mean uses five consecutive five-second intervals with vertical sync.
+
+| Requested path | Mean FPS | Range |
+| --- | ---: | ---: |
+| Direct (softpipe) | 65.7 | 65.3–66.0 |
+| Zink (Venus with llvmpipe) | 62.4 | 61.4–63.6 |
+
+Three screenshots per run showed moving red, green and blue gears.
+Escape closed each run with exit 0. The separate renderer and pixel probes
+passed at both widths. Automatic selection used softpipe. Explicit Zink
+used Venus with llvmpipe at 32 bits and llvmpipe at 64 bits.
+Without the loader, both probes fell back to softpipe even when requesting
+Zink, and again passed both color checks. These are synchronized software runs. GPU throughput and games remain
+untested.
 
 ### WGL symbol lookup
 
@@ -640,7 +739,7 @@ check does not establish Cycles GPU support or installer compatibility.
 
 ### Zink on Vulkan
 
-The Zink alternative uses the Win64 Venus provider described below. Use
+The standalone Zink diagnostic build uses the Win64 Venus provider described below. Use
 a separate directory for each backend. Zink needs a working Vulkan driver
 and has no software OpenGL fallback in this build.
 
@@ -989,7 +1088,7 @@ A process can address the windows of every process of the same user and session
   the owner ends, the sender's call returns 0. Programs of 32 and 64 bits reach
   each other. A 32-bit message loop learns together with its input that a call
   waits, so it asks the kernel nothing more.
-- **Containment** (64 bits only): `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
+- **Containment**: `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
   `SetParent` from either side, put a window with its own native surface inside a
   window of another process. The kernel stores the relation. The host process
   announces it with `CMD_SET_EMBEDDED`, and the compositor asks the kernel for the
@@ -1000,6 +1099,9 @@ A process can address the windows of every process of the same user and session
   top-level window is hidden, one per host process. Mouse input over
   it goes to that child, not to the hidden window. `SetWindowPos`, `MoveWindow`
   and `ShowWindow` from another thread or process reach the owner as requests.
+- Both widths can take part (`win32/foreign32.h` for 32 bits), checked by
+  `windows_peer_windows.c` in all four combinations. Mouse input over a child that
+  a 32-bit program lends still goes to its hidden window.
 
 ## Calls from other threads of the same program
 
@@ -1174,6 +1276,15 @@ keyboard, not to the newest one, which is often a hidden helper.
 `RIDEV_DEVNOTIFY` is accepted. The mouse and the keyboard arrive once after
 the registration and never leave.
 
+`RIDEV_NOLEGACY` works for the mouse and the keyboard on both architectures.
+Such a program gets `WM_INPUT` and no `WM_KEY*`, `WM_SYSKEY*`, `WM_CHAR` or
+mouse messages. `GetAsyncKeyState` still reports the keys. Raw input also
+carries Alt and F10. `RIDEV_CAPTUREMOUSE`, `RIDEV_APPKEYS` and
+`RIDEV_NOHOTKEYS` are accepted without an effect of their own, because the
+desktop decides about activation and shortcuts. `RIDEV_PAGEONLY` and
+`RIDEV_EXCLUDE` are refused with `ERROR_NOT_SUPPORTED`. Test:
+`tests/compat/windows_raw_only.py`.
+
 ## Sizes set after the creation
 
 A resizable window with a title bar that a program enlarges beyond the work
@@ -1257,3 +1368,7 @@ The type is the description that a program registered, otherwise the extension,
 for example `TXT File`. `SHGFI_ADDOVERLAYS`,
 `SHGFI_OPENICON` and `SHGFI_SELECTED` are accepted but do not change the icon.
 `SHGFI_LINKOVERLAY` and other options fail with `ERROR_NOT_SUPPORTED`.
+
+`tests/compat/windows_long_menu.c` opens a context menu with 120 entries. It has
+to stay in the work area and return the last entry. After the wheel, Enter takes the
+entry under the mouse, or none.

@@ -94,7 +94,7 @@ fn key_sender(surface: &'static Surface) -> KeySender {
         if down {
             surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
         } else {
-            surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
+            surface.push_to(target, WM_KEYUP, vk | (flags << 16), 0xc0000001);
         }
     })
 }
@@ -205,6 +205,9 @@ pub fn run(args: &str) {
         flags,
     );
     news::placed();
+    // Windows sends F10 to the program, which may use it, as debuggers do.
+    // The request for a new window has no room for this bit.
+    ipc::evt_chan_emit(ui::get_compositor_channel(), &[0x103d, anyos_std::process::getpid(), 0, 0, ui::WIN_FLAG_OWN_F10]);
     if !visible {
         win.minimize();
     }
@@ -250,18 +253,12 @@ pub fn run(args: &str) {
     };
     let down = xy.clone();
     let up = xy.clone();
+    let wheel_at = xy.clone();
     // EVENT_CHANGE only fires for a drag *outside* the hovered control.
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
     static BUTTON: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-    // anyUI follows a wheel event with an emulated press of button 2 or 3.
-    // Win32 programs receive WM_MOUSEWHEEL and must never see that press.
-    let emulated = Rc::new(core::cell::Cell::new(false));
-    let wheel = emulated.clone();
     canvas.on_mouse_down(move |x, y, button| {
-        if emulated.take() {
-            return;
-        }
         let message = match button {
             1 => WM_LBUTTONDOWN,
             2 => WM_RBUTTONDOWN,
@@ -290,12 +287,8 @@ pub fn run(args: &str) {
         surface.push(0x2a3, 0, 0); // WM_MOUSELEAVE, gated by TrackMouseEvent in the PE
     });
     let motion = pointer.clone();
-    // Captured input has no emulated presses after a wheel event.
-    let relative = Rc::new(core::cell::Cell::new(false));
-    let captured = relative.clone();
     let place = pointer.clone();
     canvas.on_mouse_delta(move |mut dx, mut dy| {
-        captured.set(true);
         // The upper half of wParam carries the motion as two signed bytes.
         while dx != 0 || dy != 0 {
             let (x, y) = (dx.clamp(-127, 127), dy.clamp(-127, 127));
@@ -305,19 +298,16 @@ pub fn run(args: &str) {
             dy -= y;
         }
     });
-    let captured = relative.clone();
     canvas.on_mouse_move(move |x, y| {
-        captured.set(false);
         motion.set(Some(xy(x, y)));
         surface.push(WM_MOUSEMOVE, button_flag(BUTTON.load(Ordering::Relaxed)), xy(x, y))
     });
-    let position = pointer.clone();
     canvas.on_wheel(move |notches| {
-        wheel.set(!relative.get());
+        let (x, y, _) = canvas.get_mouse();
         let delta = notches.saturating_mul(120).clamp(-32640, 32640);
         if delta != 0 {
             let state = button_flag(BUTTON.load(Ordering::Relaxed));
-            surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, position.get().unwrap_or(0));
+            surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, wheel_at(x, y));
         }
     });
     let key_released = key_event.clone();
@@ -383,6 +373,17 @@ pub fn run(args: &str) {
     if style & WS_THICKFRAME != 0 {
         win.set_fullscreen_capable(false);
     }
+    // Size of the canvas in a window of the size (lw, lh) that fills the screen. What the
+    // program has made larger than the screen stays outside and is not squeezed in.
+    let filling = move |(w, h): (u32, u32), (lw, lh): (u32, u32)| {
+        let screen = match surface.display_mode.load(Ordering::Acquire) {
+            0 => (dpi::scale_size(lw, scale), dpi::scale_size(lh, scale)),
+            mode => (mode & 0xffff, mode >> 16),
+        };
+        if !fills_screen((w, h), screen) { return (lw, lh); }
+        let part = |length: u32, size: u32, whole: u32| (length as u64 * size as u64 / whole as u64) as u32;
+        (part(lw, w, screen.0), part(lh, h, screen.1))
+    };
     let mut fullscreen = false;
     // Transitions complete asynchronously. Keep the state the program wants
     // apart from the request in flight, so quick changes are not lost.
@@ -497,6 +498,7 @@ pub fn run(args: &str) {
                         win.move_to((left + (aw - lw) / 2) as i32, top as i32);
                     }
                 }
+                if fullscreen { (lw, lh) = filling(current, (lw, lh)); }
                 canvas.set_size(lw, lh);
                 shown.set(None);
                 viewport.set(Some((current.0, current.1, lw, lh)));
@@ -523,7 +525,7 @@ pub fn run(args: &str) {
             back = (fullscreen && !desktop).then_some((w, h));
             if desktop && fullscreen {
                 // No further transition follows. Keep filling the monitor.
-                let (lw, lh) = win.get_size();
+                let (lw, lh) = filling((w, h), win.get_size());
                 canvas.set_size(lw, lh);
                 shown.set(None);
                 viewport.set(Some((w, h, lw, lh)));

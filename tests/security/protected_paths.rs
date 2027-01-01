@@ -142,7 +142,7 @@ mod vfs {
     }
     #[test]
     fn users_cannot_change_or_cover_system_folders() {
-        for p in ["/System/init", "/System/Drivers", "/boot", "/x", "/Applications", "/Users", "/media/x"] {
+        for p in ["/System/init", "/System/Drivers", "/boot", "/x", "/Applications", "/Users", "/media/x", "/System/var/x"] {
             assert_eq!(protected::change(p), Err(FsError::PermissionDenied));
             assert_eq!(protected::mount(p), Err(FsError::PermissionDenied));
         }
@@ -180,14 +180,34 @@ mod vfs {
             let from = format!("{DRIVE}/{from}/link");
             for to in ["/System/var/wxe/db", "/System/var/wxe", DRIVE, "/System/etc", "/System/bin", "/boot", "/Applications/A.app"] {
                 for leaf in ["", "file", "folder/file"] {
-                    // No account needs an approval for C:\name and the cache of WXE.
-                    let open = (to == DRIVE || to == "/System/var/wxe") && !leaf.is_empty() && from.contains("/A/");
+                    // No account needs an approval for C:\name.
+                    let open = to == DRIVE && !leaf.is_empty() && from.contains("/A/");
                     let expected = if open { Ok(()) } else { Err(FsError::PermissionDenied) };
                     assert_eq!(protected::alias(&from, to, leaf), expected, "{from} {to} {leaf}");
                     assert_eq!(protected::same_scope(&format!("{from}/{leaf}"), &format!("{to}/{leaf}")), open, "{from} {to} {leaf}");
                 }
             }
         }
+        // Services keep their profile, also in a sandbox, but not the folder itself.
+        assert_eq!(protected::change(&format!("{DRIVE}/Users/Default/AppData/a")), Ok(()));
+        assert_eq!(protected::change(&format!("{DRIVE}/Users/Default")), Err(FsError::PermissionDenied));
+        for (to, leaf) in [("/System/var/wxe/db", "a"), (&format!("{DRIVE}/Windows/System32"), "a"), (DRIVE, "Users")] {
+            assert_eq!(protected::alias(&format!("{DRIVE}/Users/Default/link"), to, leaf), Err(FsError::PermissionDenied), "{to}");
+        }
+        super::task::scheduler::CALLER.set(1000);
+        // A folder of the user leads nowhere else, whatever its link says.
+        for from in ["ProgramData/A/link", "Program Files/A/link", "Tools/link"] {
+            for to in ["Windows", "Windows/System32", "Users/Default", "ProgramData/Microsoft/Windows/Start Menu/Programs/Startup"] {
+                let to = format!("{DRIVE}/{to}");
+                assert_eq!(protected::alias(&format!("{DRIVE}/{from}"), &to, "a"), Err(FsError::PermissionDenied), "{from} {to}");
+            }
+        }
+        // Names with a dot or space at the end are other folders in exFAT.
+        for p in ["Windows/Tasks/a.job", "Windows/Installer/a.msi", "Windows/System32/spool/drivers/a", "WINDOWS/./Fonts//a", "Tools/../Windows/a",
+            "Users/Default/AppData/a", "Users/Default/../Default/a", "ProgramData/Microsoft/Windows/Start Menu/Programs/Startup/a.lnk"] {
+            assert_eq!(protected::change(&format!("{DRIVE}/{p}")), Err(FsError::PermissionDenied), "{p}");
+        }
+        super::task::scheduler::CALLER.set(900);
         assert_eq!(protected::alias(&format!("{DRIVE}/Windows/System32/a"), &format!("{DRIVE}/Windows/SysWOW64"), "b"), Ok(()));
     }
 }

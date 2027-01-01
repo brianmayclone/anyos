@@ -81,7 +81,8 @@ static int amend(Http *p, char *line, u32 flags) {
     int e = 0;
     if (old && (flags & ADD_NEW))
         return 12155; // ERROR_WINHTTP_HEADER_ALREADY_EXISTS
-    if (!old && !(flags & (ADD | ADD_NEW)))
+    // Only a replacement needs a field that is there. Joining begins a new one.
+    if (!old && !(flags & (ADD | ADD_NEW | COMMA | SEMICOLON)))
         return 12150;
     size_t size = n + length(value) + count + 8;
     char *text = malloc(size);

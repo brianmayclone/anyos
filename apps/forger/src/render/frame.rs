@@ -7,6 +7,8 @@ use crate::mesh::Kind;
 use super::chunks::STRIDE;
 use super::matrix::{Mat4, look_matrix, mat4_identity, mat4_mul, perspective};
 use super::sun::{DIM, GLARE, MIST, SunState, compute_sun_state, dive, lerp3, overcast, shroud, sink, smoothstep};
+use super::foliage::turn;
+use super::motion;
 use super::{Renderer, air, fall, far, ice, post, shade, shore, smoke, tint, traced};
 
 /// The same camera, weather and light for every pass over the main target.
@@ -22,7 +24,7 @@ struct Frame {
     light_mvp: Mat4,
 }
 
-type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
+pub(super) type RichLight = ([f32; 3], [f32; 2], [[f32; 3]; 5]);
 
 /// The later passes reuse the terrain projection and its lighting results.
 struct Terrain {
@@ -31,6 +33,9 @@ struct Terrain {
     view: Option<traced::View>,
     traced: Option<f32>,
 }
+
+/// GL_ZERO, which the library does not name.
+const NOTHING: u32 = 0;
 
 impl Renderer {
     pub fn render(
@@ -64,6 +69,7 @@ impl Renderer {
             return;
         }
         self.upload_movers();
+        self.pools.update(world, now);
         let day = day_phase(now);
         let (sun, fog) = self.daylight(eye, day);
         self.draw_shadows(eye, &sun, shadows_enabled, now);
@@ -77,7 +83,7 @@ impl Renderer {
         let window = [width, height];
         let size = self.post.as_mut().map_or(window, |post| post.choose(self.smoothing, window));
         let mirrored = self.mirror_land(&sun, eye, size, &light_mvp, shadows_ready);
-        let lens = self.draw_sky(eye, &sun, day, size, aspect);
+        let lens = self.draw_sky(now, eye, &sun, day, size, aspect);
         let frame = Frame { eye, now, day, sun, fog, size, lens, shadows_ready, light_mvp };
 
         self.phases.mark(2);
@@ -98,6 +104,13 @@ impl Renderer {
             gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.movers.vertices, gl::GL_STATIC_DRAW);
         }
         self.traced.movers(self.movers_vbo, &self.movers.vertices);
+        if self.post.is_some() && self.smoothing.mixes() {
+            self.past.follow(&self.movers.vertices, &self.movers.marks);
+            if !self.past.was.is_empty() {
+                gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.past_vbo);
+                gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.past.was, gl::GL_STATIC_DRAW);
+            }
+        }
     }
 
     fn daylight(&mut self, eye: [f32; 3], day_progress: f32) -> (SunState, [f32; 2]) {
@@ -106,7 +119,7 @@ impl Renderer {
         overcast(&mut sun, &self.weather);
         shroud(&mut sun, self.mist);
         if self.under {
-            dive(&mut sun);
+            dive(&mut sun, self.above[1]);
         }
         if self.molten {
             sink(&mut sun);
@@ -154,7 +167,16 @@ impl Renderer {
         if !shadows_enabled || sun.elevation <= 0.02 || !gl::shadow_available() {
             self.shade.forget();
         }
-        if shadows_enabled && sun.elevation > 0.02 && !self.shade.fits(now, shadow_target, shadow_radius, shadow_age, self.for_driver) {
+        let wanted = shadows_enabled && sun.elevation > 0.02;
+        // The land casts the same shadows for a while, only what moves is new.
+        if wanted && self.for_driver && self.shade.fits(now, shadow_target, shadow_radius, if self.shadow_boughs.is_some() { shade::swaying(shadow_map) } else { shade::STILL }, true) && gl::shadow_pass_again() {
+            if let Some(light_mvp) = self.shade.matrix() {
+                self.render_shadows(&light_mvp, false, now);
+            }
+            gl::shadow_pass_end();
+            return;
+        }
+        if wanted && !self.shade.fits(now, shadow_target, shadow_radius, shadow_age, self.for_driver) {
             self.shade.forget();
             let [x, y, z] = shadow_target;
             let begin = anyos_std::sys::uptime_ms();
@@ -162,7 +184,7 @@ impl Renderer {
                 let ptr = gl::shadow_get_light_mvp();
                 let light_mvp = if ptr.is_null() { None } else { Some(unsafe { *(ptr as *const Mat4) }) };
                 if let Some(light_mvp) = &light_mvp {
-                    self.render_shadow_chunks(light_mvp);
+                    self.render_shadows(light_mvp, true, now);
                 }
                 gl::shadow_pass_end();
                 if let Some(light_mvp) = light_mvp.filter(|_| gl::shadow_available()) {
@@ -184,7 +206,7 @@ impl Renderer {
         }
     }
 
-    fn draw_sky(&mut self, eye: [f32; 3], sun: &SunState, day_progress: f32, size: [u32; 2], aspect: f32) -> post::Lens {
+    fn draw_sky(&mut self, now: u32, eye: [f32; 3], sun: &SunState, day_progress: f32, size: [u32; 2], aspect: f32) -> post::Lens {
         let [width, height] = size;
         gl::viewport(0, 0, width as i32, height as i32);
         if let Some(post) = &mut self.post {
@@ -219,6 +241,13 @@ impl Renderer {
             ] {
                 gl::uniform3f(loc, rgb[0], rgb[1], rgb[2]);
             }
+            let fall = if self.falls { falling(now) } else { [[0.0; 3], [0.0, 1.0, 0.0], [0.0; 3]] };
+            let loc = |name| gl::get_uniform_location(self.sky_program, name);
+            gl::uniform3f(loc("uFallFrom"), fall[0][0], fall[0][1], fall[0][2]);
+            gl::uniform3f(loc("uFallTo"), fall[1][0], fall[1][1], fall[1][2]);
+            gl::uniform2f(loc("uFall"), fall[2][0], fall[2][1]);
+            let [shown, time] = super::veil::light(self.veil, now);
+            gl::uniform2f(loc("uCurtain"), shown, time);
             gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
             gl::uniform1f(self.u_aspect, aspect);
             let pos = self.a_sky_pos as u32;
@@ -297,6 +326,11 @@ impl Renderer {
         gl::uniform1f(self.u_sun_brightness, sun.brightness);
         gl::uniform3f(self.u_block_sun_dir, sun.dir[0], sun.dir[1], sun.dir[2]);
         gl::uniform_matrix4fv(self.u_light_mvp, false, &frame.light_mvp);
+        super::foliage::ground(self.u_rich[9], self.u_rich[10], &self.weather);
+        super::foliage::wind(self.u_rich[6], turn(now), self.weather.fall);
+        if self.post.is_some() {
+            super::foliage::treads(self.block_program, &self.trodden);
+        }
         let rich = self.post.is_some().then(|| self.set_rich_light(sun, eye, now));
         let view = rich.filter(|_| self.traced.on).map(|(dir, _, light)| traced::View {
             eye,
@@ -315,10 +349,25 @@ impl Renderer {
             glows: self.traced.glows,
         });
         let traced = self.traced.light(self.block_program, view.as_ref(), width, height, now);
-        self.bind_terrain(eye, frame.shadows_ready);
+        self.bind_terrain(eye, frame.shadows_ready, now);
         self.phases.mark(3);
+        // Snow buries the grass.
+        let above = 0.4 * (1.0 - self.weather.snow * 1.4).max(0.0);
+        let thick = if above > 0.0 && self.turf.grows() { 1.0 / self.turf.reach()[0] } else { 0.0 };
+        let below = gl::get_uniform_location(self.block_program, "uBelowTurf");
+        gl::uniform1f(below, thick);
         self.draw_chunk_group(cam_x, cam_z, &mvp, Kind::Terrain);
+        gl::uniform1f(below, 0.0);
         self.foliage.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
+        if above > 0.0 {
+            let turf = gl::get_uniform_location(self.block_program, "uTurf");
+            let [none, span] = self.turf.reach();
+            gl::uniform3f(turf, none, span, 0.4 - above);
+            gl::disable(gl::GL_CULL_FACE);
+            self.turf.draw(&mvp, eye, |vbo, count| self.draw_triangles(vbo, 0, count));
+            gl::enable(gl::GL_CULL_FACE);
+            gl::uniform3f(turf, 0.0, 0.0, 0.0);
+        }
         self.phases.mark(11);
         // The CPU rasterizer batches triangles across multiple workers.
         // Complete the terrain pass before reading the lake bed underneath.
@@ -328,13 +377,16 @@ impl Renderer {
         }
         self.look_beyond(eye, &mvp);
         self.draw_distant(Kind::Terrain);
+        if let (false, Some(branches), Some(light)) = (self.bare, &self.branches, rich) {
+            branches.draw(self, &mvp, &frame.light_mvp, frame.shadows_ready, eye, light, now);
+        }
         self.phases.mark(12);
         gl::flush();
         self.phases.mark(3);
         Terrain { mvp, rich, view, traced }
     }
 
-    fn bind_terrain(&self, eye: [f32; 3], shadows_ready: bool) {
+    fn bind_terrain(&self, eye: [f32; 3], shadows_ready: bool, now: u32) {
         let shadow_map_size = gl::shadow_get_map_size().max(1) as f32;
         gl::uniform2f(
             self.u_shadow_texel_size,
@@ -356,6 +408,11 @@ impl Renderer {
         gl::active_texture(gl::GL_TEXTURE0 + 1);
         gl::bind_texture(self.kind_of_tiles(), self.normal_tex);
         gl::uniform1i(self.u_normal_map, 1);
+        if self.layered {
+            gl::active_texture(gl::GL_TEXTURE0 + super::material::UNIT);
+            gl::bind_texture(gl::GL_TEXTURE_2D_ARRAY, self.stuff_tex);
+            gl::uniform1i(gl::get_uniform_location(self.block_program, "uStuff"), super::material::UNIT as i32);
+        }
         gl::active_texture(gl::GL_TEXTURE0 + 2);
         gl::bind_texture(gl::GL_TEXTURE_2D, self.clouds);
         gl::uniform1i(self.u_variation, 2);
@@ -388,11 +445,17 @@ impl Renderer {
             // Whole numbers for every scale the shader lays a material in.
             let near = eye.map(|v| gl::floor(v * 0.01) * 100.0);
             gl::uniform3f(self.u_near, near[0], near[1], near[2]);
+            gl::uniform1f(gl::get_uniform_location(self.block_program, "uFine"), self.smoothing.finer());
+            let w = &self.weather;
+            gl::uniform3f(gl::get_uniform_location(self.block_program, "uRain"), turn(now) * 10.0, w.fall * (1.0 - w.flakes), w.wet);
+            if let Some(basin) = &self.basin {
+                basin.bind(self.block_program);
+            }
         }
         gl::uniform1f(gl::get_uniform_location(self.block_program, "uStill"), 1.0);
         let morph = gl::get_uniform_location(self.block_program, "uMorph");
-        let near = far::morph(self.fog_distance);
-        gl::uniform4f(morph, near[0], near[1], near[2], near[3]);
+        // The exact ground stays as it is.
+        gl::uniform3f(morph, 0.0, 0.0, 0.0);
     }
 
     fn draw_water(&mut self, frame: &Frame, terrain: &Terrain, mirrored: Option<f32>) {
@@ -439,13 +502,38 @@ impl Renderer {
             gl::GL_ONE_MINUS_SRC_ALPHA,
         );
         gl::enable(gl::GL_BLEND);
+        let program = water.program;
+        let waves = self.lift_water(eye);
+        if waves > 0 {
+            self.draw_triangles(self.sheet_vbo, 0, waves);
+            // The same places once more without a colour, as near as the calm
+            // surface, so that the coarse water does not show there.
+            gl::blend_func(NOTHING, gl::GL_ONE);
+            let cover = *self.cover.get_or_insert_with(|| super::program::compile_program(super::shaders::VS_WATER, super::shaders::FS_COVER));
+            gl::use_program(cover);
+            let at = |name| gl::get_uniform_location(cover, name);
+            gl::uniform_matrix4fv(at("uMVP"), false, mvp);
+            gl::uniform1f(at("uRise"), self.rise);
+            gl::uniform3f(at("uEye"), eye[0], eye[1], eye[2]);
+            gl::uniform4f(at("uSwell"), swell.0[0], swell.0[1], swell.0[2], swell.0[3]);
+            gl::uniform1f(at("uSwellEnd"), swell.1);
+            self.draw_triangles(self.sheet_vbo, waves, waves);
+            gl::use_program(program);
+            gl::blend_func_separate(gl::GL_SRC_ALPHA, gl::GL_ONE_MINUS_SRC_ALPHA, gl::GL_ONE, gl::GL_ONE_MINUS_SRC_ALPHA);
+        }
         self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+        if self.pools.count > 0 {
+            self.draw_triangles(self.pools.vbo, 0, self.pools.count);
+        }
         self.draw_distant(Kind::Water);
         if let (Some(shore), Some((_, fog, light))) = (&self.shore, rich) {
             let light = [0, 1, 2].map(|k| light[0][k] * 0.5 + light[1][k]);
             shore.begin(&shore::Scene { mvp, eye, light, fog, now: frame.now, clouds: self.clouds, rise: self.rise, swell }, &self.lamps);
             gl::depth_func(gl::GL_LEQUAL);
             self.draw_chunk_group(cam_x, cam_z, mvp, Kind::Water);
+            if waves > 0 {
+                self.draw_triangles(self.sheet_vbo, waves, waves);
+            }
             gl::depth_func(gl::GL_LESS);
         }
         if let Some(sheet) = self.ice.as_ref().filter(|_| self.frost > 0.0) {
@@ -475,6 +563,26 @@ impl Renderer {
         gl::disable(gl::GL_BLEND);
     }
 
+    /// Small pieces of water around the eye with their waves. The number of
+    /// corners, as many that cover the coarse water follow.
+    fn lift_water(&mut self, eye: [f32; 3]) -> i32 {
+        if self.under || self.frost > 0.0 || !self.waves.awake() {
+            return 0;
+        }
+        let (from, side) = (self.waves.from, super::waves::BLOCKS);
+        let near = |key: &(i32, i32)| [(key.0, from[0]), (key.1, from[1])].iter().all(|(c, from)| c * 16 < from + side && c * 16 + 16 > *from);
+        let water = self.chunk_vbos.iter().filter(|(key, _)| near(key)).map(|(_, c)| &c.water[..]);
+        self.sheet.build(&self.waves, water, eye);
+        if self.sheet.count > 0 {
+            if self.sheet_vbo == 0 {
+                gl::gen_buffers(1, core::slice::from_mut(&mut self.sheet_vbo));
+            }
+            gl::bind_buffer(gl::GL_ARRAY_BUFFER, self.sheet_vbo);
+            gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &self.sheet.vertices, gl::GL_STATIC_DRAW);
+        }
+        self.sheet.count as i32
+    }
+
     fn draw_glass(&mut self, frame: &Frame, mvp: &Mat4) {
         let eye @ [cam_x, _, cam_z] = frame.eye;
         let sun = &frame.sun;
@@ -500,6 +608,7 @@ impl Renderer {
                 gl::active_texture(gl::GL_TEXTURE0 + 1);
                 gl::bind_texture(gl::GL_TEXTURE_2D, behind);
                 gl::uniform1i(at("uBehind"), 1);
+                gl::uniform2f(at("uRain"), if self.weather.fall > 0.05 { (frame.now % 1_000_000) as f32 * 0.001 } else { 0.0 }, self.weather.wet);
                 gl::active_texture(gl::GL_TEXTURE0);
             } else {
                 gl::enable(gl::GL_BLEND);
@@ -528,6 +637,9 @@ impl Renderer {
         self.smoke.also(rockets.collect(), mvp, eye, right, up, air);
         self.smoke.also(self.movers.insects.discs(), mvp, eye, right, up, air);
         self.smoke.also(self.spray.discs(), mvp, eye, right, up, air);
+        for (tone, discs) in self.spray.clouds() {
+            self.smoke.also(discs, mvp, eye, right, up, [0, 1, 2].map(|k| air[k] * tone[k]));
+        }
         self.bubbles.draw(mvp, eye, right, up, if self.under { [0.42, 0.78, 0.82].map(|c| c * (0.15 + sun.brightness * 0.85)) } else { air });
         if self.weather.fall > 0.01 {
             // Drops take the light of the air around them.
@@ -548,8 +660,8 @@ impl Renderer {
                 eye: air::near_origin(eye),
                 dir,
                 color: light[3].map(|c| c * 0.95 + 0.004),
-                glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness) } else { light[0].map(|c| c * 0.55) },
-                mist: if self.under { [0.11, crate::world::SEA_LEVEL as f32 + 1.0, 22.0] } else { [mist * 0.05 * self.bright, self.air.low() + 2.0, 110.0] },
+                glow: if self.under { air::square(sun.color, 2.4 * sun.direct * sun.brightness * self.above[1]) } else { light[0].map(|c| c * 0.55) },
+                mist: if self.under { [0.11, self.above[0], 22.0] } else { [mist * 0.05 * self.bright, self.air.low() + 2.0, 110.0] },
                 under: self.under,
                 mask: self.mask,
                 faint: self.faint,
@@ -557,6 +669,8 @@ impl Renderer {
                 pattern: self.clouds,
                 now: frame.now,
             };
+            let movers = motion::Movers { vbo: self.movers_vbo, was: self.past_vbo, count: (self.past.was.len() / motion::EACH) as i32 };
+            post.follow(&movers, &terrain.mvp, eye, lens);
             // Traced light knows its corners, and how dark it is.
             let depths = post::Depths { ramps: self.focus.ramps(), blur: self.blur };
             post.end(lens, sun, &haze, &depths, terrain.traced.map(|eyes| (self.white, eyes)), window, self.sky_vbo);
@@ -604,12 +718,7 @@ impl Renderer {
         for (at, t) in self.u_rich[7..].iter().zip(w.tones()) {
             gl::uniform4f(*at, t[0], t[1], t[2], t[3]);
         }
-        gl::uniform2f(self.u_rich[9], w.snow, w.wet);
-        // Whole numbers of waves per minute, so nothing jumps when it wraps.
-        let turn = (now % 62832) as f32 * (2.0 * gl::PI / 62832.0);
-        let gust = 0.75 + 0.45 * gl::sin(turn * 3.0) * gl::sin(turn * 7.0);
-        gl::uniform3f(self.u_rich[6], turn * 14.0, turn * 31.0, gust * (1.0 + 0.9 * w.fall));
-        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn);
+        self.lamps.set(self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, turn(now));
         (dir, air, [light, sky, bounce, fog, glow])
     }
 
@@ -617,4 +726,27 @@ impl Renderer {
     fn hidden(&self, clear: f32, thick: f32) -> f32 {
         clear + (thick - clear) * smoothstep(0.0, 0.5, self.mist)
     }
+}
+
+/// The shooting star of this moment: begin and end of its way, how far it has
+/// come and how bright it is. One follows the other after some seconds.
+fn falling(now: u32) -> [[f32; 3]; 3] {
+    use crate::math::{normalize, sin_cos};
+    const EACH: u32 = 3_400;
+    const LASTS: f32 = 1.15;
+    let n = crate::land::mix(now / EACH + 77);
+    let part = |shift: u32| (n >> shift & 255) as f32 / 255.0;
+    let after = (now % EACH) as f32 * 0.001 - part(0) * 2.2;
+    let t = after / LASTS;
+    if !(0.0..1.0).contains(&t) {
+        return [[0.0; 3], [0.0, 1.0, 0.0], [0.0; 3]];
+    }
+    // Most of them over the water, where the bench looks to.
+    let (turn, high) = ((part(8) - 0.5) * 3.4, 0.32 + part(16) * 0.5);
+    let point = |turn: f32, high: f32| {
+        let ((s, c), (up, level)) = (sin_cos(turn), sin_cos(high));
+        normalize([s * level, up, c * level])
+    };
+    let side = 0.24 + part(4) * 0.26;
+    [point(turn, high), point(turn - side, high - side * 0.62), [t, (1.2 + part(12) * 2.6) * (t * 6.0).min(1.0) * (1.0 - t * t), 0.0]]
 }

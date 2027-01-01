@@ -115,3 +115,110 @@ fn last_allowed_round_can_ack_but_no_extra_round_is_allowed() {
     check_shutdown(1000, true, |i| if i < 999 { [2, 2] } else { [0, 0] });
     check_shutdown(1000, false, |i| if i < 1000 { [2, 2] } else { [0, 0] });
 }
+
+#[derive(Default)]
+struct Link {
+    pending: std::collections::VecDeque<(u32, u32)>,
+    sends: usize,
+    reads: usize,
+}
+
+fn request(
+    replies: &mut hda_rings::Replies,
+    link: &mut Link,
+    codec: u8,
+    answer: Option<u32>,
+) -> Option<u32> {
+    replies.exchange(
+        link,
+        codec,
+        |link| {
+            link.sends += 1;
+            if let Some(value) = answer {
+                link.pending.push_back((value, u32::from(codec)));
+            }
+            true
+        },
+        |link| {
+            link.reads += 1;
+            link.pending.pop_front()
+        },
+    )
+}
+
+#[test]
+fn late_unplug_does_not_replace_the_next_plug_reading() {
+    let mut replies = hda_rings::Replies::default();
+    let mut link = Link::default();
+    assert_eq!(request(&mut replies, &mut link, 2, None), None);
+    assert_eq!(link.reads, 100_000);
+    // Neither an unsolicited event nor another codec resolves the timeout.
+    link.pending.extend([(123, 0x12), (456, 1)]);
+    for i in 1..=4 {
+        assert_eq!(request(&mut replies, &mut link, 2, Some(99)), None);
+        assert_eq!((link.sends, link.reads), (1, 100_000 + i));
+    }
+    link.pending.push_back((0, 2));
+    assert_eq!(request(&mut replies, &mut link, 2, Some(1 << 31)), Some(1 << 31));
+    assert_eq!(link.sends, 2);
+    assert!(link.pending.is_empty());
+}
+
+#[test]
+fn late_pin_write_is_consumed_while_querying_another_codec() {
+    let mut replies = hda_rings::Replies::default();
+    let mut link = Link::default();
+    assert_eq!(request(&mut replies, &mut link, 0, None), None);
+    link.pending.extend([(42, 0x11), (0, 0)]);
+    assert_eq!(request(&mut replies, &mut link, 1, Some(77)), Some(77));
+    assert_eq!(request(&mut replies, &mut link, 0, Some(0x40)), Some(0x40));
+    assert_eq!((link.sends, link.pending.len()), (3, 0));
+}
+
+#[test]
+fn independent_timeouts_survive_until_reply_or_link_reset() {
+    let mut replies = hda_rings::Replies::default();
+    let mut link = Link::default();
+    for codec in [0, 14] {
+        assert_eq!(request(&mut replies, &mut link, codec, None), None);
+    }
+    link.pending.push_back((0, 14));
+    assert_eq!(request(&mut replies, &mut link, 0, Some(88)), None);
+    assert_eq!(request(&mut replies, &mut link, 14, Some(12)), Some(12));
+    assert_eq!(request(&mut replies, &mut link, 0, Some(88)), None);
+    assert_eq!(link.sends, 3);
+    replies = hda_rings::Replies::default();
+    assert_eq!(request(&mut replies, &mut link, 0, Some(88)), Some(88));
+}
+
+#[test]
+fn retire_before_sending_and_allow_the_last_poll() {
+    let mut replies = hda_rings::Replies::default();
+    let mut link = Link::default();
+    assert_eq!(request(&mut replies, &mut link, 3, None), None);
+    link.pending.push_back((0, 3));
+    let refused = replies.exchange(
+        &mut link,
+        3,
+        |link| {
+            assert!(link.pending.is_empty(), "old reply must precede submission");
+            false
+        },
+        |link| link.pending.pop_front(),
+    );
+    assert_eq!(refused, None);
+    let mut polls = 0;
+    let last = replies.exchange(
+        &mut polls,
+        3,
+        |polls| {
+            assert_eq!(*polls, 0, "a refused command has no reply to drain");
+            true
+        },
+        |polls| {
+            *polls += 1;
+            (*polls == 100_000).then_some((0x40, 3))
+        },
+    );
+    assert_eq!(last, Some(0x40));
+}

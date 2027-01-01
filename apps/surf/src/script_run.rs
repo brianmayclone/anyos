@@ -51,11 +51,16 @@ extern "C" fn update_auxiliary_tabs(_: u64) {
         ui::close_tab(index);
         if last { return; }
     }
-    while let Some((url, context)) = state().tabs.iter_mut().find_map(|tab| tab.popup.take()) {
+    while let Some((opener, url, context)) = state().tabs.iter_mut().enumerate().find_map(|(index, tab)| {
+        let (url, context) = tab.popup.take()?;
+        Some((index, url, context))
+    }) {
         if context.close_requested() { continue; }
+        let notice = other_browser::for_popup(opener);
         ui::add_tab();
         let st = state();
         st.tabs[st.active_tab].context = context;
+        st.tabs[st.active_tab].other_browser = notice;
         tab::navigate(&url);
     }
     schedule_js_runtime_timer();
@@ -131,6 +136,10 @@ pub(crate) fn mirror_new_js_console_lines(tab_index: usize) {
     const MAX_MIRRORED_CONSOLE_LINES_PER_DRAIN: usize = 24;
     let st = state();
     if tab_index >= st.tabs.len() {
+        return;
+    }
+    if !crate::log_privacy::wanted() {
+        st.tabs[tab_index].js_console_logged_len = st.tabs[tab_index].webview.js_console().len();
         return;
     }
     let console_start = st.tabs[tab_index]

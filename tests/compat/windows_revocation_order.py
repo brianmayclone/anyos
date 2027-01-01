@@ -282,7 +282,7 @@ def check_files(lib, pki):
     data = signed_file(pki, signer, tsa)
     now = Time.of(NOW)
 
-    def run(root_list, code_list, time_list):
+    def run(root_list, code_list, time_list, old_time_list=None):
         cursor = 0
 
         @READ
@@ -295,7 +295,8 @@ def check_files(lib, pki):
             return 1
 
         store = Store(root=span(pki.root.der), date=now.date, clock=now.clock, root_crl=span(root_list),
-                      signing_crl=span(code_list), timestamp_crl=span(time_list))
+                      signing_crl=span(code_list), timestamp_crl=span(time_list),
+                      timestamp2010_crl=span(old_time_list))
         return lib.auth_file(None, read, len(data), c.byref(store))
 
     root, code, clock = pki.root.revoke(), pki.code.revoke(), pki.time.revoke()
@@ -311,6 +312,11 @@ def check_files(lib, pki):
             parts = [None if hidden >> k & 1 else x for k, x in enumerate((root, code, clock))]
             parts[i] = bad[i]
             same("revoked, others missing", run(*parts), REVOKED)
+    # The list of today belongs to another key of the time stamp authority.
+    for other in (None, code):
+        same("list of the former time stamp authority", run(root, code, other, clock), 0)
+        same("time stamp revoked by the former authority", run(root, code, other, bad[2]), REVOKED)
+        same("no list fits the time stamp", run(root, code, other, code), OFFLINE)
     print("signed files: a missing list does not hide a revocation")
 
 

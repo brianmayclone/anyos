@@ -20,6 +20,8 @@ pub mod flood;
 pub mod ice;
 #[path = "world/lay.rs"]
 mod lay;
+#[path = "world/load.rs"]
+mod load;
 #[path = "world/rain.rs"]
 pub mod rain;
 #[path = "world/sea.rs"]
@@ -29,6 +31,9 @@ pub mod skyline;
 
 /// Blocks around a change below ground where the light of day changes too.
 const GLOOM: i32 = 7;
+/// Blocks to the north and south within which something shades the land from
+/// the sun, one more than in `mesh/sunny.rs`.
+const SHADE: i32 = 10;
 const CHUNK_X: usize = 16;
 pub const CHUNK_Y: usize = 256;
 const CHUNK_Z: usize = 16;
@@ -109,6 +114,9 @@ fn index(x: usize, y: usize, z: usize) -> usize {
     (y * CHUNK_Z + z) * CHUNK_X + x
 }
 
+/// Blocks below the land from where on limestone and moss belong to a cave.
+const DEEP: i16 = 2;
+
 pub struct Chunk {
     /// Layer by layer from below, only as high as there is something.
     blocks: alloc::vec::Vec<block::Id>,
@@ -118,11 +126,19 @@ pub struct Chunk {
     natural: [u8; 256],
     /// Highest cell of sand that somebody or gravity moved, zero for none.
     poured: [u8; 256],
+    /// Gravel below the rails of a bridge, zero for none. The land goes on
+    /// below it.
+    deck: [u8; 256],
+    /// Holes that belong to the land and lead into no cave, a bit for each
+    /// column.
+    soft: [u16; 16],
     /// Height of the land per column as it was reckoned, before trees, houses
     /// and rails. Reckoning it again is slow.
     pub ground: Option<[i16; 256]>,
     /// Wild bees the land was made with.
     pub nest: Option<[i32; 3]>,
+    /// Sunflowers stand here, or have.
+    pub sunflowers: bool,
 }
 
 impl Chunk {
@@ -133,15 +149,22 @@ impl Chunk {
             max_y: 0,
             natural: [0; 256],
             poured: [0; 256],
+            deck: [0; 256],
+            soft: [0; 16],
             ground: None,
             nest: None,
+            sunflowers: false,
         }
     }
 
     /// Remember the ground before anybody changes it.
     pub fn survey(&mut self) {
         for i in 0..256 {
-            self.natural[i] = if self.natural[i] == BUILT { 0 } else { self.surface(i) };
+            self.natural[i] = match self.natural[i] {
+                BUILT => 0,
+                SPANNED => self.ground.map_or(0, |land| self.surface_below(i, land[i].max(0) as usize)),
+                _ => self.surface(i),
+            };
         }
     }
 
@@ -161,13 +184,35 @@ impl Chunk {
         self.natural[z * 16 + x] = BUILT;
     }
 
+    /// The land goes on below a bridge above this column.
+    pub fn span(&mut self, x: usize, z: usize) {
+        self.natural[z * 16 + x] = SPANNED;
+    }
+
+    /// The land runs down into the hole of this column.
+    pub fn soften(&mut self, x: usize, z: usize) {
+        self.soft[z] |= 1 << x;
+    }
+
+    /// Rails run over a bridge above this column, on gravel in cell `y`.
+    pub fn bear(&mut self, x: usize, y: i32, z: usize) {
+        self.deck[z * 16 + x] = y as u8;
+    }
+
     /// Look for loose sand on top of a column that has changed.
     #[inline]
     fn heap(&mut self, x: usize, z: usize) {
         let i = z * 16 + x;
         let natural = self.natural[i] as usize;
         let intact = (1..CHUNK_Y).contains(&natural) && block::is_solid(self.get(x, natural, z));
-        let lowest = if intact { natural + 1 } else { 1 };
+        let deck = self.deck[i] as usize;
+        let lowest = if deck > 0 && self.get(x, deck, z) == block::GRAVEL {
+            deck + 1
+        } else if intact {
+            natural + 1
+        } else {
+            1
+        };
         let open = |id| matches!(id, block::AIR | block::WATER | block::LAVA) || block::is_slim(id);
         // Stop at the first floor, even after digging through the original
         // surface. Air above sand in a cave does not make it a heap up here.
@@ -183,12 +228,28 @@ impl Chunk {
 
     #[inline]
     fn surface(&self, i: usize) -> u8 {
-        crate::relief::surface((1..=self.max_y).rev().map(|y| (y, self.get(i % 16, y, i / 16))))
+        self.surface_below(i, self.max_y)
+    }
+
+    fn surface_below(&self, i: usize, top: usize) -> u8 {
+        let y = crate::relief::surface((1..=top.min(self.max_y)).rev().map(|y| (y, self.get(i % 16, y, i / 16))));
+        // The floor of a cave that is open to the sky is no part of the hill
+        // around it, whose slopes would close the way in.
+        let cave = matches!(self.get(i % 16, y as usize, i / 16), block::LIMESTONE | block::MOSS);
+        let below = self.ground.as_ref().is_some_and(|land| (y as i16) + DEEP < land[i]);
+        if cave && below && self.soft[i / 16] >> (i % 16) & 1 == 0 { 0 } else { y }
     }
 
     #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> block::Id {
         self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
+    }
+
+    /// Sixteen cells along x, empty above everything.
+    #[inline]
+    pub fn row(&self, y: usize, z: usize) -> &[block::Id] {
+        let at = index(0, y, z);
+        self.blocks.get(at..at + CHUNK_X).unwrap_or(&[])
     }
 
     #[inline]
@@ -203,6 +264,7 @@ impl Chunk {
             self.blocks.resize(size, block::AIR);
         }
         self.blocks[at] = id;
+        self.sunflowers |= matches!(id, block::SUNFLOWER | block::SPROUT);
         if id != block::AIR && y > self.max_y {
             self.max_y = y;
         }
@@ -211,6 +273,29 @@ impl Chunk {
 
 /// Mark of a column with a building, higher than any land.
 const BUILT: u8 = 255;
+/// The same for one below a bridge.
+const SPANNED: u8 = 254;
+
+/// What the untouched land of a world is made from. Land of the same makes
+/// is the same wherever it is made.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Made {
+    pub seed: u32,
+    pub land: u8,
+    pub lake: Option<[i32; 3]>,
+    /// Stands for the chunks without new flowers.
+    pub trodden: u32,
+}
+
+impl Made {
+    /// A world that is made so, still without any chunk. It has to be told
+    /// which chunks go without new flowers before it makes them.
+    pub fn again(&self) -> World {
+        let mut world = World::with_land(self.seed, self.land);
+        world.settle(self.lake, Default::default(), Default::default());
+        world
+    }
+}
 
 pub struct World {
     pub chunks: chunks::Chunks,
@@ -219,6 +304,8 @@ pub struct World {
     pub land: u8,
     /// Its railways.
     pub lines: land::Lines,
+    /// Everything at the still lake is in flower.
+    pub blooming: bool,
     /// Players begin near this place.
     pub start: (i32, i32),
     resident: alloc::vec::Vec<(i32, i32, i32)>,
@@ -361,7 +448,28 @@ impl World {
             plants: Default::default(),
             casts: Default::default(),
             hives: Default::default(),
+            blooming: false,
         }
+    }
+
+    /// Put the still lake where this world has it, before any land is made.
+    /// Chunks in `kept` stay as an older game made them, no new flowers come
+    /// up in those that are `trodden`.
+    pub fn settle(&mut self, lake: Option<[i32; 3]>, kept: land::kept::Kept, trodden: land::kept::Kept) {
+        debug_assert!(self.chunks.is_empty());
+        self.lines = land::Lines::with_lake(self.lines.of, lake);
+        self.lines.kept = kept;
+        self.lines.trodden = trodden;
+    }
+
+    /// What the untouched land is made from.
+    pub fn made(&self) -> Made {
+        Made { seed: self.seed, land: self.land, lake: self.lake(), trodden: self.lines.trodden.mark() }
+    }
+
+    /// Where the still lake is, for whoever makes the same world again.
+    pub fn lake(&self) -> Option<[i32; 3]> {
+        self.lines.cove().map(|c| c.pos)
     }
 
     #[inline]
@@ -383,6 +491,13 @@ impl World {
     pub fn natural(&self, x: i32, z: i32) -> i32 {
         let i = local_coord(z) * 16 + local_coord(x);
         self.chunks.get(&(chunk_coord(x), chunk_coord(z))).map_or(0, |c| if c.poured[i] > 0 { c.poured[i] } else { c.natural[i] } as i32)
+    }
+
+    /// The gravel below the rails of a bridge, if a place is on it.
+    #[inline]
+    pub fn deck(&self, [x, y, z]: [i32; 3]) -> Option<i32> {
+        let deck = self.chunks.get(&(chunk_coord(x), chunk_coord(z)))?.deck[local_coord(z) * 16 + local_coord(x)] as i32;
+        (deck > 0 && y + 2 > deck && self.get_block(x, deck, z) == block::GRAVEL).then_some(deck)
     }
 
     /// Whether the top of a column is a heap of sand or the like.
@@ -449,7 +564,37 @@ impl World {
     pub fn can_place(&self, x: i32, y: i32, z: i32) -> bool {
         (0..CHUNK_Y as i32).contains(&y)
             && self.known(x, z)
+            && !self.keeps([x, y, z])
             && matches!(self.get_block(x, y, z), block::AIR | block::WATER | block::FLOWERS..=block::TANSY | block::LAVA)
+    }
+
+    /// Let everything at the still lake flower, or end it. Only the look of it.
+    pub fn bloom_at_the_lake(&mut self, on: bool) {
+        if core::mem::replace(&mut self.blooming, on) == on {
+            return;
+        }
+        let Some([x, _, z]) = self.lines.cove().map(|c| c.pos) else { return };
+        for key in (-4..=4).flat_map(|a| (-4..=4).map(move |b| (chunk_coord(x) + a, chunk_coord(z) + b))) {
+            if let Some(chunk) = self.chunks.get_mut(&key) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
+    /// Whether a flower stands here on such a day.
+    pub fn in_flower(&self, x: i32, z: i32) -> bool {
+        self.blooming && self.lines.cove().is_some_and(|c| c.meadow(x, z))
+    }
+
+    /// A flower of the field that is picked or has grown again.
+    fn regrows(&self, [x, y, z]: [i32; 3], id: block::Id) -> bool {
+        let grows = |id| matches!(id, block::SUNFLOWER | block::SPROUT);
+        grows(id) && grows(self.get_block(x, y, z))
+    }
+
+    /// Whether a place stays as the land made it, whoever comes.
+    pub fn keeps(&self, at: [i32; 3]) -> bool {
+        self.lines.cove().is_some_and(|c| c.keeps(at))
     }
 
     fn near_lava(&self, [x, y, z]: [i32; 3]) -> bool {
@@ -458,7 +603,7 @@ impl World {
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, id: block::Id) {
-        if y < 0 || y >= CHUNK_Y as i32 {
+        if y < 0 || y >= CHUNK_Y as i32 || self.keeps([x, y, z]) && !self.regrows([x, y, z], id) {
             return;
         }
         if block::is_electric(id) || block::is_electric(self.get_block(x, y, z)) || block::is_electric(*self.modifications.get(&(x, y, z)).unwrap_or(&block::AIR)) {
@@ -474,11 +619,12 @@ impl World {
         let ring = |id| matches!(id, block::HEART | block::HEART_ON | block::VESSEL | block::COIL);
         if ring(id) || ring(self.get_block(x, y, z)) {
             // The whole ring is one shape, also across the borders of chunks.
-            for (dx, dz) in [(-4, -4), (4, -4), (-4, 4), (4, 4)] {
-                if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx), chunk_coord(z + dz))) {
-                    chunk.dirty = true;
-                }
-            }
+            self.reach(x, z, 4);
+        }
+        let tree = |id| block::is_leaves(id) || id == block::WOOD_LOG;
+        if tree(id) || tree(self.get_block(x, y, z)) {
+            // The boughs belong to the chunk with the trunk.
+            self.reach(x, z, 4);
         }
         let held = block::is_solid(self.get_block(x, y, z)) || block::is_furniture(self.get_block(x, y, z));
         if held && !block::is_solid(id) {
@@ -493,6 +639,9 @@ impl World {
         if self.stirred.len() < STIRRED && (id == block::LAVA || self.near_lava([x, y, z])) {
             self.stirred.push([x, y, z]);
         }
+        let crown = block::is_leaves(id) || block::is_leaves(self.get_block(x, y, z));
+        let lit = block::is_light_source(id) || block::is_light_source(self.get_block(x, y, z));
+        let high = self.top(x, z);
         let cx = chunk_coord(x);
         let cz = chunk_coord(z);
         if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
@@ -500,16 +649,22 @@ impl World {
             chunk.heap(local_coord(x), local_coord(z));
             chunk.dirty = true;
         }
-        self.rain.forget([x, y, z]);
+        self.rain.forget([x, y, z], self.hosting);
         self.modifications.insert((x, y, z), id);
         self.note(([x, y, z], id));
         if self.hosting {
             self.journal.push(([x, y, z], id));
         }
         self.mark_neighbor_chunks_dirty(x, z);
+        if crown || self.top(x, z) != high {
+            self.shade(x, z);
+        }
         // Light goes far through tunnels, and a new roof keeps it out.
         if y < self.top(x, z) || !self.is_solid(x, y - 1, z) {
             self.reach(x, z, GLOOM);
+        }
+        if lit {
+            self.reach(x, z, block::FIRELIGHT);
         }
         if (SEA_LEVEL..=SEA_LEVEL + 1).contains(&y) {
             self.reroute(x, z);
@@ -604,6 +759,15 @@ impl World {
         }
     }
 
+    /// Snow lasts where the sun does not come, see `mesh/sunny.rs`.
+    fn shade(&mut self, x: i32, z: i32) {
+        for (dx, dz) in [-1, 0, 1].into_iter().flat_map(|dx| [-SHADE, SHADE].map(|dz| (dx, dz))) {
+            if let Some(chunk) = self.chunks.get_mut(&(chunk_coord(x + dx), chunk_coord(z + dz))) {
+                chunk.dirty = true;
+            }
+        }
+    }
+
     fn mark_neighbor_chunks_dirty(&mut self, x: i32, z: i32) {
         // Corners of the ground reach across the corners of chunks too.
         let own = (chunk_coord(x), chunk_coord(z));
@@ -650,7 +814,7 @@ impl World {
         let known = self.chunks.get(&(chunk_coord(x), chunk_coord(z))).and_then(|c| c.ground.as_ref());
         match known {
             Some(ground) => ground[local_coord(z) * 16 + local_coord(x)] as i32,
-            None if self.land == 0 => terrain_height(x, z, self.seed),
+            None if self.land == 0 => self.lines.first_ground(x, z),
             None => self.lines.height(x, z),
         }
     }
@@ -704,15 +868,18 @@ impl World {
     }
 
     /// The land of the first versions. Worlds from then keep it, so this
-    /// must never change.
+    /// must never change but where they have their lake.
     fn first_land(&mut self, cx: i32, cz: i32, mut chunk: Chunk) {
+        let cove = self.lines.cove();
+        let firm = |x: i32, z: i32| cove.is_some_and(|c| c.firm(x, z));
 
         for lz in 0..CHUNK_Z {
             for lx in 0..CHUNK_X {
                 let wx = cx * 16 + lx as i32;
                 let wz = cz * 16 + lz as i32;
 
-                let height = terrain_height(wx, wz, self.seed);
+                let height = self.lines.first_ground(wx, wz);
+                let roof = if firm(wx, wz) { height - 12 } else { height };
 
                 // Bedrock
                 chunk.set(lx, 0, lz, block::BEDROCK);
@@ -758,7 +925,7 @@ impl World {
                 }
 
                 // Caves
-                for y in 5..height {
+                for y in 5..roof {
                     if y as usize >= CHUNK_Y {
                         break;
                     }
@@ -813,7 +980,7 @@ impl World {
                             ^ (wz as u32).wrapping_mul(95467)
                             ^ self.seed.wrapping_mul(31337),
                     );
-                    if h % 100 >= 2 {
+                    if h % 100 >= 2 || firm(wx, wz) {
                         continue;
                     }
 
@@ -878,7 +1045,9 @@ impl World {
                 }
             }
         }
-
+        if let Some(chunk) = self.chunks.get_mut(&(cx, cz)) {
+            self.lines.first_lake(cx * 16, cz * 16, chunk);
+        }
     }
 
     /// Put what players changed into a chunk made anew.

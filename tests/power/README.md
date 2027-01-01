@@ -51,15 +51,24 @@ The same worker owns the event interrupt (SCI), general events and the
 queries of the embedded controller ([acpi_events.h](../../drivers/platform/acpi_events.h)).
 The interrupt only queues work. It recognizes the power and sleep buttons,
 the lid, adapter and battery changes, ACPI video brightness keys, ThinkPad
-keys (IBM0068, LEN0068, LEN0268) and IdeaPad keys (VPC2004). The desktop
+keys (IBM0068, LEN0068, LEN0268), IdeaPad keys (VPC2004) and the keys of
+Intel's interfaces INT33D5 and INT33D6
+([acpi_intel_buttons.h](../../drivers/platform/acpi_intel_buttons.h)). Events
+through WMI are known for Dell, HP, ASUS, Acer, MSI, Huawei, Lenovo, LG and Xiaomi
+([acpi_wmi_keys.h](../../drivers/platform/acpi_wmi_keys.h), test `wmi.c`), and
+devices of their own for Panasonic, Toshiba, Fujitsu and separate radio buttons
+([acpi_vendor_keys.h](../../drivers/platform/acpi_vendor_keys.h), test `vendor.c`). The desktop
 gets them as input type 7 and shows brightness and microphone at the top
 right. If two starts in a row do not last 30 seconds, one start leaves the
 events out.
 
 Brightness comes from a native graphics driver, the PWM of Intel chipsets
 with GPUs at 00:02.0, or _BCM, in this order. Panels on DisplayPort AUX
-brightness are not supported yet. The ThinkPad and IdeaPad keys and the
+brightness are not supported yet. The special keys and the
 Intel PWM have only been run against models, not on a notebook.
+
+`keys_guest.py` takes keys of INT33D6, WMI, Panasonic and Fujitsu up to the desktop in QEMU, and
+checks that the button that wakes the computer does not turn it off.
 
 ## Sleep
 
@@ -84,6 +93,9 @@ and the TPM command have only been run against models
 has not slept on any device yet. A Windows driver starts afresh after each
 sleep and takes new address space for its image. With less than a quarter of
 that left, the computer uses the lighter sleep until it restarts.
+
+`sleep_soak.py --nic MODEL --load` takes another network card of QEMU and goes to
+sleep in the middle of a transfer.
 
 A mounted USB disk prevents S3.
 A second graphics card that nobody drives does not, and neither do the other
@@ -208,7 +220,11 @@ The table advances when the worker reads the adapter before querying the
 battery. The probe checks one full cycle from any starting point. The pack
 discharges at 60% and 40%, reports unknown charge, disappears with the
 adapter connected, then returns charging at 50%. The slot count must stay
-at one. Look for `PASS battery cycle`. Desktop warnings need a separate test.
+at one. After the initial observation, each step must include a matching
+CPU monitor source from word 3 of `sysinfo(25)`. The probe reads battery
+status on both sides of that query and allows time for the monitor to catch
+up. Expect source 2 (battery) at steps 0–2 and source 1 (mains) at steps 3–4,
+followed by `PASS battery cycle`. Desktop warnings need a separate test.
 
 ## Average power from two batteries
 
@@ -333,6 +349,17 @@ firmware, physical CPU frequency, or energy savings. The KUnit case
 `power_msr_fault_recovery` checks the two exception sites and rejects
 unrelated faults. It reads the TSC and never writes an MSR.
 
+### What keeps the processors from resting
+
+`sysinfo --power` measures one second and names the interrupts, the firmware
+events and the threads that end idle time. `events.c` checks that each event is
+counted with its source, `ec.rs` the answers of the controller, `wakeups.rs`
+the record, and KUnit (`firmware_events`) an artificial storm and its line in
+the log. In a virtual machine with eight CPUs and the desktop, GL Demo without a
+graphics card showed its seven `gl_worker` threads with 680 to 780 starts per
+second each. No physical computer has run this yet: neither a real event storm
+nor a deeper idle state has been seen with it.
+
 ### CPU performance policy
 
 Run `rustc --edition 2021 --test tests/power/policy.rs -o build/policy-test`
@@ -359,6 +386,57 @@ firmware: one behind the controller, a broken one, one without a sensor. It also
 reads the speeds that processors state, and `listed.rs` checks which lists are
 used for the first Core i generation.
 
-In a VM check that the hypervisor driver reports no adaptive request.
+Run the ACPI display test with a shared VM base and a flat kernel image.
+
+```sh
+python3 tests/power/thermal_zones.py --build build/common-base/current --nvme \
+    --kernel build/kernel.bin --output build/thermal-zones
+```
+
+The test adds six synthetic thermal zones to the guest. The missing method and
+two out-of-range readings leave gaps in the numbering. The three remaining
+lines must show 60.0, 0.1 and 125.0 degrees Celsius in that order. This checks
+the firmware interpreter through to the command output. It does not measure
+the accuracy of a physical sensor.
+
+The same guest runs `sysinfo --power`. It must report the hypervisor, no
+adaptive request, no software thermal limit and an unavailable CPU temperature
+even though a firmware zone reports 125.0 degrees Celsius.
 A missing reading must stay unavailable. Compare responsiveness and
 energy use on the same laptop before drawing conclusions about battery life.
+
+### AMD graphics temperature in the sensor inventory
+
+Run from the repository root with a writable build directory.
+
+```sh
+cc -std=c11 -DTEST_THERMAL_INVENTORY -c tests/drivers/amd_temperature.c -o build/edge-test.o
+rustc --edition 2021 --test tests/power/thermal.rs --cfg amd_edge -C link-arg=build/edge-test.o -o build/edge-test
+build/edge-test
+```
+
+The test supplies simulated sensor results for two functions on one PCI
+slot. The C reporting helper calls a test substitute for the module service
+that forwards the readings to the kernel inventory. A suppressed update
+at 4999 ms leaves the first value intact. An invalid update at age 20 s
+does not extend its lifetime. A returning card keeps its number and the
+CPU reading stays independent. This exercises neither firmware nor a GPU.
+
+### Power models under LXE
+
+Run `python3 tests/power/test_models.py` to check the log reader. For a guest
+run, use the common LXE base and a fresh output directory.
+
+```sh
+python3 tests/power/models.py --build build/common-base/lxe --nvme --output build/power-models
+```
+
+The runner compiles the three static test programs, runs them on the host
+and copies those same files to one private overlay. It compares test names
+in order and matches each test thread to its exit by ID. An exit line can
+interrupt the summary. The runner requires a successful exit for each thread,
+one passing summary per program and a successful parent exit. The output
+directory keeps the host and guest logs. The overlay is temporary.
+These programs use simulated sensors, clocks and firmware data. They
+exercise the model code under LXE without loading a graphics driver or
+changing the guest kernel.

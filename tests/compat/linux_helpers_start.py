@@ -39,6 +39,11 @@ def main():
     # Two starts: the first takes away the permission, the second is the test.
     with boot(args, disk, fresh=True, online=True) as guest:
         guest.open_terminal()
+        # Programs without D-Bus have sound as well.
+        guest.command("lxe apt install -y libxcb1", timeout=300)
+        guest.command("/System/bin/svc restart lxed")
+        guest.command("lxe gui --user /opt/sound.sh")
+        alone = guest.command("lxe run --user /bin/cat /home/lxe-0/sound").replace(b"\r", b"")
         guest.command("lxe apt install -y dbus-daemon libxcb1 libsystemd0", timeout=300)
         guest.command("lxe run /bin/chmod 0644 " + " ".join(f"/usr/local/bin/{name}" for name in PROGRAMS))
         guest.command("/System/bin/svc restart lxed")
@@ -56,6 +61,8 @@ def main():
             wrong.append(f"{name} may not be executed")
     if b"\nsound server" not in sound:
         wrong.append("no sound server")
+    if b"\nsound server" not in alone:
+        wrong.append("no sound server without D-Bus")
     check(not wrong, "; ".join(wrong))
     print("PASS the helpers of LXE are new after an update, and programs have a sound server", flush=True)
 

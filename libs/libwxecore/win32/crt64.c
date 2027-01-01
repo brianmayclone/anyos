@@ -119,6 +119,15 @@ CRT char *_strupr(char *text) {
         if (*p >= 'a' && *p <= 'z') *p -= 32;
     return text;
 }
+CRT int _strupr_s(char *text, size_t cap) {
+    if (!text || !cap) return crt_errno = 22;
+    if (__strncnt(text, cap) == cap) {
+        text[0] = 0;
+        return crt_errno = 34;
+    }
+    _strupr(text);
+    return 0;
+}
 CRT u16 *_wcsupr(u16 *text) {
     for (u16 *p = text; *p; ++p)
         if (*p >= 'a' && *p <= 'z') *p -= 32;
@@ -280,35 +289,7 @@ CRT char *asctime(const int *tm) {
 
 // Signals and error handling
 
-typedef void (*Handler)(int);
-static Handler handlers[7];
-static int signal_slot(int number) {
-    static const u8 numbers[] = {2, 4, 8, 11, 15, 21, 22};
-    if (number == 6) number = 22; // SIGABRT_COMPAT
-    for (int i = 0; i < 7; ++i)
-        if (numbers[i] == number) return i;
-    return -1;
-}
-CRT Handler signal(int number, Handler next) {
-    int slot = signal_slot(number);
-    if (slot < 0 || (uintptr_t)next == 2 || (uintptr_t)next == 3 || (uintptr_t)next == 4) {
-        failed(22);
-        return (Handler)(uintptr_t)-1; // SIG_ERR
-    }
-    return __atomic_exchange_n(&handlers[slot], next, __ATOMIC_ACQ_REL);
-}
-CRT int raise(int number) {
-    int slot = signal_slot(number);
-    if (slot < 0) return failed(22);
-    Handler h = __atomic_exchange_n(&handlers[slot], 0, __ATOMIC_ACQ_REL);
-    if ((uintptr_t)h == 1) { // SIG_IGN stays
-        __atomic_store_n(&handlers[slot], h, __ATOMIC_RELEASE);
-        return 0;
-    }
-    if (!h) ExitProcess(3);
-    h(number);
-    return 0;
-}
+#include "crt_signals.h"
 CRT u32 _set_abort_behavior(u32 flags, u32 mask) {
     static u32 behavior = 3; // _WRITE_ABORT_MSG | _CALL_REPORTFAULT
     u32 old = behavior;

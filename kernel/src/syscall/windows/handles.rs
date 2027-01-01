@@ -5,6 +5,11 @@ use super::security::{Kind, Policy, EVENT_MODIFY_STATE, SEMAPHORE_MODIFY_STATE, 
 use alloc::sync::{Arc, Weak};
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+#[cfg(target_arch = "x86_64")]
+mod directory;
+mod duplication;
+pub(super) use duplication::{duplicate, duplicate_binary_semaphore};
+
 pub(super) const CREATE_EVENT: u32 = 0x0270;
 pub(super) const CREATE_EVENT_W: u32 = 0x02bc;
 pub(super) const CREATE_EVENT_EX: u32 = 0x02bd;
@@ -36,19 +41,16 @@ pub(super) fn is_object_handle(handle: u64) -> bool {
 }
 
 /// Place of a handle in a table. The two low bits are ignored, as in Windows.
-fn slot_index(tag: u64, handle: u64) -> Option<usize> {
-    let index = (handle.checked_sub(tag)? / STEP) as usize;
-    (index < MAX_SLOTS).then_some(index)
+/// The numbers of the other ABI mean the same places: a child knows a handle
+/// it inherits only by the number that its creator has for it.
+fn slot_index(handle: u64) -> Option<usize> {
+    is_object_handle(handle).then(|| ((handle - BASE32) / STEP) as usize % MAX_SLOTS)
 }
 
-fn slot_handle(tag: u64, index: usize) -> u64 {
-    tag + index as u64 * STEP
-}
+fn slot_handle(tag: u64, index: usize) -> u64 { tag + index as u64 * STEP }
 
 pub(super) fn base() -> u64 {
-    if crate::task::scheduler::current_thread_abi()
-        == crate::task::abi::AbiPersonality::WindowsI386
-    {
+    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
         BASE32
     } else {
         BASE64
@@ -60,8 +62,10 @@ pub(super) const FAILED: u64 = u32::MAX as u64;
 #[derive(Clone)]
 pub(super) enum Object {
     Pipe(Arc<super::named_pipe::End>),
+    Mailslot(Arc<super::mailslot::End>),
     /// `\\.\pipe\` opened as a directory, with the entries still to be read
     PipeDirectory(Arc<super::pipe_files::Listing>),
+    NamedDirectory { uid: u16, session: u32 },
     #[cfg(target_arch = "x86_64")]
     Section(Arc<super::sections::Section>, u32),
     #[cfg(target_arch = "x86_64")]
@@ -78,24 +82,14 @@ pub(super) enum Object {
         worker: Option<Arc<threads::Worker>>,
     },
     Process { access: u32, pid: u32, status: Arc<Life> },
-    Mutex {
-        state: Arc<AtomicU64>,
-        access: u32,
-    },
-    Semaphore {
-        count: Arc<AtomicU32>,
-        max: u32,
-        access: u32,
-    },
-    Event {
-        signal: Arc<Spinlock<Event>>,
-        access: u32,
-    },
+    Mutex { state: Arc<AtomicU64>, access: u32 },
+    Semaphore { count: Arc<AtomicU32>, max: u32, access: u32 },
+    Event { signal: Arc<Spinlock<Event>>, access: u32 },
 }
 
 #[cfg(target_arch = "x86_64")]
 impl Object {
-    /// Process, Thread, Section, Mutant, Semaphore, Event or File from 1 on.
+    /// Process, Thread, Section, Mutant, Semaphore, Event, File or Directory from 1 on.
     fn kind(&self) -> Option<u32> {
         Some(match self {
             Self::Process { .. } => 1,
@@ -104,7 +98,8 @@ impl Object {
             Self::Mutex { .. } => 4,
             Self::Semaphore { .. } => 5,
             Self::Event { .. } => 6,
-            Self::Pipe(_) | Self::PipeDirectory(_) => 7,
+            Self::Pipe(_) | Self::Mailslot(_) | Self::PipeDirectory(_) => 7,
+            Self::NamedDirectory { .. } => 8,
             _ => return None,
         })
     }
@@ -114,6 +109,8 @@ impl Object {
             Self::Process { access, .. } | Self::Thread { access, .. } | Self::Section(_, access)
             | Self::Mutex { access, .. } | Self::Semaphore { access, .. } | Self::Event { access, .. } => Some(*access),
             Self::Pipe(end) => Some(end.access()),
+            Self::Mailslot(end) => Some(end.access()),
+            Self::NamedDirectory { .. } => Some(3), // DIRECTORY_QUERY | DIRECTORY_TRAVERSE
             _ => None,
         }
     }
@@ -121,7 +118,9 @@ impl Object {
     /// Whether both handles refer to one kernel object.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::NamedDirectory { uid, session }, Self::NamedDirectory { uid: u, session: s }) => uid == u && session == s,
             (Self::Pipe(a), Self::Pipe(b)) => Arc::ptr_eq(a, b),
+            (Self::Mailslot(a), Self::Mailslot(b)) => Arc::ptr_eq(a, b),
             (Self::Section(a, _), Self::Section(b, _)) => Arc::ptr_eq(a, b),
             (Self::Thread { tid: a, .. }, Self::Thread { tid: b, .. }) => a == b,
             (Self::Process { status: a, .. }, Self::Process { status: b, .. }) => Arc::ptr_eq(a, b),
@@ -214,9 +213,7 @@ pub(super) fn pipe_completion(end: &Arc<named_pipe::End>, bind: Option<[u64; 2]>
     }).unwrap_or(Err(1168))
 }
 
-pub(super) fn open(obj: Object) -> u64 {
-    open_slot(obj, (base() == BASE64).then_some(false))
-}
+pub(super) fn open(obj: Object) -> u64 { open_slot(obj, Some(false)) }
 
 pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
     let tag = base();
@@ -228,9 +225,13 @@ pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
 // reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
-    let index = slot_index(base(), handle)?;
+    let index = slot_index(handle)?;
     with_handles(|h| {
-        let inherit = h.slots.get_mut(index)?.as_mut()?.inherit.as_mut()?;
+        let slot = h.slots.get_mut(index)?.as_mut()?;
+        if matches!(slot.object, Object::NamedDirectory { .. }) {
+            return Some(if op == 1 { 1 } else if flags & 1 == 0 { FAILED } else { 0 });
+        }
+        let inherit = slot.inherit.as_mut()?;
         if op == 1 {
             Some(!*inherit as u64)
         } else {
@@ -243,16 +244,7 @@ pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64>
 // A fresh process has an empty object table. Preserve handle values
 // (including gaps), sharing synchronization state and frames but no views.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u64]>) -> Result<(), &'static str> {
-    // The two ABIs encode object handles differently. A cross-ABI
-    // spawn still inherits native descriptors through InheritedFiles.
-    let tag = base();
-    if (tag == BASE32) != child_i386 {
-        if selected.is_some_and(|list| !list.is_empty()) {
-            return Err("wxe: incompatible handle list");
-        }
-        return Ok(());
-    }
+pub(crate) fn inherit_handles(child: u64, selected: Option<&[u64]>) -> Result<(), &'static str> {
     let parent = current_process_pd().ok_or("wxe: no parent address space")?;
     let uid = crate::task::scheduler::current_thread_uid();
     let mut processes = WXE_PROCESSES.lock();
@@ -264,14 +256,14 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
     // must exist and still have HANDLE_FLAG_INHERIT at the point of copy.
     if let Some(list) = selected {
         for handle in list {
-            let idx = slot_index(tag, *handle).ok_or("wxe: invalid handle")?;
+            let idx = slot_index(*handle).ok_or("wxe: invalid handle")?;
             if !source.handles.slots.get(idx).is_some_and(eligible) {
                 return Err("wxe: non-inheritable handle");
             }
         }
     }
     let include = |(i, slot): (usize, &Option<Slot>)| {
-        eligible(slot) && selected.is_none_or(|list| list.iter().any(|h| slot_index(tag, *h) == Some(i)))
+        eligible(slot) && selected.is_none_or(|list| list.iter().any(|h| slot_index(*h) == Some(i)))
     };
     let Some(last) = source.handles.slots.iter().enumerate().rposition(include) else {
         return Ok(());
@@ -289,7 +281,7 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
-    let idx = slot_index(base(), handle)?;
+    let idx = slot_index(handle)?;
     let mut object = with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))?;
     if let Object::Process { access, status, .. } = &mut object {
         if *access & DURING_CALL != 0 && !calls_now(status) {
@@ -328,8 +320,7 @@ pub(super) fn thread_id(handle: u64) -> Option<u32> {
 }
 
 pub(super) fn close(handle: u64) -> bool {
-    let tag = base();
-    with_handles(|h| h.slots.get_mut(slot_index(tag, handle)?)?.take()).is_some()
+    with_handles(|h| h.slots.get_mut(slot_index(handle)?)?.take()).is_some()
 }
 
 pub(super) const OPEN_PROCESS: u32 = 0x02dc;
@@ -650,15 +641,14 @@ impl Handles {
 }
 
 /// Handle with all rights to the process in address space `pd`, 0 for none.
+/// A `foreign` child runs as another account. Its creator can only wait for it
+/// and ask how it ended.
 #[cfg(target_arch = "x86_64")]
-pub(super) fn open_child(pd: u64) -> u64 {
-    if base() != BASE64 {
-        return 0;
-    }
+pub(super) fn open_child(pd: u64, foreign: bool) -> u64 {
     let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
         .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
     let Some((pid, status)) = found else { return 0 };
-    open_slot(Object::Process { access: PROCESS_ALL, pid, status }, Some(false))
+    open_slot(Object::Process { access: if foreign { LOOKS } else { PROCESS_ALL }, pid, status }, Some(false))
 }
 
 /// Address space of a live process if the handle grants `required`.
@@ -709,10 +699,11 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
         }
         2 => {
             let state = status.load(Ordering::Acquire);
-            let code = if state & EXITED == 0 {
-                259 // STILL_ACTIVE
-            } else if state & EXIT_KNOWN != 0 {
+            // Whoever waits for the end of its output asks before it is gone.
+            let code = if state & EXIT_KNOWN != 0 {
                 state as u32
+            } else if state & EXITED == 0 {
+                259 // STILL_ACTIVE
             } else {
                 return fail(50); // No status available for an abnormal host exit.
             };
@@ -763,10 +754,12 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
 /// process, 2 the number of open handles of a process, 3 + 256 * n the base
 /// of its module n. For any object 4 is its type, in the order
 /// of `Object::kind`, 5 the granted access and 6 the number of handles to it.
+/// 8 gets the process's local directory, 9 returns its session plus one.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     const THREAD_QUERY: u32 = 0x0040 | 0x0800;
     let own = || current_identity().map(|(pid, _)| pid);
+    if op == 8 && handle == 0 { return directory::cached(); }
     if op & 0xff == 3 {
         let life = match (handle, lookup(handle)) {
             (NT_CURRENT_PROCESS, _) => current_identity().map(|(_, own)| own),
@@ -783,6 +776,7 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         };
     }
     let result = match (op, handle, lookup(handle)) {
+        (9, _, Some(Object::NamedDirectory { session, .. })) => Ok(session + 1), // zero denotes failure
         (4, NT_CURRENT_PROCESS, _) => Ok(1),
         (4, NT_CURRENT_THREAD, _) => Ok(2),
         (5, NT_CURRENT_PROCESS | NT_CURRENT_THREAD, _) => Ok(PROCESS_ALL),
@@ -831,319 +825,6 @@ fn count_handles(status: Option<&Arc<Life>>) -> Result<u32, u32> {
         .find(|p| status.map_or(Some(p.pd) == pd, |s| Arc::ptr_eq(&p.handles.status, s)))
         .map(|p| (p.handles.slots.iter().flatten().count() + p.open_files.iter().flatten().count()) as u32)
         .ok_or(5)
-}
-
-/// The process behind a handle that may duplicate handles, by its own state.
-#[cfg(target_arch = "x86_64")]
-fn duplicating(handle: u64) -> Result<(u32, Arc<Life>), u32> {
-    if handle == NT_CURRENT_PROCESS {
-        return current_identity().ok_or(6);
-    }
-    match lookup(handle) {
-        Some(Object::Process { access, pid, status }) if access & PROCESS_DUP_HANDLE != 0 => Ok((pid, status)),
-        Some(Object::Process { .. }) => Err(5),
-        _ => Err(6),
-    }
-}
-
-/// Reduce a copied handle to the requested rights. A copy never gains any.
-fn restrict(object: &mut Object, desired: u32) -> Result<(), u32> {
-    let (access, wanted) = match object {
-        Object::Process { access, .. } => (access, process_access(desired & (PROCESS_ALL | 0xf000_0000)).ok_or(87u32)?),
-        #[cfg(target_arch = "x86_64")]
-        Object::Section(_, access) => (access, Kind::Section.copied(desired)),
-        Object::Thread { access, .. } => (access, Kind::Thread.copied(desired)),
-        Object::Mutex { access, .. } => (access, Kind::Mutex.copied(desired)),
-        Object::Event { access, .. } => (access, Kind::Event.copied(desired)),
-        Object::Semaphore { access, .. } => (access, Kind::Semaphore.copied(desired)),
-        _ => return Err(50),
-    };
-    if wanted & !*access != 0 {
-        return Err(5);
-    }
-    *access = wanted | (*access & DURING_CALL);
-    Ok(())
-}
-
-/// Tag of the handles in the table of a process, see `base`.
-#[cfg(target_arch = "x86_64")]
-fn tag_of(process: &WxeProcessState) -> u64 {
-    if process.pe32_imports.is_some() { BASE32 } else { BASE64 }
-}
-
-/// DuplicateHandle with another process as the source or target. Each of the
-/// two can be a PE32 or a PE32+ process.
-#[cfg(target_arch = "x86_64")]
-fn duplicate_between(
-    src: u64, handle: u64, dst: u64, out: u64, desired: u32, inherit: bool, flags: u32,
-) -> Result<(), u32> {
-    if flags & !3 != 0 {
-        return Err(87);
-    }
-    let from = duplicating(src)?;
-    // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
-    let to = if dst == 0 && flags & 1 != 0 { None } else { Some(duplicating(dst)?) };
-    let find = |table: &[WxeProcessState], status: &Arc<Life>| {
-        table.iter().position(|p| Arc::ptr_eq(&p.handles.status, status))
-    };
-    let resources = |(pid, status): &(u32, Arc<Life>)| {
-        let pd = {
-            let table = WXE_PROCESSES.lock();
-            find(&table, status).map(|i| table[i].pd)
-        }.ok_or(5u32)?;
-        let (files, caps) = crate::task::scheduler::windows_resources(*pid, pd).ok_or(5u32)?;
-        Ok::<_, u32>((pd, files, caps))
-    };
-    let descriptor = u32::try_from(handle).ok()
-        .filter(|&n| (3..crate::fs::fd_table::MAX_WINDOWS_FDS as u32).contains(&n));
-    if let Some(fd) = descriptor {
-        // Files and pipes travel from the caller to the target.
-        let to = to.as_ref().filter(|_| src == NT_CURRENT_PROCESS).ok_or(50u32)?;
-        if let Some(granted) = pipe_handles::grants(fd, desired) {
-            let send = || {
-                if !granted && flags & 2 == 0 {
-                    return Err(5);
-                }
-                let (pd, files, caps) = resources(to)?;
-                if caps & crate::task::capabilities::CAP_PIPE == 0 {
-                    return Err(5);
-                }
-                pipe_handles::send(fd, inherit, pd, &to.1, &files)
-            };
-            let result = send();
-            // The source closes even if the copy fails, as documented.
-            if flags & 1 != 0 {
-                sharing::close(fd);
-            }
-            let copy = result?;
-            return if out == 0 || write_user_u64(out, u64::from(copy)) { Ok(()) } else { Err(998) };
-        }
-        if inherit {
-            return Err(50);
-        }
-        let (pd, files, caps) = resources(to)?;
-        if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 {
-            return Err(5);
-        }
-        let desired = (flags & 2 == 0).then_some(desired);
-        let copy = sharing::send_file(fd, flags & 1 != 0, desired, pd, &to.1, &files)?;
-        return if out == 0 || write_user_u64(out, u64::from(copy)) { Ok(()) } else { Err(998) };
-    }
-    let mut object = match handle {
-        NT_CURRENT_PROCESS => Some(Object::Process { access: PROCESS_ALL, pid: from.0, status: from.1.clone() }),
-        NT_CURRENT_THREAD => return Err(50),
-        _ => None,
-    };
-    let tag = {
-        let table = WXE_PROCESSES.lock();
-        find(&table, &from.1).map(|i| tag_of(&table[i])).ok_or(5u32)?
-    };
-    let index = slot_index(tag, handle);
-    if object.is_none() && index.is_none() {
-        return Err(6);
-    }
-    let caps = match &to {
-        Some(to) => resources(to)?.2,
-        None => 0,
-    };
-    // Never copy to user space or drop a last reference under WXE_PROCESSES.
-    let mut transfer = || -> Result<(u64, Option<Slot>), u32> {
-        let mut table = WXE_PROCESSES.lock();
-        let source = find(&table, &from.1).ok_or(5u32)?;
-        if let Some(index) = index {
-            let slot = table[source].handles.slots.get(index).and_then(Option::as_ref).ok_or(6u32)?;
-            if let Object::Pipe(end) = &slot.object {
-                // A completion port belongs to the runtime of its process.
-                if to.is_some() && table[source].handles.pipe_ports.iter()
-                    .any(|(pipe, _)| pipe.as_ptr() == Arc::as_ptr(end))
-                {
-                    return Err(50);
-                }
-            }
-            object = Some(slot.object.clone());
-        }
-        let mut copy = object.take().ok_or(6u32)?;
-        let mut id = 0;
-        let mut result = Ok(());
-        if let Some(to) = &to {
-            use crate::task::capabilities::{CAP_PIPE, CAP_SHM};
-            let target = find(&table, &to.1).ok_or(5u32)?;
-            let needed = match &copy {
-                Object::Pipe(_) => CAP_PIPE,
-                Object::Section(..) => CAP_SHM,
-                // These refer to state of the source process alone.
-                Object::VenusMemory { .. } => return Err(50),
-                _ => 0,
-            };
-            result = if caps & needed != needed { Err(5) }
-                else if flags & 2 == 0 { restrict(&mut copy, desired) } else { Ok(()) };
-            if result.is_ok() {
-                match insert(&mut table[target].handles.slots, Slot { object: copy, inherit: Some(inherit) }, MAX_SLOTS) {
-                    Some(i) => id = slot_handle(tag_of(&table[target]), i),
-                    None => result = Err(4),
-                }
-            }
-        }
-        // The source closes even if the copy fails, as documented.
-        let removed = index.filter(|_| flags & 1 != 0)
-            .and_then(|i| table[source].handles.slots[i].take());
-        drop(table);
-        if let Err(error) = result {
-            drop(removed);
-            return Err(error);
-        }
-        Ok((id, removed))
-    };
-    let (id, _removed) = transfer()?;
-    if to.is_none() || out == 0 || write_user_u64(out, id) { Ok(()) } else { Err(998) }
-}
-
-pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
-    // The PE32 gate zero-extends its 32-bit pseudo-handles.
-    let pseudo = |h: u64| match h {
-        0xffff_ffff | 0xffff_fffe if base() == BASE32 => h as i32 as i64 as u64,
-        _ => h,
-    };
-    // OpenProcess on the caller itself is as good as its pseudo handle.
-    let own = |h: u64| match lookup(h) {
-        Some(Object::Process { access, status, .. }) if h != NT_CURRENT_PROCESS && access & PROCESS_DUP_HANDLE != 0
-            && current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&me, &status)) => NT_CURRENT_PROCESS,
-        _ => h,
-    };
-    let (src, obj, dst) = (own(pseudo(src)), pseudo(obj), own(pseudo(dst)));
-    let Some(flags) = stack_arg(regs, 7).map(|v| v as u32) else {
-        return 0;
-    };
-    if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
-        #[cfg(target_arch = "x86_64")]
-        {
-            let (Some(desired), Some(inherit)) = (stack_arg(regs, 5), stack_arg(regs, 6)) else { return fail(87) };
-            return match duplicate_between(src, obj, dst, out, desired as u32, inherit as u32 != 0, flags) {
-                Ok(()) => 1,
-                Err(error) => fail(error),
-            };
-        }
-        #[cfg(not(target_arch = "x86_64"))]
-        return fail(duplicating(src).and_then(|_| duplicating(dst)).err().unwrap_or(50));
-    }
-    if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::duplicable(*fd)) {
-        // Files and anonymous pipes keep their rights. DUPLICATE_CLOSE_SOURCE
-        // closes the source even if the copy fails.
-        let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32 != 0) else { return fail(87) };
-        let result = if flags & !3 != 0 { Err(87) }
-            else if flags & 2 != 0 { sharing::duplicate_file(fd, inherit, None) }
-            else {
-                stack_arg(regs, 5).ok_or(87u32)
-                    .and_then(|desired| sharing::duplicate_file(fd, inherit, Some(desired as u32)))
-            };
-        if flags & 1 != 0 && fd > 2 {
-            sharing::close(fd);
-        }
-        let copy = match result {
-            Ok(copy) => copy,
-            Err(error) => return fail(error),
-        };
-        if !write_user_u64(out, copy as u64) {
-            sharing::close(copy);
-            return fail(998);
-        }
-        return 1;
-    }
-    let mut copy = match obj {
-        NT_CURRENT_THREAD => Object::Thread {
-            tid: crate::task::scheduler::current_tid(),
-            access: Kind::Thread.all(),
-            #[cfg(target_arch = "x86_64")]
-            worker: threads::current(),
-        },
-        NT_CURRENT_PROCESS => {
-            let Some((pid, status)) = current_identity() else { return fail(6) };
-            let access = PROCESS_ALL;
-            Object::Process { access, pid, status }
-        }
-        _ => match lookup(obj) {
-            Some(object) => object,
-            None => return fail(6),
-        },
-    };
-    if flags & 1 != 0 {
-        close(obj);
-    }
-    let mut inheritance = None;
-    if let Object::Process { access, .. } = &mut copy {
-        let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32) else { return fail(87) };
-        if flags & !3 != 0 {
-            return fail(50);
-        }
-        inheritance = Some(inherit != 0);
-        if flags & 2 == 0 {
-            let Some(desired) = stack_arg(regs, 5).and_then(|n| process_access(n as u32)) else {
-                return fail(5);
-            };
-            if desired & !*access != 0 {
-                return fail(5);
-            }
-            *access = desired | (*access & DURING_CALL);
-        }
-    }
-    #[cfg(target_arch = "x86_64")]
-    if matches!(copy, Object::VenusMemory { .. })
-        && (flags & !1 != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0))
-    {
-        return fail(50);
-    }
-    let restricted = match &mut copy {
-        #[cfg(target_arch = "x86_64")]
-        Object::Section(_, access) => Some((access, Kind::Section)),
-        Object::Thread { access, .. } => Some((access, Kind::Thread)),
-        Object::Mutex { access, .. } => Some((access, Kind::Mutex)),
-        Object::Event { access, .. } => Some((access, Kind::Event)),
-        Object::Semaphore { access, .. } => Some((access, Kind::Semaphore)),
-        _ => None,
-    };
-    if let Some((access, kind)) = restricted {
-        if flags & !3 != 0 {
-            return fail(87);
-        }
-        let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
-        if base() == BASE64 || matches!(kind, Kind::Thread | Kind::Section) {
-            // Same-ABI children retain the object and the reduced access mask.
-            inheritance = Some(inherit as u32 != 0);
-        } else if inherit as u32 != 0 {
-            return fail(50);
-        }
-        if flags & 2 == 0 { // DUPLICATE_SAME_ACCESS
-            let Some(desired) = stack_arg(regs, 5).map(|n| kind.copied(n as u32)) else {
-                return fail(87);
-            };
-            if desired & !*access != 0 {
-                return fail(5); // Never upgrade the source handle.
-            }
-            *access = desired;
-        }
-    }
-    if inheritance.is_none() && base() == BASE64 {
-        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
-    }
-    let handle = open_slot(copy, inheritance);
-    if handle == 0 || !write_user_u64(out, handle) {
-        close(handle);
-        return 0;
-    }
-    1
-}
-
-/// Importing a Win32 binary semaphore takes an independent reference with
-/// permission to wait and signal. Reject unrelated and reduced-rights handles.
-pub(super) fn duplicate_binary_semaphore(handle: u64) -> u64 {
-    let Some(Object::Semaphore { count, max: 1, access }) = lookup(handle) else {
-        return 0;
-    };
-    let required = SYNCHRONIZE | SEMAPHORE_MODIFY_STATE;
-    if access & required != required {
-        return 0;
-    }
-    open(Object::Semaphore { count, max: 1, access: required })
 }
 
 pub(super) fn completion_event(handle: u64) -> Result<Arc<Spinlock<Event>>, u32> {
@@ -1314,10 +995,6 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         }
     };
     let ptr = if !opening && nameless(ptr, wide) { 0 } else { ptr };
-    let transferable = base() == BASE64 || ptr == 0 && matches!(kind, Kind::Mutex | Kind::Event);
-    if inherit && !transferable {
-        return fail(50);
-    }
     // The creator of an object holds every right. Otherwise its access list
     // decides, see named_object.
     let maximum = desired & security::MAXIMUM_ALLOWED;
@@ -1365,7 +1042,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         if let Err(error) = policy {
             return fail(error);
         }
-        let handle = open_slot(create().0, transferable.then_some(inherit));
+        let handle = open_slot(create().0, Some(inherit));
         return if handle == 0 { fail(8) } else { handle };
     }
     let name = match object_name(ptr, wide) {
@@ -1384,7 +1061,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         Err(error) => return fail(error),
     };
     let error = if existed && !opening { 183 } else { 0 };
-    let handle = open_slot(object, (base() == BASE64).then_some(inherit));
+    let handle = open_slot(object, Some(inherit));
     write_user_u32(
         last_error_address(),
         if handle == 0 { 8 } else { error },

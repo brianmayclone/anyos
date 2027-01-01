@@ -292,9 +292,10 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     *out = NULL;
     if (!leaf || !params || params->size < sizeof *params || reserved) return tls_error(87);
     // CACHE_END_CERT, CACHE_ONLY_URL_RETRIEVAL, DISABLE_AIA,
-    // ACCUMULATIVE_TIMEOUT and CHECK_CHAIN_EXCLUDE_ROOT.
+    // ACCUMULATIVE_TIMEOUT and CHECK_CHAIN_EXCLUDE_ROOT. Go programs pass
+    // RETURN_LOWER_QUALITY_CONTEXTS: there is one chain, so lower_count is 0.
     // Any of the revocation scopes means the whole chain below its root.
-    if (engine > 1 || (flags & ~(0x78002005u | REVOCATION_CACHE_ONLY))) return tls_error(50);
+    if (engine > 1 || (flags & ~(0x78002085u | REVOCATION_CACHE_ONLY))) return tls_error(50);
     u32 budget = 15000;
     if (params->size >= sizeof(TlsExtended)) {
         const TlsExtended *ext = (const TlsExtended *)params;

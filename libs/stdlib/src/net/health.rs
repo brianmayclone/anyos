@@ -21,10 +21,12 @@ pub struct Health {
     pub router_ago: Option<u32>,
     pub lease_ago: Option<u32>,
     pub lease_failures: u32,
-    /// One entry for each of `adapters()`
-    pub chips: Vec<Option<ChipHealth>>,
+    /// Adapters whose driver reports any numbers
+    pub chips: Vec<ChipHealth>,
 }
 pub struct ChipHealth {
+    /// Low half of the generation in `adapters()`
+    pub generation: u32,
     pub interrupts: u32,
     /// Received frames that nobody has fetched
     pub unread: u32,
@@ -43,7 +45,7 @@ pub fn health() -> Option<Health> {
         *word = u32::from_le_bytes(bytes.try_into().unwrap());
     }
     let ago = |ms: u32| (ms != u32::MAX).then_some(ms);
-    (w[0] == 1).then(|| Health {
+    (w[0] == 2).then(|| Health {
         received: w[1],
         received_ago: ago(w[2]),
         sent: w[3],
@@ -58,13 +60,13 @@ pub fn health() -> Option<Health> {
         lease_failures: w[12],
         chips: w[16..]
             .chunks_exact(8)
-            .map(|r| {
-                (r[0] != 0).then(|| ChipHealth {
-                    interrupts: r[1],
-                    unread: r[2],
-                    unsent: r[3],
-                    registers: [r[4], r[5], r[6]],
-                })
+            .filter(|r| r[0] != 0)
+            .map(|r| ChipHealth {
+                generation: r[7],
+                interrupts: r[1],
+                unread: r[2],
+                unsent: r[3],
+                registers: [r[4], r[5], r[6]],
             })
             .collect(),
     })

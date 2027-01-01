@@ -24,7 +24,7 @@ const uint8_t *host_firmware(const char *name, size_t *size);
 void host_frame(const uint8_t *mpdu, uint32_t length, uint16_t mhz, int8_t dbm, bool decrypted);
 void host_scan_done(bool aborted);
 void host_sent(uint32_t cookie, bool acknowledged);
-void host_link_lost(void);
+void host_link_lost(bool restart);
 
 struct wlan_device {
 	uint16_t vendor, device, subsystem_vendor, subsystem_device;

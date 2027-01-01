@@ -25,8 +25,18 @@ API U CALL MsiInstallProductW(const W *, const W *) NAME(MsiInstallProductW);
 API U CALL MsiSetInternalUI(U, H *) NAME(MsiSetInternalUI);
 API U CALL MsiConfigureProductExW(const W *, int, int, const W *) NAME(MsiConfigureProductExW);
 API U CALL MsiOpenPackageW(const W *, U *) NAME(MsiOpenPackageW);
+API U CALL MsiOpenProductW(const W *, U *) NAME(MsiOpenProductW);
 API U CALL MsiGetPropertyW(U, const W *, W *, U *) NAME(MsiGetPropertyW);
 API U CALL MsiCloseHandle(U) NAME(MsiCloseHandle);
+API U CALL GetCurrentDirectoryW(U, W *) NAME(GetCurrentDirectoryW);
+API U CALL GetLastError(void) NAME(GetLastError);
+API U CALL WaitForSingleObject(H, U) NAME(WaitForSingleObject);
+API int CALL GetExitCodeProcess(H, U *) NAME(GetExitCodeProcess);
+API int CALL IsUserAnAdmin(void) NAME(IsUserAnAdmin);
+API int CALL GetUserNameW(W *, U *) NAME(GetUserNameW);
+typedef struct { U size, mask; H window; const W *verb, *file, *parameters, *directory; int show;
+                 H instance; void *list; const W *class; H key; U hot; H icon, process; } Shell;
+API int CALL ShellExecuteExW(Shell *) NAME(ShellExecuteExW);
 typedef struct { U size, style; intptr_t (CALL *proc)(H, U, uintptr_t, intptr_t); int extra[2];
                  H instance, icon, cursor, brush; const W *menu, *name; H small; } Class;
 typedef struct { H window; U message; uintptr_t w; intptr_t l; U time; int x, y; } Message;
@@ -55,7 +65,7 @@ enum { NONE, INSTALL, REMOVE };
 static const W title[] = L"Windows Installer";
 static W package[1024], properties[8193], product[256], code[64], logfile[1024];
 static U length, status, step;
-static int action, quiet, reduced, failed, report;
+static int action, quiet, reduced, failed, report, machine;
 static H back, track, bar;
 
 static W lower(W c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -153,10 +163,30 @@ static U parse(const W *at) {
     return failed || !action ? BAD_COMMAND : 0;
 }
 
+// What the command line says about a property with one digit
+static void given(const W *name, W *out) {
+    U n = 0;
+    while (name[n]) ++n;
+    for (U i = 0, quoted = 0; i + n <= length; quoted ^= properties[i++] == '"')
+        if (!quoted && (!i || properties[i - 1] == ' ') && starts(properties + i, name)) {
+            const W *at = properties + i + n;
+            while (*at == '"') ++at;
+            *out = *at == ' ' ? 0 : *at;
+        }
+}
+// A product code stands for the package that was kept when it was installed.
 static void read_package(void) {
     U session = 0, size = 256;
-    if (MsiOpenPackageW(package, &session)) return;
+    if (*package == '{' ? MsiOpenProductW(package, &session) : MsiOpenPackageW(package, &session)) return;
     if (MsiGetPropertyW(session, L"ProductName", product, &size)) *product = 0;
+    W all[4] = {0}, own[4] = {0};
+    size = 4;
+    MsiGetPropertyW(session, L"ALLUSERS", all, &size);
+    size = 4;
+    MsiGetPropertyW(session, L"MSIINSTALLPERUSER", own, &size);
+    given(L"allusers=", all);
+    given(L"msiinstallperuser=", own);
+    machine = *all == '1' || (*all == '2' && *own != '1');
     size = 64;
     if (MsiGetPropertyW(session, L"ProductCode", code, &size)) *code = 0;
     MsiCloseHandle(session);
@@ -227,6 +257,31 @@ static int show(void) {
     return 1;
 }
 
+// An installation for all users needs an administrator. The same command runs
+// again with these rights once somebody has agreed.
+static int approved(void) {
+    static W folder[1024];
+    static W own[1024];
+    const W *rest = GetCommandLineW();
+    if (IsUserAnAdmin() || !token(&rest, own, 1024)) return 0;
+    U n = GetCurrentDirectoryW(1024, folder);
+    // In the same width: a package can hold libraries for one of them only.
+#ifdef _M_IX86
+    static const W self[] = L"C:\\Windows\\SysWOW64\\msiexec.exe";
+#else
+    static const W self[] = L"C:\\Windows\\System32\\msiexec.exe";
+#endif
+    Shell call = {.size = sizeof call, .mask = 0x40, .verb = L"runas", .file = self,
+                  .parameters = rest, .directory = n && n < 1024 ? folder : 0, .show = 1};
+    if (!ShellExecuteExW(&call)) {
+        status = GetLastError() == 1223 ? 1602 : 1925; // cancelled, or no rights for all users
+        return 1;
+    }
+    if (!call.process || WaitForSingleObject(call.process, 0xffffffff) || !GetExitCodeProcess(call.process, &status))
+        status = 1603;
+    ExitProcess(status);
+}
+
 static void log_text(H file, const W *text) {
     static char bytes[3072];
     U done;
@@ -249,9 +304,21 @@ static const W *sentence(const W *before, const W *after) {
     out[n] = 0;
     return out;
 }
+// The account of approved installations, see windows_setup.rs. Somebody has
+// agreed to this command or to the program that started it, and is not asked
+// again.
+static int runs_approved(void) {
+    static const W account[] = L"windows-setup";
+    W name[64];
+    U n = 64, i = 0;
+    if (!GetUserNameW(name, &n)) return 0;
+    while (name[i] == account[i])
+        if (!account[i++]) return 1;
+    return 0;
+}
 // The dialogs of the package are not shown. A user who opened it is asked here.
 static int agreed(void) {
-    if (!report || quiet || reduced) return 1;
+    if (!report || quiet || reduced || runs_approved()) return 1;
     return MessageBoxW(0, action == INSTALL ? sentence(L"Do you want to install ", L"?\n\nInstall programs only from sources you trust.")
                                             : sentence(L"Do you want to remove ", L"?"), title, 0x24) == 6;
 }
@@ -267,6 +334,7 @@ static const W *explain(void) {
     case 1638: return L"Another version of this product is already installed. Remove it first, then install this one.";
     case BAD_COMMAND: return L"The command line is not valid.\n\nmsiexec /i package.msi [/qn] [/l*v log] [PROPERTY=value]\nmsiexec /x package.msi or {ProductCode} [/qn]";
     case NOT_IMPLEMENTED: return L"This Windows Installer option is not supported.";
+    case 1925: return L"Only an administrator can install or remove this for all users.";
     default: return L"The installation could not be completed.";
     }
 }
@@ -274,8 +342,9 @@ static const W *explain(void) {
 void mainCRTStartup(void) {
     status = parse(GetCommandLineW());
     if (!status) {
-        if (*package != '{') read_package();
+        read_package();
         if (action == REMOVE && *package != '{' && !*code) status = NOT_FOUND;
+        else if (machine && approved()) {}
         else if (!agreed()) status = 1602;
         else if (quiet || !show()) status = perform();
     }

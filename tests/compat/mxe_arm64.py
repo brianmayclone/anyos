@@ -12,7 +12,7 @@ from linux_gui import boot, check, parser
 from mxe_guest import output, result
 from overlay_files import inject_esp_kernel
 
-TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound signals faults exceptions more arrays matrices video film encode service xmltree xpc watch events ports zones quick limit surfaces places arrange shapes pieces undo libs refusals confined".split()
+TESTS = "cxx objc dispatch foundation graphics text appkit nib documents table image editor panel layout layers network remote curl share fork sound signals faults exceptions more langinfo arrays matrices video film encode service xmltree xpc watch events ports zones quick limit surfaces places arrange shapes pieces undo libs refusals confined".split()
 PLACE = "/Users/Shared/mxe-arm64"
 CACHE = "/Users/root/Library/Caches/org.anyos.mxe"
 WORDS = {"confined": " /Users/Shared/confined"}  # more on the command line

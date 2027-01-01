@@ -11,6 +11,8 @@
   id d = [self delegate];
   NSUndoManager *u = [d respondsToSelector:@selector(windowWillReturnUndoManager:)] ? [d windowWillReturnUndoManager:self] : nil;
   if (u) return u;
+  d = [[self windowController] document];
+  if ([d isKindOfClass:[NSDocument class]] && (u = [d undoManager])) return u;
   if (!(u = objc_getAssociatedObject(self, &key))) {
     u = [[[NSUndoManager alloc] init] autorelease];
     objc_setAssociatedObject(self, &key, u, OBJC_ASSOCIATION_RETAIN);

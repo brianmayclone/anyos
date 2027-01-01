@@ -55,6 +55,32 @@ static void outlived(void) {
     }
     CHECK(!seen && !key.window && !click.window && key.windowNumber == number); [NSApp sendEvent:key]; [NSApp sendEvent:click]; CHECK(click.CGEvent != NULL);
 }
+// Before the first deferred post, events already waiting must reach the modal window.
+@interface EventPanel : NSPanel
+@property (strong) NSEvent *received;
+@end
+@implementation EventPanel
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeApplicationDefined) self.received = event;
+    else [super sendEvent:event];
+}
+@end
+static void waitingEvents(void) {
+    EventPanel *panel = [[EventPanel alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    panel.releasedWhenClosed = NO;
+    [panel orderFront:nil];
+    NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:1 windowNumber:panel.windowNumber context:nil characters:@"q" charactersIgnoringModifiers:@"q" isARepeat:NO keyCode:12];
+    NSEvent *app = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:1 windowNumber:panel.windowNumber context:nil subtype:6 data1:0 data2:0];
+    for (NSEvent *event in @[key, app]) {
+        panel.received = nil;
+        [NSApp postEvent:event atStart:YES];
+        NSModalSession session = [NSApp beginModalSessionForWindow:panel];
+        CHECK([NSApp runModalSession:session] == NSModalResponseContinue);
+        CHECK(panel.received == event);
+        [NSApp endModalSession:session];
+    }
+    [panel close];
+}
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication]; errors(); launch(); gone(); zoom(); outlived();
     NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:NSEventModifierFlagShift timestamp:12.5 windowNumber:0 context:nil characters:@"\u00c4" charactersIgnoringModifiers:@"\u00c4" isARepeat:YES keyCode:39];
@@ -69,6 +95,7 @@ int main(void) { @autoreleasepool {
     CGEventRef mouse = CGEventCreateMouseEvent(NULL, kCGEventLeftMouseDown, CGPointMake(30, 40), 0); CGEventSetIntegerValueField(mouse, kCGMouseEventClickState, 2); back = [NSEvent eventWithCGEvent:mouse];
     CHECK(back.type == NSEventTypeLeftMouseDown && back.clickCount == 2 && back.locationInWindow.x == 30); CGPoint p = CGEventGetLocation(back.CGEvent); CHECK(p.x == 30 && p.y == 40); CFRelease(mouse);
     CHECK(![NSEvent eventWithCGEvent:NULL] && CGEventGetFlags(NULL) == 0);
+    waitingEvents();
     // A turn of a modal session leaves the event that a block posts to end the next wait.
     NSPanel *asks = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; NSModalSession turn = [NSApp beginModalSessionForWindow:asks];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:7 data1:0 data2:0] atStart:NO]; });

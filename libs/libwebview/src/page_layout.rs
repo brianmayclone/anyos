@@ -492,7 +492,9 @@ impl WebView {
         let style_start = std::time::Instant::now();
         if self.prepared_stylesheets.is_none() {
             let mut known = core::mem::take(&mut self.sheet_cache);
-            let prepared = style::PreparedStylesheets::prepare_with(&mut known, &self.ordered_sheets(vw, vh), vw, vh);
+            let prepared = style::PreparedStylesheets::prepare_for(
+                &mut known, &self.ordered_sheets(vw, vh), vw, vh, crate::css::Medium::Screen, self.scale_percent,
+            );
             self.sheet_cache = known;
             self.prepared_stylesheets = Some(Arc::new(prepared));
         }

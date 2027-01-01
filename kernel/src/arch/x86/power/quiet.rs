@@ -119,8 +119,9 @@ pub(crate) fn busy(cpu: usize) {
     }
 }
 
+/// MWAIT number of the state for resting CPUs, 0 without a deeper one than HLT.
 /// The local timer must go on as well when a program uses the computer.
-fn rest_state() -> u32 {
+pub(super) fn rest_state() -> u32 {
     match REST_STATE.load(Ordering::Relaxed) {
         0 => {
             let always = cpuid::cpuid(0, 0).0 >= 6 && cpuid::cpuid(6, 0).0 & 1 << 2 != 0;

@@ -257,11 +257,13 @@ pub(crate) fn on_test_root<T>(run: impl FnOnce() -> T) -> Option<T> {
             if state.root_fs().is_some() { return None; }
             let driver = state.mounted_exfat.iter().find(|(path, _)| path == MOUNT).map(|(_, driver)| Arc::clone(driver))?;
             state.exfat_fs = Some(driver);
+            state.root_fs_type = Some(FsType::ExFat);
             state.mount_points.push(MountPoint { path: String::from("/"), fs_type: FsType::ExFat, device_id: DISK as u32, owner: 0, way: Vec::new() });
         }
         let result = run();
         if let Some(state) = vfs_lock().as_mut() {
             state.exfat_fs = None;
+            state.root_fs_type = None;
             state.mount_points.retain(|mount| mount.path != "/");
         }
         Some(result)

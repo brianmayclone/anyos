@@ -52,7 +52,11 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     task::scheduler::spawn(task::cpu_monitor::start, 10, "cpu_monitor");
     task::scheduler::spawn(drivers::audio::mixer::worker, 105, "audio_mix");
     task::scheduler::spawn(drivers::usb::poll_thread, 50, "usb_poll");
+    task::scheduler::spawn(drivers::usb::input_thread, 110, "usb_input");
     task::scheduler::spawn(crate::net::worker::run, 110, "net_receive");
+    for _ in 0..2 {
+        task::scheduler::spawn(crate::sync::finish::worker, 100, "finish");
+    }
     // The installer runs from its disc.
     if !crate::boot::SETUP_MODE.load(Ordering::Relaxed) {
         task::scheduler::spawn(drivers::storage::optical::worker, 50, "optical");
@@ -65,6 +69,10 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     }
     if drivers::storage::ahci::hotplug::enabled() {
         task::scheduler::spawn(drivers::storage::ahci::hotplug::worker, 50, "ahci_hotplug");
+    }
+    #[cfg(feature = "smbus-touchpad")]
+    if !crate::boot::NO_PS2.load(Ordering::Relaxed) {
+        drivers::input::smbus_pad::attend();
     }
     let skip_pad = crate::boot::NO_I2C_PAD.load(Ordering::Relaxed);
     if skip_pad {

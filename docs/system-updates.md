@@ -34,8 +34,7 @@ a mirror are installed with `apkg`.
 The manifest covers selected files under /Applications, /Libraries and
 /System plus the flat kernel. It excludes user directories, ConfD data,
 configuration, LXE state, build sources under /Libraries/sources and symlinks.
-The updater does not replace a bootloader, change partitions or migrate data
-between filesystems.
+The updater does not change partitions or migrate data between filesystems.
 
 ## Files that a release no longer has
 
@@ -93,6 +92,18 @@ Up to 0.5.6640, an interrupted update blocked all later ones with "Another
 update is already running". Remove the folder `/System/.sysupdate` as
 administrator to install the next one.
 
+### Boot loader
+
+An update is carried out by the release that is already installed. It stores the
+new boot loader as `/System/Boot/bootx64.efi`. When the new system starts, `init`
+compares it with the one on the boot volume (libs/libupdate/src/loader.rs). If
+they differ, it writes a copy, reads it back and exchanges both names by writing
+one sector. The former loader stays as `/boot/EFI/BOOT/bootx64.bak`. If the power
+fails at any point, one of the two complete loaders is in place.
+
+The firmware does not start the backup by itself. If a computer does not start
+with the new loader, upgrade it from the installation medium.
+
 ### Kernel
 
 The kernel is published last. A recognized anyOS EFI partition keeps
@@ -118,6 +129,7 @@ sysupdate check
 sysupdate install VERSION
 sysupdate windows-list                 # drivers for devices, new and newer
 sysupdate windows-install 00:05.0      # find, install and start one
+sysupdate install-all 00:05.0 00:06.0 VERSION  # several, the version is optional
 ```
 
 For offline use, copy the matching anyos-x86_64.manifest, anyos-x86_64.sig

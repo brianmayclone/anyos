@@ -144,7 +144,9 @@ dma_addr_t lx_dma_map(void *, size_t);
  * was already announced is still on its way over the bus, so give it time. */
 #define dma_sync_single_for_cpu(d, a, n, dir) do { for (int _i = 0; _i < 32; _i++) __builtin_ia32_pause(); barrier(); } while (0)
 #define dma_sync_single_for_device(d, a, n, dir) barrier()
-int lx_dma_mask(u64 mask); /* fails when the area lies above it */
+/* Fails when the area lies above it. Without a call, 32 bits are assumed. */
+int lx_dma_mask(u64 mask);
+void lx_dma_reset(void);
 #define dma_set_mask_and_coherent(d, m) lx_dma_mask(m)
 #define dma_set_mask(d, m) lx_dma_mask(m)
 #define dma_set_coherent_mask(d, m) 0
@@ -176,6 +178,11 @@ static inline int pci_read_config_dword(struct pci_dev *p, int o, u32 *v) { retu
 #define pci_write_config_dword(p, o, v) lx_pci_write(p, o, 4, v)
 int lx_pcie_capability(struct pci_dev *, int reg, u16 *);
 #define pcie_capability_read_word(p, r, v) lx_pcie_capability(p, r, v)
+int lx_pcie_capability_set(struct pci_dev *, int reg, u16 bits);
+#define pcie_capability_set_word(p, r, v) lx_pcie_capability_set(p, r, v)
+/* The host puts the function to rest itself after the driver has ended. */
+#define PCI_D3hot 3
+#define pci_set_power_state(p, s) ((void)(p), (void)(s))
 int lx_pci_ext_capability(struct pci_dev *, int id);
 #define pci_find_ext_capability(p, i) lx_pci_ext_capability(p, i)
 #define pci_upstream_bridge(p) ((struct pci_dev *)NULL)
@@ -185,6 +192,7 @@ int lx_pci_ext_capability(struct pci_dev *, int id);
 #define PCI_EXP_LNKCTL_ASPM_L1 2
 #define PCI_EXP_LNKCTL_CLKREQ_EN 0x100
 #define PCI_EXP_DEVCTL2_LTR_EN 0x400
+#define PCI_EXP_DEVCTL2_COMP_TMOUT_DIS 0x10
 #define PCI_EXT_CAP_ID_L1SS 0x1e
 #define PCI_L1SS_CTL1 8
 #define PCI_L1SS_CTL1_L1SS_MASK 0xf
@@ -211,6 +219,11 @@ struct firmware { size_t size; const u8 *data; void *priv; };
 int lx_firmware(const struct firmware **, const char *);
 #define request_firmware(f, n, d) ((void)(d), lx_firmware(f, n))
 #define firmware_request_nowarn(f, n, d) ((void)(d), lx_firmware(f, n))
+typedef void (*lx_firmware_callback)(const struct firmware *, void *);
+void lx_firmware_closing(bool closing);
+int lx_request_firmware(const char *, void *, lx_firmware_callback);
+#define request_firmware_nowait(module, event, name, dev, flags, arg, cb) \
+	((void)(dev), lx_request_firmware(name, arg, cb))
 void lx_firmware_release(const struct firmware *);
 #define release_firmware(f) lx_firmware_release(f)
 

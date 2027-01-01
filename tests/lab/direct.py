@@ -28,7 +28,7 @@ import shutil
 import subprocess
 import tempfile
 
-from graphics import BUFFERS, LIMIT, PROGRAMS, ROOT, commit
+from graphics import BUFFERS, LIMIT, ROOT, commit, i915_chip, programs
 from module_boot import linux_program
 
 LEFT_OUT = ("System/axe", "System/mxe", "System/Library/Models", "System/var/lxe/rootfs/opt",
@@ -46,7 +46,7 @@ def loader(work, build, params, module):
     return shutil.copy(target / "x86_64-unknown-uefi/release/anyos-uefi-boot.efi", work / "bootx64.efi")
 
 
-def add_programs(root, linux, driver):
+def add_programs(root, linux, driver, chip):
     """The tests run by themselves once the card is ready. Only known services
     are started, so they take the place of one that no test needs."""
     rootfs = root / "System/var/lxe/rootfs"
@@ -59,7 +59,7 @@ def add_programs(root, linux, driver):
     subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
                     "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none", "-DLINUX", "-DQUIET",
                     ROOT / "tests/drivers/idle.S", "-o", service], check=True)
-    (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *PROGRAMS]) + "\n")
+    (rootfs / "commands").write_text("\n".join(["output /graphics-test.log", "/dev/dri/renderD128", LIMIT, "/usr/bin/buffers", *programs(chip)]) + "\n")
 
 
 def hide_builder(raw):
@@ -85,9 +85,12 @@ def main():
     parser.add_argument("--driver", choices=TITLES, default="i915")
     parser.add_argument("--screen", default="memory", help="use this connector although no monitor answers there, such as HDMI-A-1")
     parser.add_argument("--programs", type=Path, metavar="ROOT", help="run the 3D tests, ROOT comes from linux_root.py")
+    parser.add_argument("--i915-chip", type=i915_chip, help="require this Intel chip on the EGL render node")
     parser.add_argument("--quiet", action="store_true", help="the driver writes no more than usual")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.i915_chip and (args.driver != "i915" or not args.programs):
+        parser.error("--i915-chip requires --programs and i915")
     build, out = args.build.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     title, params = TITLES[args.driver]
@@ -110,7 +113,7 @@ def main():
         for name, text in (("screen", args.screen), ("desktop", "1"), *(() if args.quiet else (("debug", "1"),))):
             (settings / f"linuxkpi-{name}").write_text(text)
         if args.programs:
-            add_programs(root, args.programs, args.driver)
+            add_programs(root, args.programs, args.driver, args.i915_chip)
         (work / "boot.cfg").write_text(f"timeout=3\ndefault=0\n\n[{title}]\nkernel=0\nparams={params}\n")
         common = [build / "buildsystem/mkimage", "--kernel", build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
                   "--image-size", "4096", "--sysroot", root, "--reset"]

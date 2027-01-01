@@ -82,6 +82,8 @@ jobs:
             libs/libprep
             libs/libtls
             libs/libwindrivers
+            libs/libzip
+            libs/libuserdirs
             libs/libsyscall
             libs/stdlib
             libs/libhttp_client
@@ -229,6 +231,8 @@ jobs:
             libs/libprep
             libs/libtls
             libs/libwindrivers
+            libs/libzip
+            libs/libuserdirs
             libs/libsyscall
             libs/stdlib
             libs/libhttp_client

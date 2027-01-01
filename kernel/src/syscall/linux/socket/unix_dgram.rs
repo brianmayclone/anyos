@@ -116,7 +116,7 @@ impl Datagram {
         self.deliver(id, entry, name, nonblock, |tx, from| {
             let info = anon_pipe::PacketInfo { pid, uid, gid, len: 0, rights: None, from };
             match anon_pipe::write_with_info(tx, &bytes, nonblock, true, info, true) {
-                anon_pipe::INTERRUPTED => Err(EINTR),
+                anon_pipe::INTERRUPTED => Err(ERESTARTSYS),
                 anon_pipe::FULL => Err(EAGAIN),
                 0 if len != 0 => Err(EAGAIN),
                 u32::MAX => Err(EPIPE),

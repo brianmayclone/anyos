@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Install with anyOS
+Exec=/usr/local/bin/xdg-open --installer %f
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;application/x-msdownload;application/x-msi;application/vnd.debian.binary-package;application/x-debian-package;

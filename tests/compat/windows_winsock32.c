@@ -7,12 +7,16 @@ typedef uintptr_t Handle;
 typedef struct { uint16_t family, port; U address, zero[2]; } Address;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
+API int SetHandleInformation(uintptr_t, U, U);
+API int GetHandleInformation(uintptr_t, U *);
 API int WSAStartup(uint16_t, void *);
 API int WSACleanup(void);
 API int WSAGetLastError(void);
 API Handle socket(int, int, int);
 API Handle WSASocketA(int, int, int, const void *, U, U);
 API Handle WSASocketW(int, int, int, const void *, U, U);
+API int WSAEnumProtocolsA(const int *, void *, U *);
+API int WSAEnumProtocolsW(const int *, void *, U *);
 API int closesocket(Handle);
 API int ioctlsocket(Handle, U, U *);
 API int WSAIoctl(Handle, U, void *, U, void *, U, U *, void *, void *);
@@ -465,11 +469,54 @@ static void refused_connect(void) {
 }
 #endif
 
+// Entries of 628 or 372 bytes. Words 19, 22 and 23 hold family, type, protocol.
+static void protocol_list(void) {
+    static const int tcp[] = {6, 0}, none[] = {1, 0}, both[] = {17, 6, 17, 0};
+    static U wide[2 * 157 + 1], narrow[2 * 93 + 1];
+    U size = 0;
+    if (WSAEnumProtocolsW(0, 0, &size) != -1 || WSAGetLastError() != 10055 || size != 2 * 628)
+        ExitProcess(130);
+    size = 627;
+    if (WSAEnumProtocolsW(tcp, wide, &size) != -1 || WSAGetLastError() != 10055 || size != 628 || wide[0])
+        ExitProcess(131);
+    wide[157] = 0x55aa;
+    if (WSAEnumProtocolsW(tcp, wide, &size) != 1 || wide[157] != 0x55aa || wide[19] != 2 || wide[22] != 1 ||
+        wide[23] != 6 || !(wide[0] & 2) || wide[0] & 0x20001 || wide[10] != 1 || ((uint16_t *)wide)[58] != 'M')
+        ExitProcess(132);
+    if (WSAEnumProtocolsW(none, wide, &size) || WSAEnumProtocolsW(0, wide, 0) != -1 || WSAGetLastError() != 10014)
+        ExitProcess(133);
+    size = sizeof wide;
+    if (WSAEnumProtocolsW(both, wide, &size) != 2 || wide[157 + 22] != 2 || wide[157 + 23] != 17 ||
+        !(wide[157] & 1)) ExitProcess(134);
+    size = sizeof narrow;
+    if (WSAEnumProtocolsA(0, narrow, &size) != 2 || narrow[93 + 23] != 17 || ((char *)(narrow + 93))[116] != 'M')
+        ExitProcess(135);
+    int kind = 0, len = 4;
+    Handle h = WSASocketW(-1, -1, -1, wide + 157, 0, 1);
+    if (h == UINTPTR_MAX || getsockopt(h, 0xffff, 0x1008, &kind, &len) || kind != 2 || closesocket(h))
+        ExitProcess(136);
+    // Another number, provider, family, type or protocol is no entry of this list.
+    static const U changed[] = {9, 5, 8, 19, 22, 23};
+    for (U i = 0; i < sizeof changed / sizeof *changed; ++i) {
+        U old = wide[changed[i]];
+        wide[changed[i]] ^= 3;
+        if (WSASocketW(-1, -1, -1, wide, 0, 1) != UINTPTR_MAX || WSAGetLastError() != 10045) ExitProcess(137);
+        wide[changed[i]] = old;
+    }
+    if ((h = WSASocketW(-1, -1, -1, wide, 0, 1)) == UINTPTR_MAX) ExitProcess(138);
+    // libuv turns inheritance off for every socket. It is always off.
+    U inherit = 9;
+    if (!SetHandleInformation(h, 1, 0) || !GetHandleInformation(h, &inherit) || inherit ||
+        SetHandleInformation(h, 1, 1) || closesocket(h) || SetHandleInformation(h, 1, 0)) ExitProcess(139);
+}
+
 void mainCRTStartup(void) {
     U data[102];
+    if (WSAEnumProtocolsW(0, 0, data) != -1 || WSAGetLastError() != 10093) ExitProcess(3);
     if (socket(2, 1, 0) != UINTPTR_MAX || WSAGetLastError() != 10093 ||
         WSAStartup(0x202, data) || socket(2, 3, 0) != UINTPTR_MAX || WSAGetLastError() != 10044)
         ExitProcess(1);
+    protocol_list();
     datagram_options();
 #ifdef _M_IX86
     refused_connect();

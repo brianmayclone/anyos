@@ -25,7 +25,7 @@ def main():
     qmp = str(out / "qmp")
     with boot(args, args.image, qmp=qmp) as guest:
         log = guest.log.read_bytes()
-        found = re.search(rb"PS/2 mouse (\d) answers (.*)", log)
+        found = re.search(rb"PS/2 port: mouse (\d) answers (.*)", log)
         check(b"PS/2 mouse initialized (IRQ12 registered=true)" in log, "no mouse")
         # Only with ANYOS_PS2_SYNAPTICS
         print(found[0].decode().strip() if found else "asked nothing", flush=True)

@@ -6,17 +6,44 @@ anyMail zeigt im breiten Layout links die Postfächer, in der Mitte die Nachrich
 
 Beim ersten Start öffnet sich die Kontowahl. Für Microsoft 365 und Exchange Server gelten die [Hinweise zur Einrichtung](entra.md). Zum Ausprobieren können Administratoren einmalig ein lokales Beispielpostfach auswählen.
 
-In der Symbolleiste kannst du Nachrichten abrufen, eine neue Nachricht verfassen und dem Absender antworten. Im Menü **Nachricht** findest du auch **Allen antworten**, **Weiterleiten**, **Ins Archiv verschieben** und **Löschen**. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** lassen sich Filter einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
+In der Symbolleiste kannst du Nachrichten abrufen, eine neue Nachricht verfassen und dem Absender antworten. Im Menü **Nachricht** findest du auch **Allen antworten**, **Weiterleiten**, **Ins Archiv verschieben** und **Löschen**. Beim Verweilen auf einem Symbol erscheint dessen Funktion. Über **…** kannst du Kategorien einblenden, Kontakte öffnen und Konten verwalten. Die Suche bleibt direkt erreichbar.
 
 Im Nachrichtenkopf öffnet **…** die Textansicht, Kopier- und Exportfunktionen. Anhänge haben ein eigenes Menü zum Öffnen und Speichern. Ein Klick auf die Überschrift zeigt alle Anhänge als Liste oder in einer niedrigen Vorschau als Auswahlmenü. Auch **+2** oder eine andere Zahl öffnet das Menü. Ein Häkchen kennzeichnet ausgewählte Dateien. Ein weiterer Klick hebt die Auswahl der jeweiligen Datei auf.
 
+Beim Schreiben kannst du Dateien aus dem Finder oder vom Schreibtisch
+ins Nachrichtenfenster ziehen. Die Dateinamen bleiben dabei erhalten.
+So kannst du etwa `Brief neu.txt` und `Brief%20neu.txt` als zwei verschiedene
+Anhänge hinzufügen. Mit `Strg+S` speicherst du die Nachricht samt Anhängen
+als Entwurf.
+
 Der [MCP-Zugang](anymail-mcp.md) ist separat dokumentiert.
+
+## Unterhaltungen
+
+Eine neue Antwort rückt die ganze Unterhaltung nach oben. Zusammengehörige Nachrichten bleiben auch bei geändertem Betreff beieinander, wenn die Antwort auf eine frühere Nachricht verweist. Für die zeitliche Reihenfolge berücksichtigt anyMail die Zeitzonen.
+
+Mit `J` und `K` gehst du in der angezeigten Reihenfolge durch die Liste. Antworten sind unter der zugehörigen Nachricht eingerückt. Findet die Suche nur eine einzelne Antwort, steht diese ohne Einrückung in der Trefferliste.
+
+## Gemeinsamer Posteingang
+
+Wenn du mehrere Konten eingerichtet hast, findest du links den **Gemeinsamen Posteingang**. Er zeigt die lokal gespeicherten Nachrichten aller Posteingänge. Beim Antworten wählt anyMail das Konto aus, das die Nachricht empfangen hat.
+
+Änderungen an Lesestatus und Stern gelten hier nur für die aktuelle Ansicht. Öffne den Posteingang des jeweiligen Kontos, um eine Nachricht dauerhaft zu markieren, zu verschieben oder zu löschen.
 
 ## Suche und Filter
 
-Die Suche im aktuellen Ordner berücksichtigt Betreff, Vorschautext und die Nachrichtenkennungen im Feld `References`. Bei Absendern und Empfängern im Feld **An** sucht anyMail sowohl im Namen als auch in der E-Mail-Adresse. **Cc** und **Bcc** gehören nicht zu dieser Suche.
+Über **… → Kategorien im Posteingang** blendest du die Kategorien über der Nachrichtenliste ein oder aus. Wähle **Primär**, **Transaktionen**, **Updates** oder **Werbung**, um nur diese Nachrichten zu sehen. **Alle** hebt die Kategorieauswahl auf. Bei wenig Platz zeigt anyMail nur die Symbole. Halte den Mauszeiger über ein Symbol, um den Namen zu lesen.
 
-Über **…** in der Symbolleiste öffnest du die Filterleiste. **Anhänge** beschränkt die Ergebnisse auf Nachrichten mit Anhang. **Nachrichtentext** durchsucht zusätzlich lokal gespeicherte Nachrichten ab einer Suchlänge von drei Bytes. Dabei können weitere Treffer erscheinen und sich in bestehende Unterhaltungen einordnen.
+Der Trichter schaltet einen zusätzlichen Filter ein oder aus. Klicke neben dem Trichter auf den aktiven Filter und wähle zum Beispiel **Mit Anhang**. Dieser Filter bleibt auch beim Wechsel zu **Alle** aktiv.
+
+Im Suchfeld kannst du die Vorschläge auf **Dieses Postfach** beschränken oder auf **Alle Postfächer** erweitern. Mit **Betreff** suchst du nur in der Betreffzeile. **Gesamter Text** berücksichtigt zusätzlich Vorschautext, Nachrichtenkennungen im Feld `References` sowie Namen und Adressen von Absendern und Empfängern im Feld **An**. **Cc** und **Bcc** gehören nicht zu dieser Suche. Ab drei Bytes Suchtext durchsucht anyMail auch lokal gespeicherte Nachrichtentexte. Weitere Treffer können deshalb nach und nach in der Liste erscheinen.
+
+## Nachricht exportieren
+
+Mit **Nachricht → Nachricht exportieren …** speicherst du das Original als
+`.eml`-Datei mit Kopfzeilen und Anhängen. Im Lesetab exportierst du die dort
+geöffnete Nachricht. Wechselst du zurück ins Postfach, gilt die Auswahl in
+der Liste.
 
 ## Drucken
 
@@ -26,7 +53,7 @@ Die Ausgabe enthält die Kopfzeilen und den Nachrichtentext. Bei reinen HTML-Nac
 
 ## Tastaturkürzel
 
-Die Kürzel sind in [main.rs](../apps/anymail/src/main.rs) (Hauptfenster),
+Die Kürzel sind in [events.rs](../apps/anymail/src/ui/events.rs) (Hauptfenster),
 [msgview.rs](../apps/anymail/src/msgview.rs) (Nachrichten-Tabs und -Fenster),
 [compose_win.rs](../apps/anymail/src/compose_win.rs) (Verfassen) und
 [format_bar.rs](../apps/anymail/src/ui/format_bar.rs) (Formatierung) umgesetzt.

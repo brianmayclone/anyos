@@ -43,6 +43,15 @@ TOLD([self nextResponder])
   return [self isKindOfClass:[NSView class]] ? NSAccessibilityFrameInView((NSView *)self, [(NSView *)self bounds]) : NSZeroRect;
 }
 @end
+// For a view, the focus of a reader is that of the keyboard.
+@implementation NSView (MXEAccessibilityFocus)
+- (BOOL)isAccessibilityFocused { return [[self window] firstResponder] == self; }
+- (void)setAccessibilityFocused:(BOOL)y {
+  NSWindow *w = [self window];
+  if (y && [self acceptsFirstResponder]) [w makeFirstResponder:self];
+  if (!y && [self isAccessibilityFocused]) [w makeFirstResponder:nil];
+}
+@end
 @implementation NSCell (NSAccessibility)
 TOLD([self controlView])
 - (NSRect)_shownFrame { return [[self controlView] _shownFrame]; }

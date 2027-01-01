@@ -86,35 +86,6 @@ EXPORT u32 GetFullPathNameA(const char *path, u32 capacity, char *out, char **pa
     return bytes;
 }
 
-// The length of a root that the path functions must not shorten.
-extern long PathCchSkipRoot(const u16 *, const u16 **);
-static uintptr_t root(const u16 *path) {
-    const u16 *end;
-    return PathCchSkipRoot(path, &end) >= 0 ? (uintptr_t)(end - path) : 0;
-}
-// S_OK when something was removed, S_FALSE otherwise.
-EXPORT u32 PathCchRemoveBackslash(u16 *path, uintptr_t units) {
-    uintptr_t n = 0;
-    if (!path || !units || units > 0x8000) return 0x80070057;
-    while (n < units && path[n]) ++n;
-    if (n == units) return 0x80070057;
-    if (!n || path[n - 1] != '\\' || n <= root(path)) return 1;
-    path[n - 1] = 0;
-    return 0;
-}
-EXPORT u32 PathCchRemoveFileSpec(u16 *path, uintptr_t units) {
-    uintptr_t n = 0;
-    if (!path || !units || units > 0x8000) return 0x80070057;
-    while (n < units && path[n]) ++n;
-    if (n == units) return 0x80070057;
-    uintptr_t keep = root(path), end = n;
-    while (end > keep && path[end - 1] != '\\') --end;
-    while (end > keep && path[end - 1] == '\\') --end;
-    if (end == n) return 1;
-    path[end] = 0;
-    return 0;
-}
-
 // The ANSI code page of WXE is UTF-8 or a single-byte page, without lead bytes.
 EXPORT int IsDBCSLeadByte(unsigned char value) { return (void)value, 0; }
 EXPORT int IsDBCSLeadByteEx(u32 page, unsigned char value) {

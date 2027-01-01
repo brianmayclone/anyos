@@ -12,7 +12,7 @@ use ui::Widget;
 anyos_std::entry!(main);
 
 const CLOCK_W: u32 = 300;
-const DIAL: u32 = 160;
+const DIAL: u32 = 152;
 const WORLD_W: u32 = 284;
 /// Fits on 1920 x 1080 at 200 % without scrolling.
 const COLUMN_H: u32 = 396;
@@ -290,7 +290,7 @@ fn render_clock() {
     let tc = ui::theme::colors();
     let px = |value: i32| ui::dpi::edge(value, a.scale);
     let center = px(DIAL as i32 / 2);
-    let radius = px(84);
+    let radius = center - px(1);
     let point = |index: usize, length: i32| {
         (
             center + SIN60[index] * length / 10000,
@@ -311,11 +311,11 @@ fn render_clock() {
         }
     }
 
-    let (x, y) = point(((hour % 12) * 5 + minute / 12) as usize, px(43));
+    let (x, y) = point(((hour % 12) * 5 + minute / 12) as usize, px(39));
     canvas.draw_thick_line(center, center, x, y, tc.text, px(4) as u32);
-    let (x, y) = point(minute as usize % 60, px(63));
+    let (x, y) = point(minute as usize % 60, px(56));
     canvas.draw_thick_line(center, center, x, y, tc.text, px(3) as u32);
-    let (x, y) = point(second as usize % 60, px(73));
+    let (x, y) = point(second as usize % 60, px(65));
     let (tail_x, tail_y) = point(second as usize % 60, -px(15));
     canvas.draw_thick_line(tail_x, tail_y, x, y, tc.destructive, px(1) as u32);
     canvas.fill_circle(center, center, px(4), tc.destructive);
@@ -344,6 +344,8 @@ fn render_clock() {
     let name = t(months.get(month.wrapping_sub(1) as usize).unwrap_or(&""));
     let date = match i18n::lang() {
         "de" | "gsw" => format!("{}. {}", day, name),
+        "es" => format!("{} de {}", day, name.to_lowercase()),
+        "pl" => format!("{} {}", day, i18n::polish_month(month as u32)),
         "fr" | "it" => format!("{} {}", day, name.to_lowercase()),
         _ => format!("{} {}", name, day),
     };
@@ -454,7 +456,7 @@ fn main() {
     let right = ui::View::new();
     right.set_size(WORLD_W, COLUMN_H);
     let dial = ui::Canvas::new(DIAL, DIAL);
-    dial.set_position((CLOCK_W - DIAL) as i32 / 2, 8);
+    dial.set_position((CLOCK_W - DIAL) as i32 / 2, 16);
     left.add(&dial);
     let time = label("", 0, 170, CLOCK_W, 34, 27);
     time.set_text_align(ui::TEXT_ALIGN_CENTER);

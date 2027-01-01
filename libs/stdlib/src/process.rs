@@ -193,23 +193,35 @@ pub const SIGCONT: u32 = 18;
 ///
 /// This function does not return.
 pub fn shutdown() -> ! {
-    syscall1(SYS_SHUTDOWN, 0);
-    loop {}
+    request_power_off(false);
+    refused()
 }
 
 /// Reboot the system. Requires `CAP_SYSTEM`.
 ///
 /// This function does not return.
 pub fn reboot() -> ! {
-    syscall1(SYS_SHUTDOWN, 1);
-    loop {}
+    request_power_off(true);
+    refused()
+}
+
+/// Like `shutdown` and `reboot`, but returns when the kernel refuses it.
+pub fn request_power_off(restart: bool) {
+    syscall1(SYS_SHUTDOWN, restart as u64);
+}
+
+/// The caller has no way on, but must not keep a processor busy either.
+fn refused() -> ! {
+    loop {
+        sleep(1000);
+    }
 }
 
 /// Like `shutdown` and `reboot`, for the program that has already drawn the
 /// last picture: the kernel leaves it on the screen.
 pub fn power_off(restart: bool) -> ! {
     syscall1(SYS_SHUTDOWN, 2 | restart as u64);
-    loop {}
+    refused()
 }
 
 /// Fork the current process. Returns:
@@ -317,7 +329,15 @@ pub fn wxe_spawn_service(path: &str, args: &str) -> u32 {
 /// many folders could not be read.
 pub fn wxe_adopt() -> Option<[u32; 3]> {
     let mut counts = [0u32; 3];
-    (syscall1(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64) == 0).then_some(counts)
+    (syscall2(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64, 0) == 0).then_some(counts)
+}
+
+/// Close the Windows programs that older versions left open to all accounts.
+/// Only root may do this. Returns how many entries changed, how many files stay
+/// because they have several names, and how many programs stay open.
+pub fn wxe_close_programs() -> Option<[u32; 3]> {
+    let mut counts = [0u32; 3];
+    (syscall2(SYS_WXE_ADOPT, counts.as_mut_ptr() as u64, 1) == 0).then_some(counts)
 }
 
 /// A request to the registry of Windows programs, see the kernel module
@@ -419,23 +439,28 @@ pub fn release_services() -> u32 {
 ///
 /// For non-app binaries, use [`spawn`] directly.
 pub fn launch_app(path: &str, args: &str) -> u32 {
-    launch_app_impl(path, args, false)
+    launch_app_impl(path, args, "", false)
+}
+
+/// Like [`launch_app`], for arguments that can name files below `folder`.
+pub fn launch_app_in(folder: &str, path: &str, args: &str) -> u32 {
+    launch_app_impl(path, args, folder, false)
 }
 
 /// Keep stdout exclusively for structured transports such as MCP.
 pub fn launch_app_quiet_args(path: &str, args: &str) -> u32 {
-    launch_app_impl(path, args, true)
+    launch_app_impl(path, args, "", true)
 }
 
 pub fn launch_app_quiet(path: &str) -> u32 {
-    launch_app_impl(path, "", true)
+    launch_app_impl(path, "", "", true)
 }
 
 /// The permission dialog is open. The program starts when the user allows it.
 pub const LAUNCH_ASKING: u32 = u32::MAX - 3;
 
-fn launch_app_impl(path: &str, args: &str, wait: bool) -> u32 {
-    let Some(launch) = begin_launch(path, args) else {
+fn launch_app_impl(path: &str, args: &str, folder: &str, wait: bool) -> u32 {
+    let Some(launch) = begin_launch(path, args, folder) else {
         return u32::MAX;
     };
     // Wait for response (with timeout)
@@ -492,12 +517,13 @@ impl Drop for PendingLaunch {
 
 /// Like [`launch_app`], but returns at once.
 pub fn launch_app_async(path: &str, args: &str) -> Option<PendingLaunch> {
-    begin_launch(path, args)
+    begin_launch(path, args, "")
 }
 
-fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
+fn begin_launch(path: &str, args: &str, folder: &str) -> Option<PendingLaunch> {
     use crate::ipc;
-    if path.len() >= ARGS_MAX || args.len() >= ARGS_MAX {
+    let folder = crate::args::request_folder(folder);
+    if path.contains(crate::args::PART_END) || path.len() >= ARGS_MAX || args.len() >= ARGS_MAX || folder.len() > crate::fs::PATH_MAX {
         return None;
     }
     const CMD_LAUNCH_APP: u32 = 0x5001;
@@ -507,8 +533,8 @@ fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
     let chan = ipc::evt_chan_create("sessionhost");
     let sub = ipc::evt_chan_subscribe(chan, EVT_LAUNCH_RESULT);
 
-    // Write "path\x1Fargs" into shared memory
-    let total_len = path.len() + 1 + args.len() + 1; // +1 separator, +1 null
+    // Write "path\x1Fargs" into shared memory, with a folder in front as "folder\x1F"
+    let total_len = folder.len() + 1 + path.len() + 1 + args.len() + 1; // separators and null
     let shm_size = if total_len < 512 {
         512
     } else {
@@ -528,7 +554,8 @@ fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
 
     let dst = addr as *mut u8;
     let mut pos = 0usize;
-    for &b in path.as_bytes() {
+    let front = if folder.is_empty() { "" } else { "\x1F" };
+    for b in folder.bytes().chain(front.bytes()).chain(path.bytes()) {
         unsafe {
             dst.add(pos).write_volatile(b);
         }
@@ -552,8 +579,8 @@ fn begin_launch(path: &str, args: &str) -> Option<PendingLaunch> {
 
     ipc::shm_unmap(shm_id);
 
-    // Send CMD_LAUNCH_APP: [cmd, our_sub_id, shm_id, 0, 0]
-    let request = [CMD_LAUNCH_APP, sub, shm_id, 0, 0];
+    // Send CMD_LAUNCH_APP: [cmd, our_sub_id, shm_id, 1 with a folder, 0]
+    let request = [CMD_LAUNCH_APP, sub, shm_id, u32::from(!folder.is_empty()), 0];
     ipc::evt_chan_emit(chan, &request);
 
     Some(PendingLaunch { chan, sub })
@@ -597,7 +624,9 @@ pub fn spawn_redirected(path: &str, args: &str, terminal: u32, stdin_pipe: u32, 
 /// Like spawn_piped_full, or like spawn_streams with `streams`, but output or
 /// errors go to files that this program has open for writing. The child writes
 /// into them itself and gets no other descriptor. With u32::MAX as output pipe
-/// and 0 as input, the rest is as with spawn_here.
+/// and streams false, inherit the remaining standard streams as with spawn_here.
+/// In this mode stdin_pipe is zero for inheritance or a readable file
+/// descriptor plus one (1 through 0xffff).
 pub fn spawn_files(
     path: &str, args: &str, stdout_pipe: u32, stdin_pipe: u32,
     output: Option<u32>, errors: Option<u32>, streams: bool,
@@ -723,6 +752,13 @@ pub fn get_capabilities() -> u32 {
 /// the same user on this computer when they listen. There is no way back.
 pub fn listen_only_locally() -> bool {
     syscall1(SYS_LOCAL_ONLY, 1) == 1
+}
+
+/// From now on this process and those that it starts have only their memory, the
+/// time and what is open already. There is no way back. A program does this
+/// before it handles pages of others. False if the kernel cannot do it.
+pub fn draw_only() -> bool {
+    syscall1(SYS_DRAW_ONLY, 1) == 1
 }
 
 /// Return the calling thread's user ID.

@@ -65,6 +65,7 @@ DISPATCH_IMPORT int WxeRaiseWindow(uintptr_t);
 int WIN(BringWindowToTop, 4) BringWindowToTop(uintptr_t h) {
     if (!h || GetWindowThreadProcessId(h, NULL) != me() || !WxeRaiseWindow(h))
         return fail(1400);
+    wxe_child_layer(h, 1);
     return 1;
 }
 int WIN(SetForegroundWindow, 4) SetForegroundWindow(uintptr_t h) {
@@ -114,7 +115,7 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
         if (!++next_serial)
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
-                        .style = style, .extended = extended, .tid = me(), .serial = next_serial,
+                        .style = style, .extended = extended, .tid = me(), .serial = next_serial, .drawn = ++highest_layer,
                         .owner_button = owner_button, .edit = edit, .class_name = class_name};
     }
     leave();
@@ -223,6 +224,7 @@ static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
 }
 
 #include "derived64.h"
+#include "static_box.h"
 static void register_named(uintptr_t name, int wide);
 static uintptr_t make_carrier(uintptr_t parent, u32 style);
 static uintptr_t settle_carrier(uintptr_t h, uintptr_t parent, uintptr_t carrier);
@@ -254,7 +256,7 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (class_equals(cls, #S[0] == 'W', "mdiclient")) register_mdi(); \
         if (cls == 0x83 || cls == 0x84) cls = (uintptr_t)wxe_control_name((int)cls - 0x80, #S[0] == 'W'); \
         register_named(cls, #S[0] == 'W'); /* drawn in the process, unlike the other controls */ \
-        if (!(style & 0x40000000) && control_index(cls, #S[0] == 'W') == 2) { \
+        if (control_index(cls, #S[0] == 'W') == 2 && own_static_box(style, title, #S[0] == 'W')) { \
             register_named((uintptr_t)L"WxeStatic", 1); \
             cls = #S[0] == 'W' ? (uintptr_t)L"WxeStatic" : (uintptr_t)"WxeStatic"; \
         } \
@@ -273,7 +275,9 @@ static uintptr_t keep_parent(uintptr_t h, uintptr_t parent, u32 serial) {
         if (carrier) h = settle_carrier(h, parent, carrier); \
         h = keep_parent(h, parent, above); \
         if (!h) return h; \
-        if (wxe_starts_behind(h, style)) WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS); \
+        if (wxe_starts_behind(h, style)) { \
+            if (WxeSetWindowPos(h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS)) wxe_child_layer(h, 0); \
+        } \
         const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, asked, ex}; \
         if (own.base < 0 && derived_class(asked, #S[0] == 'W', module, style).base >= 0) { \
             /* The first window of the class told us what it is. Replace it. */ \
@@ -331,6 +335,42 @@ u32 SetTextAlign(uintptr_t, u32);
 int SetBkMode(uintptr_t, int);
 int ExtTextOutW(uintptr_t, int, int, unsigned, const void *, const u16 *, unsigned, const int *);
 int DrawTextW(uintptr_t, const u16 *, int, void *, unsigned);
+
+uintptr_t GetStockObject(int);
+u32 GetDpiForWindow(uintptr_t);
+#include "control_measure.h"
+
+// BCM_GETIDEALSIZE for single-line text buttons. Read the original caption
+// from the widget host without dispatching another subclass message.
+static int button_ideal_size(uintptr_t h, uintptr_t font, u32 style, int *size) {
+    u32 kind = style & 15;
+    int choice = (kind >= 2 && kind <= 6) || kind == 9;
+    if (!size || (style & 0x20c0) || (kind > 6 && kind != 9)) return 0;
+    int length = WxeNativeTextLengthW(h);
+    if (length < 0 || length > 4096) return 0;
+    u16 *text = malloc((length + 1) * sizeof *text);
+    if (!text) return 0;
+    int count = WxeNativeGetTextW(h, text, length + 1);
+    if (count != length) { free(text); return 0; }
+    // A single ampersand marks a mnemonic. A pair displays one ampersand.
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        if (text[i] == '&' && ++i == count) break;
+        text[n++] = text[i];
+    }
+    text[n] = 0;
+    int height;
+    int width = text_width(font, n ? text : L"Ag", &height);
+    free(text);
+    if (height <= 0 || width <= 0) return 0;
+    // Match anyUI's choice indicator and push button caption padding.
+    int dpi = (int)GetDpiForWindow(h);
+    if (dpi <= 0) dpi = 96;
+    int indicator = (20 * dpi + 48) / 96;
+    size[0] = (n ? width : 0) + ((choice ? 28 : 34) * dpi + 48) / 96;
+    size[1] = choice ? (height < indicator ? indicator : height) : height + (8 * dpi + 48) / 96;
+    return 1;
+}
 
 // WM_PRINT uses the caller's HDC, including its mapping and clip. Query the
 // native edit for its current text without exposing the HDC to the host.
@@ -426,11 +466,30 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
     }
     return native_message(h, m, w, l, wide);
 }
+#include "edit_stream.h"
 // The control itself, behind any procedure of the program.
 static uintptr_t native_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
         Window64 *b = binding(h);
+        if (m == 0x1601 && b && !b->proc && b->class_name == control_names[0]) {
+            uintptr_t font = b->font;
+            u32 style = b->style;
+            leave();
+            return button_ideal_size(h, font, style, (int *)l);
+        }
+        // EM_STREAMIN with SF_RTF. Leave text streams and EM_STREAMOUT
+        // on the existing path. The callback may itself send messages.
+        if (m == 0x449 && w == 2 && b && !b->proc && b->edit && b->tid == me()
+            && b->class_name && b->class_name != control_names[1]) {
+            u32 serial = b->serial;
+            leave();
+            EditStream *stream = (EditStream *)l;
+            int units = edit_stream_in(h, 2, stream);
+            if ((!stream || stream->error) && window_serial(h) == serial)
+                WxeEditLoadFailed(h);
+            return units;
+        }
         // The native host handles tab traversal, but GWL_STYLE lives here.
         if (m == 0xf1 && w <= 1 && b && b->tid == me() && !b->proc &&
             (b->style & 15) == 9 && is_button((uintptr_t)b->class_name, 1))
@@ -657,6 +716,8 @@ int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int 
     }
     u32 layout = wxe_child_layout(h, p.after, p.flags) | (popup ? 0x80000000u : 0);
     int result = WxeSetWindowPos(h, p.after, p.x, p.y, p.w, p.h, layout);
+    if (result && layout & SWP_BEHIND_SIBLINGS) wxe_child_layer(h, 0);
+    if (result && layout & SWP_ABOVE_SIBLINGS) wxe_child_layer(h, 1);
     if (result && measure_later && (p.flags & 0x20)) client_frame(h, root, style);
     if (result && serial) {
         if (measured && GetWindowRect(h, after_rect)) {
@@ -693,7 +754,7 @@ typedef struct {
     u32 flags, serial;
 } Placement;
 typedef struct {
-    uintptr_t handle, parent;
+    uintptr_t handle;
     u32 tid, count;
     Placement items[WINDOWS];
 } PositionBatch;
@@ -746,13 +807,12 @@ uintptr_t WIN(DeferWindowPos, 32)
         return fail(6);
     }
     Window64 *window = hwnd ? binding(hwnd) : NULL;
-    if (!window || window->tid != tid || (b->count && window->parent != b->parent) || b->count == WINDOWS) {
+    if (!window || window->tid != tid || b->count == WINDOWS) {
         positions[handle % 32] = NULL;
         leave();
         free(b);
         return fail(1400);
     }
-    b->parent = window->parent;
     b->items[b->count++] = (Placement){hwnd, after, x, y, w, h, flags, window->serial};
     leave();
     return handle;
@@ -850,6 +910,21 @@ __attribute__((noinline)) static void end_children_elsewhere(uintptr_t h) {
         if (!SendMessageTimeoutW(found[i], END_WINDOW, serials[i], 0, 0, END_PATIENCE_MS, NULL))
             SendNotifyMessageW(found[i], END_WINDOW, serials[i], 0);
 }
+// A control of the desktop has no procedure that would tell the windows inside
+// of it. They end one by one before it does.
+static void end_inside_control(uintptr_t h) {
+    for (uintptr_t last = 0;;) {
+        uintptr_t child = 0;
+        enter();
+        const Window64 *own = binding(h);
+        if (!own || !own->proc)
+            for (unsigned i = 0; i < WINDOWS && !child; ++i)
+                if (bindings[i].proc && bindings[i].tid == me() && bindings[i].child_of == h) child = bindings[i].h;
+        leave();
+        if (!child || child == last || !DestroyWindow(child)) return;
+        last = child;
+    }
+}
 int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     if (wxe_departing(h)) return wxe_end_early(h); // from a WM_DESTROY of this tree
     enter();
@@ -857,6 +932,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
     leave();
     if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
+    if (h && GetWindowThreadProcessId(h, NULL) == me()) end_inside_control(h);
     Placement64 last = {.length = sizeof last};
     if (serial && GetWindowPlacement(h, &last)) {
         enter();

@@ -323,9 +323,7 @@ impl GitPanel {
             let node = self.tree.add_child(root, &format!("{name}   {folder}"));
             self.tree.set_node_text_color(node, tc.text);
             let (icon, color) = status_icon(file.status);
-            if let Some(icon) = ui::Icon::system(icon, IconType::Outline, color, 16) {
-                self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-            }
+            self.tree.set_node_symbol(node, icon, color);
             let menu = match file.status {
                 FileStatus::Conflicted => &self.conflict_menu,
                 _ if file.staged => &self.staged_menu,

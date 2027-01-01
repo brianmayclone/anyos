@@ -11,6 +11,7 @@ use super::tcb::*;
 use super::util::{
     insert_slot_hash, is_seq_gt, is_seq_gte, is_seq_lte, remove_slot_hash, send_rst,
 };
+use crate::ipc::watch::{notify, Source};
 use crate::net::types::Ipv6Addr;
 use core::sync::atomic::Ordering;
 
@@ -29,6 +30,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
     // Process segment under lock, collect deferred sends and wake TIDs.
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
+    let (mut changed, mut accepts) = (None, None);
     let mut pending = None;
     let mut repeat = None;
     let mut sack = super::sack::Blocks::default();
@@ -209,6 +211,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
             }
             remove_slot_hash(stack, table, idx);
             drop(conns);
+            notify(Source::Tcp(idx as u32));
             if wake_tid != 0 {
                 crate::task::scheduler::try_wake_thread(wake_tid);
             }
@@ -229,7 +232,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
         // SynReceived needs access to both tcb AND the parent listener in table,
         // so handle it separately to avoid double-mutable-borrow.
         let match_result = if state == TcpState::SynReceived {
-            handle_syn_received(idx, &seg, table, &mut wake_listener_tid)
+            handle_syn_received(idx, &seg, table, &mut wake_listener_tid, &mut accepts)
         } else {
             let tcb = match table[idx].as_mut() {
                 Some(t) => t,
@@ -340,6 +343,7 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
             if match_result.is_some() {
                 sack = super::sack::report(tcb, seg.seq);
             }
+            changed = Some(idx as u32);
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -356,6 +360,9 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
         if !crate::task::scheduler::try_wake_thread(wake_tid) {
             crate::task::scheduler::try_wake_thread(wake_tid);
         }
+    }
+    for id in changed.into_iter().chain(accepts) {
+        notify(Source::Tcp(id));
     }
     if wake_listener_tid != 0 {
         if !crate::task::scheduler::try_wake_thread(wake_listener_tid) {
@@ -537,6 +544,7 @@ fn handle_syn_received(
     seg: &TcpSegment,
     table: &mut [Option<Tcb>],
     wake_listener_tid: &mut u32,
+    accepts: &mut Option<u32>,
 ) -> Option<DeferredSend> {
     let tcb = match table[idx].as_mut() {
         Some(t) => t,
@@ -559,6 +567,7 @@ fn handle_syn_received(
             if let Some(lid) = parent {
                 if let Some(listener) = table[lid as usize].as_mut() {
                     listener.accept_epoch[family] = listener.accept_epoch[family].wrapping_add(1);
+                    *accepts = Some(lid as u32);
                     *wake_listener_tid = listener.waiting_tid;
                     listener.waiting_tid = 0;
                 }
@@ -604,6 +613,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
 
     let mut wake_tid: u32 = 0;
     let mut wake_listener_tid: u32 = 0;
+    let (mut changed, mut accepts) = (None, None);
     let mut pending = None;
     let mut repeat = None;
     let mut sack = super::sack::Blocks::default();
@@ -733,6 +743,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
             }
             remove_slot_hash(stack, table, idx);
             drop(conns);
+            notify(Source::Tcp(idx as u32));
             if wake_tid != 0 {
                 crate::task::scheduler::try_wake_thread(wake_tid);
             }
@@ -748,7 +759,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
         };
 
         let match_result = if state == TcpState::SynReceived {
-            handle_syn_received(idx, &seg, table, &mut wake_listener_tid)
+            handle_syn_received(idx, &seg, table, &mut wake_listener_tid, &mut accepts)
         } else {
             let tcb = match table[idx].as_mut() {
                 Some(t) => t,
@@ -792,6 +803,7 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
             if match_result.is_some() {
                 sack = super::sack::report(tcb, seg.seq);
             }
+            changed = Some(idx as u32);
             if tcb.waiting_tid != 0 {
                 wake_tid = tcb.waiting_tid;
                 tcb.waiting_tid = 0;
@@ -830,6 +842,9 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
         if !crate::task::scheduler::try_wake_thread(wake_tid) {
             crate::task::scheduler::try_wake_thread(wake_tid);
         }
+    }
+    for id in changed.into_iter().chain(accepts) {
+        notify(Source::Tcp(id));
     }
     if wake_listener_tid != 0 {
         if !crate::task::scheduler::try_wake_thread(wake_listener_tid) {

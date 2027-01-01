@@ -133,11 +133,26 @@ pub(super) fn of(mac: [u8; 6]) -> Option<NetConfig> {
 pub(crate) fn state(mac: [u8; 6]) -> Option<(NetConfig, u64)> {
     find(|l| l.mac.0 == mac, |l| (l.config(), l.generation))
 }
+/// Give an adapter a fixed address.
 pub(super) fn apply(generation: u64, ip: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Ipv4Addr) -> bool {
     find(|l| l.generation == generation, |l| {
+        super::lease::forget(l.mac);
         (l.ip, l.mask, l.gateway, l.dns) = (ip, mask, gateway, dns);
     })
     .is_some()
+}
+/// See `change_ipv4`.
+pub(super) fn change<T>(
+    generation: u64,
+    decide: impl FnOnce(MacAddr, super::Settings) -> (Option<super::Settings>, T),
+) -> Option<T> {
+    find(|l| l.generation == generation, |l| {
+        let (new, result) = decide(l.mac, [l.ip, l.mask, l.gateway, l.dns]);
+        if let Some(new) = new {
+            [l.ip, l.mask, l.gateway, l.dns] = new;
+        }
+        result
+    })
 }
 pub(super) fn names() -> Vec<String> {
     LINKS.lock().iter().map(|l| l.name.clone()).collect()
@@ -148,7 +163,10 @@ pub(super) fn configure(name: &str, fixed: Option<&super::interfaces::IfaceConfi
     let values = fixed.map_or((none, none, none, none), |p| {
         (p.address, p.netmask, p.gateway, p.dns)
     });
-    find(|l| l.name == name, |l| (l.ip, l.mask, l.gateway, l.dns) = values).is_some()
+    find(|l| l.name == name, |l| {
+        super::lease::forget(l.mac);
+        (l.ip, l.mask, l.gateway, l.dns) = values;
+    }).is_some()
 }
 pub(super) fn name(generation: u64) -> Option<String> {
     find(|l| l.generation == generation, |l| l.name.clone())

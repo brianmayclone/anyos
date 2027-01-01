@@ -1,6 +1,6 @@
 //! Terminals and `ioctl`.
 use super::{bits, bits_back, errno, get, put};
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
 
 const INPUT: &[(u32, u32)] = &[
     (0x1, libc::IGNBRK), (0x2, libc::BRKINT), (0x4, libc::IGNPAR), (0x8, libc::PARMRK),
@@ -84,6 +84,24 @@ pub unsafe extern "C" fn cfsetspeed(p: *mut u8, speed: u64) -> c_int {
     put(p, 56, speed);
     put(p, 64, speed);
     0
+}
+
+/// Once the last program on the other side is gone, macOS reports the end of the
+/// input to the owner of a terminal. Linux reports an input error instead.
+unsafe fn ended(fd: c_int, result: isize) -> isize {
+    if result != -1 || *libc::__errno_location() != libc::EIO {
+        return result;
+    }
+    let mut number: c_int = 0;
+    // Only the owner's side has a number.
+    let owner = libc::ioctl(fd, libc::TIOCGPTN as _, &mut number) == 0;
+    if owner { 0 } else { errno::fail(libc::EIO) as isize }
+}
+pub unsafe extern "C" fn read(fd: c_int, to: *mut c_void, size: usize) -> isize {
+    ended(fd, libc::read(fd, to, size))
+}
+pub unsafe extern "C" fn readv(fd: c_int, parts: *const libc::iovec, count: c_int) -> isize {
+    ended(fd, libc::readv(fd, parts, count))
 }
 
 pub unsafe extern "C" fn ioctl(fd: c_int, request: u64, arg: usize) -> c_int {

@@ -5,7 +5,7 @@ use crate::{
     t,
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use libdevices::{names, products};
+use libdevices::{icons, names, products};
 use anyos_std::{display, sys};
 
 pub struct Device {
@@ -19,6 +19,10 @@ pub struct Device {
     /// All identifiers of a PCI device, for Windows packages
     pub board: Option<libinf::Hardware>,
     pub properties: Vec<(&'static str, String)>,
+    /// Radio of a wireless network adapter
+    pub wireless: bool,
+    /// The built-in driver of such an adapter: why it does not run, if so
+    pub idle: Option<String>,
 }
 
 impl Device {
@@ -38,6 +42,17 @@ impl Device {
             hardware: None,
             board: None,
             properties: Vec::new(),
+            wireless: false,
+            idle: None,
+        }
+    }
+
+    /// The picture for its class, or a better one
+    pub fn picture(&self, state: Binding, size: u32) -> Vec<u32> {
+        if self.wireless {
+            icons::wireless(state, size)
+        } else {
+            icons::pixels(self.class, state, size)
         }
     }
 
@@ -129,7 +144,7 @@ fn hardware(devices: &mut Vec<Device>) {
             name.clone()
         } else if let Some(product) = products::product(p) {
             String::from(product)
-        } else if matches!(p.driver.as_str(), "" | "Driver module") {
+        } else if matches!(p.driver.as_str(), "" | "Driver module") || p.driver.contains(" graphics driver (") {
             products::name(p)
         } else {
             p.driver.clone()
@@ -140,6 +155,7 @@ fn hardware(devices: &mut Vec<Device>) {
             name,
             products::binding(p),
         );
+        d.wireless = p.class[..2] == [2, 0x80];
         platform_details::add(&mut d, p);
         d.hardware = Some(model::Hardware::Pci {
             location: [p.bus, p.device, p.function],

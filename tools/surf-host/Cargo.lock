@@ -96,6 +96,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -1808,6 +1809,8 @@ dependencies = [
  "brotli-decompressor",
  "libheap",
  "libsyscall",
+ "rustybuzz",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -1966,6 +1969,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
 name = "libwasm"
 version = "0.1.0"
 dependencies = [
@@ -1995,6 +2002,9 @@ dependencies = [
  "rsa",
  "sha1",
  "sha2 0.11.3",
+ "unicode-bidi",
+ "unicode-bidi-mirroring",
+ "unicode-segmentation",
 ]
 
 [[package]]

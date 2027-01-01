@@ -99,13 +99,6 @@ int WIN(GetLogicalProcessorInformationEx, 12) GetLogicalProcessorInformationEx(u
 }
 #endif
 
-#ifdef _M_IX86
-// The graphics queue has no priority classes.
-u32 WIN(D3DKMTSetProcessSchedulingPriorityClass, 8) D3DKMTSetProcessSchedulingPriorityClass(u32 process, u32 class) {
-    (void)process, (void)class;
-    return 0xc00000bb; // STATUS_NOT_SUPPORTED
-}
-#endif
 // One processor group and one NUMA node cover the whole computer.
 typedef struct {
     uintptr_t mask;
@@ -199,6 +192,9 @@ WIN(VirtualAllocExNuma, 24) void *VirtualAllocExNuma(uintptr_t process, void *ad
     }
     return VirtualAllocEx(process, address, size, kind, protect);
 }
+#ifndef _M_IX86
+#include "app_alloc.h"
+#endif
 size_t WIN(GetLargePageMinimum, 0) GetLargePageMinimum(void) { return 0; } // not supported
 int WIN(VirtualUnlock, 8) VirtualUnlock(void *address, size_t size) {
     (void)address;
@@ -303,13 +299,6 @@ int WIN(GetVolumeInformationW, 32)
 GetVolumeInformationW(const u16 *root, u16 *name, u32 room, u32 *serial, u32 *longest, u32 *flags, u16 *system,
                       u32 system_room) {
     return (int)wxe_call8(0x2d4, U(root), U(name), room, U(serial), U(longest), U(flags), U(system), system_room);
-}
-// No job object can be opened from here, and this process is in none.
-int WIN(QueryInformationJobObject, 20)
-QueryInformationJobObject(u32 job, u32 kind, void *out, u32 bytes, u32 *used) {
-    (void)kind, (void)out, (void)bytes;
-    if (used) *used = 0;
-    return fail(job ? 6 : 5);
 }
 #endif
 

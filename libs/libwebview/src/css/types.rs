@@ -105,6 +105,7 @@ pub enum MediaExpr {
     All(Vec<MediaExpr>),
     Any(Vec<MediaExpr>),
     Size(MediaSize, MediaCompare, f32),
+    Resolution(MediaCompare, f32),
     Scheme { dark: bool },
     /// `style(--name)` or `style(--name: value)` in a container query.
     Style { name: String, value: Option<String> },

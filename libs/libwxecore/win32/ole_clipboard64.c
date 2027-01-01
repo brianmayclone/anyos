@@ -1,25 +1,36 @@
 // SPDX-License-Identifier: MIT
-// PE32+: the clipboard as a data object, dragging and structured storage.
-#include "calls64.h"
+// OLE clipboard for PE32 and PE32+. The local data object can supply its
+// formats directly. For readers outside it, render HGLOBALs on publication.
+#include "dispatcher.h"
+typedef uint8_t u8;
+typedef uintptr_t Handle;
+typedef struct { const uintptr_t *vt; } Object;
+void *malloc(size_t);
+void free(void *);
+void *__stdcall GlobalAlloc(u32, size_t);
+void *__stdcall GlobalLock(void *);
+int __stdcall GlobalUnlock(void *);
 
 typedef struct { u16 clipboard; void *device; u32 aspect; int32_t index; u32 medium; } Format;
 typedef struct { u32 kind; void *memory; Object *owner; } Medium;
 typedef struct { const void *const *vt; u32 refs, count, at; Format list[32]; } Formats;
-void ReleaseStgMedium(Medium *);
-void CoTaskMemFree(void *);
-size_t GlobalSize(void *);
-void *GlobalFree(void *);
-int OpenClipboard(Handle);
-int CloseClipboard(void);
-int EmptyClipboard(void);
-Handle SetClipboardData(u32, void *);
-Handle GetClipboardData(u32);
-u32 EnumClipboardFormats(u32);
-int IsClipboardFormatAvailable(u32);
-u32 GetClipboardSequenceNumber(void);
-Handle CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, Handle, Handle, Handle, void *);
-int DestroyWindow(Handle);
-Handle CopyImage(Handle, u32, int, int, u32);
+_Static_assert(sizeof(Format) == (sizeof(void *) == 4 ? 20 : 32), "FORMATETC");
+_Static_assert(sizeof(Medium) == 3 * sizeof(void *), "STGMEDIUM");
+void __stdcall ReleaseStgMedium(Medium *);
+void __stdcall CoTaskMemFree(void *);
+size_t __stdcall GlobalSize(void *);
+void *__stdcall GlobalFree(void *);
+int __stdcall OpenClipboard(Handle);
+int __stdcall CloseClipboard(void);
+int __stdcall EmptyClipboard(void);
+Handle __stdcall SetClipboardData(u32, void *);
+Handle __stdcall GetClipboardData(u32);
+u32 __stdcall EnumClipboardFormats(u32);
+int __stdcall IsClipboardFormatAvailable(u32);
+u32 __stdcall GetClipboardSequenceNumber(void);
+Handle __stdcall CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, Handle, Handle, Handle, void *);
+int __stdcall DestroyWindow(Handle);
+Handle __stdcall CopyImage(Handle, u32, int, int, u32);
 
 static int same_id(const u32 *a, u32 first) {
     return a && a[0] == first && !a[1] && a[2] == 0xc0 && a[3] == 0x46000000;
@@ -33,11 +44,14 @@ static void *copy_memory(void *from, u32 flags) {
     if (to) {
         for (size_t i = 0; i < n; ++i) to[i] = in[i];
         GlobalUnlock(copy);
+    } else if (copy) {
+        GlobalFree(copy);
+        copy = NULL;
     }
     GlobalUnlock(from);
     return copy;
 }
-EXPORT void *OleDuplicateData(void *data, u16 format, u32 flags) {
+WIN(OleDuplicateData, 12) void *OleDuplicateData(void *data, u16 format, u32 flags) {
     if (!data) return NULL;
     if (format == 2) return (void *)CopyImage((Handle)data, 0, 0, 0, 0); // CF_BITMAP
     if (format == 3 || format == 9 || format == 14) return NULL; // metafiles and palettes
@@ -154,76 +168,159 @@ static const void *const clipboard_methods[] = {cb_query, cb_count, cb_count, cb
                                                 cb_set, cb_formats, cb_advise, cb_unadvise, cb_connections};
 static const void *const *clipboard_object = clipboard_methods;
 
-// The program's own object, as long as nobody changed the clipboard since.
-static Object *published;
-static u32 published_at;
-static void drop(Object *o) {
-    if (o) ((u32 (*)(void *))o->vt[2])(o);
+// A publication owns one COM reference. Pin this small wrapper while
+// obtaining a caller's reference: AddRef and Release can reenter OLE.
+typedef struct { Object *data; u32 sequence, refs; } Publication;
+static Publication *published;
+static char publishing;
+static void lock_publication(void) {
+    while (__atomic_test_and_set(&publishing, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
 }
-static u32 publish_format(Object *data, const Format *f) {
+static void unlock_publication(void) { __atomic_clear(&publishing, __ATOMIC_RELEASE); }
+static void retain(Object *o) { ((u32 (__stdcall *)(void *))o->vt[1])(o); }
+static void drop(Object *o) { ((u32 (__stdcall *)(void *))o->vt[2])(o); }
+static void unpin(Publication *p) {
+    if (p && !__atomic_sub_fetch(&p->refs, 1, __ATOMIC_ACQ_REL)) {
+        drop(p->data);
+        free(p);
+    }
+}
+static Publication *replace_publication(Publication *next) {
+    lock_publication();
+    Publication *old = published;
+    published = next;
+    unlock_publication();
+    return old;
+}
+static Publication *current_publication(void) {
+    lock_publication();
+    Publication *p = published;
+    if (p) __atomic_add_fetch(&p->refs, 1, __ATOMIC_RELAXED);
+    unlock_publication();
+    if (p && p->sequence != GetClipboardSequenceNumber()) {
+        unpin(p);
+        return NULL;
+    }
+    return p;
+}
+
+// Render before opening the clipboard. A failed provider leaves the previous
+// selection intact, and no application callback runs under the clipboard lock.
+typedef struct { u16 format; void *memory; } Rendered;
+enum { CAPACITY = 32 }; // clipboard64.h
+static u32 render(Object *data, const Format *f, Rendered *out) {
+    if (!(f->medium & 1)) return 0x80040069; // DV_E_TYMED
+    if (f->aspect != 1) return 0x8004006b; // DV_E_DVASPECT
     Medium m = {0};
     Format want = {f->clipboard, NULL, 1, -1, 1};
-    if (!(f->medium & 1) || f->aspect != 1) return 0;
-    if (((u32 (*)(void *, const Format *, Medium *))data->vt[3])(data, &want, &m)) return 0;
-    void *copy = m.kind == 1 && m.memory ? copy_memory(m.memory, 0) : NULL;
+    u32 hr = ((u32 (__stdcall *)(void *, const Format *, Medium *))data->vt[3])(data, &want, &m);
+    if (hr >> 31) return hr;
+    if (hr) hr = 0x800401d3; // CLIPBRD_E_BAD_DATA
+    else if (m.kind != 1 || !m.memory) hr = 0x80040069;
+    else {
+        out->format = f->clipboard;
+        out->memory = copy_memory(m.memory, 0);
+        hr = out->memory ? 0 : 0x8007000e;
+    }
     ReleaseStgMedium(&m);
-    if (copy && !SetClipboardData(f->clipboard, copy)) GlobalFree(copy);
-    return 0;
+    return hr;
 }
-// All formats are rendered at once, as the clipboard has no delayed ones.
-EXPORT u32 OleSetClipboard(Object *data) {
+static u32 collect(Object *data, Rendered *items, u32 *count) {
     Object *formats = NULL;
-    if (data) {
-        u32 hr = ((u32 (*)(void *, u32, Object **))data->vt[8])(data, 1, &formats);
-        if (hr >> 31 || !formats) return hr >> 31 ? hr : 0x80004005;
-    }
-    Handle window = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, (Handle)-3, 0, 0, NULL);
-    if (!window || !OpenClipboard(window)) {
-        if (window) DestroyWindow(window);
-        drop(formats);
-        return 0x800401d0;
-    }
-    int empty = EmptyClipboard();
-    for (Format f; empty && formats;) {
+    u32 hr = ((u32 (__stdcall *)(void *, u32, Object **))data->vt[8])(data, 1, &formats);
+    if (hr >> 31 || !formats) return hr >> 31 ? hr : 0x80004005;
+    for (;;) {
+        Format f = {0};
         u32 got = 0;
-        if (((u32 (*)(void *, u32, Format *, u32 *))formats->vt[3])(formats, 1, &f, &got) || got != 1) break;
-        publish_format(data, &f);
+        hr = ((u32 (__stdcall *)(void *, u32, Format *, u32 *))formats->vt[3])(formats, 1, &f, &got);
+        if (hr == 1 && !got) {
+            hr = *count ? 0 : 0x80040064; // DV_E_FORMATETC
+            break;
+        }
+        if (hr >> 31) break;
+        if (hr || got != 1) hr = 0x80004005;
+        else if (*count == CAPACITY) hr = 0x800401d2; // CLIPBRD_E_CANT_SET
+        else hr = render(data, &f, &items[*count]);
         CoTaskMemFree(f.device);
+        if (hr) break;
+        ++*count;
     }
     drop(formats);
-    CloseClipboard();
-    DestroyWindow(window);
-    if (!empty) return 0x800401d1; // CLIPBRD_E_CANT_EMPTY
-    if (data) ((u32 (*)(void *))data->vt[1])(data);
-    published_at = GetClipboardSequenceNumber();
-    drop(__atomic_exchange_n(&published, data, __ATOMIC_ACQ_REL));
+    return hr;
+}
+u32 WIN(OleSetClipboard, 4) OleSetClipboard(Object *data) {
+    Rendered items[CAPACITY];
+    u32 count = 0, hr = 0;
+    Publication *next = NULL, *old = NULL;
+    if (data) {
+        next = malloc(sizeof *next);
+        if (!next) return 0x8007000e;
+        retain(data);
+        *next = (Publication){data, 0, 1};
+        hr = collect(data, items, &count);
+        if (hr) goto done;
+    }
+    Handle window = CreateWindowExW(0, L"STATIC", NULL, 0, 0, 0, 0, 0, (Handle)-3, 0, 0, NULL);
+    if (!window || !OpenClipboard(window)) hr = 0x800401d0; // CLIPBRD_E_CANT_OPEN
+    else {
+        if (!EmptyClipboard()) hr = 0x800401d1;
+        else {
+            for (u32 i = 0; i < count; ++i) {
+                if (!SetClipboardData(items[i].format, items[i].memory)) {
+                    hr = 0x800401d2; // CLIPBRD_E_CANT_SET
+                    EmptyClipboard(); // discard a partial set
+                    break;
+                }
+                items[i].memory = NULL; // now owned by USER32
+            }
+            // Install the sequence and object together while still the only
+            // writer. CloseClipboard preserves the sequence across export.
+            if (!hr && next) next->sequence = GetClipboardSequenceNumber();
+            old = replace_publication(hr ? NULL : next);
+            if (!hr) next = NULL;
+        }
+        if (!CloseClipboard() && !hr) hr = 0x800401d4; // CLIPBRD_E_CANT_CLOSE
+    }
+    if (window) DestroyWindow(window);
+done:
+    for (u32 i = 0; i < count; ++i)
+        if (items[i].memory) GlobalFree(items[i].memory);
+    unpin(old);
+    unpin(next);
+    return hr;
+}
+u32 WIN(OleIsCurrentClipboard, 4) OleIsCurrentClipboard(Object *data) {
+    Publication *p = current_publication();
+    u32 other = !p || p->data != data;
+    unpin(p);
+    return other;
+}
+u32 WIN(OleFlushClipboard, 0) OleFlushClipboard(void) {
+    // All formats of a published object have already been copied.
+    unpin(replace_publication(NULL));
     return 0;
 }
-EXPORT u32 OleIsCurrentClipboard(Object *data) {
-    return !data || data != published || published_at != GetClipboardSequenceNumber();
-}
-EXPORT u32 OleFlushClipboard(void) {
-    drop(__atomic_exchange_n(&published, NULL, __ATOMIC_ACQ_REL));
-    return 0;
-}
-EXPORT u32 OleGetClipboard(void **out) {
+u32 WIN(OleGetClipboard, 4) OleGetClipboard(void **out) {
     if (!out) return 0x80070057;
-    Object *mine = published;
-    if (!OleIsCurrentClipboard(mine)) {
-        ((u32 (*)(void *))mine->vt[1])(mine);
-        *out = mine;
+    Publication *p = current_publication();
+    if (p) {
+        retain(p->data);
+        *out = p->data;
+        unpin(p);
     } else *out = &clipboard_object;
     return 0;
 }
+#ifdef _M_X64
 // Dragging between windows does not exist yet, so every attempt is cancelled.
-EXPORT u32 DoDragDrop(void *data, void *source, u32 allowed, u32 *effect) {
+__declspec(dllexport) u32 DoDragDrop(void *data, void *source, u32 allowed, u32 *effect) {
     (void)allowed;
     if (!data || !source || !effect) return 0x80070057;
     *effect = 0;
     return 0x40101; // DRAGDROP_S_CANCEL
 }
-EXPORT u32 CoGetCallerTID(u32 *out) {
+__declspec(dllexport) u32 CoGetCallerTID(u32 *out) {
     if (out) *out = 0;
     return out ? 0x80010117 : 0x80070057; // RPC_E_CALL_COMPLETE
 }
-EXPORT void CoFreeUnusedLibraries(void) {} // Libraries stay until the end of the process.
+__declspec(dllexport) void CoFreeUnusedLibraries(void) {} // Libraries stay until the end of the process.
+#endif

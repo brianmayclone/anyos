@@ -120,8 +120,21 @@ impl WebView {
             }
         }
 
+        let parent_node = single_parent?;
+        // A local rebuild places children inside an already positioned
+        // parent. The first block can move the body itself by collapsing
+        // its margin, and only the normal flow pass knows whether to drop
+        // a UA margin in quirks mode. A structural rebuild visits it too.
+        if dom.tag(parent_node) == Some(dom::Tag::Body) {
+            let first = dom.get(parent_node).children.iter()
+                .find(|&&child| styles[child].display != Display::None);
+            if rebuild_parent_children || first.is_some_and(|id| target_nodes.contains(id)) {
+                return None;
+            }
+        }
+
         Some(IncrementalRelayoutPlan {
-            parent_node: single_parent?,
+            parent_node,
             target_nodes,
             rebuild_parent_children,
         })

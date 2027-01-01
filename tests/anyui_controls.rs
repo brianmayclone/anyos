@@ -30,6 +30,8 @@ pub mod expander;
 #[path = "../libs/libanyui/src/controls/groupbox.rs"]
 pub mod groupbox;
 fn mark_needs_layout() {}
+#[path = "../libs/libanyui/src/controls/date_entry.rs"]
+mod date_entry;
 #[path = "../libs/libanyui/src/controls/date_time_picker.rs"]
 mod date_time_picker;
 #[path = "../libs/libanyui/src/controls/split_view.rs"]
@@ -87,11 +89,28 @@ mod rich_text_img;
 mod rich_text_doc;
 #[path = "../libs/libanyui/src/controls/rich_text_editor.rs"]
 mod rich_text_editor;
+#[path = "../libs/libanyui/src/controls/rich_text_layout.rs"]
+mod rich_text_layout;
+#[path = "../libs/libanyui/src/controls/rich_text_draw.rs"]
+mod rich_text_draw;
+#[path = "../libs/libanyui/src/controls/rich_text_format.rs"]
+mod rich_text_format;
+#[path = "../libs/libanyui/src/controls/rich_text_html.rs"]
+mod rich_text_html;
+#[path = "../libs/libanyui/src/controls/rich_text_html_words.rs"]
+mod rich_text_html_words;
+#[path = "../libs/libanyui/src/controls/rich_text_rtf.rs"]
+mod rich_text_rtf;
+#[path = "../libs/libanyui/src/controls/rich_text_pages.rs"]
+mod rich_text_pages;
+#[path = "../libs/libanyui/src/controls/rich_text_table.rs"]
+mod rich_text_table;
 #[path = "anyui/carets.rs"]
 mod caret_tests;
 #[path = "anyui/long_text.rs"]
 mod long_text_tests;
 mod icon_button {
+    pub fn symbol_pixels(_: &str, _: bool, _: u32, _: u32) -> Option<Vec<u32>> { None }
     pub fn blit_alpha_opacity(_: &crate::draw::Surface, _: i32, _: i32, _: u32, _: u32, _: &[u32], _: u32) {}
 }
 #[path = "../libs/libanyui/src/sort_key.rs"]
@@ -104,6 +123,18 @@ mod table_selection_tests;
 mod tabbar;
 #[path = "anyui/tabs.rs"]
 mod tab_tests;
+#[path = "../libs/libanyui/src/controls/tile_grid/mod.rs"]
+mod tile_grid;
+#[path = "anyui/tiles.rs"]
+mod tile_tests;
+#[path = "../libs/libanyui/src/controls/suggestion_list.rs"]
+mod suggestion_list;
+#[path = "anyui/suggestions.rs"]
+mod suggestion_tests;
+#[path = "anyui/rich_reading.rs"]
+mod rich_reading_tests;
+#[path = "anyui/rich_documents.rs"]
+mod rich_document_tests;
 #[path = "anyui/headings.rs"]
 mod heading_tests;
 #[path = "anyui/follow.rs"]
@@ -122,8 +153,18 @@ pub mod chrome;
 pub mod mark;
 #[path = "../libs/libanyui/src/controls/label.rs"]
 mod label;
+#[path = "../libs/libanyui/src/controls/field_progress.rs"]
+mod field_progress;
 #[path = "../libs/libanyui/src/controls/textfield.rs"]
 pub mod textfield;
+#[path = "../libs/libanyui/src/controls/searchfield.rs"]
+mod searchfield;
+#[path = "../libs/libanyui/src/controls/combobox.rs"]
+mod combobox;
+#[path = "../libs/libanyui/src/controls/autocomplete_textfield.rs"]
+mod autocomplete_textfield;
+#[path = "anyui/field_letters.rs"]
+mod field_letters;
 #[path = "../libs/libanyui/src/text_hit.rs"]
 mod text_hit;
 use libpixel::color;
@@ -149,6 +190,9 @@ fn mark_needs_repaint() {}
 mod syscall {
     pub fn uptime_ms() -> u32 {
         0
+    }
+    pub fn year() -> u32 {
+        2027
     }
     pub fn open(_: &str, _: u32) -> u32 {
         u32::MAX
@@ -206,9 +250,14 @@ mod draw {
     }
     thread_local! {
         pub static CAPTION: std::cell::Cell<(i32,i32,u16,u16)> = const {std::cell::Cell::new((0,0,0,0))};
+        /// Every letter of every font is 8 pixels wide.
+        pub static FIXED: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
         pub static CLIP: std::cell::Cell<(i32,i32,u32,u32)> = const {std::cell::Cell::new((0,0,0,0))};
     }
     impl Surface {
+        pub fn new(pixels: *mut u32, w: u32, h: u32) -> Self {
+            Self(pixels, w, h)
+        }
         pub fn with_clip(&self, x: i32, y: i32, w: u32, h: u32) -> Self {
             CLIP.set((x, y, w, h));
             Self(self.0, self.1, self.2)
@@ -234,6 +283,7 @@ mod draw {
             Rect::new(0, 0, s.1, s.2),
         );
     }
+    pub(crate) fn blend_at(s: &Surface, x: i32, y: i32, color: u32) { fill_rect(s, x, y, 1, 1, color) }
     pub fn draw_border(_: &Surface, _: i32, _: i32, _: u32, _: u32, _: u32) {}
     pub fn draw_shadow_rounded_rect(
         _: &Surface,
@@ -276,6 +326,9 @@ mod draw {
         // Font 8 has fixed letters for tests of wrapped text.
         if font_id == 8 {
             return (text.len() as u32 * 8, size as u32 + 3);
+        }
+        if FIXED.get() {
+            return (theme::scale(core::str::from_utf8(text).unwrap().chars().count() as u32 * 8), size as u32 + 3);
         }
         // Font 0 is the system font, controls without their own font use it.
         assert!(matches!(font_id, 0 | 4 | 7));
@@ -675,10 +728,12 @@ fn slider_reaches_both_ends_under_the_thumb() {
     assert_eq!(s.value_from_x(215), 100);
 }
 
+fn text_base(text: &str) -> control::TextControlBase {
+    TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes())
+}
+
 fn field(text: &str) -> textfield::TextField {
-    textfield::TextField::new(
-        TextControlBase::new(ControlBase::new(1, 0, 0, 0, 240, 28)).with_text(text.as_bytes()),
-    )
+    textfield::TextField::new(text_base(text))
 }
 
 #[test]

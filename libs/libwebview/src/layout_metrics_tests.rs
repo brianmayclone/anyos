@@ -2251,22 +2251,32 @@ fn search_input_respects_border_box_and_icon_space() {
 
 #[test]
 fn large_theme_keeps_cascade_and_nearest_custom_property() {
-    for count in [31, 32, 96] {
+    // Five more declarations below, including two overrides of token7.
+    for count in [26, 27, 31, 32, 96, 512] {
         let mut view = WebView::new_headless(640, 480);
         let mut tokens = String::new();
         for n in (0..count).rev() {
             tokens.push_str(&format!("--token{n}:{}px;", n + 1));
         }
         view.set_html_no_js(&format!(
-            r#"<style>body{{{tokens}--token7:41px}}section{{--token9:17px}}
+            r#"<style>body{{{tokens}--token7:29px;--token7:41px;--Token7:33px;
+            --size:28px!important;--size:7px}}body{{--size:2px;--token3:19px}}
+            section{{--token9:17px}}
+            #case{{width:var(--Token7);height:var(--size)}}
+            #later{{width:var(--token3);height:var(--token7)}}
             #item{{width:var(--token7);height:var(--token9)}}
             #other{{width:var(--token0);height:var(--absent, 12px)}}</style>
-            <body><section><div id="item"></div><div id="other"></div></section></body>"#
+            <body><section><div id="item"></div><div id="other"></div>
+            <div id="case"></div><div id="later"></div></section></body>"#
         ));
         let (_, _, w, h) = rect(&view, "item");
         assert_eq!((w, h), (41, 17));
         let (_, _, w, h) = rect(&view, "other");
         assert_eq!((w, h), (1, 12));
+        let (_, _, w, h) = rect(&view, "case");
+        assert_eq!((w, h), (33, 28));
+        let (_, _, w, h) = rect(&view, "later");
+        assert_eq!((w, h), (19, 41));
     }
 }
 

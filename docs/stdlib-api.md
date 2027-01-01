@@ -178,6 +178,7 @@ Output goes to file descriptor 1 (stdout) via the `fs::write()` syscall.
 | `power_off` | `fn power_off(restart: bool) -> !` | Like `shutdown` and `reboot`, but leaves the last picture of the caller on the screen. |
 | `shutdown` | `fn shutdown() -> !` | Power off the system. Requires `CAP_SYSTEM`. Does not return. |
 | `reboot` | `fn reboot() -> !` | Reboot the system. Requires `CAP_SYSTEM`. Does not return. |
+| `request_power_off` | `fn request_power_off(restart: bool)` | Restart or power off the system. Returns when the kernel refuses it. |
 | `sleep_us` | `fn sleep_us(us: u32)` | Block for the whole milliseconds. For the remaining microseconds, the kernel busy-waits on x86-64 with a calibrated TSC or yields otherwise. |
 
 ### Thread
@@ -418,6 +419,7 @@ Combine with `|`: `fs::open("file.txt", fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC
 | `umount` | `fn umount(mount_path: &str) -> u32` | Unmount filesystem. 0 on success. |
 | `list_mounts` | `fn list_mounts(buf: &mut [u8]) -> u32` | List mounted filesystems. |
 | `rename` | `fn rename(old_path: &str, new_path: &str) -> u32` | Rename (move) a file or directory. 0 on success. |
+| `rename_new` | `fn rename_new(old_path: &str, new_path: &str) -> Result<(), i32>` | The same to a free name, without following links. Replaces nothing. |
 | `sync` | `fn sync()` | Flush all filesystem metadata and storage write caches to disk. |
 | `fsync` | `fn fsync(fd: i32) -> bool` | Flush deferred metadata for a specific open file to disk (like POSIX fsync). |
 | `chmod` | `fn chmod(path: &str, mode: u16) -> u32` | Set a stored mode: anyOS bits (`0xF11`) or the result of `posix::encode`. 0 on success. |
@@ -568,6 +570,7 @@ pub struct StatFs {
 | `tcp_accept` | `fn tcp_accept(listener_id: u32) -> (u32, [u8; 4], u16)` | Accept a connection (blocking, 30s timeout). Returns (socket_id, remote_ip, remote_port). |
 | `tcp_accept_nowait` | `fn tcp_accept_nowait(listener_id: u32) -> (u32, [u8; 4], u16)` | Non-blocking accept. Returns `(u32::MAX, [0;4], 0)` if none pending. |
 | `tcp_list` | `fn tcp_list() -> Vec<TcpConnInfo>` | List all active TCP connections/listeners. |
+| `program_listens` | `fn program_listens(name: &str, port: u16) -> bool` | Match a listener to a running thread by its full ID and name. On older kernels, the owner is unknown and this returns false even for active services. |
 
 ### UDP
 
@@ -600,11 +603,11 @@ pub struct NetStats {
 pub struct TcpConnInfo {
     pub local_ip: [u8; 4], pub local_port: u16,
     pub remote_ip: [u8; 4], pub remote_port: u16,
-    pub state: u8, pub owner_tid: u8, pub recv_buf_len: u16,
+    pub state: u8, pub owner_tid: u32, pub recv_buf_len: u16,
 }
 
 pub struct UdpBindInfo {
-    pub port: u16, pub owner_tid: u16, pub recv_queue_len: u16,
+    pub port: u16, pub owner_tid: u32, pub recv_queue_len: u16,
 }
 ```
 
@@ -825,7 +828,7 @@ fn main() {
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `adduser` | `fn adduser(username: &str, password: &str, fullname: &str, homedir: &str) -> u32` | Create user account. Returns UID or `u32::MAX`. |
-| `chpasswd` | `fn chpasswd(username: &str, old_password: &str, new_password: &str) -> u32` | Change password. 0 on success. |
+| `chpasswd` | `fn chpasswd(username: &str, old_password: &str, new_password: &str) -> u32` | Change password. 0 on success, `NOT_SAVED` if it could not be stored, `u32::MAX` if refused. |
 | `read_password` | `fn read_password(prompt: &str) -> Option<String>` | Ask in the terminal, with a `*` for each character. `None` on Ctrl+C or at the end of the input. |
 | `deluser` | `fn deluser(uid: u16) -> u32` | Delete user account. |
 | `listusers` | `fn listusers(buf: &mut [u8]) -> u32` | List all users. Returns bytes written. |
@@ -1590,6 +1593,8 @@ let both  = i18n::either("Install driver", "Treiber installieren");
 ## `shell` -- Shell Parsing Library
 
 Shared POSIX-style shell utilities used by both `terminal` (GUI) and `textmode_console` (nogui). Provides tokenization, variable expansion, redirect parsing, glob expansion, and pipeline execution.
+
+A loop or condition typed on one line in the Terminal runs in a `sh` of its own, together with the rest of the line. `for f in a b; do echo $f; done; cd /tmp` therefore leaves the folder of the Terminal as it is, and variables set there are gone afterwards. Commands in front of the loop still run in the Terminal.
 
 ### Types
 

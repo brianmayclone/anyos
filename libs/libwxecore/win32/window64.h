@@ -30,7 +30,7 @@ typedef struct {
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
     u32 ending; // see ending.h
-    int modal_state, dialog_unit, text_kind; // TEXT_ANSI, TEXT_WIDE
+    int modal_state, dialog_unit, dialog_unit_y, text_kind; // TEXT_ANSI, TEXT_WIDE
     uintptr_t modal_result;
     unsigned char *extra;
     struct WindowProperty *properties;
@@ -57,6 +57,7 @@ typedef struct {
     const u16 *class_name; // of a control drawn by the desktop
     uintptr_t front;       // the program's procedure before such a control, see derived64.h
     int front_ended;
+    int drawn; // see sibling_layer.h
 } Window64;
 static Window64 bindings[WINDOWS];
 #define MESSAGE_ONLY (UINTPTR_MAX - 2) // HWND_MESSAGE as parent

@@ -14,6 +14,8 @@ pub mod physical;
 #[cfg(target_arch = "x86_64")]
 pub mod pager;
 pub mod physmap;
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+pub(crate) mod shortage;
 pub mod slab;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod stacks;

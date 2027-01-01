@@ -22,6 +22,7 @@ pub fn game_tick() {
         _ => run_menu_preview_tick(s),
     }
     crate::advice::tick(s);
+    crate::reader::step(s, anyos_std::sys::uptime_ms());
     crate::voices::tick(s);
     crate::audio::tick(s);
 }
@@ -33,6 +34,8 @@ pub fn sync_selected_block(inventory: &Inventory, player: &mut player::Player) {
 pub fn reset_mining(s: &mut crate::state::GameState) {
     s.mining_target = None;
     s.mining_progress = 0.0;
+    s.renderer.movers.grasp.swing.rest();
+    s.renderer.movers.grasp.progress = 0.0;
 }
 
 pub fn update_canvas_size(s: &mut crate::state::GameState) {
@@ -90,19 +93,26 @@ fn run_menu_preview_tick(s: &mut crate::state::GameState) {
     }
     crate::menu::look_for_games(s, now);
     s.renderer.movers.vertices.clear();
+    s.renderer.movers.marks.clear();
     s.renderer.smoke.clear();
     s.renderer.fires.clear();
     // Around the village next to where players begin.
     let world = &s.sim.world;
     let village = world.site(world.start.0, world.start.1);
     let (x0, z0) = village.map_or(world.start, |v| (v.pos[0], v.pos[2]));
-    s.sim.world.stream_around(&[(x0, z0, 4)], 1, |x, z| s.renderer.remove_chunk(x, z));
-    mesh_dirty(s, (x0 >> 4, z0 >> 4), 3);
     let orbit = now as f32 * 0.00012;
     let cam_x = x0 as f32 + gl::cos(orbit) * 30.0;
     let cam_z = z0 as f32 + gl::sin(orbit) * 30.0;
-    // Stay above hills and trees on the way.
     let (cx, cz) = (player::floor(cam_x), player::floor(cam_z));
+    // A slow machine shows few pictures, so each brings more of the land.
+    let spare = (now.wrapping_sub(s.preview_ms) / 3).clamp(5, 150);
+    s.preview_ms = now;
+    let left = move |share: u32| (now.wrapping_add(spare * share / 2)).wrapping_sub(anyos_std::sys::uptime_ms()) as i32 > 0;
+    let mut first = true;
+    s.sim.world.stream_while(&[(x0, z0, 4)], |x, z| s.renderer.remove_chunk(x, z), || core::mem::replace(&mut first, false) || left(1));
+    // What lies before the camera comes first. The land ends well before this radius.
+    while mesh_dirty(s, (cx >> 4, cz >> 4), 6) && left(2) {}
+    // Stay above hills and trees on the way.
     let top = (-6..=6)
         .step_by(3)
         .flat_map(|x| (-6..=6).step_by(3).map(move |z| (cx + x, cz + z)))
@@ -390,8 +400,25 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let me = (crate::session::own(s), [x, y, z], crate::net::server::turned(s.player.yaw));
     // Rods of everybody who fishes, and the own one as soon as it is in the hand.
     let mut rods: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.angling.line(o.id).is_some()).map(|o| (o.id, o.pos, crate::net::server::turned(o.yaw))).collect();
-    if s.inventory.selected_block() == Some(block::ROD) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
+    // Digging takes both hands.
+    let digs = s.renderer.movers.grasp.swing.shown() && !s.outside;
+    if s.inventory.selected_block() == Some(block::ROD) && (!digs || s.sim.angling.line(me.0).is_some()) && s.player.seat.is_none() && !crate::angling::dives(&s.sim.world, me.1) {
         rods.push(me);
+    }
+    // Those at the lake: in the hands of who sits there, or in their forks.
+    let cove = s.sim.world.lines.cove().filter(|c| crate::math::length(crate::math::sub(c.pos.map(|v| v as f32), [x, y, z])) < 90.0);
+    if let Some(cove) = cove {
+        for i in 0..2 {
+            let there = |at: [f32; 3]| cove.sits(at) == Some(i);
+            if there(me.1) {
+                rods.push(me);
+            } else if let Some(o) = others.iter().find(|o| there(o.pos)) {
+                rods.retain(|r| r.0 != o.id);
+                rods.push((o.id, o.pos, crate::net::server::turned(o.yaw)));
+            } else {
+                rods.push((crate::sim::pair::RESTS + i as u32, cove.rest(i), crate::land::cove::AHEAD));
+            }
+        }
     }
     // Bows of everybody who aims, and the own one in the hand.
     let look = |yaw: f32, pitch: f32| {
@@ -399,9 +426,12 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
         [sy * cp, -sp, -cy * cp]
     };
     let mut bowmen: alloc::vec::Vec<_> = others.iter().filter(|o| s.sim.archery.pull(o.id) > 0.0).map(|o| ([o.pos[0], o.pos[1] + player::EYE_HEIGHT, o.pos[2]], look(o.yaw, o.pitch), s.sim.archery.pull(o.id))).collect();
-    if s.inventory.selected_block() == Some(block::BOW) && s.player.seat.is_none() {
+    if s.inventory.selected_block() == Some(block::BOW) && !digs && s.player.seat.is_none() {
         bowmen.push(([x, y + player::EYE_HEIGHT, z], look(s.player.yaw, s.player.pitch), s.sim.archery.pull(me.0)));
     }
+    let grasp = &mut s.renderer.movers.grasp;
+    grasp.look = (!s.outside && s.player.seat.is_none()).then(|| look(s.player.yaw, s.player.pitch));
+    (grasp.gear, grasp.own) = (s.vitals.outfit(), me.0);
     let mood = crate::plants::swarm::Mood { hour: crate::clock::hour(now), ..s.sim.mood() };
     let mood = if s.settings.weather { mood } else { crate::plants::swarm::Mood { season: 1.4, cold: 0.0, fall: 0.0, wind: 0.0, ..mood } };
     let angry: alloc::vec::Vec<_> = s.sim.plants.bees.angry.iter().map(|a| crate::sim::middle(a.0)).collect();
@@ -417,6 +447,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     crate::eruption::show(s, wind);
     show_feast(s, [x, y, z], wind, now);
     show_breath(s, &others, now);
+    crate::wake::show(s, &others, now);
 }
 
 /// Rockets over the village while the end of the story is told.
@@ -427,8 +458,13 @@ fn show_feast(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (at, amount, force) in s.sim.bodies.sprays.drain(..) {
         s.renderer.spray.burst(at, amount, force, &mut s.renderer.smoke);
     }
+    for (id, at, amount) in s.sim.bodies.clouds.drain(..) {
+        s.renderer.spray.cloud(id, at, amount);
+    }
     s.renderer.spray.step(&s.sim.world, dt);
     crate::caverns::step(s, dt);
+    crate::tinkle::step(s, dt);
+    crate::treesnow::step(s, dt);
     s.renderer.fireworks.step(feast.then_some(well), wind, dt);
     if let Some(sound) = &mut s.sound {
         for at in &s.renderer.fireworks.bangs {
@@ -476,6 +512,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
         let covered = world.is_solid(x, y + 1, z);
         let id = world.get_block(x, y, z);
         if block::is_solid(id) && !block::is_shaped(id) && !block::is_leaves(id) && id != block::GRASS {
+            s.renderer.movers.mark(crate::render::motion::Whose::Still);
             mesh::furniture::charring(&mut s.renderer.movers.vertices, [x, y, z], flame.charred(), crate::math::length(crate::math::sub([x as f32, y as f32, z as f32], eye)));
         }
         let foot = [x as f32 + 0.5, y as f32 + if covered { 0.35 } else { 0.85 }, z as f32 + 0.5];
@@ -492,6 +529,26 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
             fires.push((foot, 0.42, size));
         }
         lights.entry([x >> 2, y >> 2, z >> 2]).or_insert([foot[0], y as f32 + 1.4, foot[2]]);
+    }
+    if let Some(cove) = world.lines.cove().filter(|c| crate::math::length(crate::math::sub(c.pos.map(|v| v as f32), eye)) < 160.0) {
+        let lit = crate::render::cove::lit(crate::clock::hour(now));
+        let at = s.renderer.movers.lantern(cove.lantern(), lit, now);
+        if lit {
+            lights.insert([-2, 0, 0], at);
+        }
+    }
+    if let Some([x, y, z]) = world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 260.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        for shoe in crate::mesh::hall::shoes() {
+            s.renderer.smoke.reek(crate::math::add(floor, shoe), crate::render::cove::lit(crate::clock::hour(now)));
+        }
+        if s.terminal.since.is_some() {
+            let spots = crate::terminal::glimpse(s, now);
+            s.renderer.movers.picture(floor, &spots);
+        }
+        for ([a, b], _, tall, roof) in crate::land::castle::TOWERS {
+            s.renderer.movers.flag([(x + a) as f32 + 0.5, (y + tall + roof) as f32 + 2.3, (z - b) as f32 + 0.5], now);
+        }
     }
     s.renderer.fires = lights.into_values().collect();
     // Lights on board move along.
@@ -511,6 +568,7 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (&cell, v) in s.sim.labs.vessels.iter().filter(|v| crate::math::length(crate::math::sub(v.0.map(|k| k as f32), eye)) < 40.0) {
         use crate::render::glassware::{BURNER, FLASK};
         let at = |p: [f32; 3], up: f32| [cell[0] as f32 + p[0], cell[1] as f32 + p[1] + up, cell[2] as f32 + p[2]];
+        s.renderer.movers.mark(crate::render::motion::Whose::Cell(1, cell));
         s.renderer.movers.flask(cell, v, now);
         if v.burner > 0 {
             fires.push((at(BURNER, 0.0), 0.02, 0.1 + v.burner as f32 * 0.06));
@@ -536,6 +594,10 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     }
     s.beacons.look(&s.sim.world, now);
     s.renderer.smoke.beams = crate::render::lighthouse::beams(&s.beacons, eye, crate::clock::hour(now), now);
+    if let Some([x, y, z]) = s.sim.world.lines.cove().map(|c| c.castle()).filter(|c| crate::math::length(crate::math::sub(c.map(|v| v as f32), eye)) < 26.0) {
+        let floor = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        s.renderer.smoke.beams.extend(crate::render::cove::daylight(floor, eye, s.renderer.movers.sun, now));
+    }
     let (px, py, pz) = s.player.position();
     let eye = [px, py + crate::player::EYE_HEIGHT, pz];
     let shining = s.sim.reactors.units.iter().map(|(c, u)| {
@@ -562,9 +624,11 @@ fn show_fires(s: &mut crate::state::GameState, eye: [f32; 3], wind: [f32; 2], no
     for (cell, _) in &s.sim.uses.acid {
         s.renderer.smoke.vapour([cell[0] as f32 + 0.5, cell[1] as f32 + 1.05, cell[2] as f32 + 0.5], 2.0);
     }
+    fires.extend(s.renderer.torches(&s.sim.world, eye).into_iter().map(|p| (p, 0.03, 0.16)));
     s.renderer.smoke.burn(&fires, eye, wind);
     for (&cell, &(id, done)) in &s.sim.hearths.spits {
         let id = if done > 0.6 { crate::hearth::roasted(id).unwrap_or(id) } else { id };
+        s.renderer.movers.mark(crate::render::motion::Whose::Cell(2, cell));
         mesh::furniture::roasting(&mut s.renderer.movers.vertices, cell, id, (now % 6283) as f32 * 0.001);
     }
 }
@@ -641,7 +705,8 @@ fn run_ingame_tick(s: &mut crate::state::GameState) {
 fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     let [x, _, z] = eye;
     let weather = s.settings.weather.then_some(&s.sim.weather);
-    s.renderer.under = s.sim.world.is_under(eye);
+    let under = s.sim.world.is_under(eye);
+    s.renderer.submerge(under.then(|| s.sim.world.daylight_below(eye)), now);
     s.renderer.molten = s.sim.world.get_block(player::floor(eye[0]), player::floor(eye[1]), player::floor(eye[2])) == block::LAVA;
     // Another way of drawing: waves and distant shadows come with the card.
     if s.sim.world.sea.fine != s.renderer.shows_waves() {
@@ -651,7 +716,9 @@ fn show_weather(s: &mut crate::state::GameState, eye: [f32; 3], now: u32) {
     s.renderer.set_weather(weather, &s.sim.world, x, z, now);
     s.renderer.set_mist(crate::theatre::mist(s, eye));
     s.renderer.look_far(&s.sim.world, x, z);
-    s.renderer.spread_light(&s.sim.world, eye, now);
+    crate::almanac::step(s, now);
+    s.terminal.step(now);
+    s.renderer.spread_light(&s.sim.world, eye, s.player.position().into(), now);
 }
 
 fn blit_frame_to_canvas(s: &mut crate::state::GameState, draw_hud: bool) {
@@ -729,6 +796,12 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
         crate::ui::draw_company(s);
         return crate::ui::death::draw(&p, cause, s.vitals.deaths, crate::death::ready(s));
     }
+    if draw_hud && s.terminal.open {
+        return crate::ui::terminal::draw(s);
+    }
+    if let Some(at) = s.tome.filter(|_| draw_hud) {
+        return crate::ui::tome::draw(s, at);
+    }
     if draw_hud {
         crate::ui::draw_company(s);
         if !s.backpack && s.diary.is_none() && s.sheet.is_none() {
@@ -749,7 +822,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             s.backpack && s.lab.is_none(),
             &s.vitals,
             s.renderer.under,
-            s.mouse_captured || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
+            s.mouse_captured || s.terminal.open || s.tome.is_some() || s.chat.is_some() || s.diary.is_some() || s.campaign.as_ref().is_some_and(|c| c.tale.is_some()) || s.demo.is_some() || lesson.is_some_and(|(number, _)| number == 0),
             s.campaign.is_some(),
             s.rescue_notice > 0 && s.campaign.as_ref().is_none_or(|c| c.tale.is_none()),
             s.settings.show_fps.then_some(s.fps_display),
@@ -784,7 +857,7 @@ fn draw_overlay_if_needed(s: &mut crate::state::GameState, draw_hud: bool) {
             let low = s.canvas_h as i32 - if s.vitals.survival { 106 } else { 66 };
             crate::ui::chosen::name(&p, s.canvas_w as i32 / 2, low, id, s.held.seen(now));
         }
-        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|_| s.inventory.count(block::COUNTER) > 0 && !s.backpack) {
+        if let Some(rays) = s.sound.as_ref().map(|a| a.rays).filter(|rays| crate::ui::panel::shows(&s.inventory, *rays) && !s.backpack) {
             crate::ui::panel::draw_counter(&s.canvas, s.canvas_w, s.canvas_h, rays);
         }
         if let Some(text) = crate::slumber::waiting(s) {
@@ -820,6 +893,10 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
         s.mining_progress = 0.0;
     }
 
+    if block_id != block::SUNFLOWER && s.sim.world.keeps([target.x, target.y, target.z]) {
+        reset_mining(s);
+        return;
+    }
     let tool = s.inventory.tool();
     let ice = s.sim.world.ice_time([target.x, target.y, target.z], tool == block::ToolKind::Pick);
     let Some(break_time) = ice.or_else(|| block::break_time_seconds(target.block_id, tool)) else {
@@ -828,6 +905,7 @@ fn update_mining(s: &mut crate::state::GameState, ray_hit: Option<&player::RayHi
     };
 
     s.mining_progress = (s.mining_progress + dt / break_time).min(1.0);
+    s.renderer.movers.grasp.dig([target.x, target.y, target.z], target.block_id, tool, break_time, s.mining_progress);
     if s.mining_progress >= 1.0 {
         crate::session::dig(s, [target.x, target.y, target.z]);
         learn(s, crate::lessons::Deed::Dig);

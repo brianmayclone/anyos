@@ -271,6 +271,18 @@ fn press(s: &mut GameState, x: i32, y: i32, button: u32) {
         }
         return;
     }
+    if s.terminal.open {
+        if button <= 1 {
+            ui::terminal::click(s, x, y);
+        }
+        return;
+    }
+    if s.tome.is_some() {
+        if button <= 1 {
+            ui::tome::click(s, x, y);
+        }
+        return;
+    }
     if !s.mouse_captured {
         if button == 1 {
             capture_mouse(s);
@@ -365,6 +377,14 @@ pub fn place_targeted_block(s: &mut GameState) {
 pub fn typed(s: &mut GameState, key: u32, ch: u32) -> bool {
     use libanyui_client::{KEY_BACKSPACE, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
     use session::console;
+    if s.terminal.open {
+        crate::terminal::key(s, key, ch);
+        return true;
+    }
+    if s.tome.is_some() {
+        crate::tome::key(s, key, ch);
+        return true;
+    }
     if let Some(line) = &mut s.chat {
         match key {
             KEY_ESCAPE => s.chat = None,

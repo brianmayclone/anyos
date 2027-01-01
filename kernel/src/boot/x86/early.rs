@@ -9,6 +9,9 @@ pub(super) fn early_output() {
     let version = option_env!("ANYOS_VERSION").unwrap_or("dev");
     serial_println!("");
     serial_println!("  .anyOS Kernel (x86_64) v{}", version);
+    if let Some(switches) = option_env!("ANYOS_TEST_SWITCHES") {
+        serial_println!("  {}", switches);
+    }
 }
 
 pub(super) fn read_boot_info(boot_info_addr: u64) -> &'static BootInfo {
@@ -84,6 +87,7 @@ fn parse_boot_params(boot_info: &BootInfo) {
                 "atkbd" => crate::boot::UEFI_AT_KEYBOARD.store(true, Ordering::Relaxed),
                 "probeps2" => crate::boot::PROBE_PS2.store(true, Ordering::Relaxed),
                 "nops2" => crate::boot::NO_PS2.store(true, Ordering::Relaxed),
+                "gpu=off" | "nomaker" => crate::boot::NO_DISPLAY_DRIVERS.store(true, Ordering::Relaxed),
                 "bootlog" => crate::drivers::rsod::enable_boot_log(),
                 "nogui" => {
                     NOGUI.store(true, Ordering::Relaxed);

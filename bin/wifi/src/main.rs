@@ -3,23 +3,26 @@
 
 anyos_std::entry!(main);
 
+mod status;
+
 use anyos_std::format;
 use anyos_std::{net, process};
 
 fn main() -> u32 {
     let mut args_buf = [0u8; anyos_std::process::ARGS_MAX];
     let raw = process::args(&mut args_buf);
-    let args = anyos_std::args::parse(raw, b"");
+    // An SSID or passphrase can start with '-' or contain '--help'.
+    let args = anyos_std::args::tokenize(raw);
 
-    if args.pos_count == 0 || raw.contains("--help") {
+    if args.is_empty() || args[0] == "--help" {
         print_usage();
-        return if raw.contains("--help") { 0 } else { 1 };
+        return if !args.is_empty() { 0 } else { 1 };
     }
 
-    if args.positional[0] == "firmware" {
+    if args[0].as_str() == "firmware" {
         return cmd_firmware();
     }
-    if args.positional[0] == "selftest" {
+    if args[0].as_str() == "selftest" {
         for case in libwifi::selftest::CASES {
             if let Err(stage) = libwifi::selftest::run(case) {
                 anyos_std::println!("FAIL {} ({})", case, stage);
@@ -30,7 +33,7 @@ fn main() -> u32 {
         show("8 offline WLAN protocol tests passed. No radio used.\n");
         return 0;
     }
-    if args.positional[0] == "status" {
+    if args[0].as_str() == "status" {
         print_realtek_status();
         if let Some(reason) = net::wifi_ax201_reason(&mut [0; 192]) {
             anyos_std::println!("Intel WLAN: {}", reason);
@@ -38,21 +41,11 @@ fn main() -> u32 {
         for index in 0..8 {
             let Some((model, checked, blocked, phase, beacons)) = net::wifi_intel_status(index) else { break; };
             anyos_std::println!("Intel {}{}  firmware: {}  hardware switch: {}",
-                if model == 9260 { "AC " } else { "AX" }, model,
+                if model > 9000 { "AC " } else { "AX" }, model,
                 if checked { "package verified" } else { "not verified" },
                 match blocked { Some(true) => "blocked", Some(false) => "unblocked", None => "unknown" });
-            if matches!(model, 200 | 201 | 210 | 211) {
-                let reason = match phase {
-                    0 if !checked => "firmware unavailable or validation failed",
-                    0 => "off (UEFI menu: Intel Wi-Fi client test)",
-                    1 => "hardware preflight blocked",
-                    2 => "firmware ALIVE failed",
-                    3 => "initialization or NVM failed",
-                    4 => "NVM read, scan pending",
-                    5 => "passive scan failed",
-                    6 => "firmware running, first scan complete",
-                    _ => "unknown phase",
-                };
+            if model != 9260 {
+                let reason = status::intel_startup(phase, checked);
                 anyos_std::println!("Radio startup {}: {}", phase, reason);
                 if phase == 6 {
                     anyos_std::println!("Initial beacons: {}{}", beacons, if beacons == 511 { "+" } else { "" });
@@ -68,10 +61,10 @@ fn main() -> u32 {
         });
         return 1;
     }
-    match args.positional[0] {
+    match args[0].as_str() {
         "scan" => cmd_scan(),
         "status" => cmd_status(),
-        "connect" => cmd_connect(&args),
+        "connect" => cmd_connect(&args[1..]),
         "disconnect" => cmd_disconnect(),
         _ => {
             show("wifi: unknown command\n");
@@ -189,33 +182,48 @@ fn cmd_status() -> u32 {
     0
 }
 
-fn cmd_connect(args: &anyos_std::args::ParsedArgs) -> u32 {
-    if args.pos_count < 2 {
-        show("wifi connect: missing SSID\n");
+fn cmd_connect(args: &[anyos_std::String]) -> u32 {
+    let args = if args.first().is_some_and(|s| s == "--") { &args[1..] } else { args };
+    if !(1..=2).contains(&args.len()) {
         show("usage: wifi connect <ssid> [password]\n");
         return 1;
     }
-    let ssid = args.positional[1];
-    let password = if args.pos_count >= 3 {
-        args.positional[2]
-    } else {
-        ""
-    };
+    let ssid = args[0].as_str();
+    let password = args.get(1).map_or("", |s| s.as_str());
 
-    let ssid_line = format!("Connecting to \"{}\"...\n", ssid);
-    show(&ssid_line);
+    show("Connecting...\n");
 
     // A scan in the background keeps the radio busy for a few seconds.
-    let mut rc = net::wifi_connect(ssid, password);
     for _ in 0..60 {
-        if rc != u32::MAX || !matches!(net::wifi_state(), net::WifiState::Scanning) {
+        if !matches!(net::wifi_state(), net::WifiState::Scanning) {
             break;
         }
         process::sleep(100);
-        rc = net::wifi_connect(ssid, password);
     }
-    if rc == u32::MAX {
-        show("wifi connect: invalid profile or unsupported by radio\n");
+    if !matches!(net::wifi_state(), net::WifiState::Disconnected) {
+        show("wifi connect: radio busy or already connected. Check wifi status.\n");
+        return 1;
+    }
+    let networks = net::wifi_scan_results(libwifi::SCAN_LIMIT);
+    let mut matches = networks.iter().filter(|b| b.ssid.get(..b.ssid_len) == Some(ssid.as_bytes()));
+    let Ok(selected) = libwifi::select_station(matches.clone().map(|b| (b.security, b.rssi))) else {
+        show("wifi connect: multiple security profiles. Select one in the Wi-Fi menu.\n");
+        return 1;
+    };
+    let Some(ap) = selected.and_then(|i| matches.nth(i)) else {
+        show("wifi connect: network not found. Run wifi scan first.\n");
+        return 1;
+    };
+    if !ap.security.station_profile() || !net::wifi_supports(ap.security) {
+        anyos_std::println!("wifi connect: {} unavailable on this adapter", ap.security.label());
+        return 1;
+    }
+    if !ap.security.accepts(password.as_bytes()) {
+        anyos_std::println!("wifi connect: check password format for {}", ap.security.label());
+        return 1;
+    }
+    if !net::wifi_join(ap, password.as_bytes()) {
+        show("wifi connect: request rejected. Check wifi status and scan again.\n");
         return 1;
     }
 
@@ -247,7 +255,7 @@ fn cmd_connect(args: &anyos_std::args::ParsedArgs) -> u32 {
             }
             net::WifiState::Authenticating => {
                 if ticks % 2000 == 0 {
-                    show("  WPA2 handshake...\n");
+                    show("  Authenticating...\n");
                 }
             }
         }

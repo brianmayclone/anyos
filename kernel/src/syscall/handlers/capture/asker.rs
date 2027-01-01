@@ -84,6 +84,14 @@ impl Asker {
     }
 }
 
+/// Name and place of a program for a question. The place is empty for what
+/// administrators have installed.
+pub(crate) fn describe(file: &str) -> (String, String) {
+    let linux = below(file, LINUX).is_some();
+    let asker = Asker::of(file, if linux { AbiPersonality::LinuxX86_64 } else { AbiPersonality::AnyOs });
+    (asker.name, asker.place)
+}
+
 /// The part of `folder` behind `root`, if it is that folder or lies in it.
 fn below<'a>(folder: &'a str, root: &str) -> Option<&'a str> {
     let (start, rest) = (folder.get(..root.len())?, folder.get(root.len()..)?);

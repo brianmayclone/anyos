@@ -17,8 +17,10 @@ use crate::style::{
     BackgroundClipVal, BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, TextDeco,
 };
 
+mod bidi;
 mod cache;
 mod display_list;
+mod density;
 mod drawing;
 mod forms;
 #[cfg(target_os = "none")]
@@ -135,6 +137,7 @@ pub(crate) fn clip_path_contains(bx: &LayoutBox, x: i32, y: i32) -> bool {
 pub(crate) struct Renderer {
     tile_canvases: Vec<TileCanvas>,
     tile_cache: TileCache,
+    density: density::TileDensity,
     doc_w: u32,
     doc_h: u32,
     pub hit_regions: Vec<HitRegion>,

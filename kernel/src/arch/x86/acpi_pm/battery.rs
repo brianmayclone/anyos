@@ -331,6 +331,12 @@ fn list<const N: usize>(body: &[u8], ec: &[u8], key: &[u8], min: usize) -> Optio
     p.is_empty().then_some(fields)
 }
 #[derive(Clone, Copy)]
+struct Adapter {
+    status: Value,
+    online: Value,
+}
+
+#[derive(Clone, Copy)]
 struct Battery {
     status: Value,
     state: Value,
@@ -348,7 +354,8 @@ pub struct Sources {
     pub connectors: usb_c::Registry,
     fans: [Option<fan::Fan>; 16],
     batteries: [Option<Battery>; 8],
-    adapter: Option<Value>,
+    adapters: [Option<Adapter>; 8],
+    extra_adapters: bool,
 }
 impl Sources {
     pub const fn new() -> Self {
@@ -358,7 +365,8 @@ impl Sources {
             connectors: usb_c::Registry::new(),
             fans: [None; 16],
             batteries: [None; 8],
-            adapter: None,
+            adapters: [None; 8],
+            extra_adapters: false,
         }
     }
     pub fn discover(&mut self, table: &[u8]) {
@@ -430,11 +438,20 @@ impl Sources {
                     }
                 }
                 Some(b"\x0dACPI0003\0") => {
-                    self.adapter = Some(
-                        lookup(body, b"_PSR")
-                            .flatten()
-                            .map_or(Value::Missing, |v| number(body, ec, v)),
-                    );
+                    if let Some(slot) = self.adapters.iter_mut().find(|a| a.is_none()) {
+                        *slot = Some(Adapter {
+                            status: match lookup(body, b"_STA") {
+                                Some(None) => Value::Number(0x0f),
+                                Some(Some(v)) => number(body, ec, v),
+                                None => Value::Missing,
+                            },
+                            online: lookup(body, b"_PSR")
+                                .flatten()
+                                .map_or(Value::Missing, |v| number(body, ec, v)),
+                        });
+                    } else {
+                        self.extra_adapters = true;
+                    }
                 }
                 Some(b"\x0dPNP0C09\0" | b"\x0c\x41\xd0\x0c\x09") if controller(body) => {
                     parent = body
@@ -464,14 +481,22 @@ impl Sources {
         count
     }
     pub(super) fn static_power(&self) -> Self {
-        Self { batteries: self.batteries, adapter: self.adapter, ..Self::new() }
+        Self {
+            batteries: self.batteries,
+            adapters: self.adapters,
+            extra_adapters: self.extra_adapters,
+            ..Self::new()
+        }
     }
 
     /// Convert one firmware generation to the same units and validity rules
     /// used by the static decoder. Never combine fields from different polls.
     pub(super) fn firmware_sample(packs: &[[u32; 5]], online: u32) -> Option<[u32; 5]> {
         let mut sources = Self::new();
-        sources.adapter = Some(Value::Number(online));
+        sources.adapters[0] = Some(Adapter {
+            status: Value::Number(0x0f),
+            online: Value::Number(online),
+        });
         for (slot, &[status, state, remaining, full, unit]) in sources.batteries.iter_mut().zip(packs) {
             *slot = Some(Battery {
                 status: Value::Number(status),
@@ -514,13 +539,31 @@ impl Sources {
                 Some((sum + r as u64, total + f as u64))
             });
         }
-        if count == 0 && self.adapter.is_none() {
+        if count == 0 && self.adapters[0].is_none() {
             return None;
         }
-        let ac = self
-            .adapter
-            .and_then(|v| v.read(&mut read))
-            .filter(|n| *n <= 1);
+        // A single positive _PSR confirms mains. Disconnection requires
+        // every adapter to answer, including any beyond the inventory limit.
+        let mut ac = if self.extra_adapters || self.adapters[0].is_none() {
+            UNKNOWN
+        } else {
+            0
+        };
+        for adapter in self.adapters.iter().flatten() {
+            // Match the interpreter's present, enabled and functioning check.
+            if !adapter.status.read(&mut read).is_some_and(|s| s & 0x0b == 0x0b) {
+                ac = UNKNOWN;
+                continue;
+            }
+            match adapter.online.read(&mut read) {
+                Some(1) => {
+                    ac = 1;
+                    break;
+                }
+                Some(0) => {}
+                _ => ac = UNKNOWN,
+            }
+        }
         let usable = present.is_some_and(|n| n > 0);
         let percent = capacity
             .filter(|(_, f)| *f != 0 && usable)
@@ -528,7 +571,7 @@ impl Sources {
         Some([
             count,
             present.unwrap_or(UNKNOWN),
-            ac.unwrap_or(UNKNOWN),
+            ac,
             state.filter(|_| usable).unwrap_or(UNKNOWN),
             percent.unwrap_or(UNKNOWN),
         ])

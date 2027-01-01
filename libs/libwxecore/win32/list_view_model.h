@@ -3,7 +3,7 @@
 // list_view.c. A handler of the program may change or destroy the list, so
 // everything is looked up again after each notification.
 #pragma once
-#include "control_kit.h"
+#include "list_toolbar_metrics.h"
 #include "header_control.h"
 
 enum { ITEM_LIMIT = 1 << 20, VIRTUAL_LIMIT = 1 << 26, COLUMN_LIMIT = 1024, BAR = 8, CHECK = 18 };
@@ -58,6 +58,7 @@ typedef struct {
     int view, top, left, line, height, cell_width, spacing_x, spacing_y;
     int focus, mark, frozen, updating;
     u32 extended, text_color, back_color, text_back, callbacks;
+    ControlScale scale;
     uintptr_t font, images, small_images, state_images, header;
     int pressed, button, start_x, start_y, later, grabbed; // pointer
     u16 typed[32];

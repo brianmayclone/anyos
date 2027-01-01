@@ -50,7 +50,7 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
 - A block has room for 256 instructions at first and grows if it needs more. Room for
   4096 went back to the system after every block, which was two thirds of all system
   calls while a .NET app started.
-- A thread needs little memory before it runs code: 8 KB of translations
+- A thread needs little memory before it runs code: no translations of its own
   instead of 3.9 MB, and its jump table of 16 MB only takes up the pages in
   use. Firefox with one page went from 6.8 to 2.8 GB on Linux.
 - Translating keeps the `errno` of the app.
@@ -145,8 +145,21 @@ translated code takes about 27 ns (before 37 ns), a callback about 290 ns on the
 
 ## Translated code is kept
 
-All threads of an app share their translations. They stay in memory until the
-app ends, and the next start translates again.
+All threads of an app run the same copy of their translations. They stay in memory
+until the app ends, and the next start translates again.
+
+- Nothing in translated code belongs to a thread. Its callbacks and tables are in
+  its state, which a register points to.
+- Code is read and translated without a lock. Writing the block takes it.
+- A link from one block to the next is a relative distance at an address divisible by 4.
+  It is changed in one piece, while other threads run the code.
+- A block that is dropped gets a jump at its start to code that looks for the new one.
+  Its memory is not used again, because a thread may still be in the middle of it. When
+  the memory is full, all threads go over to a new area.
+
+VS Code for macOS, which has nine processes with many threads, took 3.2 instead of
+4.1 GiB on a Linux host, 0.97 instead of 1.55 GiB of it for translated code. The speed in
+the measurement above did not change.
 
 A bridge that is built with `-DAXE_KEEP_CODE` also keeps them in a file for the
 next start: `.translated/code` in the private data of the app. That is for

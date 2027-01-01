@@ -3,22 +3,57 @@
 //! The compiler of libgl inlines only main() and knows no loops, hence the
 //! macros. Rendered textures start with their top row.
 
-pub const VS_TERRAIN: &str = "attribute vec3 aPosition;
+/// How a bough at `place` gives way to the wind, in the picture and in its
+/// shadow. `less` tells how far it moves, see foliage::sway.
+macro_rules! bough {
+    () => {
+        "        // Gusts run over the land with the wind, and a bough swings in them.
+        float gust = 0.6 + 0.4 * sin(uWind.x - place.x * 0.16 - place.z * 0.07);
+        float swing = sin(uWind.y - place.x * 0.41 + place.z * 0.33) * gust;
+        float give = less * (0.30 * gust + 0.12 * swing);
+        place += vec3(uGale.x * give, less * length(uGale.xy) * (0.10 * swing - 0.08 * gust), uGale.y * give);
+"
+    };
+}
+
+/// How much a place where somebody has trodden lays a blade down, and where to.
+macro_rules! tread {
+    ($name:literal) => {
+        concat!("            foot = place - ", $name, ".xyz;
+            near = ", $name, ".w > 0.02 ? clamp(1.6 - 1.6 * length(foot.xz) / ", $name, ".w, 0.0, 1.0) * clamp(1.5 - abs(foot.y), 0.0, 1.0) * min(", $name, ".w * 2.0, 1.0) : 0.0;
+            lay += foot.xz / max(length(foot.xz), 0.05) * near;
+            down = max(down, near);
+")
+    };
+}
+
+pub const VS_TERRAIN: &str = concat!("attribute vec3 aPosition;
 attribute vec2 aTexCoord;
 attribute float aLight;
 attribute vec3 aNormal;
 attribute float aTranslucency;
 uniform mat4 uMVP;
 uniform mat4 uLightMVP;
+uniform vec4 uTread0;
+uniform vec4 uTread1;
+uniform vec4 uTread2;
+uniform vec4 uTread3;
+uniform vec4 uTread4;
+uniform vec4 uTread5;
+uniform vec4 uTread6;
+uniform vec4 uTread7;
 uniform vec3 uWind;
 uniform vec3 uEye;
-uniform vec4 uMorph;
+uniform vec3 uMorph;
+uniform vec3 uTurf;
 uniform vec3 uSunDir;
+uniform vec2 uGround;
+uniform vec3 uGale;
 varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 void main() {
     vec3 place = aPosition;
     // Above the light value stands how high the horizon is in the north and in
@@ -29,33 +64,103 @@ void main() {
     float ridge = (uSunDir.z > 0.0 ? south : code - south * 32.0) * 0.0241935;
     float sunny = clamp((uSunDir.y - ridge) * 14.0 + 1.0, 0.0, 1.0);
     // Towards the next level of detail its shapes are taken on step by step,
-    // see mesh::distant. Leaves gather on the corners of larger cubes, the
-    // ground sinks or rises by what stands behind the point of its tile.
-    if (aTexCoord.x < 0.0 && uMorph.z > 0.0) {
-        float turned = clamp((length(place.xz - uEye.xz) - uMorph.y) * uMorph.z, 0.0, 1.0);
-        float leaf = aTranslucency > 0.4 ? turned : 0.0;
-        float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? turned * uMorph.w : 0.0;
-        place = mix(place, floor(place / uMorph.x + 0.5) * uMorph.x, leaf);
-        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * land;
+    // see mesh::distant. The ground sinks or rises by what stands behind the
+    // point of its tile. Trees go with it, their normals tell how far.
+    vec3 normal = aNormal;
+    if (aTexCoord.x < 0.0 && uMorph.z > 0.5) {
+        float turned = clamp((length(place.xz - uEye.xz) - uMorph.x) * uMorph.y, 0.0, 1.0);
+        float ground = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+        place.y += (fract(aTexCoord.y * 8.0) - 0.5) * 64.0 * ground * turned;
+        float number = abs(normal.x) + abs(normal.y) + abs(normal.z);
+        if (ground < 0.5 && number > 1.9) {
+            normal /= number;
+            number = floor(number - 1.5);
+            float third = floor(number * 0.00048828125);
+            number -= third * 2048.0;
+            float second = floor(number * 0.03125);
+            vec3 off = vec3((number - second * 32.0) * 0.25 - 4.0, second * 0.25 - 8.0, third * 0.5 - 16.0);
+            place.y += uMorph.z < 1.5 ? mix(off.x, off.y, turned) : uMorph.z < 2.5 ? mix(off.y, off.z, turned) : off.z;
+        }
     }
+    // Boughs and points of the land in the shade have shorter normals, see
+    // foliage::sway and mesh::sunny. Steep land has longer ones.
+    float size = length(aNormal);
+    float land = aTexCoord.x < 0.0 && aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+", bough!(), "    }
     // Plants have their own texture coordinates, marked by a negative U.
     // Blades bend at the tip, where the light is highest. Crowns sway a bit.
     if (aTexCoord.x < 0.0 && aTranslucency > 0.1) {
-        float bend = aTranslucency < 0.5 ? (light - 0.44) * 0.16 : 0.035;
+        // The head of a sunflower moves as one, see mesh::sunflower.
+        float tip = abs(aTranslucency - 0.22) < 0.005 ? 0.88 : light;
+        float bend = aTranslucency < 0.5 ? (tip - 0.44) * 0.16 : 0.035;
         float slow = sin(uWind.x + place.x * 0.35 + place.z * 0.22);
         float fast = sin(uWind.y + place.x * 1.7 - place.z * 1.3 + place.y * 0.9);
         place += vec3(0.8 * slow + 0.35 * fast, 0.0, 0.5 * slow - 0.4 * fast) * bend * uWind.z;
+        // Whoever goes there bends them aside, see `tread.rs`.
+        if (aTranslucency < 0.5) {
+            float give = clamp((tip - 0.3) * 1.5, 0.0, 1.0);
+            vec3 foot;
+            float near;
+            vec2 lay = vec2(0.0);
+            float down = 0.0;
+", tread!("uTread0"), tread!("uTread1"), tread!("uTread2"), tread!("uTread3"), tread!("uTread4"), tread!("uTread5"), tread!("uTread6"), tread!("uTread7"), "            lay /= max(length(lay), 1.0);
+            place.xz += lay * give * 0.42;
+            place.y -= down * give * 0.13;
+            // Grass that lies throws the light back another way, so a track
+            // is seen from afar.
+            normal = normalize(normal + vec3(lay.x, 0.0, lay.y) * 0.8);
+            light *= 1.0 - 0.25 * down;
+        }
+        // Blades sink into the ground with the distance, each at its own, see
+        // mesh/turf.rs.
+        if (uTurf.x > 0.0) {
+            float ends = uTurf.x - uTurf.y * sqrt(clamp((aTranslucency - 0.3) * 8.3333333, 0.0, 1.0));
+            place.y -= uTurf.z + 0.4 * clamp((length(aPosition - uEye) - ends) * 0.25 + 1.0, 0.0, 1.0);
+        }
     }
     vec4 world = vec4(place, 1.0);
     gl_Position = uMVP * world;
     vTexCoord = aTexCoord;
     vWorld = aPosition;
-    vNormal = aNormal;
-    vSurface = vec4(light, aTranslucency, gl_Position.w, ridge > 0.0 ? sunny : 1.0);
+    vNormal = normal;
+    // Beyond the shadow map trees and houses still make the land dark.
+    float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
+    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    // Little light gets to the heart of a shoot or through it, see
+    // mesh::foliage::heart. Leaves stay above 0.5 and keep their season.
+    if (aTexCoord.x < 0.0 && (abs(aTranslucency - 0.47) < 0.005 || abs(aTranslucency - 0.67) < 0.005)) {
+        vSurface.yw = vec2(aTranslucency > 0.5 ? 0.51 : 0.1, vSurface.w * 0.4);
+    }
     vec4 shadow = uLightMVP * world;
-    vShadow = vec3(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5);
+    // In the thaw snow goes first where the sun comes, for less time below
+    // trees and between mountains, and lasts in the shade.
+    float ridges = (south + code - south * 32.0) * 0.0241935;
+    float sun = (1.0 - 0.9 * land * less) * clamp(1.0 - ridges * 0.9, 0.0, 1.0) * (0.6 + 0.4 * abs(normal.y) / max(length(normal), 0.001));
+    float cover = min(uGround.x * 1.5 + uGale.z * (0.55 * clamp(uGround.x * 10.0, 0.0, 1.0) - 0.9 * sun), max(uGround.x * 1.5, 0.675));
+    vShadow = vec4(shadow.x * 0.5 + 0.5, 0.5 - shadow.y * 0.5, shadow.z * 0.5 + 0.5, cover);
 }
-";
+");
+
+/// The shadows of boughs move with them.
+pub const VS_SHADOW: &str = concat!("attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+attribute vec3 aNormal;
+attribute float aTranslucency;
+uniform mat4 uLightMVP;
+uniform vec3 uWind;
+uniform vec3 uGale;
+void main() {
+    vec3 place = aPosition;
+    float size = length(aNormal);
+    float land = aTranslucency > 0.005 && aTranslucency < 0.085 ? 1.0 : 0.0;
+    float less = clamp(5.0 - size / (size > 6.0 ? 8.0 : size > 3.0 ? 4.0 : 1.0) * 5.0, 0.0, 1.0);
+    if (aTexCoord.x < 0.0 && land < 0.5 && less > 0.004) {
+", bough!(), "    }
+    gl_Position = uLightMVP * vec4(place, 1.0);
+}
+");
 
 macro_rules! shadow_tap {
     ($x:literal, $y:literal) => {
@@ -101,12 +206,84 @@ macro_rules! flood {
     };
 }
 
+/// A separate pass keeps alpha rejection out of the opaque terrain shader.
+/// VS_TERRAIN already moves the branches with the wind and the land.
+pub const FS_SPRAYS: &str = concat!(
+    "varying vec2 vTexCoord;
+varying vec3 vWorld;
+varying vec3 vNormal;
+varying vec4 vSurface;
+varying vec4 vShadow;
+uniform sampler2D uSprays;
+uniform float uThinning;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
+uniform vec3 uEye;
+uniform vec3 uSunDir;
+uniform vec3 uSunLight;
+uniform vec3 uSkyLight;
+uniform vec3 uBounce;
+uniform vec3 uFogColor;
+uniform vec3 uGlow;
+uniform vec2 uFog;
+uniform vec4 uMeadow;
+uniform vec4 uFoliage;
+uniform vec2 uGround;
+uniform vec4 uLamp0;
+uniform vec4 uLamp1;
+void main() {
+    vec3 n = normalize(vNormal);
+    vec4 twig = texture2D(uSprays, vec2(-vTexCoord.x - 2.0, vTexCoord.y));
+    float cut = mix(0.52, 0.21, smoothstep(5.0, 68.0, vSurface.z));
+    float grain = fract(52.982 * fract(dot(floor(vTexCoord * 1024.0), vec2(0.06711, 0.00584))));
+    if (twig.a < cut + (grain - 0.5) * 0.16 || grain < uThinning) discard;
+    vec3 pigment = twig.rgb * twig.rgb;
+    float leaf = clamp((twig.g - twig.r) * 6.0, 0.0, 1.0);
+    float tint = (vSurface.y - (vSurface.y > 0.5 ? 0.65 : 0.44)) * 3.8;
+    pigment *= vec3(1.0 + tint, 1.0, 1.0 - tint);
+    float luma = dot(pigment, vec3(0.3, 0.6, 0.1));
+    pigment = mix(pigment, vec3(luma), 0.22);
+    vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
+    if (vSurface.y > 0.5) pigment *= vec3(0.90, 0.87, 0.90);
+    pigment = mix(pigment, tone.rgb * luma, leaf * tone.a);
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    float snow = clamp((vShadow.w - 0.4) * 3.0, 0.0, 1.0) * max(n.y, 0.0) * open;
+    pigment = mix(pigment * (1.0 - 0.34 * uGround.y * open), vec3(0.49, 0.53, 0.60), snow);
+    float skyward = 0.5 + n.y * 0.5;
+    float sunlit = vSurface.w;
+    if (uShadowStrength > 0.001 && vShadow.x > 0.0 && vShadow.x < 1.0 &&
+        vShadow.y > 0.0 && vShadow.y < 1.0 && vShadow.z < 1.0) {
+        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
+        float fade = 1.0 - smoothstep(0.85, 1.0, max(rim.x, rim.y));
+        float lit = step(vShadow.z - 0.0015, texture2D(uShadowMap, vShadow.xy).r);
+        sunlit *= 1.0 - 0.74 * fade * uShadowStrength * (1.0 - lit);
+    }
+    vec3 look = vWorld - uEye;
+    float range = length(look);
+    float back = max(dot(look / max(range, 0.001), uSunDir), 0.0);
+    float glow = back * back * back * back;
+    float light = 0.12 + max(dot(n,uSunDir), 0.0) * 0.86 + glow * leaf * 0.43;
+    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) +
+        uSunLight * sunlit * light * vec3(1.0, 0.95, 0.84));
+    vec3 bumped = n;
+    vec3 beam;
+    float far;
+    float warm = 0.0;
+", lamp!("uLamp0"), lamp!("uLamp1"), "
+    rgb += pigment * warm * vec3(1.0, 0.46, 0.15);
+    float mist = 1.0 - pow(0.36788, range * range * uFog.x * clamp((82.0 - vWorld.y) * 0.03, 0.35, 1.0));
+    mist = max(mist, clamp((range / uFog.y - 0.8) * 5.0, 0.0, 1.0));
+    gl_FragColor = vec4(mix(rgb, uFogColor + uGlow * glow, mist), 1.0);
+}
+"
+);
+
 pub const FS_TERRAIN: &str = concat!(
     "varying vec2 vTexCoord;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec4 vSurface;
-varying vec3 vShadow;
+varying vec4 vShadow;
 uniform sampler2D uTexture;
 uniform sampler2D uNormalMap;
 uniform sampler2D uVariation;
@@ -138,10 +315,12 @@ uniform vec4 uLamp7;
 uniform sampler2D uFlood;
 uniform vec3 uFloodFrom;
 uniform float uStill;
+uniform float uBelowTurf;
 void main() {
     vec3 n = normalize(vNormal);
     vec3 side = abs(n);
-    vec2 face = floor(vTexCoord * vec2(16.0, 8.0));
+    vec2 inner = vec2(abs(vTexCoord.x), vTexCoord.y) * vec2(16.0, 8.0);
+    vec2 face = floor(inner);
     vec2 flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
     // Each tile has a border of a tenth of its cell, see fine_tiles.
     vec2 uv = (face + fract(flat) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
@@ -154,9 +333,9 @@ void main() {
     float sandy = 0.0;
     float share = 0.0;
     float bare = 0.0;
+    float polish = 1.0;
     if (vTexCoord.x < 0.0) {
-        uv = vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0);
-        uv = (floor(uv) + fract(uv) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
+        uv = (face + fract(inner) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
         right = vec3(n.z, 0.0, -n.x);
         if (vSurface.y > 0.01 && vSurface.y < 0.085) {
             // Sloping land takes the tile from above, or from the side where it
@@ -164,29 +343,38 @@ void main() {
             float lean = dot(vNormal, vNormal);
             side = lean < 3.0 ? vec3(0.0, 1.0, 0.0) : lean < 30.0 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
             flat = vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y));
-            face = floor(vec2(-vTexCoord.x, vTexCoord.y) * vec2(16.0, 8.0));
             // Two materials run into each other in patches with soft rims. Both
             // sides of the border have to agree, so the lower number has the
             // noise reversed. It is coarser than the rim is wide, or it would
             // tear the rim into hard crumbs on steep slopes.
             float code = (vSurface.y - 0.01) * 1428.5714;
             float other = floor(code + 0.02);
-            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27 + vWorld.y * 0.19)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
-            float edge = (texture2D(uVariation, fract(vWorld.xz * 0.09 + vWorld.y * 0.05)).r - 0.43) * 1.1 + bent * 0.22;
-            edge *= other > face.x + face.y * 16.0 ? 1.0 : -1.0;
+            float bent = (texture2D(uVariation, fract(vWorld.xz * 0.27)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(vWorld.xz * 1.9)).r - 0.43) * 0.22;
+            // It lies on the slope, or a steep one would draw it into stripes.
+            float edge = (texture2D(uVariation, fract(flat * 0.09)).r - 0.43) * 1.1 + (texture2D(uVariation, fract(flat * 0.53)).r - 0.43) * 0.9 + bent * 0.22;
+            float own = face.x + face.y * 16.0;
+            edge *= other > own ? 1.0 : -1.0;
             share = clamp(((code - other) * 1.1111 - 0.5 - edge * 0.75) * 2.4 + 0.5, 0.0, 1.0);
             vec2 next = vec2(fract(other * 0.0625) * 16.0, floor(other * 0.0625));
             // Soil and snow slip off where it is too steep, below lies rock.
-            bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11 + vWorld.y * 0.07)).r - 0.43) * 0.4;
+            // These patterns leave out the height, it would cancel the way
+            // down a slope and draw streaks.
+            bare = 0.57 - n.y + (texture2D(uVariation, fract(vWorld.xz * 0.11)).r - 0.43) * 0.4;
             bare = clamp(bare * 4.5 + 0.5, 0.0, 1.0);
             // Sandstone below sand, both kinds run into each other as well.
-            sandy = mix(face.x > 6.5 && face.x < 7.5 && face.y < 0.5 ? 1.0 : 0.0, next.x > 6.5 && next.x < 7.5 && next.y < 0.5 ? 1.0 : 0.0, share);
+            sandy = mix(abs(own - 7.0) < 0.5 ? 1.0 : 0.0, abs(other - 7.0) < 0.5 ? 1.0 : 0.0, share);
             // Large stones, small ones show their pattern. Bent, no stone is
             // like the next.
-            rock = face.x < 1.5 && face.x > 0.5 && face.y < 0.5 ? 1.0 : 0.0;
+            // Gravel and the basalt of a volcano, tiles 8 and 93, stay on
+            // every slope, and are always dull.
+            float black = abs(own - 93.0) < 0.5 ? 1.0 : 0.0;
+            float dark = abs(other - 93.0) < 0.5 ? 1.0 : 0.0;
+            polish = 1.0 - mix(abs(own - 8.0) < 0.5 ? 1.0 : black, abs(other - 8.0) < 0.5 ? 1.0 : dark, share);
+            bare *= polish;
+            rock = abs(own - 1.0) < 0.5 ? 1.0 : black;
             vec2 large = flat * 0.29 + bent;
             uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
-            float stone = next.x < 1.5 && next.x > 0.5 && next.y < 0.5 ? 1.0 : 0.0;
+            float stone = abs(other - 1.0) < 0.5 ? 1.0 : dark;
             beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1) * vec2(0.0625, 0.16666667);
             // Sandstone lies in level layers, whichever way a slope looks.
@@ -197,8 +385,17 @@ void main() {
             down = vec3(0.0, side.y - 1.0, side.y);
         }
     }
-    vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);
+    vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);
+    vec4 bedrock = mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy);
+    // Stones come through one by one, the dark joints between them stay green.
+    bare = clamp(bare * 3.0 - 1.0 + (bedrock.g - 0.5) * 3.0 * bare, 0.0, 1.0);
+    tex = mix(tex, bedrock, bare);
     vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);
+    // A blade of grass has one colour, not the pattern of the whole meadow.
+    if (vTexCoord.x < 0.0 && vSurface.y > 0.25 && vSurface.y < 0.43) {
+        tex.rgb = mix(vec3(0.33, 0.53, 0.17), tex.rgb, 0.35);
+        material.rg = vec2(0.5, 0.5);
+    }
     vec3 relief = material.rgb * 2.0 - 1.0;
     float near = clamp(1.3 - vSurface.z * 0.03, 0.0, 1.0);
     vec3 bumped = normalize(right * relief.x * 1.5 * near + down * relief.y * 1.5 * near + n);
@@ -217,13 +414,20 @@ void main() {
     vec4 tone = vSurface.y > 0.5 ? uFoliage : uMeadow;
     vec3 dyed = dot(albedo, vec3(0.3, 0.6, 0.1)) * tone.rgb * (vec3(1.0) + vec3(0.7, -0.5, 0.2) * (wide - 0.43));
     albedo = mix(albedo, dyed, green * tone.a);
-    // Rain and snow reach only what lies open.
-    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0);
+    // Between the blades of grass it is darker, see mesh/turf.rs.
+    float deep = n.y > 0.5 && vSurface.y > -0.01 && vSurface.y < 0.09 && uBelowTurf > 0.0 ? clamp(1.0 - vSurface.z * uBelowTurf, 0.0, 1.0) : 0.0;
+    albedo *= 1.0 - 0.45 * green * deep;
+    // Rain and snow reach only what lies open, and nothing stays on what glows.
+    float open = clamp(vSurface.x * 6.0 - 3.6, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
     float level = clamp(n.y * 4.0 - 2.0, 0.0, 1.0);
-    float snow = open * level * clamp((uGround.x * 1.5 - wide) * 4.0, 0.0, 1.0) * clamp(4.0 - vSurface.x * 2.0, 0.0, 1.0);
+    float snow = open * level * clamp((vShadow.w - wide) * 4.0, 0.0, 1.0);
     float wet = open * uGround.y * (1.0 - snow);
-    albedo = mix(albedo * (1.0 - 0.38 * wet), vec3(0.49, 0.53, 0.60), snow);
-    bumped = normalize(mix(bumped, n, snow * 0.8));
+    float soak = vSurface.y < -0.05 ? 0.0 : 0.9;
+    // Waves keep the shore wet and dark, but no dry pit.
+    float shore = min(open, 1.0 + vSurface.y * 250.0) * clamp(65.65 - vWorld.y, 0.0, 0.45);
+    // Water in the pores makes a colour deeper, a dark one most of all.
+    albedo = mix(albedo * (1.0 - max((0.58 - 0.5 * albedo) * wet * soak, shore)), vec3(0.49, 0.53, 0.60), snow);
+    bumped = normalize(mix(bumped, n, snow));
 
     float facing = dot(n, uSunDir);
     float direct = max(dot(bumped, uSunDir), 0.0) * clamp(facing * 6.0, 0.0, 1.0);
@@ -250,8 +454,8 @@ void main() {
     "        // Coloured glass between here and the sun.
         vec4 pane = texture2D(uTint, mix(vShadow.xy, tap, 0.5));
         sun *= vShadow.z > pane.a + 0.0015 ? pane.rgb : vec3(1.0);
-        vec2 rim = abs(vShadow.xy - 0.5) * 2.0;
-        lit = mix(lit, vSurface.w, clamp((max(rim.x, rim.y) - 0.85) * 6.7, 0.0, 1.0));
+        vec2 rim = abs(vShadow.xy - 0.5);
+        lit = mix(lit, vSurface.w, clamp((max(rim.x, rim.y) - 0.425) * 13.4, 0.0, 1.0));
     }
     vec3 beam;
     float far;
@@ -266,14 +470,12 @@ void main() {
     // Where no sky is left the sun never comes, whatever the map has seen.
     lit *= clamp(vSurface.x * 24.0, 0.0, 1.0);
     vec3 halfway = normalize(uSunDir - ray);
-    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * (1.0 + wet * 3.0);
+    float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // A wet floor mirrors a little of the sky.
-    float slant = 1.0 + ray.y;
     // Only flames have a light value above that of the brightest leaf.
     light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
-    vec3 color = albedo * light + sun * lit * gloss * direct + uSkyLight * wet * level * slant * slant * slant * 0.55;
+    vec3 color = albedo * light + sun * lit * gloss * direct;
 
     // Polished things have a negative value here: lacquer up to a half, then
     // bare metal. They mirror sky, horizon and ground.
@@ -313,25 +515,56 @@ pub fn layered() -> [alloc::string::String; 2] {
     const CELL: &str = " * vec2(0.0625, 0.16666667);";
     let vs = VS_TERRAIN
         .replace("uniform vec3 uWind;", "uniform vec3 uWind;\nuniform vec3 uNear;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("    vWorld = aPosition;", "    vWorld = aPosition;\n    vLocal = aPosition - uNear;");
     let fs = FS_TERRAIN
-        .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;")
-        .replace("varying vec3 vShadow;", "varying vec3 vShadow;\nvarying vec3 vLocal;")
+        .replace("uniform sampler2D uTexture;", "uniform sampler2DArray uTexture;\nuniform float uFine;")
+        .replace("varying vec4 vShadow;", "varying vec4 vShadow;\nvarying vec3 vLocal;")
         .replace("uniform sampler2D uNormalMap;", "uniform sampler2DArray uNormalMap;")
         .replace("vec2(mix(vWorld.x, vWorld.z, side.x), mix(-vWorld.y, vWorld.z, side.y))", "vec2(mix(vLocal.x, vLocal.z, side.x), mix(-vLocal.y, vLocal.z, side.y))")
         .replace(&alloc::format!("uv = (face + fract(flat) * 0.8 + 0.1){CELL}"), "uv = flat;")
-        .replace(&alloc::format!("uv = (floor(uv) + fract(uv) * 0.8 + 0.1){CELL}"), "face = floor(uv);\n        uv = fract(uv);")
+        .replace(&alloc::format!("uv = (face + fract(inner) * 0.8 + 0.1){CELL}"), "uv = fract(inner);")
         .replace(&alloc::format!("uv = (face + fract(mix(flat, large, rock)) * 0.8 + 0.1){CELL}"), "uv = mix(flat, large, rock);")
         .replace(&alloc::format!("beside = (next + fract(mix(flat, large, stone)) * 0.8 + 0.1){CELL}"), "beside = mix(flat, large, stone);\n            layers.y = next.x + next.y * 16.0;")
         .replace("    vec2 beside = uv;\n", "    vec2 beside = uv;\n    vec2 layers = vec2(0.0);\n")
         .replace(&alloc::format!("ledge = (vec2(1.0, 0.0) + fract(large) * 0.8 + 0.1){CELL}"), "ledge = large;")
         .replace("vec2((vWorld.x + vWorld.z) * 0.7, bent * 0.16 - vWorld.y)", "vec2((vLocal.x + vLocal.z) * 0.7, bent * 0.16 - vLocal.y)")
         .replace(&alloc::format!("grit = (vec2(15.0, 1.0) + fract(strata) * 0.8 + 0.1){CELL}"), "grit = strata;")
-        .replace("vec4 tex = mix(mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share), mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy), bare);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(mix(texture2DArray(uTexture, vec3(uv, layers.x)), texture2DArray(uTexture, vec3(beside, layers.y)), share), mix(texture2DArray(uTexture, vec3(ledge, 1.0)), texture2DArray(uTexture, vec3(grit, 31.0)), sandy), bare);")
-        .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x)).rg, 0.0, tex.a);");
+        .replace("vec4 tex = mix(texture2D(uTexture, uv), texture2D(uTexture, beside), share);", "layers.x = face.x + face.y * 16.0;\n    vec4 tex = mix(texture2DArray(uTexture, vec3(uv, layers.x), uFine), texture2DArray(uTexture, vec3(beside, layers.y), uFine), share);")
+        .replace("mix(texture2D(uTexture, ledge), texture2D(uTexture, grit), sandy)", "mix(texture2DArray(uTexture, vec3(ledge, 1.0), uFine), texture2DArray(uTexture, vec3(grit, 31.0), uFine), sandy)")
+        .replace("vec4 material = texture2D(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? grit : ledge) : share > 0.5 ? beside : uv);", "vec4 material = vec4(texture2DArray(uNormalMap, bare > 0.5 ? (sandy > 0.5 ? vec3(grit, 31.0) : vec3(ledge, 1.0)) : share > 0.5 ? vec3(beside, layers.y) : vec3(uv, layers.x), uFine).rg, 0.0, tex.a);");
     [vs, fs]
 }
+
+/// The land with what only a hall needs: old cloth, and armour that mirrors
+/// its walls, windows and lamps. A driver that takes each program in one piece
+/// of 64 KiB has no room for it and shows both as ordinary cloth and metal.
+pub fn furnished(fs: &str) -> alloc::string::String {
+    fs.replace(CLOTH_BEFORE, &alloc::format!("{CLOTH}{CLOTH_BEFORE}")).replace(ARMOUR_BEFORE, &alloc::format!("{ARMOUR}{ARMOUR_BEFORE}"))
+}
+
+pub const CLOTH_BEFORE: &str = "    // Between the blades of grass it is darker";
+pub const ARMOUR_BEFORE: &str = "        color = color * (1.0 - metal * 0.72)";
+/// See mesh/vault.rs.
+pub const CLOTH: &str = "    // Old cloth has lost much of its colour.
+    float faded = vSurface.y < -0.02 && vSurface.y > -0.045 ? 1.0 : 0.0;
+    albedo = mix(albedo, mix(albedo, vec3(dot(albedo, vec3(0.3, 0.6, 0.1))), 0.38) * 0.55, faded);
+";
+pub const ARMOUR: &str = "        // Armour in a hall mirrors dark walls, high windows and lamps.
+        if (vSurface.y < -1.0) {
+            float scratch = texture2D(uVariation, fract(vec2(vWorld.x * 7.0 + vWorld.z * 5.0, vWorld.y * 0.9))).r + texture2D(uVariation, fract(vec2(vWorld.y * 6.0, vWorld.x * 1.1 - vWorld.z))).r;
+            float worn = texture2D(uVariation, fract(vWorld.xy * 1.7 + vWorld.z * 1.3)).r;
+            float around = fract(mirror.x * 1.4 + 0.5 + (scratch - 0.86) * 0.05);
+            float high = mirror.y * 2.2 - 0.25;
+            float window = clamp(2.2 - abs(around - 0.5) * 11.0, 0.0, 1.0) * clamp(2.4 - abs(high - 0.35) * 5.0, 0.0, 1.0) * clamp(abs(fract(high * 2.5) - 0.5) * 14.0 - 0.6, 0.25, 1.0);
+            float below = clamp(0.5 - mirror.y * 1.6, 0.0, 1.0);
+            seen = uSkyLight * min(vSurface.x, 1.0) * (0.2 + 0.2 * below + window * 2.6 + clamp(1.6 - abs(around - 0.5) * 6.0, 0.0, 1.0) * below * 0.7);
+            float flame = pow(max(dot(mirror, vec3(0.0, 0.45, 0.893)), 0.001), 24.0);
+            tone = (albedo * vec3(0.86, 0.97, 1.1) + rim * 0.22) * (0.72 + 0.3 * worn + 0.22 * (scratch - 0.86));
+            color *= 0.4;
+            warm *= 0.35 + flame * 4.0;
+        }
+";
 
 /// Coloured glass as the sun sees it, for the light behind it.
 pub const VS_TINT: &str = "attribute vec3 aPosition;
@@ -359,7 +592,19 @@ void main() {
 
 /// Turn the last line of the sky and water shaders into linear light.
 pub const SKY_END: &str = "gl_FragColor = vec4(sky, 1.0);";
-pub const SKY_LINEAR: &str =
+/// One height of the veil of light: a folded curtain, seen from below.
+macro_rules! veil {
+    ($high:literal, $color:literal) => {
+        concat!("        at = ray.xz / (ray.y + 0.12) * ", $high, ";
+        fold = at.y - 0.9 + sin(at.x * 0.9 + uCurtain.y * 3.0) * 0.55 + sin(at.x * 2.3 - uCurtain.y * 5.0) * 0.20;
+        other = at.y + 1.5 + sin(at.x * 0.7 - uCurtain.y * 2.0 + 1.7) * 0.7 + sin(at.x * 1.9 + uCurtain.y * 4.0) * 0.18;
+        rays = 0.62 + 0.38 * sin(at.x * 11.0 + sin(at.x * 4.3 + uCurtain.y * 7.0) * 2.0 + uCurtain.y * 9.0);
+        veil += ", $color, " * rays * (1.0 / (1.0 + fold * fold * thin) + 0.6 / (1.0 + other * other * thin * 0.75));
+")
+    };
+}
+
+pub const SKY_LINEAR: &str = concat!(
     "float night = clamp(1.0 - dot(uSkyHorizon, vec3(1.2)), 0.0, 1.0);
     vec3 field = ray * 85.0;
     vec3 spot = floor(field);
@@ -372,18 +617,54 @@ pub const SKY_LINEAR: &str =
     moon *= 0.8 + 0.2 * fract(sin(dot(spots, vec3(39.35, 11.13, 83.15))) * 4375.85);
     float halo = pow(max(toward, 0.001), 60.0) * 0.05;
     vec3 dark = vec3(0.008, 0.013, 0.03) + vec3(0.7, 0.8, 1.0) * (star * 1.6 * clamp(ray.y * 5.0, 0.0, 1.0) + halo);
+    // A shooting star: its head has come to uFall.x of the way.
+    vec3 path = uFallTo - uFallFrom;
+    float passed = dot(ray - uFallFrom, path) / max(dot(path, path), 0.0001);
+    // Its way is an arc on the sky.
+    float beside = abs(dot(ray, normalize(cross(uFallFrom, uFallTo) + vec3(0.0, 0.0, 0.00001))));
+    float trail = clamp(1.0 - (uFall.x - passed) * 1.7, 0.0, 1.0);
+    float glint = trail * trail * clamp(1.0 - beside * (300.0 + 500.0 * (uFall.x - passed)), 0.0, 1.0) * step(passed, uFall.x) * step(0.0, passed) * step(0.001, uFall.y);
+    dark += vec3(0.85, 0.93, 1.0) * (uFall.y * glint);
+    if (uCurtain.x > 0.0 && ray.y > 0.0) {
+        vec3 veil = vec3(0.0);
+        vec2 at;
+        float fold;
+        float other;
+        float rays;
+        // Far away the heights lie apart, there they have to flow together.
+        float thin = mix(3.0, 60.0, clamp(ray.y * 2.6 - 0.15, 0.0, 1.0));
+", veil!("1.00", "vec3(0.05, 0.60, 0.26)"), veil!("1.07", "vec3(0.05, 0.50, 0.28)"), veil!("1.15", "vec3(0.05, 0.36, 0.30)"), veil!("1.24", "vec3(0.10, 0.22, 0.34)"), veil!("1.34", "vec3(0.18, 0.11, 0.34)"), veil!("1.45", "vec3(0.20, 0.05, 0.26)"), "        dark += veil * (0.34 * uCurtain.x * clamp(ray.y * 5.0, 0.0, 1.0));
+    }
     cover *= edge;
     dark = dark * (1.0 - cover * 0.7) + vec3(2.6, 2.7, 2.5) * moon * (1.0 - cover * 0.6);
-    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0);";
+    gl_FragColor = vec4(sky * sky * 1.25 + uSunColor * disc * uSunOpacity * 9.0 + dark * night, 1.0 - clamp(glint * 4.0, 0.0, 1.0));");
 pub const WATER_END: &str = "gl_FragColor = vec4(mix(color, uSkyHorizon, haze), alpha);";
 /// The haze of the land, or a far lake would stand out of it.
 pub const WATER_HAZE: &str = "clamp((vDist - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);";
 pub const WATER_AIR: &str = "length(vSurface - uEye);
     haze = max(1.0 - pow(0.36788, haze * haze * uFog.x), clamp(haze / uFog.y * 5.0 - 4.0, 0.0, 1.0));";
 pub const WATER_LINEAR: &str = "color = color * color * clamp(uBrightness * 2.4, 0.0, 1.25);
-    float moon = clamp(-dot(ray, uSunDir) * 60.0 - 59.0, 0.0, 1.0) * (1.0 - uSunOpacity);
-    color += sparkle * 3.0 + moon * 0.5;
+    // A wide soft path below the moon that glitters close by. A narrow bright
+    // one would turn every wave into a white stripe.
+    float moon = clamp(-13.0 - 14.0 * toward, 0.0, 1.0) * (1.0 - uSunOpacity);
+    color += sparkle * 3.0 + moon * moon * (0.045 + moon * 0.08);
     gl_FragColor = vec4(mix(color, uSkyHorizon * uSkyHorizon * 1.25, haze), alpha);";
+
+/// Close by the path of the moon glitters.
+const MOON: &str = "moon * 0.08";
+const MOON_GLITTER: &str = "moon * mix(0.08, glitter * glitter * 0.14, clamp(1.4 - vDist * 0.02, 0.0, 1.0))";
+const GLITTER: &str = "float glitter = max(sin(dot(vSurface, vec3(9.7, 0.0, 3.1)) + a * 2.0) + sin(dot(vSurface, vec3(-4.1, 0.0, 12.3)) + b * 2.0) + c - 0.7, 0.0);
+    color += sparkle";
+
+/// Water for the picture in linear light. The one that follows rays through
+/// the blocks has no room left for the glitter.
+pub fn linear_water(fragment: &str) -> alloc::string::String {
+    let linear = fragment.replace(WATER_HAZE, WATER_AIR).replace(WATER_END, WATER_LINEAR);
+    if fragment.contains("vec4 voxel;") {
+        return linear;
+    }
+    linear.replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
+}
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
 varying vec2 vUv;
@@ -788,9 +1069,25 @@ void main() {
 "
 );
 
+macro_rules! gather_tap {
+    ($way:literal) => {
+        concat!(
+            "    spot = vUv + uTexel * ", $way, ";
+    far = texture2D(uDepth, spot).r;
+    motion = texture2D(uMotion, spot);
+    alive = max(alive, (1.0 - texture2D(uMoves, spot).a) * (1.0 - motion.a));
+    if (far < raw) {
+        raw = far;
+        way = motion;
+    }
+"
+        )
+    };
+}
+
 /// Mix the picture with the ones before, each taken a part of a point aside.
-/// What was hidden or moves on its own is cut to the colours around it.
-pub const FS_GATHER: &str = "varying vec2 vUv;
+/// What was hidden is cut to the colours around it.
+pub const FS_GATHER: &str = concat!("varying vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBefore;
 uniform sampler2D uDepth;
@@ -805,6 +1102,7 @@ uniform vec3 uOldUp;
 uniform vec3 uOldForward;
 uniform float uFresh;
 uniform sampler2D uMoves;
+uniform sampler2D uMotion;
 uniform vec2 uAside;
 void main() {
     vec2 dx = vec2(uTexel.x, 0.0);
@@ -817,24 +1115,47 @@ void main() {
     vec4 low = min(middle, min(min(a, b), min(c, d)));
     vec4 high = max(middle, max(max(a, b), max(c, d)));
     // Edges move with what is in front.
-    float raw = min(texture2D(uDepth, vUv).r, min(texture2D(uDepth, vUv - dx - dy).r, texture2D(uDepth, vUv + dx + dy).r));
-    raw = min(raw, min(texture2D(uDepth, vUv + dx - dy).r, texture2D(uDepth, vUv - dx + dy).r));
-    float z = uLens.z / (uLens.w - raw);
+    float raw = 2.0;
+    float alive = 0.0;
+    vec4 way = vec4(0.0);
+    vec2 spot = vUv;
+    float far = 1.0;
+    vec4 motion = vec4(0.0);
+", gather_tap!("vec2(0.0, 0.0)"), gather_tap!("vec2(-1.0, -1.0)"), gather_tap!("vec2(1.0, 1.0)"), gather_tap!("vec2(1.0, -1.0)"), gather_tap!("vec2(-1.0, 1.0)"),
+"    float z = uLens.z / (uLens.w - raw);
     vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
     float deep = max(dot(place, uOldForward), 0.01);
     vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
-    vec4 old = clamp(texture2D(uBefore, was), low, high);
+    was = way.a > 0.5 ? vUv + way.xy : was;
+    // A smooth curve through four by four points keeps the old picture sharp,
+    // the corners add nearly nothing.
+    vec2 at = was / uTexel;
+    vec2 cell = floor(at - 0.5) + 0.5;
+    vec2 f = at - cell;
+    vec2 w0 = f * (f * (1.0 - 0.5 * f) - 0.5);
+    vec2 w1 = f * f * (1.5 * f - 2.5) + 1.0;
+    vec2 w2 = f * (f * (2.0 - 1.5 * f) + 0.5);
+    vec2 w3 = f * f * (0.5 * f - 0.5);
+    vec2 w12 = w1 + w2;
+    vec2 t0 = (cell - 1.0) * uTexel;
+    vec2 t3 = (cell + 2.0) * uTexel;
+    vec2 t12 = (cell + w2 / w12) * uTexel;
+    vec4 sum = texture2D(uBefore, t12) * (w12.x * w12.y);
+    sum += texture2D(uBefore, vec2(t12.x, t0.y)) * (w12.x * w0.y);
+    sum += texture2D(uBefore, vec2(t0.x, t12.y)) * (w0.x * w12.y);
+    sum += texture2D(uBefore, vec2(t3.x, t12.y)) * (w3.x * w12.y);
+    sum += texture2D(uBefore, vec2(t12.x, t3.y)) * (w12.x * w3.y);
+    sum = sum / (w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+    vec4 old = clamp(sum, low, high);
     vec2 rim = abs(was - 0.5);
     float part = max(rim.x, rim.y) > 0.5 ? 1.0 : 0.1;
-    // Nobody knows where a moving thing was, so it has only this picture, read
-    // where it would be if the camera had not gone aside.
-    float still = min(texture2D(uMoves, vUv).a, min(texture2D(uMoves, vUv - dx - dy).a, texture2D(uMoves, vUv + dx + dy).a));
-    still = min(still, min(texture2D(uMoves, vUv + dx - dy).a, texture2D(uMoves, vUv - dx + dy).a));
-    float moves = clamp((1.0 - still) * 3.0, 0.0, 1.0);
+    // A few things have no place in the last picture. They have only this one,
+    // read where it would be if the camera had not gone aside.
+    float moves = clamp(alive * 3.0, 0.0, 1.0);
     middle = mix(middle, texture2D(uScene, vUv + uAside), moves);
     gl_FragColor = mix(old, middle, max(max(part, moves), uFresh));
 }
-";
+");
 
 /// What the graphics card has to know to make a picture larger: where each
 /// point was in the last one, in points to the right and down, how near it
@@ -842,6 +1163,7 @@ void main() {
 pub const FS_MOVES: &str = "varying vec2 vUv;
 uniform sampler2D uDepth;
 uniform sampler2D uMoves;
+uniform sampler2D uMotion;
 uniform vec2 uTexel;
 uniform vec4 uLens;
 uniform vec3 uRight;
@@ -857,7 +1179,9 @@ void main() {
     vec3 place = (uForward + uRight * ((vUv.x - 0.5) * uLens.x) - uUp * ((vUv.y - 0.5) * uLens.y)) * z + uWay;
     float deep = max(dot(place, uOldForward), 0.01);
     vec2 was = vec2(0.5 + dot(place, uOldRight) / (deep * uLens.x), 0.5 - dot(place, uOldUp) / (deep * uLens.y));
-    float alive = clamp((1.0 - texture2D(uMoves, vUv).a) * 3.0, 0.0, 1.0);
+    vec4 motion = texture2D(uMotion, vUv);
+    was = motion.a > 0.5 ? vUv + motion.xy : was;
+    float alive = clamp((1.0 - texture2D(uMoves, vUv).a) * (1.0 - motion.a) * 3.0, 0.0, 1.0);
     gl_FragColor = vec4((was - vUv) / uTexel, clamp(uNear / z, 0.0, 1.0), alive);
 }
 ";
@@ -975,6 +1299,7 @@ uniform vec3 uSun;
 uniform vec2 uFog;
 uniform vec3 uGround;
 uniform vec4 uMap;
+uniform float uRise;
 void main() {
     vec3 eye = vWorld - uEye;
     float distance = length(eye);
@@ -988,7 +1313,9 @@ void main() {
     float torn = mix(1.0, known.r, near) + (grain - 0.45) * 0.22;
     float broken = known.g * near;
     cm = min(cm, torn > 0.93 ? 90.0 : torn * uMap.z);
-    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp((vDeep + 0.86) * 9.0, 0.0, 1.0);
+    // High water shows the edge that the bank hides else, there it frays out.
+    float edge = mix((vDeep + 0.86) * 9.0, (vDeep + 0.72 + (fine - 0.45) * 0.9 + (wide - 0.45) * 0.5) * 3.5, clamp(uRise * 5.0, 0.0, 1.0));
+    float cover = clamp(cm * 0.9, 0.0, 1.0) * vFlat * clamp(edge, 0.0, 1.0);
     float thick = clamp(cm * 0.07, 0.0, 1.0);
     // Long cracks run through thick ice, bubbles hang in it.
     float far = clamp(1.0 - distance * 0.018, 0.0, 1.0);
@@ -1056,8 +1383,13 @@ void main() {
     float torn = texture2D(uVariation, fract(vWorld.xz * 0.19 + vec2(a, b) * 0.012)).r;
     float bubbles = texture2D(uVariation, fract(vWorld.zx * 0.83 + uTime * 0.25)).r;
     float beach = vShore + (torn - 0.45) * 0.55 + 0.10 * sin(uTime * 9.0 + torn * 7.0);
-    float line = clamp((beach - 0.66) * 7.0, 0.0, 1.0);
-    float foam = line * (0.45 + 0.75 * bubbles) * clamp(vShore * 8.0, 0.0, 1.0);
+    float fine = texture2D(uVariation, fract(vWorld.xz * 3.1 - uTime * 0.31831)).r;
+    float lace = clamp((bubbles * 0.45 + fine * 0.55 - 0.4) * 5.0, 0.0, 1.0);
+    // A narrow rim at the land, and the last wave that rolls towards it.
+    float line = clamp((beach - 0.86) * 6.0, 0.0, 1.0);
+    float roll = fract(uTime * 1.4323945 + torn * 0.7);
+    float wave = clamp(1.0 - abs(vShore + (torn - 0.45) * 0.4 - 0.15 - roll * 0.8) * 11.0, 0.0, 1.0) * roll * (1.0 - roll) * 3.0;
+    float foam = max(line * (0.3 + 0.6 * lace), wave * lace) * clamp(vShore * 8.0, 0.0, 1.0);
     // In a strong wind the crests break and leave streaks behind.
     float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
     float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);

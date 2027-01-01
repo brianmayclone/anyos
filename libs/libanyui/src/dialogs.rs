@@ -17,6 +17,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use anyos_std::fs::{PathBuffer, PATH_MAX};
 use libconf_schema::{default_int, default_string, manifest, RegistryScope, ServiceSchema};
 
 // ── Dialog state (module-level statics) ──────────────────────────────
@@ -38,9 +39,9 @@ pub(crate) fn cancel_file_dialog(win_id: u32) -> bool {
         true
     }
 }
-static mut DIALOG_RESULT: [u8; 257] = [0; 257];
+static mut DIALOG_RESULT: PathBuffer = [0; PATH_MAX + 1];
 static mut DIALOG_RESULT_LEN: usize = 0;
-static mut DIALOG_CURRENT_DIR: [u8; 257] = [0; 257];
+static mut DIALOG_CURRENT_DIR: PathBuffer = [0; PATH_MAX + 1];
 static mut DIALOG_CURRENT_DIR_LEN: usize = 0;
 
 static mut BROWSER: Option<browser::Browser> = None;
@@ -84,13 +85,13 @@ static mut DIALOG_NAME_FIELD_ID: ControlId = 0;
 static mut DIALOG_CONFIRM_BTN_ID: ControlId = 0;
 static mut DIALOG_SHOW_FILES: bool = true;
 static mut DIALOG_MODE: u64 = 0;
-static mut DIALOG_INITIAL_DIR: [u8; 257] = [0; 257];
+static mut DIALOG_INITIAL_DIR: PathBuffer = [0; PATH_MAX + 1];
 static mut DIALOG_INITIAL_DIR_LEN: usize = 0;
 static mut DIALOG_DIR_COUNT: usize = 0;
 static mut DIALOG_FILE_COUNT: usize = 0;
 static mut DIALOG_PLACE_BUTTON_IDS: [ControlId; PLACE_COUNT] = [0; PLACE_COUNT];
-static mut DIALOG_RECENT_PLACE_PATHS: [[u8; 257]; RECENT_PLACE_COUNT] =
-    [[0; 257]; RECENT_PLACE_COUNT];
+static mut DIALOG_RECENT_PLACE_PATHS: [PathBuffer; RECENT_PLACE_COUNT] =
+    [[0; PATH_MAX + 1]; RECENT_PLACE_COUNT];
 static mut DIALOG_RECENT_PLACE_LENS: [usize; RECENT_PLACE_COUNT] = [0; RECENT_PLACE_COUNT];
 static mut DIALOG_RECENT_PLACE_COUNT: usize = 0;
 
@@ -113,7 +114,7 @@ const PLACE_LABELS: [&str; STATIC_PLACE_COUNT] = [
 
 // These paths belong to the authenticated user. Never assume a /Users/name
 // layout or derive a save directory from the application bundle.
-static mut USER_DIRS: [[u8; 257]; 4] = [[0; 257]; 4];
+static mut USER_DIRS: [PathBuffer; 4] = [[0; PATH_MAX + 1]; 4];
 static mut USER_DIR_LENS: [usize; 4] = [0; 4];
 
 const FILE_DIALOG_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
@@ -138,25 +139,35 @@ fn dialog_schema() -> ServiceSchema<'static> {
 ///
 /// The library has its own translation table. It is only loaded once the
 /// first dialog opens, so that other programs do not pay for it.
-pub(crate) fn tr(key: &'static str) -> &'static [u8] {
+fn ensure_translations() {
     static LOADED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
     if !LOADED.swap(true, core::sync::atomic::Ordering::Relaxed) {
         anyos_std::i18n::init();
     }
+}
+
+pub(crate) fn tr(key: &'static str) -> &'static [u8] {
+    ensure_translations();
     anyos_std::i18n::t(key).as_bytes()
 }
 
 // ── Path helpers ─────────────────────────────────────────────────────
 
 fn status_error(message: &[u8]) {
-    set_control_text(
-        unsafe { DIALOG_STATUS_LABEL_ID },
-        message,
-        Some(crate::theme::colors().destructive),
-    );
+    set_status(message, crate::controls::mark::ERROR, crate::theme::colors().text);
 }
 
-fn child_path(name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
+/// Line at the bottom. The mark says what a failure is, not the colour.
+fn set_status(message: &[u8], mark: u32, color: u32) {
+    let id = unsafe { DIALOG_STATUS_LABEL_ID };
+    set_control_text(id, message, Some(color));
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        ctrl.base_mut().style.mark = mark;
+        ctrl.base_mut().mark_dirty();
+    }
+}
+
+fn child_path(name: &[u8], out: &mut PathBuffer) -> Option<usize> {
     let dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
     let len = layout::join_path(dir, name, out);
     if len.is_none() {
@@ -166,7 +177,7 @@ fn child_path(name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
 }
 
 /// The path for the text in the name field.
-fn typed_path(text: &str, drive: &str, out: &mut [u8; 257]) -> Option<usize> {
+fn typed_path(text: &str, drive: &str, out: &mut PathBuffer) -> Option<usize> {
     let folder = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
     let path = typed::path(core::str::from_utf8(folder).ok()?, text, drive)?;
     if path.len() >= out.len() {
@@ -182,7 +193,7 @@ fn is_folder(path: &[u8]) -> bool {
     core::str::from_utf8(path).is_ok_and(|path| anyos_std::fs::stat(path, &mut stat) == 0) && stat[0] == 1
 }
 
-fn path_parent(path: &[u8], out: &mut [u8; 257]) -> usize {
+fn path_parent(path: &[u8], out: &mut PathBuffer) -> usize {
     let len = path.len();
     if len <= 1 {
         // Already at root
@@ -222,7 +233,10 @@ fn place_title(path: &str) -> Option<&str> {
 }
 
 fn copy_path_to_dialog(path: &[u8]) {
-    let len = path.len().min(256);
+    let place = core::str::from_utf8(path).ok()
+        .and_then(|path| panel()?.place(path, anyos_std::user_dirs::account().as_ref()));
+    let path = place.as_ref().map_or(path, |place| place.as_bytes());
+    let len = path.len().min(PATH_MAX);
     unsafe {
         DIALOG_CURRENT_DIR[..len].copy_from_slice(&path[..len]);
         DIALOG_CURRENT_DIR[len] = 0;
@@ -231,25 +245,19 @@ fn copy_path_to_dialog(path: &[u8]) {
 }
 
 fn init_dialog_dir() {
-    use anyos_std::{fs, process, user_dirs};
+    use anyos_std::{fs, user_dirs};
     user_dirs::ensure();
-    let mut buf = [0u8; 256];
-    let len = process::gethomedir(process::getuid(), &mut buf) as usize;
-    let home = buf
-        .get(..len)
-        .and_then(|bytes| core::str::from_utf8(bytes).ok())
-        .filter(|s| s.starts_with('/'))
-        .unwrap_or("/");
-    let base = home.trim_end_matches('/');
+    let home = user_dirs::home().unwrap_or_default();
+    let base = home.as_str();
     let paths = [
-        String::from(home),
+        String::from(if base.is_empty() { "/" } else { base }),
         format!("{}/Desktop", base),
         format!("{}/Documents", base),
         format!("{}/Downloads", base),
     ];
     for (i, path) in paths.iter().enumerate() {
         let mut stat = [0; 7];
-        let len = if path.len() <= 256 && fs::stat(path, &mut stat) == 0 && stat[0] == 1 {
+        let len = if path.len() <= PATH_MAX && fs::stat(path, &mut stat) == 0 && stat[0] == 1 {
             path.len()
         } else {
             0
@@ -260,14 +268,14 @@ fn init_dialog_dir() {
         }
     }
 
-    let mut cwd_buf = [0u8; 257];
+    let mut cwd_buf = [0u8; PATH_MAX + 1];
     let n = syscall::getcwd(&mut cwd_buf) as usize;
     let cwd = cwd_buf.get(..n).unwrap_or_default();
     let in_bundle = cwd
         .split(|&b| b == b'/')
         .any(|part| part.len() >= 4 && part[part.len() - 4..].eq_ignore_ascii_case(b".app"));
     // Keep an explicit working directory supplied by a terminal or project.
-    let initial = if cwd.len() > 1 && cwd.len() <= 256 && cwd.starts_with(b"/") && !in_bundle {
+    let initial = if cwd.len() > 1 && cwd.len() <= PATH_MAX && cwd.starts_with(b"/") && !in_bundle {
         cwd
     } else {
         [3, 4, 2, 1]
@@ -307,7 +315,7 @@ fn set_control_disabled(id: ControlId, disabled: bool) {
 
 fn load_recent_places() {
     unsafe {
-        DIALOG_RECENT_PLACE_PATHS = [[0; 257]; RECENT_PLACE_COUNT];
+        DIALOG_RECENT_PLACE_PATHS = [[0; PATH_MAX + 1]; RECENT_PLACE_COUNT];
         DIALOG_RECENT_PLACE_LENS = [0; RECENT_PLACE_COUNT];
         DIALOG_RECENT_PLACE_COUNT = 0;
     }
@@ -327,7 +335,7 @@ fn load_recent_places() {
             }
             let idx = DIALOG_RECENT_PLACE_COUNT;
             let bytes = part.as_bytes();
-            let len = bytes.len().min(256);
+            let len = bytes.len().min(PATH_MAX);
             DIALOG_RECENT_PLACE_PATHS[idx][..len].copy_from_slice(&bytes[..len]);
             DIALOG_RECENT_PLACE_PATHS[idx][len] = 0;
             DIALOG_RECENT_PLACE_LENS[idx] = len;
@@ -398,7 +406,7 @@ fn push_recent_place(path: &[u8]) {
             }
         }
 
-        let len = path.len().min(256);
+        let len = path.len().min(PATH_MAX);
         DIALOG_RECENT_PLACE_PATHS[0][..len].copy_from_slice(&path[..len]);
         DIALOG_RECENT_PLACE_PATHS[0][len] = 0;
         DIALOG_RECENT_PLACE_LENS[0] = len;
@@ -420,7 +428,7 @@ fn drives() -> &'static mut Vec<volumes::Volume> {
 fn load_drives() {
     let mut list = volumes::discover_volumes();
     // A longer path does not fit into the dialog.
-    list.retain(|drive| drive.mount_path.len() <= 256);
+    list.retain(|drive| drive.mount_path.len() <= PATH_MAX);
     list.truncate(DRIVE_COUNT);
     *drives() = list;
 }
@@ -489,11 +497,10 @@ fn selected_entry() -> Option<&'static anyos_std::fs::DirEntry> {
 fn sync_dialog_labels() {
     let tc = crate::theme::colors();
     let path_label_id = unsafe { DIALOG_PATH_LABEL_ID };
-    let status_label_id = unsafe { DIALOG_STATUS_LABEL_ID };
     let current_dir = unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] };
     if unsafe { DIALOG_MODE } == 3 {
         set_control_text(path_label_id, current_dir, Some(tc.text));
-        set_control_text(status_label_id, b"", None);
+        set_status(b"", 0, tc.text_secondary);
         return;
     }
     if unsafe { DIALOG_READ_FAILED } {
@@ -501,18 +508,15 @@ fn sync_dialog_labels() {
         sync_place_buttons();
         return;
     }
+    ensure_translations();
     let dirs = unsafe { DIALOG_DIR_COUNT };
-    let files = unsafe { DIALOG_FILE_COUNT };
-    let count = |n: usize, one: &'static str, many: &'static str| {
-        let template = core::str::from_utf8(tr(if n == 1 { one } else { many })).unwrap_or("{}");
-        template.replace("{}", &format!("{}", n))
-    };
-    let mut status = count(dirs, "{} folder", "{} folders");
+    let mut status = anyos_std::i18n::count(dirs as u64, "{} folder", "{} folders [few]", "{} folders");
     if unsafe { DIALOG_SHOW_FILES } {
+        let files = unsafe { DIALOG_FILE_COUNT };
         status.push_str(", ");
-        status.push_str(&count(files, "{} file", "{} files"));
+        status.push_str(&anyos_std::i18n::count(files as u64, "{} file", "{} files [few]", "{} files"));
     }
-    set_control_text(status_label_id, status.as_bytes(), Some(tc.text_secondary));
+    set_status(status.as_bytes(), 0, tc.text_secondary);
     sync_place_buttons();
 }
 
@@ -654,7 +658,7 @@ fn open_path(path: &[u8]) {
 }
 
 fn open_parent() {
-    let mut parent = [0u8; 257];
+    let mut parent = [0u8; PATH_MAX + 1];
     let len = unsafe { path_parent(&DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN], &mut parent) };
     if len != unsafe { DIALOG_CURRENT_DIR_LEN } {
         open_path(&parent[..len]);
@@ -667,7 +671,7 @@ fn activate() {
         return choose(p);
     }
     let Some(entry) = selected_entry() else { return };
-    let mut full = [0u8; 257];
+    let mut full = [0u8; PATH_MAX + 1];
     let Some(len) = child_path(entry.name.as_bytes(), &mut full) else {
         return;
     };
@@ -689,7 +693,7 @@ fn choose(p: &mut panel::Panel) {
             return activate();
         }
     }
-    let mut full = [0u8; 257];
+    let mut full = [0u8; PATH_MAX + 1];
     let mut first = None;
     let mut found = Vec::new();
     for entry in chosen.iter().filter(|e| p.takes(e)) {
@@ -793,7 +797,7 @@ fn finish_dialog(path: &[u8], folder: bool) {
 }
 
 extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
-    let mut full = [0u8; 257];
+    let mut full = [0u8; PATH_MAX + 1];
     if mode < 2 {
         if let Some(p) = panel() {
             return choose(p);
@@ -841,7 +845,7 @@ extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
         status_error(tr("Invalid or too long path"));
         return;
     };
-    let mut parent = [0u8; 257];
+    let mut parent = [0u8; PATH_MAX + 1];
     let above = path_parent(&full[..len], &mut parent);
     if !is_folder(&parent[..above]) {
         status_error(tr("This folder does not exist"));
@@ -905,7 +909,7 @@ extern "C" fn new_folder_confirmed(_id: u32, _event_type: u32, _userdata: u64) {
         status_error(tr("Invalid or too long path"));
         return;
     }
-    let mut full = [0u8; 257];
+    let mut full = [0u8; PATH_MAX + 1];
     let Some(len) = child_path(&name, &mut full) else {
         return;
     };
@@ -936,7 +940,7 @@ pub(super) extern "C" fn cell_opened(_id: u32, _event_type: u32, index: u64) {
 }
 
 pub(super) extern "C" fn crumb_clicked(_id: u32, _event_type: u32, end: u64) {
-    let mut path = [0u8; 257];
+    let mut path = [0u8; PATH_MAX + 1];
     let end = (end as usize).min(unsafe { DIALOG_CURRENT_DIR_LEN });
     path[..end].copy_from_slice(unsafe { &DIALOG_CURRENT_DIR[..end] });
     open_path(&path[..end]);
@@ -1154,6 +1158,9 @@ fn build_places(window: ControlId, width: u32) {
             crate::anyui_set_font_size(heading, 12);
             recent_heading = recent;
         }
+        // The working folder is often one of the known places. Then it has the
+        // name and the symbol of that place.
+        let known = (1..STATIC_PLACE_COUNT).find(|&i| place_path(i) == path).unwrap_or(index);
         let label = if let Some(drive) = drive {
             drive.name.as_bytes()
         } else if recent {
@@ -1161,10 +1168,7 @@ fn build_places(window: ControlId, width: u32) {
                 .find(|s| !s.is_empty())
                 .unwrap_or(path)
         } else {
-            let canonical = (1..STATIC_PLACE_COUNT)
-                .find(|&i| place_path(i) == path)
-                .unwrap_or(index);
-            tr(PLACE_LABELS[canonical])
+            tr(PLACE_LABELS[known])
         };
         *id = child(list, ControlKind::LinkLabel, DockStyle::Top, 31, label);
         anyui_set_margin(*id, 8, 0, 8, 2);
@@ -1187,7 +1191,7 @@ fn build_places(window: ControlId, width: u32) {
                         Some(drive) if drive.transport == 3 => "device-usb",
                         Some(drive) if drive.fs_type.eq_ignore_ascii_case("iso9660") => "disc",
                         Some(_) => "server",
-                        None => icons.get(index).copied().unwrap_or("history"),
+                        None => icons.get(known).copied().unwrap_or("history"),
                     },
                     tc.accent,
                     18,
@@ -1213,7 +1217,7 @@ fn begin_in_folder(name: &[u8]) -> &[u8] {
     let folder = &name[..at.max(1)];
     let mut stat = [0; 7];
     let is_folder = core::str::from_utf8(folder).is_ok_and(|f| anyos_std::fs::stat(f, &mut stat) == 0 && stat[0] == 1);
-    if name[0] == b'/' && folder.len() <= 256 && is_folder {
+    if name[0] == b'/' && folder.len() <= PATH_MAX && is_folder {
         copy_path_to_dialog(folder);
     }
     &name[at + 1..]
@@ -1451,18 +1455,19 @@ fn run_file_dialog(
 
 // ── Public API ───────────────────────────────────────────────────────
 
-pub fn open_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::OpenFolder, &[], &[], None);
-    if len == 0 {
+/// Rather no answer than a part of the path, which names another file. Older
+/// programs have room for 257 bytes.
+fn give_result(len: usize, result: *mut u8, size: u32) -> u32 {
+    if len > size as usize || result.is_null() {
         return 0;
     }
-    let copy_len = len.min(buf_len as usize);
-    if !result_buf.is_null() && copy_len > 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(dialog_result_ptr(), result_buf, copy_len);
-        }
-    }
-    copy_len as u32
+    unsafe { core::ptr::copy_nonoverlapping(dialog_result_ptr(), result, len) };
+    len as u32
+}
+
+pub fn open_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
+    let len = run_file_dialog(DialogType::OpenFolder, &[], &[], None);
+    give_result(len, result_buf, buf_len)
 }
 
 pub fn open_file(result_buf: *mut u8, buf_len: u32) -> u32 {
@@ -1483,16 +1488,7 @@ pub fn file_with_title(
         Some(name) => run_file_dialog(DialogType::SaveFile, name, title, None),
         None => run_file_dialog(DialogType::OpenFile, &[], title, None),
     };
-    if len == 0 {
-        return 0;
-    }
-    let copy_len = len.min(buf_len as usize);
-    if !result_buf.is_null() && copy_len > 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(dialog_result_ptr(), result_buf, copy_len);
-        }
-    }
-    copy_len as u32
+    give_result(len, result_buf, buf_len)
 }
 
 /// The paths the user has chosen, separated by 0x1E. Empty after "Cancel".
@@ -1536,14 +1532,5 @@ pub fn cancel() {
 
 pub fn create_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
     let len = run_file_dialog(DialogType::CreateFolder, &[], &[], None);
-    if len == 0 {
-        return 0;
-    }
-    let copy_len = len.min(buf_len as usize);
-    if !result_buf.is_null() && copy_len > 0 {
-        unsafe {
-            core::ptr::copy_nonoverlapping(dialog_result_ptr(), result_buf, copy_len);
-        }
-    }
-    copy_len as u32
+    give_result(len, result_buf, buf_len)
 }

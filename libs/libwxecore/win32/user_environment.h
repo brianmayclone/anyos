@@ -14,17 +14,6 @@ static int WxeExpandProfileEnvironment(const u16 *text, u16 *out, u32 count, u32
 extern u32 __stdcall CreateMutexW(const void *, int, const u16 *);
 u32 WIN(EnterCriticalPolicySection, 4) EnterCriticalPolicySection(int machine) { return (void)machine, CreateMutexW(NULL, 0, NULL); }
 int WIN(LeaveCriticalPolicySection, 4) LeaveCriticalPolicySection(u32 section) { return dispatch_close(section); }
-// Tokens of 32-bit programs carry no limits of their own.
-int wxe_own_primary_token(uintptr_t handle, uint64_t *limits) {
-    Token token;
-    u32 current;
-    if (!lookup(handle, &token)) return error(6);
-    if ((token.rights & 9) != 9) return error(5);
-    if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
-    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
-    *limits = 0;
-    return 1;
-}
 #else
 DISPATCH_IMPORT u32 WxeEnvironmentBlock(const void *, void *, u32);
 #define ENV_ALLOC sid_alloc
@@ -54,7 +43,8 @@ static int profile_token(uintptr_t handle) {
 int WIN(LoadUserProfileW, 8) LoadUserProfileW(uintptr_t handle, ProfileInfo *info) {
     if (!info || info->size != sizeof *info || !info->user || !*info->user)
         return error(87);
-    if (!profile_token(handle) || !current_profile())
+    u16 path[260];
+    if (!profile_token(handle) || !current_profile(path))
         return 0;
     long status = RegOpenCurrentUser(0xf003f, &info->key);
     return status ? error((u32)status) : 1;

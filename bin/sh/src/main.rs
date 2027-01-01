@@ -3,9 +3,17 @@
 #![no_std]
 #![no_main]
 
+/// Like those of the standard library, for a view behind a pipe as well.
+macro_rules! println {
+    ($($arg:tt)*) => { terminal::show(1, format!("{}\n", format_args!($($arg)*)).as_bytes()) };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => { terminal::show(2, format!("{}\n", format_args!($($arg)*)).as_bytes()) };
+}
+
 mod terminal;
 
-use anyos_std::{args, eprintln, format, fs, ipc, print, println, process, shell, String, Vec};
+use anyos_std::{args, format, fs, ipc, process, shell, String, Vec};
 use libshellcommon::{
     interpreter::{self, ShellAction, ShellOutput, ShellState},
     LogicalOp, ScriptControl, ScriptError, ScriptExecResult, ScriptExecutor, ShellStmt,
@@ -29,7 +37,7 @@ struct Output(bool);
 impl ShellOutput for Output {
     fn write_str(&mut self, s: &str) {
         self.0 = false;
-        fs::write(1, s.as_bytes());
+        terminal::show(1, s.as_bytes());
     }
     fn write_char(&mut self, ch: char) {
         if self.0 && ch == '\n' {
@@ -48,6 +56,8 @@ fn relay(
     mut input: Option<shell::InputFeed>,
     mut output: Option<shell::FileOutput>,
 ) -> u32 {
+    // Only pipes, no terminal that completes the line ends
+    let plain = input.is_some();
     let mut buf = [0u8; 4096];
     let mut exit = None;
     // After the end of the program, others can still write into its pipe.
@@ -93,7 +103,11 @@ fn relay(
             process::sleep(5);
             continue;
         }
-        fs::write(1, &buf[..count as usize]);
+        if plain {
+            terminal::show(1, &buf[..count as usize]);
+        } else {
+            terminal::pass_on(&buf[..count as usize]);
+        }
     }
 }
 
@@ -107,7 +121,7 @@ fn relay_errors(pipe: u32) {
         if count == 0 || count == u32::MAX {
             return;
         }
-        fs::write(2, &buf[..count as usize]);
+        terminal::show(2, &buf[..count as usize]);
         left = left.saturating_sub(count as usize);
     }
 }
@@ -171,7 +185,9 @@ fn foreground(
     status
 }
 
-fn command(state: &mut ShellState, line: &str) -> u32 {
+fn command(state: &mut ShellState, raw_line: &str) -> u32 {
+    // Builtins run here. The interpreter needs the original job marker for external commands.
+    let (line, _) = shell::split_background(raw_line);
     if line.is_empty() || line.starts_with('#') {
         return 0;
     }
@@ -205,7 +221,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     }
     state
         .pending_chain
-        .push((interpreter::LogicalOp::None, String::from(line)));
+        .push((interpreter::LogicalOp::None, String::from(raw_line)));
     let actions = state.resume_pending_chain(&mut Output(true), &mut terminal::Screen);
     let mut status = 0;
     for action in actions {
@@ -234,8 +250,10 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 path,
                 args,
                 command,
+                redirect,
+                input,
             } => {
-                let tid = process::spawn(&path, &args);
+                let tid = anyos_std::shell::spawn_background(&path, &args, redirect, input);
                 if tid == 0 || tid >= process::STOPPED {
                     127
                 } else {
@@ -245,11 +263,12 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
             }
             ShellAction::PromptPassword { username } => {
                 // su asks itself, over the prompt that is already there.
-                print!("\r");
+                terminal::pass_on(b"\r");
                 foreground("/System/bin/su", &format!("su {}", username), None, None)
             }
             ShellAction::Reboot | ShellAction::Shutdown => {
-                println!("sh: use the system terminal for this action");
+                process::request_power_off(matches!(action, ShellAction::Reboot));
+                eprintln!("sh: not permitted");
                 1
             }
         };
@@ -355,6 +374,10 @@ fn main() -> u32 {
     if let Some(size) = raw.strip_prefix("-t") {
         return terminal::run(&mut state, size);
     }
+    // Without a view around it, such as in a terminal of Linux
+    if raw.is_empty() && anyos_std::fs::isatty(0) != 0 && ipc::has_terminal() {
+        return terminal::run_here(&mut state);
+    }
     if !raw.is_empty() && !raw.starts_with('-') {
         let words = args::tokenize(raw);
         return run_file(&mut state, &words[0], &words[1..]);
@@ -363,11 +386,17 @@ fn main() -> u32 {
         println!("Usage: sh [FILE [arguments] | -i | -t columns rows | -c command | -lc command]");
         return 2;
     }
+    // A foreground child can read the following bytes from the same stdin.
+    // Rewind unread file data before running a command. Pipes cannot rewind.
+    let mut stat = [0; 4];
+    let seekable = fs::fstat(0, &mut stat) == 0 && stat[0] == 0
+        && fs::lseek64(0, 0, fs::SEEK_CUR).is_some();
     let mut input = [0u8; 512];
+    let capacity = if seekable { input.len() } else { 1 };
     let mut line = Vec::new();
     let mut status = 0;
     loop {
-        let n = fs::read(0, &mut input);
+        let n = fs::read(0, &mut input[..capacity]);
         if n == u32::MAX {
             break;
         }
@@ -378,12 +407,29 @@ fn main() -> u32 {
             process::sleep(16);
             continue;
         }
-        for &c in &input[..n as usize] {
+        for (index, &c) in input[..n as usize].iter().enumerate() {
             match c {
                 b'\r' | b'\n' => {
                     if !line.is_empty() {
+                        // Consume both bytes of CRLF in a seekable script.
+                        let mut unread = n as usize - index - 1;
+                        if seekable && c == b'\r' {
+                            if unread == 0 {
+                                let mut next = [0];
+                                if fs::read(0, &mut next) == 1 && next[0] != b'\n' {
+                                    unread = 1;
+                                }
+                            } else if input[index + 1] == b'\n' {
+                                unread -= 1;
+                            }
+                        }
+                        if unread != 0 && fs::lseek64(0, -(unread as i64), fs::SEEK_CUR).is_none() {
+                            eprintln!("sh: cannot restore standard input position");
+                            return 1;
+                        }
                         status = run(&mut state, &String::from_utf8_lossy(&line));
                         line.clear();
+                        break;
                     }
                 }
                 4 => return status,

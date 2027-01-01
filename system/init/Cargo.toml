@@ -13,6 +13,8 @@ libinstall = { path = "../../libs/libinstall" }
 libupdate = { path = "../../libs/libupdate" }
 libanypkg = { path = "../../libs/libanypkg", features = ["system"] }
 libconf_schema = { path = "../../libs/libconf_schema" }
+libusermove = { path = "../../libs/libusermove" }
+libuserdirs = { path = "../../libs/libuserdirs" }
 
 [profile.dev]
 panic = "abort"

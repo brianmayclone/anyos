@@ -141,8 +141,9 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
     return status;
 }
 
-#ifndef _M_IX86
-IMPORT void Sleep(unsigned);
+// hEvent of OVERLAPPED in pointer-sized words
+enum { OV_EVENT = 2 + 8 / sizeof(uintptr_t) };
+IMPORT void API Sleep(unsigned);
 static uint8_t accept_lock;
 static void discard_accepts(void);
 static int transfer_cancel(Socket, const uintptr_t *, int);
@@ -150,12 +151,6 @@ static void enter_accept(void) {
     while (__atomic_test_and_set(&accept_lock, __ATOMIC_ACQUIRE)) Sleep(0);
 }
 static void leave_accept(void) { __atomic_clear(&accept_lock, __ATOMIC_RELEASE); }
-#else
-static void discard_accepts(void) {}
-static void transfer_cancel(Socket h, const uintptr_t *ov, int silent) { (void)h, (void)ov, (void)silent; }
-static void enter_accept(void) {}
-static void leave_accept(void) {}
-#endif
 
 static void close_endpoints(void) {
     enter_accept();
@@ -187,13 +182,16 @@ Socket API socket(int family, int kind, int protocol) {
     return h;
 }
 
+#include "winsock_protocols.h"
+
 // Default provider only. Tagged process-local handles cannot be inherited.
 // Overlapped extension calls complete inline through complete_io below.
 Socket API WSASocketA(int family, int kind, int protocol, const void *info, unsigned group,
                       unsigned flags) {
     enum { OVERLAPPED_IO = 1, NO_HANDLE_INHERIT = 0x80 };
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
-    if (info || group || (flags & ~(OVERLAPPED_IO | NO_HANDLE_INHERIT))) return socket_error(10045);
+    if (info && !use_protocol(info, &family, &kind, &protocol)) return socket_error(10045);
+    if (group || (flags & ~(OVERLAPPED_IO | NO_HANDLE_INHERIT))) return socket_error(10045);
     return socket(family, kind, protocol);
 }
 
@@ -355,8 +353,7 @@ int API ioctlsocket(Socket h, unsigned cmd, unsigned *value) {
 // byte count and publishes it before waking the OVERLAPPED event.
 int API send(Socket, const void *, int, int);
 IMPORT int API SetEvent(uintptr_t);
-#ifndef _M_IX86
-IMPORT int PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);
+IMPORT int API PostQueuedCompletionStatus(Socket, unsigned, uintptr_t, uintptr_t);
 // Called by the process dispatcher while its port lock is held. Never
 // call back into the dispatcher under the endpoint lock.
 // Single-endpoint readiness for the AFD completion dispatcher. Keep the
@@ -398,24 +395,18 @@ unsigned WxeBindCompletionPort(Socket h, Socket port, uintptr_t key) {
     leave_endpoints();
     return error;
 }
-#endif
 static int complete_io(Socket h, uintptr_t *overlap, unsigned bytes) {
-    (void)h;
     if (overlap) {
-        uintptr_t tag = overlap[2 + 8 / sizeof(uintptr_t)];
-#ifndef _M_IX86
+        uintptr_t tag = overlap[OV_EVENT];
         enter_endpoints();
         Endpoint endpoint = endpoints[h & (SOCKET_COUNT - 1)];
         leave_endpoints();
-#endif
         overlap[1] = bytes;
         __atomic_store_n(overlap, 0, __ATOMIC_RELEASE);
         uintptr_t event = tag & ~(uintptr_t)1;
         if (event && !SetEvent(event)) return 0;
-#ifndef _M_IX86
         if (!(tag & 1) && !(endpoint.modes & 1) && endpoint.handle == h && endpoint.port)
             return PostQueuedCompletionStatus(endpoint.port, bytes, endpoint.key, (uintptr_t)overlap);
-#endif
     }
     return 1;
 }
@@ -429,9 +420,7 @@ static int tcp_endpoint(Socket h) {
     return s.nonblock ? 2 : 1;
 }
 
-#ifndef _M_IX86
 static int transfer_connect(Socket, const void *, int, const void *, unsigned, uintptr_t *);
-#endif
 static int API connect_ex(Socket h, const void *addr, int size, const void *data, unsigned count,
                           unsigned *sent, uintptr_t *overlap) {
     if (!overlap || (count && !data)) return !socket_error(WSAEFAULT);
@@ -441,11 +430,7 @@ static int API connect_ex(Socket h, const void *addr, int size, const void *data
     int length = sizeof(local);
     if (getsockname(h, local, &length)) return 0;
     if (!(local[0] >> 16)) return !socket_error(WSAEINVAL);
-#ifdef _M_IX86
-    if (mode == 2) return !socket_error(10045);
-#else
     if (mode == 2) return transfer_connect(h, addr, size, data, count, overlap);
-#endif
     if (connect(h, addr, size)) return 0;
     unsigned done = 0;
     while (done < count) {
@@ -483,10 +468,9 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
     return complete_io(h, overlap, 0);
 }
 
-#ifndef _M_IX86
-IMPORT uintptr_t CreateThread(const void *, uintptr_t, unsigned (*)(void *), void *, unsigned, unsigned *);
-IMPORT int CloseHandle(uintptr_t);
-IMPORT int ResetEvent(uintptr_t);
+IMPORT uintptr_t API CreateThread(const void *, uintptr_t, unsigned (API *)(void *), void *, unsigned, unsigned *);
+IMPORT int API CloseHandle(uintptr_t);
+IMPORT int API ResetEvent(uintptr_t);
 #include "winsock_accept.h"
 // IPv4 accepts with no initial read. The first 16 bytes of each
 // provider-owned address slot are reserved, followed by a sockaddr_in.
@@ -530,17 +514,14 @@ void API WxeGetAcceptExSockaddrs(void *out, unsigned read, unsigned local, unsig
     *peer = (uint8_t *)out + local + 16;
     *here_len = *peer_len = 16;
 }
-#endif
 
 static int extension(Socket h, const void *input, unsigned in_size, void *output,
                      unsigned out_size, unsigned *bytes) {
     static const unsigned ids[][4] = {
         {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c},
         {0x7fda2e11, 0x436f8630, 0x36f531a0, 0x57c1eea6},
-#ifndef _M_IX86
         {0xb5367df1, 0x11cfcbac, 0x8000ca95, 0x92a1485f},
         {0xb5367df2, 0x11cfcbac, 0x8000ca95, 0x92a1485f},
-#endif
     };
     if (!input || in_size != 16 || !output || out_size < sizeof(uintptr_t))
         return socket_error(WSAEFAULT);
@@ -552,9 +533,7 @@ static int extension(Socket h, const void *input, unsigned in_size, void *output
     __builtin_memcpy(guid, input, sizeof guid);
     static const uintptr_t functions[] = {
         (uintptr_t)connect_ex, (uintptr_t)disconnect_ex,
-#ifndef _M_IX86
         (uintptr_t)WxeAcceptEx, (uintptr_t)WxeGetAcceptExSockaddrs,
-#endif
     };
     for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
         if (guid[0] != ids[i][0] || guid[1] != ids[i][1] ||
@@ -608,7 +587,6 @@ int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
     if (overlapped || callback) return socket_error(10045);
     if (!bytes) return socket_error(WSAEFAULT);
     *bytes = 0;
-#ifndef _M_IX86
     if (code == 0x48000022) { // SIO_BASE_HANDLE, no layered socket providers.
         if (!output || out_size < sizeof h) return socket_error(WSAEFAULT);
         if (WxePollSocket(h, 0, 0) < 0) return socket_error(10038);
@@ -616,7 +594,6 @@ int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
         *bytes = sizeof h;
         return 0;
     }
-#endif
     if (code == 0x28000017) return address_change(h); // SIO_ADDRESS_LIST_CHANGE
     if (code == 0x98000004) { // SIO_KEEPALIVE_VALS
         unsigned values[3];
@@ -768,12 +745,8 @@ static int gather(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *
     *done = total;
     return 0;
 }
-#ifndef _M_IX86
 #include "winsock_transfer.h"
 #define OVERLAPPED_FORM(...) if (overlap) return transfer(__VA_ARGS__)
-#else
-#define OVERLAPPED_FORM(...) (void)routine
-#endif
 int API WSASend(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned flags, const void *overlap, void *routine) {
     OVERLAPPED_FORM(h, b, n, done, &flags, NULL, NULL, (uintptr_t *)overlap, routine, 1);
     return gather(h, b, n, done, &flags, NULL, NULL, overlap, 1);

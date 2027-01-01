@@ -704,6 +704,16 @@ uintptr_t wxe_icon_from_bits(const uint8_t *bits, u32 size, u32 width, u32 heigh
     return publish(i, 0);
 }
 
+// One image of an icon file in its own size, for the imaging component.
+int wxe_icon_image(const uint8_t *bits, u32 size, u32 width, u32 height, u32 **pixels) {
+    Icon *i = decode(bits, size, width, height, width, height, 0, 0);
+    if (!i) return GetLastError() == 8 ? 3 : 13;
+    *pixels = malloc((size_t)width * height * 4);
+    for (u32 n = 0; *pixels && n < width * height; ++n) (*pixels)[n] = i->pixels[n];
+    free(i);
+    return *pixels ? 0 : 3;
+}
+
 #include "stock_icons.h"
 
 static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags) {
@@ -1044,7 +1054,8 @@ u32 wxe_hidden_epoch(void) {
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return epoch;
 }
-DISPATCH_IMPORT int GetCursorPos(int *);
+#endif
+DISPATCH_IMPORT int __stdcall GetCursorPos(int *);
 typedef struct {
     u32 size, flags;
     uintptr_t cursor;
@@ -1062,7 +1073,6 @@ int WIN(GetCursorInfo, 4) GetCursorInfo(CursorInfo *info) {
     __atomic_clear(&cursor_busy, __ATOMIC_RELEASE);
     return 1;
 }
-#endif
 // The native compositor provides one immutable arrow shape. Copies own
 // handle lifetime independently of both that shared resource and each other.
 static uintptr_t cursor_copies[64];

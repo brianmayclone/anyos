@@ -203,6 +203,7 @@ name = "anyos_std"
 version = "0.1.0"
 dependencies = [
  "libheap",
+ "libuserdirs",
  "libwifi",
 ]
 
@@ -1583,6 +1584,9 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 [[package]]
 name = "libcab"
 version = "0.1.0"
+dependencies = [
+ "libzip",
+]
 
 [[package]]
 name = "libgpu_abi"
@@ -1659,6 +1663,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
 name = "libwifi"
 version = "0.1.0"
 
@@ -1668,6 +1676,14 @@ version = "0.1.0"
 dependencies = [
  "libinf",
  "libtls",
+]
+
+[[package]]
+name = "libzip"
+version = "0.1.0"
+dependencies = [
+ "libheap",
+ "libsyscall",
 ]
 
 [[package]]

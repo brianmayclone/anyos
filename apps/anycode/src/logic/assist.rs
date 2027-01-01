@@ -1,6 +1,6 @@
 //! Code assistance with language servers: suggestions, problems, hints,
 //! navigation and changes across files.
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use anyos_std::i18n::{t, tf};
 use libanyui_client as anyui;
 
@@ -892,9 +892,8 @@ pub fn insert_snippet(active: usize, start: (u32, u32), end: (u32, u32), body: &
             "TM_SELECTED_TEXT" => Some(selected.clone()).filter(|t| !t.is_empty())?,
             "TM_CURRENT_LINE" => String::from(line),
             "CLIPBOARD" => {
-                let mut buf = vec![0u8; 64 * 1024];
-                let n = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
-                String::from_utf8_lossy(&buf[..n]).into_owned()
+                let (buf, _) = anyos_std::ui::clipboard::read_text(anyui::clipboard_get_marked);
+                String::from_utf8_lossy(&buf).into_owned()
             },
             "CURRENT_YEAR" => format!("{:04}", now().year),
             "CURRENT_MONTH" => format!("{:02}", now().month),

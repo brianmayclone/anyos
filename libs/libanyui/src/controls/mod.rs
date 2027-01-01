@@ -19,10 +19,12 @@ pub mod colorwell;
 pub mod combobox;
 pub mod context_menu;
 pub mod data_grid;
+mod date_entry;
 pub mod date_time_picker;
 pub mod divider;
 pub mod dropdown;
 pub mod expander;
+pub mod field_progress;
 pub mod flow_panel;
 pub mod groupbox;
 pub mod icon_button;
@@ -39,6 +41,8 @@ pub mod radio_group;
 pub mod scroll_view;
 pub mod searchfield;
 pub mod segmented;
+pub mod suggestion_list;
+pub mod tile_grid;
 pub mod timeline;
 pub mod sidebar;
 pub mod slider;
@@ -68,6 +72,15 @@ pub(crate) mod text_pattern;
 pub mod text_editor;
 pub mod rich_text_doc;
 pub mod rich_text_img;
+mod rich_text_draw;
+mod rich_text_format;
+mod rich_text_html;
+mod rich_text_html_words;
+mod rich_text_layout;
+mod rich_text_pages;
+mod rich_text_rtf;
+mod rich_text_table;
+pub mod ring;
 pub mod rich_text_editor;
 pub mod textarea;
 pub mod textfield;
@@ -213,6 +226,12 @@ pub fn create_control(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::DateTimePicker => Box::new(date_time_picker::DateTimePicker::new(
+            TextControlBase::new(base).with_text(text),
+        )),
+        ControlKind::SuggestionList => Box::new(suggestion_list::SuggestionList::new(
+            TextControlBase::new(base).with_text(text),
+        )),
+        ControlKind::TileGrid => Box::new(tile_grid::TileGrid::new(
             TextControlBase::new(base).with_text(text),
         )),
         ControlKind::ListBox => Box::new(list_box::ListBox::new(

@@ -77,3 +77,12 @@ fn attribute_query_parameters_remain_literal() {
         assert_eq!(super::read_attr_value(attr.as_bytes(), &mut 0), expected);
     }
 }
+
+#[test]
+fn space_before_the_head_is_dropped() {
+    use super::{parse, Tag};
+    for source in ["\n<!doctype html>\n<html>\n <head>\n<title>a</title></head>\n<body> b</body></html>", " <head></head> <body></body>"] {
+        let dom = parse(source);
+        assert!(dom.tag(dom.nodes[0].children[0]) == Some(Tag::Head), "{source}");
+    }
+}

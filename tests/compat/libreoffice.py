@@ -107,7 +107,8 @@ def store_calc(guest, click):
     path = "/home/lxe-1000/formula.ods"
 
     def launch(first):
-        click(552, 204)
+        # Reopen the selected Linux edition, even if another edition ranks first.
+        click(896, 167)
         if first:
             guest.wait(rb"PERM_NEEDED for '/Applications/LibreOffice Calc.app'")
             time.sleep(1)

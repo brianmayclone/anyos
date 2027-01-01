@@ -1,6 +1,7 @@
 use crate::control::{
     prepare_render, Control, ControlBase, ControlKind, EventResponse, TextControlBase,
 };
+use super::textfield::{floor_boundary, next_boundary, one_line, typed};
 use alloc::vec::Vec;
 
 pub struct SearchField {
@@ -125,7 +126,7 @@ impl SearchField {
 }
 
 fn is_word_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    b >= 0x80 || b.is_ascii_alphanumeric() || b == b'_'
 }
 
 impl Control for SearchField {
@@ -304,7 +305,7 @@ impl Control for SearchField {
             end += 1;
         }
         if start == end && pos < text.len() {
-            end = pos + 1;
+            end = next_boundary(text, pos);
             start = pos;
         }
         self.sel_anchor = start;
@@ -349,16 +350,11 @@ impl Control for SearchField {
         }
         if ctrl && (char_code == b'v' as u32 || char_code == b'V' as u32) {
             if let Some(clip) = crate::compositor::clipboard_get() {
-                let filtered: Vec<u8> = clip
-                    .into_iter()
-                    .filter(|&b| b >= 0x20 && b < 0x7F)
-                    .collect();
+                let filtered = one_line(&clip);
                 if !filtered.is_empty() {
                     self.delete_selection();
                     let pos = self.cursor_pos.min(self.text_base.text.len());
-                    for (i, &b) in filtered.iter().enumerate() {
-                        self.text_base.text.insert(pos + i, b);
-                    }
+                    self.text_base.text.splice(pos..pos, filtered.bytes());
                     self.cursor_pos = pos + filtered.len();
                     self.sel_anchor = self.cursor_pos;
                     self.ensure_cursor_visible();
@@ -372,11 +368,11 @@ impl Control for SearchField {
             return EventResponse::SUBMIT;
         }
 
-        if char_code >= 0x20 && char_code < 0x7F && !ctrl {
+        if let Some(ch) = typed(char_code, ctrl) {
             self.delete_selection();
             let pos = self.cursor_pos.min(self.text_base.text.len());
-            self.text_base.text.insert(pos, char_code as u8);
-            self.cursor_pos = pos + 1;
+            self.text_base.text.splice(pos..pos, ch.encode_utf8(&mut [0; 4]).bytes());
+            self.cursor_pos = pos + ch.len_utf8();
             self.sel_anchor = self.cursor_pos;
             self.ensure_cursor_visible();
             return EventResponse::CHANGED;
@@ -389,8 +385,9 @@ impl Control for SearchField {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos > 0 && !self.text_base.text.is_empty() {
-                self.cursor_pos -= 1;
-                self.text_base.text.remove(self.cursor_pos);
+                let start = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
+                self.text_base.text.drain(start..self.cursor_pos);
+                self.cursor_pos = start;
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 return EventResponse::CHANGED;
@@ -404,7 +401,7 @@ impl Control for SearchField {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos < self.text_base.text.len() {
-                self.text_base.text.remove(self.cursor_pos);
+                self.text_base.text.drain(self.cursor_pos..next_boundary(&self.text_base.text, self.cursor_pos));
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 return EventResponse::CHANGED;
@@ -419,7 +416,7 @@ impl Control for SearchField {
                 let (s, _) = self.selection_range();
                 self.cursor_pos = s;
             } else if self.cursor_pos > 0 {
-                self.cursor_pos -= 1;
+                self.cursor_pos = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;
@@ -434,7 +431,7 @@ impl Control for SearchField {
                 let (_, e) = self.selection_range();
                 self.cursor_pos = e;
             } else if self.cursor_pos < self.text_base.text.len() {
-                self.cursor_pos += 1;
+                self.cursor_pos = next_boundary(&self.text_base.text, self.cursor_pos);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;

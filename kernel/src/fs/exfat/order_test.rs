@@ -134,7 +134,7 @@ fn round(seed: u64) -> Result<(), String> {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let fail = |e: FsError| format!("{e:?}");
     format();
-    MEDIUM.lock().stored[(32 + 16) * 512..].fill(OLD);
+    MEDIUM.lock().stored[(super::links_test::HEAP as usize + 16) * 512..].fill(OLD);
     if seed % 2 == 0 { leave_old_chains(); }
     let mut fs = ExFatFs::new(DISK as u32, 0).map_err(fail)?;
     let (mut dirs, mut files, mut next) = (vec![fs.root_cluster], Vec::new(), 0);
@@ -199,10 +199,68 @@ fn collect(fs: &ExFatFs, dir: u32, dirs: &mut Vec<u32>, files: &mut Vec<File>) -
     Ok(())
 }
 
+/// Replace a file in one directory sector, with and without existing FAT
+/// links. Lose power before writeback, or keep none or just the directory
+/// sector since the last drive flush.
+fn replacement(cut: usize, contiguous: bool) -> Result<bool, FsError> {
+    format();
+    let mut fs = ExFatFs::new(DISK as u32, 0)?;
+    let dir = fs.root_cluster;
+    let old = fs.alloc_cluster()?;
+    fs.write_cluster(old, &piece(1, 0..CLUSTER))?;
+    fs.create_entry(dir, "live", false, old, CLUSTER as u64, false)?;
+    let first = fs.alloc_cluster()?;
+    let last = fs.alloc_cluster()?;
+    if last != first + 1 { return Ok(false); }
+    for (i, cluster) in [first, last].into_iter().enumerate() {
+        fs.write_cluster(cluster, &piece(2, i * CLUSTER..(i + 1) * CLUSTER))?;
+        if contiguous { fs.write_fat_entry(cluster, EXFAT_FREE)?; }
+    }
+    if !contiguous { fs.write_fat_entry(first, last)?; }
+    fs.create_entry(dir, "temp", false, first, (2 * CLUSTER) as u64, contiguous)?;
+    fs.link_barrier()?;
+    let flushes = MEDIUM.lock().flushes;
+    fs.rename_entry(dir, "temp", dir, "live")?;
+    if !contiguous && MEDIUM.lock().flushes != flushes { return Ok(false); }
+    fs.flush_metadata()?;
+    if cut != 0 && !crate::fs::blockcache::writeback_flush_checked(DISK).1 { return Ok(false); }
+    // A drive can persist the new name and lose any pending FAT writes.
+    let sector = fs.cluster_to_lba(dir)?;
+    MEDIUM.lock().log.retain(|(at, _)| *at == sector);
+    store(|| cut == 2);
+    drop(fs);
+    crate::fs::blockcache::invalidate_disk(DISK);
+
+    let fs = ExFatFs::new(DISK as u32, 0)?;
+    let (inode, _, size, ..) = fs.lookup_in_dir(dir, "live")?;
+    // After writeback the FAT must survive even if the drive loses the
+    // pending directory sector. Only the last cut keeps that sector.
+    if fs.next_cluster(first) != Some(last) { return Ok(false); }
+    let replaced = cut == 2;
+    let temp = fs.lookup_in_dir(dir, "temp");
+    if replaced {
+        if !matches!(temp, Err(FsError::NotFound)) || decode_inode(inode) != (first, false) {
+            return Ok(false);
+        }
+    } else if decode_inode(inode).0 != old || fs.is_cluster_free_idx(old - 2)
+        || decode_inode(temp?.0) != (first, contiguous) {
+        return Ok(false);
+    }
+    let id = if replaced { 2 } else { 1 };
+    let mut data = vec![0; id * CLUSTER];
+    Ok(!fs.is_cluster_free_idx(first - 2) && !fs.is_cluster_free_idx(last - 2)
+        && size == data.len() as u64 && fs.read_file(inode, 0, &mut data)? == data.len()
+        && data == piece(id, 0..data.len()))
+}
+
 pub(crate) fn test(ctx: &mut TestContext) {
     if !crate::fs::blockcache::is_ready() { crate::fs::blockcache::init(); }
     crate::drivers::storage::blockdev::mark_removable(DISK);
     crate::drivers::storage::register_device_io(DISK, read, write);
+    for cut in 0..3 {
+        ctx.expect_true(replacement(cut, false).unwrap_or(false), "single-sector replacement needs no flush");
+        ctx.expect_true(replacement(cut, true).unwrap_or(false), "the FAT precedes the replacement");
+    }
     let mut failed = 0;
     let first = option_env!("ANYOS_KUNIT_SEED").and_then(|s| s.parse().ok()).unwrap_or(1u64);
     for seed in first..first + 600 {

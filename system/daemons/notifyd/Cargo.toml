@@ -4,10 +4,12 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libdevices = { path = "../../../libs/libdevices" }
 anyos_std = { path = "../../../libs/stdlib" }
 dynlink = { path = "../../../libs/dynlink" }
 libanyui_client = { path = "../../../libs/libanyui_client" }
 libpixel = { path = "../../../libs/libpixel" }
+libupdate = { path = "../../../libs/libupdate" }
 
 [profile.dev]
 panic = "abort"

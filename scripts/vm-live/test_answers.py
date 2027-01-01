@@ -220,6 +220,26 @@ class Requests(unittest.TestCase):
             self.assertEqual(self.post("answer", body, cookie)[0], 409)  # only once
             self.assertEqual(deliver.call_count, 1)
 
+    def test_a_guest_only_looks(self):
+        self.http.releases, self.http.release_terminal, self.http.tasks = None, "claude-x", None
+        def get(path, who):
+            head = {"Host": "pc.test:8446", "Tailscale-User-Login": who}
+            with urlopen(Request(f"http://127.0.0.1:{self.http.server_port}/{path}", headers=head)) as answer:
+                return answer.read()
+        cookie = self.post("sign-in", dict(pin="246810"))[1]
+        guest = {"Tailscale-User-Login": "friend"}
+        with mock.patch.object(answers, "deliver") as deliver, mock.patch.object(answers, "to_manager") as send:
+            for path, body in (("sign-in", dict(pin="246810")), ("answer", dict(question=self.id, answer="yes")),
+                               ("note", dict(text="Hallo")), ("task", dict(kind="wake")), ("lab/close", dict(guide="x"))):
+                self.assertEqual(self.post(path, body, cookie, **guest)[0], 403, path)
+            deliver.assert_not_called()
+            send.assert_not_called()
+        self.assertIn(b"<body data-guest", get("", "friend"))
+        self.assertNotIn(b"data-guest", get("", "me"))
+        self.assertFalse(json.loads(get("api/managers", "friend"))["available"])
+        self.assertFalse(json.loads(get("api/tasks", "friend"))["available"])
+        self.assertTrue(self.http.lock.signed_in(cookie.partition("=")[2], "me"))
+
     def test_a_note_needs_the_pin(self):
         with mock.patch.object(answers, "to_manager", return_value="anyOS Master") as send:
             self.http.releases, self.http.release_terminal = None, "claude-x"
@@ -228,6 +248,16 @@ class Requests(unittest.TestCase):
             self.assertEqual(self.post("note", dict(text="Hallo"), cookie)[0], 200)
             self.assertEqual(self.post("note", dict(text="Hallo"), cookie, Origin="https://elsewhere")[0], 403)
         send.assert_called_once_with("claude-x", "Hallo")
+
+    def test_two_profiles_with_the_same_terminal_id(self):
+        path = self.http.terminals.parent / "other" / "s1.jsonl"
+        path.parent.mkdir()
+        path.write_text(said(ASK, 1))
+        self.http.chat.sessions[path] = chat.Session(path, "Second", "claude2")
+        cookie = self.post("sign-in", dict(pin="246810"))[1]
+        with mock.patch.object(answers, "deliver") as deliver:
+            self.assertEqual(self.post("answer", dict(question=self.id, answer="no"), cookie)[0], 409)
+            deliver.assert_not_called()
 
     def test_a_failure_keeps_the_question(self):
         cookie = self.post("sign-in", dict(pin="246810"))[1]

@@ -20,6 +20,7 @@ API u32 NT GetTempFileNameW(const u16 *, const u16 *, u32, u16 *);
 API int NT DeleteFileW(const u16 *);
 API void *NT CreateFileW(const u16 *, u32, u32, void *, u32, u32, void *);
 API int NT ReadFile(void *, void *, u32, u32 *, void *);
+API int NT WriteFile(void *, const void *, u32, u32 *, void *);
 API int NT CloseHandle(void *);
 API u32 NT CreateStreamOnHGlobal(void *, int, void **);
 API int NT GdiplusStartup(uintptr_t *, const void *, void *);
@@ -74,6 +75,25 @@ void start(void) {
     CHECK(23, done == 54 + 24 && data[0] == 'B' && data[1] == 'M' && get(data + 2) == done && get(data + 10) == 54);
     CHECK(24, get(data + 14) == 40 && get(data + 18) == 3 && get(data + 22) == 2 && data[28] == 24 && !get(data + 30));
     CHECK(25, data[54] == 0xc0 && data[56] == 0xa0 && data[66] == 0x30); // the last row comes first, blue first
+    // A PNG may end before the containing stream does. Its IEND and CRC
+    // must still be present and valid, including when a suffix follows.
+    CHECK(30, !GdipSaveImageToFile(source, file, png->clsid, 0));
+    h = CreateFileW(file, 0x80000000, 7, 0, 3, 0, 0);
+    CHECK(31, h != (void *)-1 && ReadFile(h, data, sizeof data, &done, 0) && CloseHandle(h));
+    CHECK(32, done >= 12 && done < sizeof data && data[done - 8] == 'I' && data[done - 5] == 'D');
+    data[done] = 0xb7;
+    for (int test = 0; test < 3; ++test) {
+        u32 length = test == 2 ? done - 1 : done + 1, written;
+        if (test == 1) data[done - 1] ^= 1;
+        h = CreateFileW(file, 0x40000000, 0, 0, 2, 0, 0);
+        CHECK(33, h != (void *)-1 && WriteFile(h, data, length, &written, 0) && written == length && CloseHandle(h));
+        back = (void *)1;
+        int result = GdipLoadImageFromFile(file, &back);
+        if (!test) {
+            CHECK(34, !result && back && !GdipBitmapGetPixel(back, 2, 1, &pixel) && pixel == values[5]);
+            CHECK(35, !GdipDisposeImage(back));
+        } else CHECK(36, result && !back);
+    }
     u8 wrong[16] = {0};
     CHECK(26, GdipSaveImageToFile(source, file, wrong, 0) == 13 && DeleteFileW(file));
     ExitProcess(0);

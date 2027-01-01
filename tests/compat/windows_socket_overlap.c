@@ -4,34 +4,34 @@
 #include <stdint.h>
 typedef uint32_t U;
 typedef uintptr_t H;
-#define API __declspec(dllimport)
-API void ExitProcess(U);
-API U GetLastError(void);
-API U WaitForSingleObject(H, U);
-API H CreateEventW(void *, int, int, const uint16_t *);
-API H CreateIoCompletionPort(H, H, H, U);
-API int GetQueuedCompletionStatus(H, U *, H *, void **, U);
-API int SetFileCompletionNotificationModes(H, uint8_t);
-API int CancelIoEx(H, void *);
-API int WSAStartup(uint16_t, void *);
-API int WSAGetLastError(void);
-API H WSASocketW(int, int, int, void *, U, U);
-API int bind(H, const void *, int);
-API int listen(H, int);
-API int getsockname(H, void *, int *);
-API int connect(H, const void *, int);
-API H accept(H, void *, int *);
-API int ioctlsocket(H, U, U *);
-API int send(H, const void *, int, int);
-API int recv(H, void *, int, int);
-API int closesocket(H);
+#define CALL __stdcall
+__declspec(dllimport) void CALL ExitProcess(U);
+__declspec(dllimport) U CALL GetLastError(void);
+__declspec(dllimport) U CALL WaitForSingleObject(H, U);
+__declspec(dllimport) H CALL CreateEventW(void *, int, int, const uint16_t *);
+__declspec(dllimport) H CALL CreateIoCompletionPort(H, H, H, U);
+__declspec(dllimport) int CALL GetQueuedCompletionStatus(H, U *, H *, void **, U);
+__declspec(dllimport) int CALL SetFileCompletionNotificationModes(H, uint8_t);
+__declspec(dllimport) int CALL CancelIoEx(H, void *);
+__declspec(dllimport) int CALL WSAStartup(uint16_t, void *);
+__declspec(dllimport) int CALL WSAGetLastError(void);
+__declspec(dllimport) H CALL WSASocketW(int, int, int, void *, U, U);
+__declspec(dllimport) int CALL bind(H, const void *, int);
+__declspec(dllimport) int CALL listen(H, int);
+__declspec(dllimport) int CALL getsockname(H, void *, int *);
+__declspec(dllimport) int CALL connect(H, const void *, int);
+__declspec(dllimport) H CALL accept(H, void *, int *);
+__declspec(dllimport) int CALL ioctlsocket(H, U, U *);
+__declspec(dllimport) int CALL send(H, const void *, int, int);
+__declspec(dllimport) int CALL recv(H, void *, int, int);
+__declspec(dllimport) int CALL closesocket(H);
 typedef struct { U length; void *data; } Buffer;
 typedef struct { H status, bytes; uint64_t offset; H event; } Overlapped;
-API int WSASend(H, const Buffer *, U, U *, U, Overlapped *, void *);
-API int WSARecv(H, Buffer *, U, U *, U *, Overlapped *, void *);
-API int WSAIoctl(H, U, const void *, U, void *, U, U *, void *, void *);
-API int setsockopt(H, int, int, const void *, int);
-API int WSAGetOverlappedResult(H, Overlapped *, U *, int, U *);
+__declspec(dllimport) int CALL WSASend(H, const Buffer *, U, U *, U, Overlapped *, void *);
+__declspec(dllimport) int CALL WSARecv(H, Buffer *, U, U *, U *, Overlapped *, void *);
+__declspec(dllimport) int CALL WSAIoctl(H, U, const void *, U, void *, U, U *, void *, void *);
+__declspec(dllimport) int CALL setsockopt(H, int, int, const void *, int);
+__declspec(dllimport) int CALL WSAGetOverlappedResult(H, Overlapped *, U *, int, U *);
 typedef struct { uint16_t family, port; uint8_t ip[4], zero[8]; } Address;
 enum { BIG = 3 << 20 };
 static uint8_t data[512], big[BIG], back[BIG];
@@ -131,10 +131,10 @@ void mainCRTStartup(void) {
 
     // ConnectEx without waiting, with the first bytes, then a look ahead
     static const U connect_id[4] = {0x25a207b9, 0x4660ddf3, 0xe576e98e, 0x3e06748c};
-    int (*connect_ex)(H, const void *, int, const void *, U, U *, Overlapped *) = 0;
+    int (CALL *connect_ex)(H, const void *, int, const void *, U, U *, Overlapped *) = 0;
     H d = WSASocketW(2, 1, 6, 0, 0, 1);
     Address any = {.family = 2};
-    expect(!WSAIoctl(d, 0xc8000006, connect_id, 16, &connect_ex, 8, &done, 0, 0) && connect_ex, 37);
+    expect(!WSAIoctl(d, 0xc8000006, connect_id, 16, &connect_ex, sizeof connect_ex, &done, 0, 0) && connect_ex, 37);
     expect(!ioctlsocket(d, 0x8004667e, &on) && !bind(d, &any, size) && CreateIoCompletionPort(d, port, 77, 0) == port, 38);
     one = (Overlapped){0};
     expect(!connect_ex(d, &here, size, "hello", 5, 0, &one) && WSAGetLastError() == 997, 39);

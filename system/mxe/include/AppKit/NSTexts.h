@@ -16,8 +16,18 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (BOOL)textView:(NSTextView *)v shouldChangeTextInRange:(NSRange)r replacementString:(nullable NSString *)s;
 - (void)textViewDidChangeSelection:(NSNotification *)n;
 @end
+APPKIT_EXTERN NSNotificationName const NSTextStorageWillProcessEditingNotification, NSTextStorageDidProcessEditingNotification;
 @protocol NSTextStorageDelegate <NSObject>
+@optional
+- (void)textStorageWillProcessEditing:(NSNotification *)n; - (void)textStorageDidProcessEditing:(NSNotification *)n;
+- (void)textStorage:(NSTextStorage *)s willProcessEditing:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d;
+- (void)textStorage:(NSTextStorage *)s didProcessEditing:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d;
 @end
+
+typedef NS_OPTIONS(NSUInteger, NSTextStorageEditActions) {
+  NSTextStorageEditedAttributes = 1,
+  NSTextStorageEditedCharacters = 2,
+};
 
 // The text of a text view. Changes appear there by themselves.
 @interface NSTextStorage : NSMutableAttributedString
@@ -25,19 +35,46 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @property (assign, nullable) id<NSTextStorageDelegate> delegate;
 @property (strong, nullable) NSFont *font;
 @property (copy, nullable) NSColor *foregroundColor;
+- (void)edited:(NSTextStorageEditActions)mask range:(NSRange)range changeInLength:(NSInteger)delta;
+@property (readonly) NSUInteger editedMask;
+@property (readonly) NSRange editedRange;
+@property (readonly) NSInteger changeInLength;
+@property (readonly) BOOL fixesAttributesLazily;
+- (void)processEditing;
+- (void)fixAttributesInRange:(NSRange)r; - (void)invalidateAttributesInRange:(NSRange)r; - (void)ensureAttributesAreFixedInRange:(NSRange)r;
 - (void)addLayoutManager:(NSLayoutManager *)m; - (void)removeLayoutManager:(NSLayoutManager *)m;
 @end
+@protocol NSGlyphStorage <NSObject>
+@property (readonly) NSAttributedString *attributedString;
+@property (readonly) NSUInteger layoutOptions;
+- (void)insertGlyphs:(const NSGlyph *)glyphs length:(NSUInteger)length forStartingGlyphAtIndex:(NSUInteger)index characterIndex:(NSUInteger)character;
+- (void)setIntAttribute:(NSInteger)attribute value:(NSInteger)value forGlyphAtIndex:(NSUInteger)index;
+@end
+
+@interface NSGlyphGenerator : NSObject
++ (NSGlyphGenerator *)sharedGlyphGenerator;
+- (void)generateGlyphsForGlyphStorage:(id<NSGlyphStorage>)storage desiredNumberOfCharacters:(NSUInteger)count
+                          glyphIndex:(NSUInteger *)glyph characterIndex:(NSUInteger *)character;
+@end
+
 @interface NSLayoutManager : NSObject <NSCoding>
+@property BOOL allowsNonContiguousLayout;
+@property (readonly) BOOL hasNonContiguousLayout;
 @property (assign, nullable) NSTextStorage *textStorage;
 @property (readonly) NSArray<NSTextContainer *> *textContainers;
 @property (assign, nullable) id delegate;
+- (void)replaceTextStorage:(NSTextStorage *)storage;
 - (void)addTextContainer:(NSTextContainer *)c;
+- (void)ensureLayoutForGlyphRange:(NSRange)range;
+- (void)ensureLayoutForCharacterRange:(NSRange)range;
+- (void)invalidateLayoutForCharacterRange:(NSRange)range actualCharacterRange:(nullable NSRange *)actual;
 - (void)ensureLayoutForTextContainer:(NSTextContainer *)c;
 - (NSRect)usedRectForTextContainer:(NSTextContainer *)c;
 - (CGFloat)defaultLineHeightForFont:(NSFont *)f;
 @end
 // Every UTF-16 unit counts as one glyph.
 @interface NSLayoutManager (NSGlyphs)
+@property (strong) NSGlyphGenerator *glyphGenerator;
 @property (readonly) NSUInteger numberOfGlyphs, firstUnlaidCharacterIndex, firstUnlaidGlyphIndex;
 @property (readonly) NSRect extraLineFragmentRect, extraLineFragmentUsedRect;
 @property (readonly, nullable) NSTextContainer *extraLineFragmentTextContainer;
@@ -49,6 +86,8 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (NSUInteger)glyphIndexForCharacterAtIndex:(NSUInteger)i;
 - (NSRange)glyphRangeForCharacterRange:(NSRange)r actualCharacterRange:(nullable NSRange *)a;
 - (NSRange)characterRangeForGlyphRange:(NSRange)r actualGlyphRange:(nullable NSRange *)a;
+- (NSRange)glyphRangeForBoundingRect:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
+- (NSRange)glyphRangeForBoundingRectWithoutAdditionalLayout:(NSRect)bounds inTextContainer:(NSTextContainer *)container;
 - (NSRange)glyphRangeForTextContainer:(NSTextContainer *)c;
 - (nullable NSTextContainer *)textContainerForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
 - (NSRect)lineFragmentRectForGlyphAtIndex:(NSUInteger)i effectiveRange:(nullable NSRange *)r;
@@ -76,6 +115,7 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 @property BOOL widthTracksTextView, heightTracksTextView;
 @property (assign, nullable) NSTextView *textView;
 @property (assign, nullable) NSLayoutManager *layoutManager;
+- (void)replaceLayoutManager:(NSLayoutManager *)manager;
 @end
 
 @interface NSText : NSView
@@ -100,6 +140,7 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (void)selectAll:(nullable id)s; - (void)copy:(nullable id)s; - (void)cut:(nullable id)s; - (void)paste:(nullable id)s; - (void)delete:(nullable id)s;
 @end
 @interface NSTextView : NSText
+- (void)setNeedsDisplayInRect:(NSRect)rect avoidAdditionalLayout:(BOOL)avoid;
 + (NSScrollView *)scrollableTextView;
 - (instancetype)initWithFrame:(NSRect)r textContainer:(nullable NSTextContainer *)c;
 @property (readonly, nullable) NSTextStorage *textStorage;
@@ -121,5 +162,11 @@ APPKIT_EXTERN NSNotificationName const NSTextDidBeginEditingNotification, NSText
 - (void)insertText:(id)s; - (void)insertText:(id)s replacementRange:(NSRange)r;
 - (BOOL)shouldChangeTextInRange:(NSRange)r replacementString:(nullable NSString *)s;
 - (void)didChangeText;
+- (nullable NSAttributedString *)attributedSubstringFromRange:(NSRange)r;
+- (void)setTextColor:(nullable NSColor *)c range:(NSRange)r; - (void)setFont:(NSFont *)f range:(NSRange)r;
+@property (readonly) NSRange rangeForUserCompletion;
+- (void)complete:(nullable id)s;
+- (nullable NSArray<NSString *> *)completionsForPartialWordRange:(NSRange)r indexOfSelectedItem:(NSInteger *)i;
+- (void)insertCompletion:(NSString *)word forPartialWordRange:(NSRange)r movement:(NSInteger)m isFinal:(BOOL)y;
 @end
 NS_ASSUME_NONNULL_END

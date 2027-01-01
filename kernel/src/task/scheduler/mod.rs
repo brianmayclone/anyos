@@ -32,7 +32,7 @@ mod debug_trace;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod desktop_watch;
 mod rescue;
-mod deferred;
+pub(crate) mod deferred;
 mod diagnostics;
 mod fd_table;
 mod fork;
@@ -40,10 +40,13 @@ mod fpu;
 mod job_control;
 pub(crate) mod frost;
 mod lifecycle;
+#[cfg(target_arch = "x86_64")]
+mod windows_end;
 mod perm;
 pub(crate) mod affinity;
 mod tid_cache;
 mod core_class;
+pub(crate) mod pidfd;
 mod priority;
 pub(crate) mod resources;
 mod run_queue;
@@ -66,6 +69,8 @@ pub use fork::*;
 pub use fpu::*;
 pub(crate) use job_control::CONTINUED as LINUX_CONTINUED;
 pub use lifecycle::*;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use windows_end::*;
 pub use perm::*;
 pub use priority::*;
 pub use services::{end_linux_programs, release_services};
@@ -1740,6 +1745,7 @@ impl Scheduler {
         let pri = thread.priority;
         thread.last_cpu = cpu;
         thread.affinity_cpu = cpu;
+        thread.woken_at = Some(crate::arch::hal::timer_current_ticks()); // it waits, for `rescue`
         self.threads.push(thread);
         self.per_cpu[cpu].run_queue.enqueue(tid, pri);
         tid
@@ -3073,7 +3079,7 @@ pub fn schedule_tick_from_user_irq(frame_ptr: *mut ExceptionFrame) {
                 ));
             }
         }
-        affinity::publish(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
+        thread_config::publish_next(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
     }
 
     guard.release_no_irq_restore();
@@ -3164,12 +3170,14 @@ fn drain_deferred_scheduler_work() {
         };
         if active {
             DEFERRED_PD_DESTROY.lock().push(pd, tid);
+            deferred::handled();
             continue;
         }
         // VMA and swap records are keyed by this physical address. Remove
         // them before the allocator can hand the same frame to a new process.
         crate::memory::vma::destroy_process(pd);
         crate::memory::virtual_mem::destroy_user_page_directory(pd);
+        deferred::handled();
     }
 
     // Only this reaper drops terminated thread records. Process bounded
@@ -3502,6 +3510,10 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             sched.threads[next_idx].state.set(ThreadState::Running);
             sched.threads[next_idx].frozen = false;
             sched.threads[next_idx].woken_at = None;
+            if outgoing_is_idle {
+                let starts = &mut sched.threads[next_idx].idle_starts;
+                *starts = starts.wrapping_add(1);
+            }
             sched.threads[next_idx].last_cpu = cpu_id;
             sched.adopt_affinity_if_movable(next_idx, cpu_id);
 
@@ -3707,7 +3719,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             next != idle_tid && next != prev
         });
         if switch_info.is_some() || source == ScheduleSource::Affinity {
-            affinity::publish(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
+            thread_config::publish_next(cpu_id, sched.current_idx(cpu_id).map(|i| &*sched.threads[i]));
         }
         // At most one balance check per 32 timer ticks per CPU. Never
         // migrate an in-progress kernel continuation on a timer tick.

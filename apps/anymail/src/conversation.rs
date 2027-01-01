@@ -176,10 +176,20 @@ pub fn group(keys: &[Key]) -> Vec<Row> {
                     }
                 }
             }
-            // A parent may not be newer than its child (guards loops).
+            // Equal timestamps do not imply arrival order. Only reject a
+            // same-time link if it closes a chain of already assigned parents.
             if let Some(q) = p {
-                if q >= pos {
+                if keys[c[q]].date > k.date {
                     p = None;
+                } else if keys[c[q]].date == k.date {
+                    let mut ancestor = Some(q);
+                    while let Some(a) = ancestor {
+                        if a == pos {
+                            p = None;
+                            break;
+                        }
+                        ancestor = parent[a];
+                    }
                 }
             }
             parent[pos] = p;
@@ -267,6 +277,18 @@ mod tests {
         let rows = group(&keys);
         assert_eq!(rows[0], Row { index: 2, depth: 0, size: 1 });
         assert_eq!(rows[1].size, 2);
+    }
+
+    #[test]
+    fn equal_dates_with_circular_references_keep_every_row_once() {
+        let keys = [
+            k("<a>", "<b>", "", "A", "01"),
+            k("<b>", "<c>", "", "B", "01"),
+            k("<c>", "<a>", "", "C", "01"),
+        ];
+        let mut indices: Vec<_> = group(&keys).into_iter().map(|r| r.index).collect();
+        indices.sort_unstable();
+        assert_eq!(indices, [0, 1, 2]);
     }
 
     #[test]

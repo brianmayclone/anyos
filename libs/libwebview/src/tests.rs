@@ -35,6 +35,40 @@ fn visible_text_children<'a>(bx: &'a LayoutBox) -> impl Iterator<Item = &'a Layo
 }
 
 #[test]
+fn first_body_block_quirky_margins() {
+    for doctype in ["", "<!doctype html>"] {
+        let check = |before: &str, tag: &str, css: &str, y: i32| {
+            let html = alloc::format!("{doctype}<html><body>{before}<{tag} id=test style='{css}'>abc</{tag}></body></html>");
+            let mut view = WebView::new_headless(1365, 900);
+            view.set_html_no_js(&html);
+            let (x, top, width, _) = view.node_bounds(view.find_node_by_id("test").unwrap()).unwrap();
+            assert_eq!((x, top, width), (8, y, 1349), "{html}");
+        };
+        check("", "div", "margin-top:20px", 20);
+        for (tag, margin) in [("pre", 13), ("p", 16), ("h1", 21)] {
+            let first = if doctype.is_empty() { 8 } else { margin };
+            check("", tag, "margin-top:none", first);
+            check("", tag, "margin-block:auto", 8);
+            check("", tag, &alloc::format!("margin-top:{margin}px"), margin);
+            for before in ["", "<div style='display:none'>hidden</div>"] { check(before, tag, "", first); }
+            check("<div style='height:10px'></div>", tag, "", 18 + margin);
+        }
+    }
+}
+
+#[test]
+fn script_changes_first_quirky_margin() {
+    let mut view = WebView::new_headless(1365, 900);
+    view.set_html_no_js("<html><body><p id=test>abc</p></body></html>");
+    let id = view.find_node_by_id("test").unwrap();
+    assert_eq!(view.node_bounds(id).unwrap().1, 8);
+    view.execute_js(&["var p=document.getElementById('test'); p.style.marginTop='30px'".into()]);
+    assert_eq!(view.node_bounds(id).unwrap().1, 30);
+    view.execute_js(&["p.style.marginTop='16px'".into()]);
+    assert_eq!(view.node_bounds(id).unwrap().1, 16);
+}
+
+#[test]
 fn explicit_background_icon_size_is_preserved() {
     let mut view = WebView::new_headless(300, 120);
     view.set_html_no_js(
@@ -481,6 +515,16 @@ fn light_dark_follows_the_scheme_of_the_element() {
 }
 
 #[test]
+fn links_without_a_colour_can_be_read_in_both_schemes() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js("<style>.d{color-scheme:dark}.c{color:#123456}</style><a id=l href=x>l</a>\
+            <p class=d><a id=d href=x>d</a><a id=c class=c href=x>c</a><a id=n>n</a></p>");
+    let color = |id| view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), id)).unwrap().color & 0xFFFFFF;
+    assert_eq!(["l", "d", "c"].map(color), [0x0000EE, 0x9E9EFF, 0x123456]);
+    assert_ne!(color("n"), 0x9E9EFF);
+}
+
+#[test]
 fn the_page_background_comes_from_html_then_body_then_the_embedder() {
     let color = |html: &str| {
         let dom = html::parse(html);
@@ -787,6 +831,32 @@ fn hidden_controls_follow_tree_order_and_disabled_fieldsets() {
         pairs,
         [("a", "first"), ("a", "go"), ("a", "last"), ("external", "")]
     );
+}
+
+#[test]
+fn named_form_target_includes_hidden_frames_and_submitter_overrides() {
+    let mut view = WebView::new(800, 600);
+    view.set_html_no_js(r#"
+        <template><iframe name="answer"></iframe></template>
+        <iframe name="Answer"></iframe>
+        <iframe name="answer" hidden id="first"></iframe>
+        <iframe name="answer"></iframe>
+        <iframe name="other" id="second"></iframe>
+        <iframe name="_self"></iframe>
+        <form id="f" target="answer">
+          <input id="text" formtarget="other">
+          <button id="empty" formtarget=""></button>
+          <button id="same" formtarget="_self"></button>
+        </form>
+        <button id="external" form="f" formtarget="other"></button>"#);
+    let id = |name| find_node_by_id(view.dom().unwrap(), name);
+    for name in ["f", "text"] {
+        assert_eq!(view.form_target_frame(id(name)), Some(id("first")));
+    }
+    assert_eq!(view.form_target_frame(id("external")), Some(id("second")));
+    for name in ["empty", "same"] {
+        assert_eq!(view.form_target_frame(id(name)), None);
+    }
 }
 
 #[test]

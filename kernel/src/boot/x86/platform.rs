@@ -131,7 +131,7 @@ pub(super) fn init_early_drivers(boot_info: &BootInfo, acpi: Option<&arch::x86::
     crate::drivers::rsod::stage(&"PCI enumeration");
     drivers::pci::scan_all();
     drivers::pci::print_devices();
-    drivers::framebuffer::find_owner(&drivers::pci::devices());
+    drivers::framebuffer::note_owner(&drivers::pci::devices());
     arch::x86::vtd::take_from_firmware(acpi);
     #[cfg(not(test))]
     crate::drivers::rsod::stage(&"Firmware graphics handoff");
@@ -309,7 +309,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
                 mouse = mouse_registered;
                 serial_println!("[BOOT] PS/2 mouse initialized (IRQ12 registered={})", mouse);
                 if cfg!(feature = "ps2-synaptics") {
-                    serial_println!("[BOOT] PS/2 mouse {} answers {:02x?}", id, devices.answers);
+                    serial_println!("PS/2 port: mouse {} answers {:02x?}", id, devices.answers);
                 }
             } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
@@ -426,6 +426,15 @@ struct Ps2Io;
 impl drivers::input::ps2::Io for Ps2Io {
     fn millis(&self) -> u64 {
         arch::x86::pit::elapsed_100ns() / 10_000
+    }
+
+    fn computer(&self) -> Option<(&'static [u8], &'static [u8])> {
+        arch::x86::smbios::computer()
+    }
+
+    #[cfg(feature = "smbus-touchpad")]
+    fn start_on_smbus(&mut self, clickpad: bool, stick_buttons: bool) -> bool {
+        drivers::input::smbus_pad::start(clickpad, stick_buttons)
     }
 
     fn config_read_delay(&mut self) {

@@ -116,7 +116,7 @@ impl Scaling {
                 let along = if *vertical { self.y } else { self.x };
                 (*dash_len, *gap_len) = (Self::line(*dash_len, along), Self::line(*gap_len, along));
             }
-            DrawKind::Text { font_size, letter_spacing, scale_x_percent, .. } => {
+            DrawKind::Text { font_size, letter_spacing, scale_x_percent, logical_dx, .. } => {
                 if !self.even() {
                     let wide = round(*scale_x_percent as f32 * self.x / self.y);
                     if !(10..=400).contains(&wide) {
@@ -126,6 +126,7 @@ impl Scaling {
                 }
                 *font_size = font_size.part(round(self.y * 1000.0), 1000);
                 *letter_spacing = round(*letter_spacing as f32 * self.x);
+                *logical_dx = round(*logical_dx as f32 * self.x);
             }
             DrawKind::Image {
                 radii, intrinsic_scale, object_position_x, object_position_x_is_percent,

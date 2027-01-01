@@ -42,6 +42,10 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
 
     // LAPIC timer (IRQ 16): per-tick safety checks + debug tick-rate output.
     if irq == 16 {
+        #[cfg(not(test))]
+        if frame.cs & 3 == 0 {
+            crate::drivers::nt::leave_loop(&mut frame.rip, &mut frame.rsp);
+        }
         // Use current_cpu_id() for correctness — it maps the hardware LAPIC ID
         // to the logical CPU index via CPU_DATA lookup. LAPIC IDs may not be
         // contiguous on all hypervisors (e.g., VirtualBox can assign 0,2,4,6).

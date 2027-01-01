@@ -128,6 +128,8 @@ static void put(NSMutableData *d, NSUInteger v) { do { uint8_t b = (uint8_t)((v 
 - (void)setAttributes:(NSDictionary *)a range:(NSRange)r { _MXEAbstract(self, _cmd); }
 @end
 @implementation NSMutableAttributedString (NSExtendedMutableAttributedString)
+// Missing letters are taken from other fonts while drawing.
+- (void)fixAttributesInRange:(NSRange)r {}
 - (NSMutableString *)mutableString { MXEOwnedString *s = [[[MXEOwnedString alloc] init] autorelease]; s->_owner = [self retain]; return s; }
 - (void)_change:(NSRange)r with:(NSDictionary *(^)(NSDictionary *))b {
   CHECK_RANGE(r, [self length]); [self beginEditing];

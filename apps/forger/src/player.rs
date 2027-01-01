@@ -270,6 +270,11 @@ impl Player {
             [vx, vz] = along.unwrap_or([0.0; 2]);
             way = relief::tread(world, at, next(vx, vz));
         }
+        if way == Tread::Wall {
+            if let Some([x, y, z]) = relief::way_out(world, at, |feet| relief::room(world, feet, [PLAYER_WIDTH * 0.5, PLAYER_HEIGHT])) {
+                return self.move_to(x, y, z);
+            }
+        }
         let stood = core::mem::replace(&mut self.footed, false);
         let ground = if let Tread::Ground(ground) = way {
             let [nx, _, nz] = next(vx, vz);
@@ -300,6 +305,10 @@ impl Player {
                 vy = (ground - y) / dt + pull;
             }
         }
+        // The head keeps away from rock that the body does not touch.
+        let [ex, ez] = [x + vx * dt, z + vz * dt];
+        let [ax, _, az] = relief::aside(world, [ex, y + vy * dt + EYE_HEIGHT, ez]);
+        [vx, vz] = [vx + (ax - ex) / dt, vz + (az - ez) / dt];
         physics::set_velocity(self.body_id, vx, vy, vz);
         physics::step(dt);
         if let Some(rise) = rise_after_step {

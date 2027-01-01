@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libdevices = { path = "../../../libs/libdevices" }
 libgpu = { path = "../../../libs/libgpu" }
 anyos_std = { path = "../../../libs/stdlib" }
 dynlink = { path = "../../../libs/dynlink" }

@@ -38,7 +38,7 @@ pub(super) fn kick_resched_cpu(cpu: usize) {
 }
 
 /// Notify remote victims and waiters only after releasing SCHEDULER.
-fn kick_after_exit(mut cpus: u64, waiter: Option<usize>) {
+pub(super) fn kick_after_exit(mut cpus: u64, waiter: Option<usize>) {
     if let Some(cpu) = waiter {
         cpus |= 1u64 << cpu;
     }
@@ -252,8 +252,10 @@ pub(super) fn cleanup_thread_resources(tid: u32) {
     crate::ipc::shared_memory::owner_exited(tid);
     crate::fs::vfs::enter::thread_gone(tid);
     crate::ipc::pipe::cancel_wait(tid);
+    crate::ipc::anon_pipe::cancel_wait(tid);
     crate::syscall::linux::cancel_futex_wait(tid);
     crate::syscall::windows::waits::forget(tid);
+    crate::syscall::windows::forget_clipboard(tid);
     crate::syscall::linux::cancel_semaphore_wait(tid);
     // Pipeline stages: the downstream reader sees EOF once this writer is gone.
     let (out_pipe, in_pipe) = super::thread_config::end_stdio_pipes(tid);
@@ -678,7 +680,7 @@ fn terminate_same_pd_threads_for_fault(
             sched.threads[idx].exit_code = Some(code);
             sched.threads[idx].terminated_at_tick = Some(tick);
         }
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         // A worker can crash the process. Its status belongs to the leader.
         if !sched.publish_linux_crash(idx, code) && !sched.native_crash_waited(idx) {
             sched.detach_crashed(idx);
@@ -794,9 +796,11 @@ pub fn exit_current(mut code: u32) {
     if let Some(pd) = super::current_exit_info().1 {
         crate::syscall::windows::thread_ends(pd.as_u64(), code);
     }
+    super::wait::finish_windows_helpers();
     close_windows_files(tid);
     let parent_tid;
     let waiter;
+    let worker;
     let abi_tag: u32;
     let pd_to_destroy: Option<PhysAddr>;
     let mut killed_children: super::cascade::ChildExits;
@@ -848,6 +852,8 @@ pub fn exit_current(mut code: u32) {
         let retiring = sched.threads[idx].linux_retire_requested;
         if sched.threads[idx].retirement_requested() {
             code = sched.threads[idx].exit_code.unwrap_or(code);
+        } else if let Some(last) = sched.threads[idx].linux_leader_exit {
+            code = last;
         }
         parent_tid = sched.threads[idx].parent_tid;
         waiter = sched.threads[idx].exit_waiter_tid;
@@ -873,6 +879,7 @@ pub fn exit_current(mut code: u32) {
         } else {
             None
         };
+        worker = leader.is_some();
         if retiring {
             killed_children = Default::default();
         } else if let Some(leader) = leader {
@@ -880,6 +887,9 @@ pub fn exit_current(mut code: u32) {
             let user = exiting.user_ticks();
             for child in &mut sched.threads {
                 if child.tid == leader {
+                    if let Some(last) = &mut child.linux_leader_exit {
+                        *last = code;
+                    }
                     child.linux_retired_ticks = child.linux_retired_ticks.saturating_add(ticks);
                     child.linux_retired_user = child.linux_retired_user.saturating_add(user);
                 }
@@ -961,14 +971,17 @@ pub fn exit_current(mut code: u32) {
             killed_children.count
         );
     }
-    crate::serial_verbose_println!(
-        "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
-        tid,
-        parent_tid,
-        code,
-        waiter.unwrap_or(0),
-        killed_children.count
-    );
+    // A program can end hundreds of threads at once. Only its own end is news.
+    if !worker || code != 0 {
+        crate::serial_verbose_println!(
+            "lxe exit: tid={} parent={} code={} waiter={} children_killed={}",
+            tid,
+            parent_tid,
+            code,
+            waiter.unwrap_or(0),
+            killed_children.count
+        );
+    }
 
     crate::ipc::event_bus::system_emit(crate::ipc::event_bus::EventData::new(
         crate::ipc::event_bus::EVT_PROCESS_EXITED,
@@ -1039,7 +1052,7 @@ pub fn try_exit_current(code: u32) -> bool {
         sched.threads[idx].exit_code = Some(code);
         sched.threads[idx].cleanup.request(Cleanup::Exit { code, abi_tag, retire });
         sched.threads[idx].terminated_at_tick = Some(tick);
-        sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+        sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
         sched.report_crash(idx, code);
 
         let idle_idx = sched.ensure_idle_thread(cpu_id);
@@ -1139,7 +1152,7 @@ pub extern "C" fn bad_rsp_recovery() -> ! {
                     if let Some(waiter_tid) = sched.threads[idx].exit_waiter_tid {
                         sched.wake_thread_inner(waiter_tid);
                     }
-                    sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
+                    sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
                     if !sched.native_crash_waited(idx) {
                         sched.detach_crashed(idx);
                     }
@@ -1170,13 +1183,13 @@ pub fn fault_kill_and_idle(signal: u32) -> ! {
 
 /// Fallback recovery for a known faulting thread. Kills `tid` and parks this CPU
 /// on its idle stack, even if per-CPU current TID metadata has already drifted.
-pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
+pub fn fault_kill_tid_and_idle(tid: u32, exit_code: u32) -> ! {
     let cpu_id = safe_cpu_id(crate::arch::hal::cpu_id());
     let mut retire = None;
     crate::serial_verbose_println!(
-        "  FALLBACK: manual kill TID={} signal={} on CPU {}",
+        "  FALLBACK: manual kill TID={} exit_code={} on CPU {}",
         tid,
-        signal,
+        exit_code,
         cpu_id
     );
 
@@ -1209,7 +1222,7 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
                         sched,
                         pd,
                         tid,
-                        signal,
+                        exit_code,
                         tick,
                     );
                     retire = sched.last_pd_to_retire(idx)
@@ -1217,11 +1230,11 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
                 }
                 sched.remove_from_all_queues(tid);
                 sched.threads[idx].state.set(ThreadState::Terminated);
-                sched.threads[idx].exit_code = Some(signal);
-                sched.threads[idx].cleanup.request(Cleanup::Exit { code: signal, abi_tag, retire });
+                sched.threads[idx].exit_code = Some(exit_code);
+                sched.threads[idx].cleanup.request(Cleanup::Exit { code: exit_code, abi_tag, retire });
                 sched.threads[idx].terminated_at_tick = Some(tick);
-                sched.threads[idx].retiring_pd = sched.threads[idx].page_directory.take();
-                sched.report_crash(idx, signal);
+                sched.threads[idx].retiring_pd = sched.threads[idx].last_address_space();
+                sched.report_crash(idx, exit_code);
             }
         }
         sched.per_cpu[cpu_id].current_tid = None;
@@ -1236,70 +1249,14 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
     enter_idle_recovery(cpu_id, idle_stack_top, idle_ctx);
 }
 
-/// Request cooperative process termination through a WXE job or child handle.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
-    terminate_windows(code, |sched| super::wait::owned_windows_child(sched, tid))
-}
-
-/// The same for a process whose handle grants it, named by its first thread
-/// and address space.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
-    terminate_windows(code, |sched| {
-        let idx = sched.find_idx(pid)?;
-        let t = &sched.threads[idx];
-        (t.windows_generation != 0 && t.page_directory.is_some_and(|p| p.as_u64() == pd)).then_some(idx)
-    })
-}
-
-/// End all processes of a job and of the jobs inside it.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn terminate_job(id: u32, code: u32) {
-    let member = |sched: &super::Scheduler| {
-        sched.threads.iter().position(|t| {
-            t.limits.member != 0 && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()
-                && t.state != ThreadState::Terminated && !t.retirement_requested()
-                && crate::task::jobs::contains(id, t.limits.member)
-        })
-    };
-    while terminate_windows(code, member) {}
-}
-
-/// Status that ended a process from outside. Unlike `exit_code` it stays when
-/// the parent has collected its status.
-#[cfg(target_arch = "x86_64")]
-pub(crate) fn windows_exit_request(pid: u32) -> Option<u32> {
-    let guard = SCHEDULER.lock();
-    let sched = guard.as_ref()?;
-    sched.threads[sched.find_idx(pid)?].windows_exit_requested
-}
-
-#[cfg(target_arch = "x86_64")]
-fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<usize>) -> bool {
-    let kicks = {
-        let mut guard = SCHEDULER.lock();
-        let Some(sched) = guard.as_mut() else { return false };
-        // Validate ownership and mark the same generation under one lock.
-        let Some(idx) = find(sched) else { return false };
-        let Some((running, wake)) = sched.request_windows_exit(idx, code) else { return false };
-        if running != 0 {
-            super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);
-        }
-        running | wake
-    };
-    kick_after_exit(kicks, None);
-    true
-}
-
 /// Force a native task exit and cascade to its descendants.
 pub fn kill_thread(tid: u32) -> u32 {
-    end_thread(tid, None, || SCHEDULER.lock())
+    end_thread(tid, KILLED, None, || SCHEDULER.lock())
 }
 
-/// No user thread but the caller runs any more. For the way to power off,
-/// with the other processors halted: nothing that the threads own is released,
-/// because a halted processor may hold the lock of a connection or a pipe.
+/// No user thread but the caller goes on. For the way to power off: nothing
+/// that the threads own is released, because one of them may hold the lock of
+/// a connection or a pipe. Some still run until `ended_ones_run` says no.
 pub(crate) fn stop_user_threads() -> usize {
     let own = super::current_tid();
     let mut guard = SCHEDULER.lock();
@@ -1316,7 +1273,21 @@ pub(crate) fn stop_user_threads() -> usize {
         sched.remove_from_all_queues(tid);
         stopped += 1;
     }
+    drop(guard);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::smp::resched_others();
     stopped
+}
+
+/// Whether an ended user thread has not left its processor yet
+pub(crate) fn ended_ones_run() -> bool {
+    let own = super::current_tid();
+    SCHEDULER.lock().as_ref().is_some_and(|sched| {
+        (0..sched.num_cpus()).filter_map(|cpu| sched.current_idx(cpu)).any(|i| {
+            let thread = &sched.threads[i];
+            thread.is_user && thread.tid != own && thread.state == ThreadState::Terminated
+        })
+    })
 }
 
 /// The same for a task that may be writing to a disk. Not for callers that
@@ -1328,17 +1299,31 @@ pub(crate) fn kill_thread_calmly(tid: u32) -> u32 {
         // thread may also rely on its files being closed.
         cleanup_thread_resources(tid);
         close_windows_files(tid);
-        return end_thread(tid, None, || lock_without_abrupt_children(tid));
+        return end_thread(tid, KILLED, None, || lock_without_abrupt_children(tid));
     }
-    end_thread(tid, crate::fs::vfs::calm(), || SCHEDULER.lock())
+    end_thread(tid, KILLED, crate::fs::vfs::calm(), || SCHEDULER.lock())
 }
+
+/// What a signal does to another native program that does not handle it, also
+/// while that waits for time or input. False if it does not end the program.
+pub(crate) fn end_by_signal(tid: u32, sig: u32) -> bool {
+    use crate::ipc::signal::{SignalState, SIG_DFL};
+    let ends = SignalState::default_is_terminate(sig)
+        && SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(tid)).is_some_and(|thread| {
+            !thread.abi.is_linux() && thread.signals.get_handler(sig) == SIG_DFL
+        });
+    ends && end_thread(tid, 128 + sig, crate::fs::vfs::calm(), || SCHEDULER.lock()) != u32::MAX
+}
+
+/// Exit code of a program that was ended from outside
+const KILLED: u32 = u32::MAX - 1;
 
 fn end_thread(
     tid: u32,
+    code: u32,
     calm: Option<crate::fs::vfs::Calm>,
     lock: impl FnOnce() -> SpinlockGuard<'static, Option<super::Scheduler>>,
 ) -> u32 {
-    let code = u32::MAX - 1;
     if tid == 0 {
         return u32::MAX;
     }

@@ -52,6 +52,9 @@ pub enum Key {
     LeftAlt,
     RightAlt,
     CapsLock,
+    NumLock,
+    ScrollLock,
+    Break,
     Delete,
     Home,
     End,
@@ -75,6 +78,7 @@ pub struct Modifiers {
     pub caps_lock: bool,
     /// The number pad enters digits. On from the start.
     pub num_lock: bool,
+    pub scroll_lock: bool,
 }
 
 /// Ring buffer of pending keyboard events.
@@ -86,11 +90,13 @@ static MODIFIERS: Spinlock<Modifiers> = Spinlock::new(Modifiers {
     altgr: false,
     caps_lock: false,
     num_lock: true,
+    scroll_lock: false,
 });
 
 // Serialized by MODIFIERS. Caps Lock is edge-triggered even when the
 // controller repeats its make code while the key is held.
 static CAPS_DOWN: AtomicBool = AtomicBool::new(false);
+static SCROLL_DOWN: AtomicBool = AtomicBool::new(false);
 static NUM_DOWN: AtomicBool = AtomicBool::new(false);
 /// Bytes left of the Pause key: E1 1D 45, then E1 9D C5. They look like Ctrl
 /// and Num Lock.
@@ -108,12 +114,14 @@ const REPEAT_INTERVAL_TICKS: u32 = 30;
 /// The currently held-down key (if any) and the tick it was pressed.
 struct RepeatState {
     event: Option<KeyEvent>,
+    scancode: u8, // of the key itself, `event` may tell another one
     pressed_at: u32,  // tick when key was first pressed
     next_repeat: u32, // tick when next repeat fires
 }
 
 static REPEAT: Spinlock<RepeatState> = Spinlock::new(RepeatState {
     event: None,
+    scancode: 0,
     pressed_at: 0,
     next_repeat: 0,
 });
@@ -147,6 +155,7 @@ fn keypad_char(scancode: u8, is_e0: bool, mods: &Modifiers) -> Option<char> {
 /// the cursor keys and get their own above 0x200.
 pub fn program_code(event: &KeyEvent) -> u32 {
     match event.key {
+        Key::Break => 0x246, // E0 46 shares its low byte with Scroll Lock.
         Key::VolumeUp => 0x130,
         Key::VolumeDown => 0x12E,
         Key::VolumeMute => 0x120,
@@ -183,6 +192,8 @@ pub(crate) fn test_keypad(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(scancode_to_key(0x1C, true, &on) == Key::Enter, "Enter");
     let event = |scancode, key| KeyEvent { scancode, key, pressed: true, modifiers: on };
     ctx.expect_eq(program_code(&event(0x47, Key::Char('7'))), 0x247, "digit code");
+    ctx.expect_eq(program_code(&event(0x46, scancode_to_key(0x46, false, &on))), 0x46, "Scroll Lock code");
+    ctx.expect_eq(program_code(&event(0x46, scancode_to_key(0x46, true, &on))), 0x246, "Break code");
     ctx.expect_eq(program_code(&event(0x47, Key::Home)), 0x47, "Home code");
     ctx.expect_eq(program_code(&event(0x4E, Key::Char('+'))), 0x4E, "plus code");
 }
@@ -195,6 +206,7 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
     // E0-prefixed keys: navigation cluster, right modifiers
     if is_e0 {
         return match scancode {
+            0x46 => Key::Break,
             0x48 => Key::Up,
             0x50 => Key::Down,
             0x4B => Key::Left,
@@ -228,6 +240,8 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
         0x38 => Key::LeftAlt,
         0x39 => Key::Space,
         0x3A => Key::CapsLock,
+        0x45 => Key::NumLock,
+        0x46 => Key::ScrollLock,
         0x3B => Key::F1,
         0x3C => Key::F2,
         0x3D => Key::F3,
@@ -284,7 +298,13 @@ pub fn handle_scancode(scancode: u8) {
     let is_e0 = *e0_lock;
     *e0_lock = false;
     drop(e0_lock);
+    handle_key(scancode, is_e0);
+}
 
+/// A whole key: its scancode, with bit 7 for the release, and whether E0 came
+/// before it. For sources that know both at once. They must not share the
+/// prefix with a keyboard whose bytes may arrive in between.
+pub fn handle_key(scancode: u8, is_e0: bool) {
     let pressed = scancode & 0x80 == 0;
     let code = scancode & 0x7F;
     if is_e0 && matches!(code, 0x2A | 0x36) {
@@ -317,6 +337,14 @@ pub fn handle_scancode(scancode: u8) {
                     super::legacy::caps_lock(mods.caps_lock);
                 }
             }
+            0x46 => {
+                if SCROLL_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
+                    return;
+                }
+                if pressed {
+                    mods.scroll_lock = !mods.scroll_lock;
+                }
+            }
             0x45 => {
                 if NUM_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
                     return;
@@ -335,7 +363,7 @@ pub fn handle_scancode(scancode: u8) {
     let modifiers = *mods;
     drop(mods);
 
-    let event = KeyEvent {
+    let mut event = KeyEvent {
         scancode: code,
         key,
         pressed,
@@ -356,6 +384,9 @@ pub fn handle_scancode(scancode: u8) {
             | Key::LeftSuper
             | Key::RightSuper
             | Key::CapsLock
+            | Key::NumLock
+            | Key::ScrollLock
+            | Key::Break
     );
 
     // Update key-repeat state and DROP hardware/firmware auto-repeat makes.
@@ -368,26 +399,34 @@ pub fn handle_scancode(scancode: u8) {
     // ignore it, and let tick() be the single repeat source at a consistent
     // rate. This must run BEFORE the buffer push so dropped repeats never reach
     // the compositor.
+    let mut accent = None;
     {
         let mut rep = REPEAT.lock();
         if pressed {
             if !is_modifier {
-                let already_held = rep.event.as_ref().map_or(false, |h| h.scancode == code);
+                let already_held = rep.event.is_some() && rep.scancode == code;
                 if already_held {
                     return;
                 }
+                accent = super::accent::press(&mut event);
                 let now = crate::arch::hal::timer_current_ticks();
                 rep.event = Some(event);
+                rep.scancode = code;
                 rep.pressed_at = now;
                 rep.next_repeat = now.wrapping_add(REPEAT_DELAY_TICKS);
+            } else if matches!(key, Key::LeftSuper | Key::RightSuper) {
+                super::accent::forget(); // a shortcut follows
             }
-        } else if let Some(ref held) = rep.event {
+        } else if rep.event.is_some() {
             // Match on the physical scancode only: the resolved key may differ
             // from press time if modifiers changed while the key was held, but
             // the release still belongs to the same physical key.
-            if held.scancode == code {
+            if rep.scancode == code {
                 rep.event = None;
             }
+        }
+        if !pressed && !is_modifier {
+            super::accent::release(&mut event);
         }
     }
 
@@ -397,6 +436,10 @@ pub fn handle_scancode(scancode: u8) {
     }
     {
         let mut buf = KEY_BUFFER.lock();
+        if let Some(accent) = accent.filter(|_| buf.len() < 254) {
+            buf.push_back(accent);
+            buf.push_back(KeyEvent { pressed: false, ..accent });
+        }
         if buf.len() < 256 {
             buf.push_back(event);
         }

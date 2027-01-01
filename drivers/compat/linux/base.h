@@ -184,6 +184,7 @@ static inline int fls64(u64 v) { return v ? 64 - __builtin_clzll(v) : 0; }
 #define cpu_to_le16(x) ((__le16)(x))
 #define cpu_to_le32(x) ((__le32)(x))
 #define cpu_to_le64(x) ((__le64)(x))
+#define __le16_to_cpu(x) le16_to_cpu(x)
 #define le16_to_cpu(x) ((u16)(x))
 #define le32_to_cpu(x) ((u32)(x))
 #define le64_to_cpu(x) ((u64)(x))
@@ -281,6 +282,8 @@ struct device { void *driver_data; struct pci_dev *pdev; };
 #define WARN_ON(c) WARN(c, "warning at %s:%d\n", __func__, __LINE__)
 #define WARN_ON_ONCE(c) WARN_ONCE(c, "warning at %s:%d\n", __func__, __LINE__)
 #define print_hex_dump_bytes(p, t, b, n) ((void)(b), (void)(n))
+#define print_hex_dump(l, p, t, w, g, b, n, a) ((void)(b), (void)(n))
+#define str_enable_disable(v) ((v) ? "enable" : "disable")
 static inline void *dev_get_drvdata(const struct device *d) { return d->driver_data; }
 static inline void dev_set_drvdata(struct device *d, void *p) { d->driver_data = p; }
 #define dev_name(d) "wlan"
@@ -430,6 +433,7 @@ typedef struct { s64 v; } atomic64_t;
 #define atomic_inc(a) ((a)->v++)
 #define atomic_dec(a) ((a)->v--)
 #define atomic_inc_return(a) (++(a)->v)
+#define atomic_dec_if_positive(a) ({ int _n = (a)->v - 1; if (_n >= 0) (a)->v = _n; _n; })
 #define atomic64_inc_return(a) (++(a)->v)
 #define atomic64_set(a, x) ((a)->v = (x))
 #define atomic64_read(a) ((a)->v)
@@ -469,6 +473,7 @@ struct completion { unsigned done; };
 #define reinit_completion(c) ((c)->done = 0)
 #define complete(c) ((c)->done++)
 #define complete_all(c) ((c)->done = UINT_MAX / 2)
+unsigned long lx_wait_until(struct completion *, u64 end_us);
 unsigned long lx_wait_done(struct completion *, unsigned long ms);
 #define wait_for_completion_timeout(c, t) lx_wait_done(c, t)
 #define wait_for_completion(c) lx_wait_done(c, 60000)

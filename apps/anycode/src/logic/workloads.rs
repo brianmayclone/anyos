@@ -72,8 +72,11 @@ pub const ALL: &[Workload] = &[
         title: "anyOS Apps",
         detail: "Rust, debugger and the matching libraries",
         icon: "app-window",
-        // Programs for anyOS are linked by Rust alone.
+        // Rust alone links programs for anyOS. The build also makes Rust's own
+        // library, and the build script in it is a Linux program.
         packages: &[
+            ("gcc", "/usr/bin/gcc"),
+            ("libc6-dev", "/usr/include/stdio.h"),
             ("make", "/usr/bin/make"),
             ("gdb", "/usr/bin/gdb"),
             ("git", "/usr/bin/git"),
@@ -492,6 +495,32 @@ mod tests {
         for command in collect(&all, |_| false, |_| false).commands("install") {
             assert!(command.len() <= MAX_ARGS, "{command}");
         }
+    }
+
+    #[test]
+    fn rust_has_a_linker_for_build_scripts() {
+        for workload in ALL.iter().filter(|w| w.toolchains == ["rust"]) {
+            for package in ["gcc", "libc6-dev"] {
+                assert!(workload.packages.iter().any(|(name, _)| *name == package), "{}: {package}", workload.title);
+            }
+        }
+    }
+
+    #[test]
+    fn app_template_installs_the_host_linker_even_if_rust_is_present() {
+        let fresh = collect(&[APPS], |_| false, |_| false).commands("install");
+        let rust = fresh.iter().position(|c| c == "lxe --progress toolchain install rust").unwrap();
+        for package in ["gcc", "libc6-dev"] {
+            assert!(fresh[..rust].iter().any(|c| c.starts_with("lxe --progress apt install -y ")
+                && c.split_ascii_whitespace().any(|word| word == package)));
+        }
+
+        // A previous installation can already have Rust and all the other tools.
+        for (missing, package) in [("/usr/bin/gcc", "gcc"), ("/usr/include/stdio.h", "libc6-dev")] {
+            let repair = collect(&[APPS], |file| file != missing, |_| true);
+            assert_eq!(repair.commands("install"), [format!("lxe --progress apt install -y {package}")]);
+        }
+        assert!(collect(&[APPS], |_| true, |_| true).commands("install").is_empty());
     }
 
     #[test]

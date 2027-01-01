@@ -5,7 +5,7 @@ use super::{get_cpu_id, store_per_cpu_name, SCHEDULER};
 use crate::fs::fd_table::FdKind;
 use crate::memory::address::PhysAddr;
 use crate::task::abi::AbiPersonality;
-use crate::task::thread::{LinuxJob, ThreadState};
+use crate::task::thread::{LinuxJob, Thread, ThreadState};
 
 /// Configure a thread as a user process.
 pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
@@ -50,9 +50,9 @@ pub fn set_thread_user_info(tid: u32, pd: PhysAddr, brk: u64) {
 /// half is shared. The page directory must stay valid while the thread runs.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
-    let cpu_id = get_cpu_id();
-    // The guard also keeps this thread on the CPU until CR3 matches.
+    // Only with the guard does this thread stay on its CPU, until CR3 matches.
     let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
     let Some(sched) = guard.as_mut() else { return };
     let Some(idx) = sched.current_idx(cpu_id) else { return };
     let thread = &mut sched.threads[idx];
@@ -64,6 +64,93 @@ pub(crate) fn set_kernel_thread_page_table(pd: PhysAddr) {
     unsafe {
         core::arch::asm!("mov cr3, {}", in(reg) pd.as_u64(), options(nostack, preserves_flags));
     }
+}
+
+/// Let the current kernel thread see the memory of the program whose thread `tid` waits
+/// for it. As `retiring_pd` the address space stays until this thread has left it or has
+/// ended and is off its processor, and this thread's processor gets the requests to
+/// forget pages. Answers the page table it had, or none if the program is gone.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn visit_address_space(tid: u32, pd: PhysAddr) -> Option<u64> {
+    // Only with the guard does this thread stay on its CPU, until CR3 matches.
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let sched = guard.as_mut()?;
+    let host = &sched.threads[sched.find_idx(tid)?];
+    // A page directory that was released can belong to a new program.
+    if host.page_directory != Some(pd) || host.state == ThreadState::Terminated {
+        return None;
+    }
+    // With the tag of the program, for which others mark what has to be forgotten
+    let table = host.context.get_page_table() & !(1 << 63);
+    let idx = sched.current_idx(cpu_id)?;
+    let thread = &mut sched.threads[idx];
+    if thread.is_user || thread.page_directory.is_some() || thread.retiring_pd.is_some() {
+        return None;
+    }
+    let former = thread.context.get_page_table();
+    thread.retiring_pd = Some(pd);
+    load_page_table(thread, table);
+    Some(former)
+}
+
+/// The end of `visit_address_space`, with what it has answered
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn leave_address_space(former: u64) {
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let Some(sched) = guard.as_mut() else { return };
+    let Some(idx) = sched.current_idx(cpu_id) else { return };
+    let thread = &mut sched.threads[idx];
+    if thread.is_user || thread.page_directory.is_some() {
+        return;
+    }
+    load_page_table(thread, former);
+    thread.retiring_pd = None;
+}
+
+/// For the current thread, with the guard of the scheduler. Loading without bit 63
+/// forgets what this processor knew under the same tag.
+#[cfg(target_arch = "x86_64")]
+fn load_page_table(thread: &mut Thread, table: u64) {
+    thread.context.set_page_table(table);
+    thread.context.checksum = thread.context.compute_checksum();
+    unsafe {
+        core::arch::asm!("mov cr3, {}", in(reg) table & !(1u64 << 63), options(nostack, preserves_flags));
+    }
+}
+
+/// Whether the thread `tid` is still there with this address space
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn has_address_space(tid: u32, pd: PhysAddr) -> bool {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return false };
+    let thread = sched.find_idx(tid).map(|i| &sched.threads[i]);
+    thread.is_some_and(|t| t.page_directory == Some(pd) && t.state != ThreadState::Terminated)
+}
+
+/// The object that stands for this thread in a Windows driver. Drivers read it
+/// from the block of the processor and tell by it who holds their locks. Zero for
+/// none. Answers the former one.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn set_driver_thread(object: u64) -> u64 {
+    // Only with the guard does this thread stay on its CPU.
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let Some(sched) = guard.as_mut() else { return 0 };
+    let Some(idx) = sched.current_idx(cpu_id) else { return 0 };
+    let former = core::mem::replace(&mut sched.threads[idx].driver_thread, object);
+    crate::arch::x86::syscall_msr::set_nt_thread(cpu_id, object);
+    former
+}
+
+/// The CPU goes on with this thread. Interrupts are off until it does.
+pub(super) fn publish_next(cpu: usize, thread: Option<&Thread>) {
+    super::affinity::publish(cpu, thread);
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::x86::syscall_msr::set_nt_thread(cpu, thread.map_or(0, |t| t.driver_thread));
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = (cpu, thread.map(|t| t.driver_thread));
 }
 
 /// Set the ABI personality for a thread.
@@ -1012,6 +1099,7 @@ pub fn attach_thread_pty(tid: u32, pty_id: u32) {
     // Takes the terminal lock, so before the scheduler lock.
     let stdio = crate::ipc::pty::stdio(pty_id);
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_SET_THREAD_PIPE);
+    let mut replaced = [None; 3];
     let mut guard = SCHEDULER.lock();
     let sched = match guard.as_mut() {
         Some(s) => s,
@@ -1021,8 +1109,15 @@ pub fn attach_thread_pty(tid: u32, pty_id: u32) {
         thread.pty_id = pty_id;
         let mut fdt = thread.fd_table.lock();
         for (fd, kind) in stdio.into_iter().enumerate() {
+            replaced[fd] = fdt.close(fd as u32);
             fdt.alloc_at(fd as u32, kind);
         }
+    }
+    drop(guard);
+    // Inherited descriptors own references. Releasing them can wake a peer
+    // and take the scheduler lock again.
+    for kind in replaced.iter().flatten() {
+        super::lifecycle::release_fd_kind(kind);
     }
 }
 

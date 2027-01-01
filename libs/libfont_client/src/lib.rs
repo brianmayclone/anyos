@@ -88,6 +88,7 @@ pub fn unload(font_id: u32) {
 #[cfg(not(feature = "host"))]
 /// Measure the pixel dimensions of text.
 pub fn measure(font_id: u32, size: u16, text: &str) -> (u32, u32) {
+    let font_id = text_face(font_id);
     let mut w: u32 = 0;
     let mut h: u32 = 0;
     (lib().font_measure_string)(
@@ -114,6 +115,7 @@ pub fn draw_string_buf(
     size: u16,
     text: &str,
 ) {
+    let font_id = text_face(font_id);
     (lib().font_draw_string_buf)(
         buf,
         buf_w,
@@ -138,6 +140,30 @@ pub fn line_height(font_id: u32, size: u16) -> u32 {
 /// Override subpixel rendering mode.
 pub fn set_subpixel(enabled: bool) {
     (lib().font_set_subpixel)(if enabled { 1 } else { 0 });
+}
+
+/// Load every font of the system now instead of when a text first needs it, for
+/// a program that gives up its access to them. After `init`. False if the
+/// system library is too old to tell which there are.
+pub fn load_all() -> bool {
+    let count = system_count();
+    for id in 0..count {
+        line_height(id, 16);
+    }
+    count != 0
+}
+
+/// The fonts of the system have the numbers below this one. 0 with older
+/// system libraries.
+pub fn system_count() -> u32 {
+    #[cfg(not(feature = "host"))]
+    {
+        let Some(raw) = dynlink::dl_sym(&lib()._handle, "font_system_count") else { return 0 };
+        let count: extern "C" fn() -> u32 = unsafe { core::mem::transmute(raw) };
+        count()
+    }
+    #[cfg(feature = "host")]
+    unsafe { font_system_count() }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -174,7 +200,9 @@ extern "C" {
     fn font_line_height(font_id: u32, size: u16) -> u32;
     fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_cut(font_id: u32, weight: u32, width: u32) -> u32;
+    fn font_arabic_shaping(ch: u32) -> u32;
     fn font_join(font_id: u32, other: u32) -> u32;
+    fn font_system_count() -> u32;
     fn font_measure_fine(font_id: u32, size: u16, text: *const u8, len: u32, out_w: *mut i32, out_h: *mut u32);
     fn font_set_subpixel(enabled: u32);
     fn font_glyph_outline(font_id: u32, letter: u32, out: *mut i16, room: u32) -> u32;
@@ -217,6 +245,7 @@ pub fn unload(font_id: u32) {
 
 #[cfg(feature = "host")]
 pub fn measure(font_id: u32, size: u16, text: &str) -> (u32, u32) {
+    let font_id = text_face(font_id);
     let mut w: u32 = 0;
     let mut h: u32 = 0;
     unsafe {
@@ -244,6 +273,7 @@ pub fn draw_string_buf(
     size: u16,
     text: &str,
 ) {
+    let font_id = text_face(font_id);
     unsafe {
         font_draw_string_buf(
             buf,
@@ -327,6 +357,39 @@ pub fn join(font_id: u32, other: u32) -> bool {
     unsafe { font_join(font_id, other) != 0 }
 }
 
+#[cfg(not(feature = "host"))]
+fn shaping_export() -> Option<usize> {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static EXPORT: AtomicUsize = AtomicUsize::new(0);
+    let mut found = EXPORT.load(Ordering::Relaxed);
+    if found == 0 {
+        found = dynlink::dl_sym(&lib()._handle, "font_arabic_shaping").map_or(1, |raw| raw as usize);
+        EXPORT.store(found, Ordering::Relaxed);
+    }
+    (found != 1).then_some(found)
+}
+
+/// The upper half of the text-call ID selects logical Arabic input.
+/// Leave sentinel values and calls to older libraries untouched.
+fn text_face(id: u32) -> u32 {
+    #[cfg(not(feature = "host"))]
+    if shaping_export().is_none() { return id; }
+    if id <= u16::MAX as u32 { id | (1 << 16) } else { id }
+}
+
+/// Older libraries expect every character in visual order.
+pub fn shapes_arabic(ch: char) -> bool {
+    if ch.is_ascii() { return false; }
+    #[cfg(not(feature = "host"))]
+    {
+        let Some(found) = shaping_export() else { return false };
+        let check: extern "C" fn(u32) -> u32 = unsafe { core::mem::transmute(found) };
+        check(ch as u32) != 0
+    }
+    #[cfg(feature = "host")]
+    unsafe { font_arabic_shaping(ch as u32) != 0 }
+}
+
 /// The export that came together with sizes in fractions of a pixel.
 #[cfg(not(feature = "host"))]
 fn fine_export() -> Option<usize> {
@@ -367,11 +430,11 @@ pub fn measure_fine(font_id: u32, size: u16, text: &str) -> (i32, u32) {
             return (w as i32 * 256, h);
         };
         let measure: extern "C" fn(u32, u16, *const u8, u32, *mut i32, *mut u32) = unsafe { core::mem::transmute(found) };
-        measure(font_id, size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
+        measure(text_face(font_id), size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
     }
     #[cfg(feature = "host")]
     unsafe {
-        font_measure_fine(font_id, size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
+        font_measure_fine(text_face(font_id), size, text.as_ptr(), text.len() as u32, &mut w, &mut h);
     }
     (w, h)
 }

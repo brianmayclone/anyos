@@ -41,9 +41,25 @@ struct Storage {
     } *v;
 };
 
+typedef struct Bytes Bytes;
+struct Bytes {
+    const struct {
+        void *query, *add;
+        U (__stdcall *release)(Bytes *);
+        U (__stdcall *read)(Bytes *, uint64_t, void *, U, U *);
+        void *write, *flush, *resize, *lock, *unlock;
+        U (__stdcall *stat)(Bytes *, Stat *, U);
+    } *v;
+};
+
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(U);
 API U StgCreateDocfile(const W *, U, U, Storage **);
+API U CreateILockBytesOnHGlobal(void *, int, Bytes **);
+API U GetHGlobalFromILockBytes(Bytes *, void **);
+API U StgIsStorageILockBytes(Bytes *);
+API U StgCreateDocfileOnILockBytes(Bytes *, U, U, Storage **);
+API U StgOpenStorageOnILockBytes(Bytes *, Storage *, U, W **, U, Storage **);
 API U CreateFileW(const W *, U, U, void *, U, U, U);
 API int ReadFile(U, void *, U, U *, void *);
 API int CloseHandle(U);
@@ -242,6 +258,54 @@ static void check_exclusive_delete(void) {
     if (GetFileAttributesW(name) != UINT32_MAX || GetLastError() != 2) ExitProcess(126);
 }
 
+// Exercise mini sectors and ordinary sectors across a complete release and
+// reopen. Check each byte again through a read-only IStorage.
+static void check_memory(void) {
+    Bytes *b = NULL;
+    Storage *root = (Storage *)1;
+    if (StgCreateDocfileOnILockBytes(NULL, MODE, 0, &root) != 0x80030009 || root) ExitProcess(146);
+    root = (Storage *)1;
+    if (StgOpenStorageOnILockBytes(NULL, NULL, 0x10, NULL, 0, &root) != 0x80030009 || root) ExitProcess(147);
+    root = (Storage *)1;
+    if (CreateILockBytesOnHGlobal(NULL, 1, &b) || !b) ExitProcess(130);
+    if (StgOpenStorageOnILockBytes(b, NULL, 0x10, NULL, 0, &root) != 0x800300fb || root) ExitProcess(131);
+    if (StgCreateDocfileOnILockBytes(b, MODE, 1, &root) != 0x80030057 || root) ExitProcess(132);
+    if (StgCreateDocfileOnILockBytes(b, MODE, 0, &root) || !root) ExitProcess(133);
+    static uint8_t input[4608], output[4608];
+    static const W *const names[] = {L"Mini", L"Regular"};
+    static const U sizes[] = {73, sizeof input};
+    for (U i = 0; i < 2; ++i) {
+        for (U n = 0; n < sizes[i]; ++n) input[n] = (uint8_t)(i * 31 + n * 13 + (n >> 8));
+        Stream *stream = NULL;
+        U done = 0;
+        if (root->v->create(root, names[i], MODE, 0, 0, &stream) || !stream) ExitProcess(134);
+        if (stream->v->write(stream, input, sizes[i], &done) || done != sizes[i]) ExitProcess(135);
+        stream->v->release(stream);
+    }
+    if (root->v->commit(root, 0) || root->v->release(root)) ExitProcess(136);
+    void *handle = NULL;
+    Stat info;
+    if (GetHGlobalFromILockBytes(b, &handle) || !handle || StgIsStorageILockBytes(b)) ExitProcess(137);
+    if (b->v->stat(b, &info, 1) || info.type != 3 || info.size < sizeof input) ExitProcess(138);
+    U done = 0;
+    uint8_t header[2];
+    if (b->v->read(b, 28, header, 2, &done) || done != 2 || header[0] != 0xfe || header[1] != 0xff)
+        ExitProcess(139);
+    if (StgOpenStorageOnILockBytes(b, NULL, 0x10, NULL, 0, &root) || !root) ExitProcess(140);
+    b->v->release(b); // The open storage must retain the bytes.
+    for (U i = 0; i < 2; ++i) {
+        Stream *stream = NULL;
+        if (root->v->open(root, names[i], NULL, 0x10, 0, &stream) || !stream) ExitProcess(141);
+        done = 0;
+        if (stream->v->read(stream, output, sizes[i], &done) || done != sizes[i]) ExitProcess(142);
+        for (U n = 0; n < sizes[i]; ++n)
+            if (output[n] != (uint8_t)(i * 31 + n * 13 + (n >> 8))) ExitProcess(143);
+        if (stream->v->write(stream, input, 1, &done) != 0x80030005 || done) ExitProcess(144);
+        stream->v->release(stream);
+    }
+    if (root->v->release(root)) ExitProcess(145);
+}
+
 void mainCRTStartup(void) {
     Storage *file = (Storage *)1;
     if (StgCreateDocfile(path, MODE, 1, &file) != 0x80030057 || file) ExitProcess(10);
@@ -267,5 +331,6 @@ void mainCRTStartup(void) {
     check_file();
     check_delete_on_release();
     check_exclusive_delete();
+    check_memory();
     ExitProcess(0);
 }

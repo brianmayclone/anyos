@@ -93,7 +93,7 @@ static void peer_nothing(void) {}
 
 // Call without the queue lock.
 static int peer_info(uintptr_t h, PeerInfo *info) {
-    return h > 1 && h < 0x7ffe0000 && peer_query(h, info);
+    return h > 1 && h < 0x7fff0000 && peer_query(h, info); // above: HWND_MESSAGE and the like
 }
 // Class names are resolved in another unit.
 int wxe_peer_class(uintptr_t h, u16 *name) {
@@ -131,6 +131,9 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
     void *copy = NULL;
     const void *data = NULL;
     size_t bytes = 0;
+#ifdef _M_IX86
+    WindowPos64 place;
+#endif
     if (done) *done = 0;
 #ifdef _M_IX86
     if (!ensure_queue()) return 0; // calls that arrive meanwhile
@@ -147,10 +150,14 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
         if (source->bytes)
             __builtin_memcpy((char *)copy + sizeof tag, source->data, source->bytes);
         data = copy;
-#ifdef _M_X64
     } else if (m.msg == PLACE_WINDOW) {
         data = (const void *)m.l;
         bytes = sizeof(WindowPos64);
+#ifdef _M_IX86
+        const u32 *p = data;
+        place = (WindowPos64){.hwnd = p[0], .after = (uint64_t)(int64_t)(int)p[1], .flags = p[6]};
+        __builtin_memcpy(&place.x, p + 2, 16);
+        data = &place;
 #endif
     } else if (m.msg == 0x0c && m.l) {
         data = (const void *)m.l;
@@ -185,11 +192,29 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
     }
 }
 
-static u32 *peer_depth(void) {
+// The call from another process that this thread is handling, NULL while a
+// message of this process runs inside it.
+static PeerMail *peer_current[THREADS];
+static int peer_slot(void) {
     u32 tid = me();
     for (unsigned i = 0; i < THREADS; ++i)
-        if (threads[i] == tid) return &peer_calls[i];
-    return NULL;
+        if (threads[i] == tid) return (int)i;
+    return -1;
+}
+// Answers that call before its handler returns, see ReplyMessage. -1 if this
+// thread handles none.
+static int peer_reply(uintptr_t result) {
+    const int slot = peer_slot();
+    PeerMail *mail = slot < 0 ? NULL : peer_current[slot];
+    if (!mail) return -1;
+    // The text of WM_GETTEXT only exists after the handler.
+    if ((mail->flags & PEER_NOTIFY) || mail->msg == 0x0d) return 0;
+    PeerMail answer = *mail;
+    answer.result = (uint64_t)(intptr_t)result;
+    answer.size = 0;
+    mail->flags |= PEER_NOTIFY; // nobody waits any more
+    peer_answer(&answer, NULL);
+    return 1;
 }
 
 // Text for a Unicode window from a program that sent it with SendMessageA, and
@@ -266,14 +291,15 @@ static int peer_dispatch(void) {
         if (mail.w > PEER_DATA_LIMIT / 2) mail.w = PEER_DATA_LIMIT / 2;
         l = mail.w ? (uintptr_t)(reply = calloc((size_t)mail.w + 1, 2)) : 0;
     }
-    u32 *depth = peer_depth();
-    if (depth) ++*depth;
+    const int slot = peer_slot();
+    PeerMail *outer = slot < 0 ? NULL : peer_current[slot];
+    if (slot >= 0) ++peer_calls[slot], peer_current[slot] = &mail;
     mail.result = 0;
     // The other requests to an owner point into the memory of this program.
     int own = mail.msg >= REDRAW_WINDOW && mail.msg <= ENABLE_CONTROL;
     if (own_window((uintptr_t)mail.h) && !own && (mail.msg != 0x0d || reply))
         mail.result = (uint64_t)(intptr_t)control_message((uintptr_t)mail.h, mail.msg, (uintptr_t)mail.w, l, convert || mail.wide);
-    if (depth) --*depth;
+    if (slot >= 0) --peer_calls[slot], peer_current[slot] = outer;
     if (convert && reply) {
         const int units = mail.result < mail.w ? (int)mail.result : 0;
         void *text = peer_narrow(reply, units, (int)mail.w, &mail.result);

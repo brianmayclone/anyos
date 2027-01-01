@@ -158,6 +158,14 @@ impl Input {
         }
     }
 
+    /// A window that nobody can see any more holds no device. Qt hides the
+    /// picture of what is dragged and counts on this.
+    pub fn release_hidden(&mut self, tree: &Drawables) {
+        for g in &mut self.grabs {
+            *g = g.filter(|s| s.0 == ROOT || map_state(tree, s.0) == 2);
+        }
+    }
+
     pub fn request(
         &mut self,
         seq: u16,

@@ -76,3 +76,35 @@ fn a_pin_is_drawn() {
     assert!(paint(0) != paint(1));
     assert!(paint(1) != paint(2));
 }
+
+/// A turning ring changes nothing outside the part that is painted again.
+#[test]
+fn a_busy_tab_repaints_only_its_ring() {
+    let _theme = crate::keep_theme();
+    for scale in [100, 125, 150, 200] {
+        unsafe { crate::theme::test_scale(scale) };
+        let mut bar = bar(3);
+        assert!(!bar.advance_motion(0).active);
+        bar.set_busy(1, true);
+        assert!(bar.base().dirty && bar.advance_motion(64).active);
+        let mut paint = |bar: &TabBar| {
+            let mut pixels = vec![0xffffffff_u32; 1000 * 80];
+            bar.render(&crate::draw::Surface(pixels.as_mut_ptr(), 1000, 80), 0, 0);
+            pixels
+        };
+        let first = paint(&bar);
+        assert!(bar.busy.changed_part().is_none());
+        assert!(!bar.advance_motion(480).changed);
+        let (x, y, w, h) = bar.busy.changed_part().unwrap();
+        let (x0, y0) = (x as u32 * scale / 100, y as u32 * scale / 100);
+        let (x1, y1) = ((x as u32 + w) * scale / 100, (y as u32 + h) * scale / 100);
+        let second = paint(&bar);
+        let changed: Vec<_> = (0..first.len() as u32).filter(|i| first[*i as usize] != second[*i as usize]).collect();
+        assert!(changed.len() > 20, "{} at {scale}", changed.len());
+        assert!(changed.iter().all(|i| (x0..x1).contains(&(i % 1000)) && (y0..y1).contains(&(i / 1000))), "at {scale}");
+        // Beside the text there is no further movement.
+        bar.set_busy(1, false);
+        assert!(!bar.advance_motion(500).active);
+    }
+    unsafe { crate::theme::test_scale(100) };
+}

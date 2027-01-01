@@ -46,9 +46,10 @@ pub(super) fn control(pd: u64, s: WindowState, surface: &Surface, regs: &Syscall
             && desktop(pd, |d| d.children.iter().any(|c| {
                 c.owner == s.owner && c.hwnd == parent
             })) == Some(true)) => CUSTOM_CHILD,
-        // Frameworks also put the pages of a tab control inside of it.
+        // Frameworks also put the pages of a tab control inside of it, and
+        // programs use an empty STATIC as the box around other windows.
         _ if parent.wrapping_sub(s.control_base) < CONTROL_LIMIT
-            && request(surface, parent, CONTROL_KIND, &[], "") == Some(TAB_CONTROL) => CUSTOM_CHILD,
+            && matches!(request(surface, parent, CONTROL_KIND, &[], ""), Some(TAB_CONTROL | STATIC)) => CUSTOM_CHILD,
         _ => return None,
     };
     if class == TOOLTIP {
@@ -259,14 +260,18 @@ pub(super) fn stream(surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u
 
 /// Whether a registered child and all registered windows around it are shown.
 /// A window that is not gets no WM_PAINT, its damage waits until it is.
-pub(super) fn child_shown(children: &[ChildClass], child: &ChildClass) -> bool {
+pub(super) fn child_shown(children: &[ChildClass], child: &ChildClass, host: bool, lent: u64, destination: bool) -> bool {
     let mut at = child;
     for _ in 0..CONTROL_LIMIT {
         if !at.visible {
             return false;
         }
+        // A loan replaces the original ancestors of the lent subtree only.
+        if at.hwnd as u64 == lent {
+            return destination;
+        }
         let parent = at.creation[3] as u32;
-        let Some(up) = children.iter().find(|c| c.hwnd == parent) else { return true };
+        let Some(up) = children.iter().find(|c| c.hwnd == parent) else { return host };
         at = up;
     }
     false

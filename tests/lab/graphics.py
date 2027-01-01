@@ -12,7 +12,7 @@ to rehearse it here. The image has no desktop, so nothing covers the serial log:
     buffers   a program without libraries maps memory, copies it and waits for the card
     desktop   the way from the desktop to the screen, without a monitor: more than 300
               areas of all sizes, and every pixel of the picture is compared
-    programs  Mesa names the card, draws and compares every pixel
+    programs  Mesa names the card and compares 4032 pixels off the triangle edge
 
 A test has passed only when the card was given back, and it has failed only
 after that too. This way no guest is ended while its card works. Each test is a
@@ -21,6 +21,7 @@ ended after 90 seconds, a guest after seven minutes.
 """
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,7 +40,30 @@ COPIED["nouveau"] = COPIED["i915"]
 NAMED = {"i915": r"Mesa Intel\(R\)", "amdgpu": "AMD", "nouveau": "NV(K|[0-9A-F]+)"}
 BUFFERS = {"i915": "gpu_client.c", "amdgpu": "amd_client.c", "nouveau": "nouveau_client.c"}
 LIMIT = "limit 90"
-PROGRAMS = ["/usr/bin/vulkaninfo --summary", "EGL_PLATFORM=surfaceless /usr/bin/gles"]
+
+
+def i915_chip(value):
+    if not re.fullmatch("[0-9a-fA-F]{4}", value) or value == "0000":
+        raise argparse.ArgumentTypeError("expected four hexadecimal digits, e.g. 9B41")
+    return value.upper()
+
+
+def programs(chip=None):
+    gles = "EGL_PLATFORM=surfaceless /usr/bin/gles"
+    if chip:
+        gles += " --i915-chip " + chip
+    return ["/usr/bin/vulkaninfo --summary", gles]
+
+
+def program_result(driver, custom=False, chip=None):
+    pattern = COPIED[driver]
+    if chip:
+        pattern += rf"[\s\S]*GLES device: /dev/dri/renderD128 i915 8086:{chip}\b"
+    pattern += r"[\s\S]*GLES renderer: [^\n]*" + NAMED[driver]
+    if not custom:
+        pattern += (r"[\s\S]*GLES submitted, error 0\b"
+                    r"[\s\S]*GLES picture: 0 of 4032 pixels wrong, error 0\b")
+    return pattern + r"[\s\S]*CLIENT PASS"
 
 
 def commit():
@@ -53,6 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--driver", choices=COPIED, default="i915")
+    parser.add_argument("--i915-chip", type=i915_chip, help="require this Intel chip on the EGL render node")
     parser.add_argument("--module", type=Path, help="build/amdgpu/DRIVER.mod")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--device", action="append", default=[], help="PCI address on the rented computer")
@@ -63,6 +88,8 @@ def main():
     parser.add_argument("--acpi", type=Path, help="table with the video BIOS")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.i915_chip and (args.driver != "i915" or args.run or args.without):
+        parser.error("--i915-chip requires the default i915 programs and a device or model")
     if bool(args.device) + bool(args.model) + args.without != 1:
         parser.error("name a device or a model, or --without")
     module = args.module or ROOT / f"build/amdgpu/{args.driver}.mod"
@@ -74,19 +101,19 @@ def main():
     tests = []
     copied, passed = COPIED[args.driver], r"[\s\S]*CLIENT PASS"
     pictures = r"[\s\S]*desktop copies: result 0, \d+ areas, 0 pixels wrong"
-    for name, wait, client, programs, good in (
+    for name, wait, client, commands, good in (
             ("start", "3", None, [], copied),
             ("desktop", "3", None, [], copied + pictures),
             ("buffers", "p", BUFFERS[args.driver], [], copied + passed),
-            ("programs", "p", "run_client.c", [LIMIT, *(args.run or PROGRAMS)],
-             copied + r"[\s\S]*GLES renderer: [^\n]*" + NAMED[args.driver] + passed)):
+            ("programs", "p", "run_client.c", [LIMIT, *(args.run or programs(args.i915_chip))],
+             program_result(args.driver, bool(args.run), args.i915_chip))):
         with tempfile.TemporaryDirectory(prefix="anyos-lab-", dir=args.output) as work:
             work = Path(work)
             (work / "unload").write_text(wait)
             files = [f"{work / 'unload'}=System/etc/linuxkpi-unload", *args.file]
             if name == "desktop":
                 files.append(f"{work / 'unload'}=System/etc/linuxkpi-desktop")
-            image = build_image(work, args.build, [module], files, client=client and ROOT / "tests/drivers" / client, root=args.root if programs else None, commands=programs)
+            image = build_image(work, args.build, [module], files, client=client and ROOT / "tests/drivers" / client, root=args.root if commands else None, commands=commands)
             folder = args.output / name
             folder.mkdir(exist_ok=True)
             image.replace(folder / "anyos.img")

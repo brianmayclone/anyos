@@ -6,6 +6,8 @@
 //! bounce buffer. Two more pages hold asynchronous CDC receives. No caller's
 //! address is retained by the controller.
 
+mod bulk;
+
 use super::roots::{self, Hosts, Sockets};
 use super::*;
 use crate::arch::x86::pit::{delay_ms, rdtsc, tsc_hz};
@@ -125,6 +127,8 @@ impl Host {
         }
         self.put(CONTROL_ED, SKIP);
         self.put(BULK_ED, SKIP);
+        self.put(BULK_ED + 4, self.dma + bulk::FIRST);
+        self.put(BULK_ED + 8, self.dma + bulk::FIRST);
         // Drain the two receive endpoints before servicing synchronous
         // bulk requests. Each receive has at most one TD per worker pass.
         // This keeps an outstanding IN ahead of a newly queued OUT even
@@ -196,15 +200,15 @@ impl Host {
         if self.read(STATUS) & 2 != 0 {
             self.write(STATUS, 2);
         }
+        self.finished(ed)
+    }
+
+    fn finished(&self, ed: u32) -> bool {
         let head = self.get(ed + 8);
         head & 1 != 0 || head & !15 == self.get(ed + 4)
     }
 
-    fn submit(&mut self, ed: u32, flags: u32, tail: u32) -> ResultHc<()> {
-        if !self.running {
-            return Err("OHCI offline");
-        }
-        self.queue(ed, flags, TD, tail);
+    fn complete(&mut self, ed: u32, first: u32, last: u32) -> ResultHc<()> {
         self.write(COMMAND, if ed == CONTROL_ED { 2 } else { 4 });
         if !wait(500, || self.ready(ed)) {
             self.put(ed, SKIP);
@@ -220,7 +224,7 @@ impl Host {
         if self.get(ed + 8) & 1 != 0 {
             return Err("OHCI endpoint halted");
         }
-        for td in (TD..tail).step_by(16) {
+        for td in (first..=last).step_by(16) {
             if self.get(td) >> 28 != 0 {
                 return Err("OHCI transfer error");
             }
@@ -327,7 +331,11 @@ fn control_data(
         0,
         status + 16,
     );
-    h.submit(CONTROL_ED, flags, status + 16)?;
+    if !h.running {
+        return Err("OHCI offline");
+    }
+    h.queue(CONTROL_ED, flags, TD, status + 16);
+    h.complete(CONTROL_ED, TD, status)?;
     if len == 0 {
         return Ok(Vec::new());
     }
@@ -356,6 +364,22 @@ pub(super) fn bulk(
     let flags = endpoint(addr, ep, speed, mps)?;
     let host = HOSTS.of(addr).ok_or("no OHCI")?;
     let mut h = host.lock();
+    if !h.running {
+        return Err("OHCI offline");
+    }
+    let tail = h.get(BULK_ED + 4);
+    let (td, next) = bulk::pair(tail.wrapping_sub(h.dma)).ok_or("OHCI invalid bulk tail")?;
+    let old = h.get(BULK_ED);
+    let append = bulk::append(h.get(BULK_ED + 8), tail, old, flags);
+    if !append {
+        // Changing endpoint or clearing a halt requires ownership of the ED.
+        h.put(BULK_ED, SKIP);
+        let frame = h.read(0x3c);
+        if !wait(5, || h.read(0x3c) != frame) {
+            // Leave this ED skipped. A later call must wait for a frame again.
+            return Err("OHCI bulk list stalled");
+        }
+    }
     let input = ep & 128 != 0;
     if !input && len != 0 {
         unsafe {
@@ -364,14 +388,21 @@ pub(super) fn bulk(
     }
     let direction = if input { IN | ROUND } else { OUT };
     h.td(
-        TD,
+        td,
         direction | if *toggle == 0 { DATA0 } else { DATA1 },
         DATA,
         len as u32,
-        TD + 16,
+        next,
     );
-    h.submit(BULK_ED, flags, TD + 16)?;
-    let n = h.count(TD, DATA, len)?;
+    if append {
+        // A late writeback of the empty ED must not erase a new HeadP.
+        fence(Ordering::Release);
+        h.put(BULK_ED + 4, h.dma + next);
+    } else {
+        h.queue(BULK_ED, flags, td, next);
+    }
+    h.complete(BULK_ED, td, td)?;
+    let n = h.count(td, DATA, len)?;
     if input && n != 0 {
         unsafe {
             copy_nonoverlapping(h.mem(DATA), ptr(phys), n);
@@ -379,6 +410,16 @@ pub(super) fn bulk(
     }
     *toggle = ((h.get(BULK_ED + 8) >> 1) & 1) as u8;
     Ok(n)
+}
+
+/// Check without consuming the TD or acknowledging a completion interrupt.
+/// A busy controller is a reason to postpone optional control traffic.
+pub(super) fn bulk_in_pending(addr: u8, ep: u8) -> bool {
+    let Some(host) = HOSTS.of(addr) else { return false };
+    let Some(h) = host.try_lock() else { return true };
+    h.running && (PERIODIC_PIPES..PIPES).any(|i| {
+        h.pipes[i] == Some((addr, ep)) && !h.finished(FIRST_PIPE + i as u32 * PIPE_SIZE)
+    })
 }
 
 /// Keep NAKing bulk IN endpoints armed without busy-waiting under class locks.

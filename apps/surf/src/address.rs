@@ -35,6 +35,20 @@ pub(crate) fn template<'a>(engine: &str, custom: &'a str) -> Option<&'a str> {
     }
 }
 
+/// Where an engine offers searches for what was typed so far. All of them are
+/// the open interfaces of these services, without an account.
+pub(crate) fn suggestions(engine: &str) -> Option<&'static str> {
+    Some(match engine {
+        "duckduckgo" => "https://duckduckgo.com/ac/?q=%s&type=list",
+        "google" => "https://www.google.com/complete/search?output=toolbar&ie=utf-8&oe=utf-8&q=%s",
+        "bing" => "https://api.bing.com/osjson.aspx?query=%s",
+        "brave" => "https://search.brave.com/api/suggest?q=%s",
+        "ecosia" => "https://ac.ecosia.org/autocomplete?q=%s&type=list",
+        "qwant" => "https://api.qwant.com/v3/suggest?q=%s&client=opensearch",
+        _ => return None,
+    })
+}
+
 pub(crate) fn search_url(template: &str, words: &str) -> String {
     let mut encoded = String::new();
     for b in words.trim().bytes() {

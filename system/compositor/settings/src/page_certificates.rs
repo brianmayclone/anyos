@@ -37,6 +37,13 @@ pub fn build(parent: &ui::ScrollView, file: Option<&str>) -> u32 {
         &tf("As of {}", &[&i18n::date(&date)]),
         true,
     );
+    layout::build_separator(&card);
+    layout::build_info_row(
+        &card,
+        t("Only for Windows programs"),
+        "Microsoft Root Certificate Authority 2011",
+        false,
+    );
     note(&panel, t("The list is updated automatically every day."));
 
     authorities::build(&panel, file);

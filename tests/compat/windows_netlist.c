@@ -13,6 +13,8 @@ API(U) ConvertInterfaceLuidToGuid(const uint64_t *, void *);
 API(U) ConvertInterfaceIndexToLuid(U, uint64_t *);
 API(U) ConvertInterfaceLuidToIndex(const uint64_t *, U *);
 API(U) GetIfEntry2(void *);
+API(U) GetIfEntry(void *);
+API(U) GetIfTable(void *, U *, int);
 API(long) CoInitializeEx(void *, U);
 API(void) CoUninitialize(void);
 API(long) CoCreateInstance(const void *, void *, U, const void *, void **);
@@ -61,6 +63,17 @@ void start(void) {
     CHECK(23, GetIfEntry2(row) == 87);
     row[2] = index;
     CHECK(24, !GetIfEntry2(row) && equal(row + 3, plan) && row[264] == 6 && row[282] == 6 && !row[284] && row[289] == 1);
+    // The older table has the same adapter: index, type, MAC and state.
+    static U table[217], entry[215];
+    U bytes = 0;
+    CHECK(25, GetIfTable(NULL, NULL, 0) == 87 && GetIfTable(NULL, &bytes, 1) == 122 && bytes >= 864 && bytes <= sizeof table);
+    bytes = 863;
+    CHECK(26, GetIfTable(table, &bytes, 1) == 122 && !table[0]);
+    CHECK(27, !GetIfTable(table, &bytes, 1) && table[0] == 1 && table[129] == index && table[130] == 6 && table[133] == 6 &&
+              table[134] == row[264 + 1] && table[136] == 1 && table[137] == 5 && table[151]);
+    CHECK(28, GetIfEntry(NULL) == 87 && GetIfEntry(entry) == 13);
+    entry[128] = index;
+    CHECK(29, !GetIfEntry(entry) && entry[129] == 6 && entry[133] == table[134] && entry[136] == 5);
     CHECK(9, !FN(cost, 0, const void *, Obj **)(cost, unknown, &same) && same == list && FN(same, 2)(same) == 2);
     CHECK(10, !FN(list, 0, const void *, Obj **)(list, points, &box) &&
               FN(box, 4, const void *, Obj **)(box, other, &none) == (long)0x80040200 && !none &&

@@ -89,6 +89,16 @@ fn identify(p: &PciDevice) -> preflight::Result<Radio> {
     })
 }
 
+/// PCI address of the radio with this index: bit 16, then bus, device and
+/// function. Modules with different radios share their PCI IDs, so only the
+/// address tells which adapter a diagnostic word belongs to.
+pub(crate) fn location(index: usize) -> u32 {
+    RADIOS.lock().get(index).map_or(0, |radio| {
+        let (b, d, f) = radio.location;
+        1 << 16 | u32::from(b) << 8 | u32::from(d) << 3 | u32::from(f)
+    })
+}
+
 /// Per-radio diagnostic word. Revalidate PCI identity, D0 and the BAR before
 /// sampling the hardware switch. No kernel addresses are exported.
 pub(crate) fn diagnostic(index: usize) -> u32 {
@@ -108,7 +118,10 @@ pub(crate) fn diagnostic(index: usize) -> u32 {
     let model = match radio.family {
         Family::Ac9260 => 9260,
         Family::Ax200 => 200,
-        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC => 201,
+        Family::Ac9560 | Family::Ac9560QuB | Family::Ac9560QuC | Family::Ac9560So => 9560,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So
+            if radio.candidate.single_chain() => 101,
+        Family::Ax201 | Family::Ax201QuB | Family::Ax201QuC | Family::Ax201So => 201,
         Family::Ax210 => 210,
         Family::Ax211 => 211,
     };
@@ -176,10 +189,14 @@ fn load_image(family: Family) -> preflight::Result<Vec<u8>> {
 /// Platform NVM of the Gen3 adapters, checked against its digest and SKU by
 /// the loader before the firmware may see it.
 fn platform_data(family: Family) -> preflight::Result<Option<Vec<u8>>> {
-    if !matches!(family, Family::Ax210 | Family::Ax211) {
+    if !family.gen3() {
         return Ok(None);
     }
-    let path = alloc::format!("/System/Drivers/wifi/{}", gen3::filename(family)?);
+    // HR and JF radios have no platform data. Their firmware reports an empty SKU.
+    let Ok(name) = gen3::filename(family) else {
+        return Ok(Some(Vec::new()));
+    };
+    let path = alloc::format!("/System/Drivers/wifi/{}", name);
     File::open(&path)
         .and_then(|f| f.contents(65536))
         .map(Some)
@@ -202,7 +219,7 @@ fn check_image(
     // Resource pressure must not change the result of firmware validation.
     let ax200 = family == Family::Ax200 && option_env!("ANYOS_AX200_DIAGNOSTIC") == Some("1");
 
-    let newer = matches!(family, Family::Ax210 | Family::Ax211)
+    let newer = family.gen3()
         && option_env!("ANYOS_IWL_GEN3_DIAGNOSTIC") == Some("1");
     if ax200 || station || newer {
         let sections = plan
@@ -290,6 +307,11 @@ pub(crate) fn uses(p: &PciDevice) -> bool {
     let at = (p.bus, p.device, p.function);
     RADIOS.lock().iter().any(|r| r.location == at && r.phase != 0)
 }
+/// Its radio runs and has looked for networks.
+pub(crate) fn runs(p: &PciDevice) -> bool {
+    let at = (p.bus, p.device, p.function);
+    working() && RADIOS.lock().iter().any(|r| r.location == at && r.phase == 6)
+}
 /// The Windows package of this adapter ended with an error. Serve the adapter
 /// as a client. The device was reset and has no memory access.
 pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
@@ -322,6 +344,27 @@ pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
 fn working_or_queued() -> bool {
     working() || ax200_pci::queued()
 }
+impl preflight::Function for &PciDevice {
+    fn read(&self, at: u8) -> u32 {
+        pci::pci_config_read32(self.bus, self.device, self.function, at)
+    }
+    fn write(&mut self, at: u8, value: u32) {
+        pci::pci_config_write32(self.bus, self.device, self.function, at, value)
+    }
+    fn wait(&mut self) {
+        crate::arch::x86::pit::delay_ms(1)
+    }
+}
+/// End what the firmware of the computer left running.
+fn quiet(mut p: &PciDevice, radio: &Radio) -> preflight::Result<()> {
+    if crate::drivers::hal::pci_driver_name(p).is_some() {
+        return Err("Intel WLAN is served by another driver");
+    }
+    if preflight::quiet(radio.device, radio.candidate, &mut p)? {
+        crate::serial_println!("Intel WLAN: was still active at the start, made quiet");
+    }
+    Ok(())
+}
 /// Only offer a trial after PCI board and radio identification.
 pub(crate) fn can_try(p: &PciDevice) -> bool {
     RADIOS.lock().iter().any(|r| r.location == (p.bus, p.device, p.function)
@@ -348,7 +391,8 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         if scan {
             phase(radio.location, 1);
         }
-        let result = check_image(radio, scan, client, acpi, None);
+        let result = if scan { quiet(device, radio) } else { Ok(()) }
+            .and_then(|()| check_image(radio, scan, client, acpi, None));
         if scan && result.is_err() {
             phase(radio.location, 0);
         }

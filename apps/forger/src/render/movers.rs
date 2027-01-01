@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::bowmen::Bowman;
+use super::motion::{Marks, Whose};
 use crate::angling::Angling;
 use crate::block;
 use crate::session::Shown;
@@ -29,6 +30,7 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 #[derive(Default)]
 pub struct Movers {
     pub vertices: Vec<f32>,
+    pub marks: Marks,
     /// See `Weather::wind`.
     pub wind: [f32; 2],
     /// Where the picture is taken from.
@@ -44,9 +46,13 @@ pub struct Movers {
     pub(super) footing: super::footing::Footing,
     pub(super) wheel: Vec<f32>,
     tackle: super::tackle::Tackle,
+    /// The own hands at work.
+    pub grasp: super::grasp::Grasp,
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
     then: u32,
+    /// The place where people sit side by side.
+    pub(super) bench: Option<crate::land::cove::Cove>,
     /// Direction to the sun, and what the sky does to prints.
     pub sun: V3,
     pub sky: crate::prints::Sky,
@@ -59,6 +65,11 @@ fn tile(id: block::Id, part: f32) -> [f32; 4] {
 }
 
 impl Movers {
+    /// Tell whose triangles follow, so that they are found in the next picture.
+    pub fn mark(&mut self, whose: Whose) {
+        self.marks.push((whose, self.vertices.len()));
+    }
+
     pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
         self.vertices.extend_from_slice(&[p[0], p[1], p[2], uv[0], uv[1], light, n[0], n[1], n[2], through]);
     }
@@ -128,8 +139,13 @@ impl Movers {
 
     pub fn build(&mut self, world: &World, bodies: &Bodies, lifts: &crate::machines::lift::Lifts, life: &crate::life::Life, people: &[Shown], cars: &[Seen], angling: &Angling, rods: &[(u32, V3, V3)], archery: &crate::archery::Archery, bowmen: &[Bowman], me: (u32, V3, V3), now: u32) {
         self.vertices.clear();
+        self.marks.clear();
+        self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
+            let pose = c.shown_in(world);
+            let c = pose.as_ref();
+            self.mark(Whose::Creature(c.id));
             if let Some(at) = crate::life::errand::lantern(c) {
                 let turn = Turn::facing(c.ahead);
                 self.cuboid(at, &turn, [0.05, 0.075, 0.05], textures::GLOW, 1.0, 0x3F);
@@ -144,6 +160,7 @@ impl Movers {
             if self.gaze.misses(p.pos) {
                 continue;
             }
+            self.mark(Whose::Person(p.id));
             if let Some(berth) = p.bed.and_then(|bed| crate::sim::beds::berth(world, bed)) {
                 self.sleeper(p, berth, now);
                 continue;
@@ -155,32 +172,43 @@ impl Movers {
         let mut hands = alloc::vec![me];
         hands.extend(people.iter().map(|p| (p.id, p.pos, crate::net::server::turned(p.yaw))));
         self.ropes.step(world, creatures, &hands, now);
+        self.mark(Whose::Group(0));
         self.ropes.draw(&mut self.vertices);
+        self.mark(Whose::Group(1));
         self.fly(now);
+        self.mark(Whose::Group(2));
         for f in &angling.shoal.fish {
             self.fish(f);
         }
         let mut tackle = core::mem::take(&mut self.tackle);
         tackle.step(world, angling, rods, now);
+        self.mark(Whose::Group(3));
         self.gear(&tackle, angling, rods);
         self.tackle = tackle;
         let mut tracks = core::mem::take(&mut self.tracks);
         let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
         self.then = now;
         tracks.step(world, creatures, &hands, self.sky, dt);
+        self.mark(Whose::Still);
         self.prints(&tracks.prints);
         self.prints(&crate::prints::trail(world, &life.trail));
         self.tracks = tracks;
+        self.mark(Whose::Group(4));
         self.archers(archery, life, bowmen);
+        self.grasp(world, now);
+        self.mark(Whose::Group(5));
         self.machines(world, lifts, now);
         for car in cars {
+            self.mark(Whose::Car(car.id));
             self.vehicle(car);
         }
         self.trees.retain(|id, _| bodies.bodies.iter().any(|b| b.id == *id));
         for ship in &bodies.moored.ships {
+            self.mark(Whose::Body(ship.body.id));
             self.blocks(&ship.body, now);
         }
         for body in &bodies.bodies {
+            self.mark(Whose::Body(body.id));
             if body.tips.is_some() && !self.trees.contains_key(&body.id) {
                 self.trees.insert(body.id, tree(world.seed, body));
             }
@@ -198,9 +226,11 @@ impl Movers {
             }
         }
         for &(cell, id, since) in &world.swinging {
+            self.mark(Whose::Cell(0, cell));
             mesh::furniture::swinging(&mut self.vertices, world, cell, id, since / World::SWING);
         }
         for c in &bodies.cubes {
+            self.mark(Whose::Thing(c.key));
             let (pos, part) = match c.kind {
                 Kind::Loose => (c.pos, 1.0),
                 Kind::Chip => (c.pos, 0.25),
@@ -212,7 +242,28 @@ impl Movers {
             }
             // Chips shrink away at the end.
             let left = if c.kind == Kind::Chip { (0.9 + c.half * 9.0 - c.age).min(0.3) / 0.3 } else { 1.0 };
+            if c.kind == Kind::Chip {
+                self.fragment(pos, &c.turn, c.half * 1.25 * left.max(0.0), c.id, c.key);
+                continue;
+            }
             self.cuboid(pos, &c.turn, [c.half * left.max(0.0); 3], c.id, part, 0x3F);
+        }
+    }
+
+    /// A piece of a broken block, each in a shape of its own.
+    pub(super) fn fragment(&mut self, pos: V3, turn: &Turn, half: f32, id: block::Id, number: u32) {
+        if half <= 0.0 {
+            return;
+        }
+        let light = if id == block::TORCH || id == block::LAVA { 5.0 } else { 0.95 };
+        let kind = super::debris::piece(id);
+        let through = if kind == super::debris::Piece::Leaf { block::translucency(id) } else { 0.0 };
+        for (p, n, [s, t]) in super::debris::shape(kind, number, half) {
+            // Each shows another part of the picture.
+            let (u0, v0, u1, v1) = textures::block_uv(textures::face_block_id(id, if n[1] > 0.5 { Face::Top } else { Face::North }));
+            let (a, b) = ((number % 7) as f32 * 0.1, (number / 7 % 7) as f32 * 0.1);
+            let uv = [-(u0 + (u1 - u0) * (a + s * 0.3)), v0 + (v1 - v0) * (b + t * 0.3)];
+            self.vertex(add(pos, turn.apply(p)), uv, light, turn.apply(n), through);
         }
     }
 
@@ -234,9 +285,11 @@ impl Movers {
                 self.sail(body, c, id, now);
                 continue;
             }
-            if block::is_furniture(id) {
+            let torch = matches!(id, block::TORCH | block::TORCH_OUT);
+            if block::is_furniture(id) || torch {
                 let mesh = self.pieces.remove(&id).unwrap_or_else(|| {
-                    let mut mesh = mesh::furniture::single(id);
+                    let mut mesh = Vec::new();
+                    if torch { mesh::torch::torch(&mut mesh, [0; 3], id == block::TORCH) } else { mesh = mesh::furniture::single(id) }
                     mesh.chunks_exact_mut(FLOATS_PER_VERTEX).for_each(|v| (0..3).for_each(|k| v[k] -= 0.5));
                     mesh
                 });
@@ -249,13 +302,7 @@ impl Movers {
                 let next = [c[0] + n[0] as i32, c[1] + n[1] as i32, c[2] + n[2] as i32];
                 sides |= (!own.contains(&next) as u8) << i;
             }
-            if id == block::TORCH_OUT {
-                self.cuboid(sub(body.place(c), [0.0, 0.18, 0.0]), &body.turn, [0.07, 0.32, 0.07], block::WOOD_PLANKS, 0.2, 0x3F);
-                self.cuboid(add(body.place(c), body.turn.apply([0.0, 0.18, 0.0])), &body.turn, [0.085, 0.07, 0.085], textures::DARK, 0.2, 0x3F);
-                continue;
-            }
             let (half, low) = match id {
-                block::TORCH => ([0.11, 0.41, 0.11], 0.09),
                 id if block::is_slim(id) => ([0.42, 0.07, 0.42], 0.43),
                 _ => ([0.5; 3], 0.0),
             };
@@ -281,7 +328,10 @@ fn tree(seed: u32, body: &Body) -> Vec<f32> {
     let keys: Vec<_> = alone.chunks.keys().copied().collect();
     for (cx, cz) in keys {
         let mesh = mesh::build_chunk_mesh(&alone, cx, cz);
-        for triangle in mesh.vertices.chunks_exact(3 * FLOATS_PER_VERTEX) {
+        // Cutout sprays need their own shader. Keep the solid branch mesh during the fall.
+        let (first, count) = mesh.ranges.all(mesh::Kind::Terrain);
+        let terrain = &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX];
+        for triangle in terrain.chunks_exact(3 * FLOATS_PER_VERTEX) {
             let height = |i: usize| triangle[i * FLOATS_PER_VERTEX + 1];
             let ground = (0..3).all(|i| height(i) <= base as f32 + 0.35) && triangle[7] > 0.5
                 || (0..3).all(|i| height(i) <= base as f32 + 0.001);

@@ -6,6 +6,8 @@
 Windows PE/COFF compatibility path and runs selected Windows x86_64
 applications on the anyOS kernel without starting a Windows VM.
 
+See [console utilities](console-utilities.md) for batch commands and supported switches.
+
 ## Running a program
 
 On x86-64, anyOS prepares the standard WXE drive and bundled libraries
@@ -129,6 +131,26 @@ on Alt+F4 (T60136) and on File → Exit (T62108). The guest logged ten
 `VMA_REGISTRY` timeouts of 187–312 ms. Their connection to the IDE
 exits is unknown. We did not test the debugger.
 
+### Community startup on 30 December 2026
+
+We started the installed IDE twice offline in one disposable NVMe overlay
+with precompiled .NET assemblies, four KVM CPUs and 6 GiB of RAM. We used
+the kernel from `9f9a86548be4` and the WXE runtime from `a71286e53c96`
+with `--compat-build 17763`. Both runs showed the project chooser at
+1600 × 900. Alt+F4 returned to the desktop after each run. The observer
+stopped before closing the IDE, so these checks do not establish its exit
+code or resolve [#2671](https://github.com/brianmayclone/anyos/issues/2671).
+
+The observer sampled the process list every 100 ms. It measured from the
+first sighting of `devenv.exe` to that of its child `BackgroundDownload.exe`.
+The first and second starts took 9.39 and 5.44 seconds by this measure.
+The whole guest read 502 and 67 MiB in the first 40 seconds of each run.
+
+At `d76e4f2ac` the respective medians were 8.3 seconds across 24 guests
+and 4.6 seconds across eight second starts. Both new observations fell
+within the earlier ranges of 6.6–11.0 and 3.8–6.6 seconds. A single guest
+with elevated host I/O pressure at first launch cannot establish a trend.
+
 ### Repeated workload selection checks
 
 Ten additional guests on 6fe6ecbe7f40 used the same two installer files
@@ -205,6 +227,13 @@ not opened yet, WXE says so in a message.
 WXE has its own `msiexec.exe` for setup programs and the command line. Paths of
 a program in quotes may contain spaces.
 
+When opening an MSI in Finder requires the Windows Installer, WXE reads
+the platform from the package's [Template Summary property](https://learn.microsoft.com/en-us/windows/win32/msi/template-summary).
+An `x64` platform selects the 64-bit engine in `System32`, which can load
+64-bit action DLLs. Other platforms and missing or unreadable hints keep
+the 32-bit default in `SysWOW64`. This choice does not grant permission
+to install. Explicit engine paths on the command line are unchanged.
+
 ```text
 wxe run C:/Windows/SysWOW64/msiexec.exe /i C:/Setup/Game.msi /qb
 wxe run C:/Windows/SysWOW64/msiexec.exe /x {PRODUCT-CODE} /qn
@@ -267,15 +296,37 @@ Setup programs create shortcuts with `IShellLinkW` or `IShellLinkA` and
 `IPersistFile`. WXE writes and reads `.lnk` files with target, arguments,
 folder, description, icon and further properties, such as the application ID.
 
-Shortcuts below `Start Menu\Programs` appear as applications in the anyOS
+Shortcuts directly in `Start Menu` and below `Start Menu\Programs` appear in the anyOS
 launcher, with the icon of the program. WXE makes a small bundle in
 `/Applications` for each when a Windows program ends, and removes it together
 with the shortcut. `wxe apps` does the same on request. Shortcuts to documents
 and web pages, and those in `Startup`, are left out. A `.lnk` file also opens
 from the Finder.
 
+Settings reads the product version from the launcher. WXE takes it from the
+target executable when it creates a launcher. New entries without a usable
+product version show no version. Run `wxe apps` to refresh your existing launchers
+after an upgrade. A readable replacement without a version clears the old
+number. A missing or unreadable target leaves the launcher alone.
+Settings hides the old 1.0 placeholder. A genuine 1.0 carries
+`version_source=ProductVersion` and remains visible.
+
 Shortcuts on the Windows desktop appear the same way on the desktop of the
 signed-in user. One that the user deletes there stays away until `wxe apps`.
+
+Settings > Apps > Uninstall runs `wxe uninstall` for such an application. WXE looks
+for the uninstaller of the program behind the shortcut, in this order:
+
+1. The entry below `CurrentVersion\Uninstall` whose `DisplayIcon` is the program,
+   whose `InstallLocation` contains it, or whose uninstaller lies in its folder.
+2. The Windows Installer package that brought the program.
+3. `uninstall.exe`, `uninst.exe` or `unins000.exe` beside the program.
+
+A folder that programs share, such as `Program Files` itself, is no proof, and two
+different answers count as none. WXE deletes no files itself: the uninstaller does,
+after the usual question for an administrator. Without an uninstaller Settings offers
+only to remove the entry from the menu. `wxe uninstall --name` prints what would be
+removed and starts nothing.
 
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. With the
@@ -289,6 +340,55 @@ its dialogs. The Crysis setup uses them to start the packages of the Visual C++
 - cancelling, repair, patches and administrative installation
 - split cabinets
 - making an installed font available to GDI. The file and its registration are there
+
+### Removing 7-Zip from Settings
+
+On 0.7.10701 a personal account installed 7-Zip 26.07 x64 from the EXE
+in Downloads and used File Manager to extract the portable gVim ZIP.
+On a copy of that desktop, cancelling the first Settings confirmation
+kept the entry in Apps. Confirming on the second attempt and authorizing
+the change opened the 7-Zip uninstaller for `C:\Program Files\7-Zip`.
+Both the launcher and its temporary worker exited with status 0.
+
+After shutdown, the 7-Zip program folder and the File Manager app bundle
+were absent. The temporary `Uninst.exe` was still present (17,408 bytes).
+After a cold start, app search still found no 7-Zip entry. A second offline
+check confirmed that the temporary executable was gone. The downloaded
+installer and a 35-byte text document matched their original SHA-256
+hashes at both checks. This covers the x64 EXE installation only
+([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
+### Removing SumatraPDF from Settings
+
+On a fresh 0.7.10701 personal desktop, the downloaded SumatraPDF 3.6.1
+x64 installer placed the program under the current user's local AppData.
+The reader opened from the application menu and displayed a one-page PDF.
+On a copy of that installation, Settings opened SumatraPDF's own removal
+dialog. Both uninstaller processes exited with status 0.
+
+After shutdown and again after a cold start, the app bundle, executable,
+three DLLs and settings file were absent. App search found no entry.
+The downloaded installer and PDF still matched their original SHA-256
+hashes ([#3065](https://github.com/brianmayclone/anyos/issues/3065)).
+
+The program folder was empty after the cold start. The temporary
+uninstaller executable was gone, but its 123-byte batch file remained.
+The command processor reported an unknown `timeout` command and exited
+with status 1 ([#3152](https://github.com/brianmayclone/anyos/issues/3152)).
+
+A second test installed and removed the reader in one session. With
+batch cleanup fixed, the script deleted itself, but the launcher was
+still present after 35 seconds. WXE was waiting for the uninstaller to
+delete a copy of the desktop shortcut that WXE itself manages.
+
+With both changes on a fresh copy of the same personal desktop, the
+reader displayed the PDF again. Three seconds after closing the removal
+dialog, Settings no longer listed the reader. A search for `sumatra`
+returned no apps. The cleanup command exited with status 0 after 2,003 ms.
+After shutdown, no launchers, Windows shortcuts or temporary cleanup files
+remained. The program directory still existed. The downloaded installer
+and PDF matched their original hashes
+([#3164](https://github.com/brianmayclone/anyos/issues/3164)).
 
 ### DirectX and other INF packages
 

@@ -8,7 +8,7 @@ mod hda_mic;
 #[allow(dead_code)]
 #[path = "../../drivers/audio/intel_cavs.rs"]
 mod intel_cavs;
-use hda_route::{build, Codec, Kind, Route};
+use hda_route::{build, Codec, Kind, Route, GET_PIN, GET_SENSE, SET_PIN, SET_SENSE};
 use std::collections::HashMap;
 
 const FORMAT: u16 = 0x11;
@@ -38,7 +38,12 @@ struct Fake {
     dead: bool,
     stuck: Option<u16>,
     commands: u32,
+    fault: Option<(u16, u32, Fault)>,
+    sense_reads: usize,
+    pin_writes: Vec<u16>,
 }
+
+enum Fault { Missing, Ignored, LostReply }
 
 fn amp(offset: u32, steps: u32, size: u32, mute: bool) -> u32 {
     offset | steps << 8 | size << 16 | u32::from(mute) << 31
@@ -123,6 +128,22 @@ impl Codec for Fake {
         assert!(self.commands < 20_000, "search does not end");
         if self.dead {
             return None;
+        }
+        if verb == GET_SENSE {
+            self.sense_reads += 1;
+        }
+        if verb & !0xff == SET_PIN {
+            self.pin_writes.push(nid);
+        }
+        if self.fault.as_ref().is_some_and(|&(pin, op, _)| (pin, op) == (nid, verb)) {
+            match self.fault.take().unwrap().2 {
+                Fault::Missing => return None,
+                Fault::Ignored => return Some(0),
+                Fault::LostReply => {
+                    self.nodes.get_mut(&nid)?.control = verb & 0xff;
+                    return None;
+                }
+            }
         }
         let stuck = self.stuck == Some(nid);
         let node = self.nodes.get_mut(&nid)?;
@@ -308,6 +329,90 @@ fn headphones_silence_the_speaker_until_they_are_pulled() {
     f.dead = true;
     route.follow_headphones(&mut f);
     f.dead = false;
+    assert!(f.heard(0x14).is_some());
+}
+
+#[test]
+fn jack_failed_trigger_skips_the_stale_read() {
+    let mut f = notebook();
+    f.nodes.get_mut(&0x21).unwrap().pin |= 2;
+    let mut route = open(&mut f).unwrap();
+    f.nodes.get_mut(&0x21).unwrap().sense = 1 << 31;
+    f.fault = Some((0x21, SET_SENSE, Fault::Missing));
+    let before = f.sense_reads;
+    route.follow_headphones(&mut f);
+    assert!(f.fault.is_none());
+    assert_eq!(f.sense_reads, before);
+    assert!(f.heard(0x14).is_some());
+    route.follow_headphones(&mut f);
+    assert!(f.heard(0x14).is_none());
+}
+
+#[test]
+fn jack_each_socket_keeps_its_last_valid_reading() {
+    let mut f = notebook();
+    f.nodes.insert(0x22, f.nodes[&0x21].clone());
+    let mut route = open(&mut f).unwrap();
+    for (a, b, missing, muted) in [
+        (1u32, 0u32, None, true),
+        (0, 0, Some(0x21), true),
+        (0, 0, Some(0x22), false),
+        (0, 1, Some(0x21), true),
+        (0, 0, Some(0x22), true),
+        (0, 0, None, false),
+    ] {
+        f.nodes.get_mut(&0x21).unwrap().sense = a << 31;
+        f.nodes.get_mut(&0x22).unwrap().sense = b << 31;
+        f.fault = missing.map(|pin| (pin, GET_SENSE, Fault::Missing));
+        route.follow_headphones(&mut f);
+        assert!(f.fault.is_none());
+        assert_eq!(f.heard(0x14).is_none(), muted);
+    }
+}
+
+#[test]
+fn jack_retries_only_the_speaker_that_failed() {
+    for fault in [Fault::Missing, Fault::Ignored] {
+        let mut f = notebook();
+        f.nodes.insert(0x15, f.nodes[&0x14].clone());
+        let mut route = open(&mut f).unwrap();
+        f.nodes.get_mut(&0x21).unwrap().sense = 1 << 31;
+        f.fault = Some((0x14, SET_PIN, fault));
+        route.follow_headphones(&mut f);
+        assert!(f.heard(0x14).is_some());
+        assert!(f.heard(0x15).is_none());
+        f.pin_writes.clear();
+        route.follow_headphones(&mut f);
+        route.follow_headphones(&mut f);
+        assert_eq!(f.pin_writes, [0x14]);
+        assert!(f.heard(0x14).is_none());
+    }
+}
+
+#[test]
+fn jack_rechecks_a_speaker_after_missing_readback() {
+    let mut f = notebook();
+    let mut route = open(&mut f).unwrap();
+    f.nodes.get_mut(&0x21).unwrap().sense = 1 << 31;
+    f.fault = Some((0x14, GET_PIN, Fault::Missing));
+    f.pin_writes.clear();
+    route.follow_headphones(&mut f);
+    assert!(f.fault.is_none());
+    route.follow_headphones(&mut f);
+    route.follow_headphones(&mut f);
+    assert_eq!(f.pin_writes, [0x14, 0x14]);
+}
+
+#[test]
+fn jack_unplug_after_a_lost_mute_reply_restores_sound() {
+    let mut f = notebook();
+    let mut route = open(&mut f).unwrap();
+    f.nodes.get_mut(&0x21).unwrap().sense = 1 << 31;
+    f.fault = Some((0x14, SET_PIN, Fault::LostReply));
+    route.follow_headphones(&mut f);
+    assert!(f.heard(0x14).is_none());
+    f.nodes.get_mut(&0x21).unwrap().sense = 0;
+    route.follow_headphones(&mut f);
     assert!(f.heard(0x14).is_some());
 }
 

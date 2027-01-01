@@ -1,6 +1,7 @@
 // NSURLSession and small services of Foundation. The argument is the port of
 // tests/mxe/network.py on this computer; without it nothing is loaded.
 #import <Foundation/Foundation.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -37,7 +38,31 @@ static NSData *load(NSURLRequest *q, NSHTTPURLResponse **r, NSError **e) {
   CHECK(until(^{ return __atomic_load_n(&done, __ATOMIC_ACQUIRE); })); if (r) *r = (NSHTTPURLResponse *)answer; if (e) *e = problem; return got;
 }
 
+static int retained, released, changes;
+static const void *storeRetain(const void *info) { if (info == &changes) retained++; return info; }
+static void storeRelease(const void *info) { if (info == &changes) released++; }
+static void storeChanged(SCDynamicStoreRef store, CFArrayRef keys, void *info) { changes++; }
+
+static void dynamicStore(void) {
+  CFStringRef name = CFSTR("MXE network"), key = CFSTR("State:/MXE/Missing");
+  SCDynamicStoreRef plain = SCDynamicStoreCreate(NULL, name, NULL, NULL);
+  CHECK(plain && !SCDynamicStoreCopyValue(plain, key));
+  if (plain) CFRelease(plain);
+  SCDynamicStoreContext context = {.info = &changes, .retain = storeRetain, .release = storeRelease};
+  NSDictionary *options = @{(__bridge NSString *)kSCDynamicStoreUseSessionKeys: @YES};
+  SCDynamicStoreRef store = SCDynamicStoreCreateWithOptions(NULL, name, (__bridge CFDictionaryRef)options, storeChanged, &context);
+  CHECK(store && retained == 1 && !released);
+  CHECK(store && !SCDynamicStoreCopyValue(store, key));
+  CHECK(store && SCDynamicStoreSetNotificationKeys(store, (__bridge CFArrayRef)@[(__bridge NSString *)key], NULL));
+  CFRunLoopSourceRef source = store ? SCDynamicStoreCreateRunLoopSource(NULL, store, 0) : NULL;
+  if (store) CFRelease(store);
+  CHECK(source && !released);
+  if (source) { CFRunLoopSourceInvalidate(source); CFRelease(source); }
+  CHECK(retained == 1 && released == 1 && !changes);
+}
+
 static void services(void) {
+  dynamicStore();
   NSURLRequest *q = [NSURLRequest requestWithURL:[NSURL URLWithString:@"http://a/b"]]; CHECK([q.HTTPMethod isEqual:@"GET"] && q.timeoutInterval == 60); NSMutableURLRequest *m = [q mutableCopy]; CHECK([m isEqual:q]);
   [m setValue:@"1\r\nEvil: 2" forHTTPHeaderField:@"X-A"]; CHECK([[m valueForHTTPHeaderField:@"x-a"] rangeOfString:@"\n"].location == NSNotFound); [m addValue:@"3" forHTTPHeaderField:@"x-a"]; CHECK(m.allHTTPHeaderFields.count == 1 && q.allHTTPHeaderFields.count == 0); m.HTTPMethod = @"POST"; CHECK(![m isEqual:q] && [[m copy] isEqual:m]);
   NSHTTPURLResponse *r = [[NSHTTPURLResponse alloc] initWithURL:q.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"content-type": @"Text/HTML; charset=\"UTF-8\"", @"Content-Length": @"12", @"Content-Disposition": @"attachment; filename=\"../../.ssh/evil\""}];
@@ -92,4 +117,16 @@ static void registers(void) {
   close(s[0]); close(s[1]);
 }
 
-int main(int argc, char **argv) { @autoreleasepool { services(); registers(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }
+// Nothing announces services in the network. A search has to say so and leave the program alone after that.
+@interface Seeker : NSObject <NSNetServiceBrowserDelegate> { @public NSMutableString *log; } @end
+@implementation Seeker
+- (void)netServiceBrowser:(NSNetServiceBrowser *)b didNotSearch:(NSDictionary *)e { [log appendString:e[NSNetServicesErrorCode] ? @"no " : @"? "]; }
+- (void)netServiceBrowserDidStopSearch:(NSNetServiceBrowser *)b { [log appendString:@"stop "]; }
+@end
+static void browser(void) {
+  Seeker *k = [Seeker new]; k->log = [NSMutableString new]; NSNetServiceBrowser *b = [[NSNetServiceBrowser alloc] init]; CHECK(b != nil); b.delegate = k;
+  [b searchForServicesOfType:@"_smb._tcp." inDomain:@"local."]; CHECK(k->log.length == 0); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; CHECK([k->log isEqual:@"no "]);
+  [b searchForServicesOfType:@"_smb._tcp." inDomain:@"local."]; [b stop]; [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.1]]; CHECK([k->log isEqual:@"no stop "]);
+}
+
+int main(int argc, char **argv) { @autoreleasepool { services(); browser(); registers(); if (argc > 1) { sessions(atoi(argv[1])); connections(atoi(argv[1])); } printf("network: %d checks, %d failures\n", checks, failures); return failures != 0; } }

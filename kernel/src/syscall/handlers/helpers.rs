@@ -22,7 +22,21 @@ pub(crate) fn resolve_path(path: &str) -> String {
             alloc::format!("{}/{}", cwd, path)
         }
     };
-    crate::fs::path::normalize(&abs)
+    let path = crate::fs::path::normalize(&abs);
+    former_place(&path).unwrap_or(path)
+}
+
+/// The personal folders of the administrator were in `/` before. The old names
+/// lead to the new place. A folder that is still there has not been taken over
+/// yet and stays reachable.
+fn former_place(path: &str) -> Option<String> {
+    use crate::task::{abi::AbiPersonality, scheduler};
+    let real = libuserdirs::former(path)?;
+    if scheduler::current_thread_uid() != 0 || scheduler::current_thread_abi() != AbiPersonality::AnyOs {
+        return None;
+    }
+    let end = path[1..].find('/').map_or(path.len(), |at| at + 1);
+    matches!(crate::fs::vfs::lstat(&path[..end]), Err(crate::fs::vfs::FsError::NotFound)).then_some(real)
 }
 
 /// The same for a file whose content a program changes. Links are
@@ -166,7 +180,9 @@ pub(crate) fn append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool
         if !is_user_range_accessible(ptr, len as u64) {
             return false;
         }
-        out.reserve(len);
+        if out.try_reserve(len).is_err() {
+            return false;
+        }
         // SAFETY: there is room for `len` bytes, all written before set_len.
         unsafe {
             if copy_checked(out.as_mut_ptr().add(out.len()), ptr as usize as *const u8, len) {
@@ -176,6 +192,53 @@ pub(crate) fn append_user_bytes(out: &mut Vec<u8>, ptr: u64, len: usize) -> bool
         }
     }
     false
+}
+
+/// Fill `out` from the program without memory from the heap. False if not all
+/// of it is readable.
+#[inline]
+pub(crate) fn read_user_into(out: &mut [u8], ptr: u64) -> bool {
+    for _ in 0..RETRIES {
+        if !is_user_range_accessible(ptr, out.len() as u64) {
+            return false;
+        }
+        // SAFETY: the range of the program was checked, and `out` has the room.
+        if unsafe { copy_checked(out.as_mut_ptr(), ptr as usize as *const u8, out.len()) } {
+            return true;
+        }
+    }
+    false
+}
+
+/// A value of `N` bytes of the program, such as a number or a small structure.
+#[inline]
+pub(crate) fn read_user_array<const N: usize>(ptr: u64) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    read_user_into(&mut out, ptr).then_some(out)
+}
+
+/// How a terminated string of the program compares to `text`, byte by byte.
+/// Nothing if it does not end within `most` bytes or cannot be read.
+pub(crate) fn compare_user_cstr(ptr: u64, text: &[u8], most: usize) -> Option<core::cmp::Ordering> {
+    let mut chunk = [0u8; 32];
+    let mut done = 0;
+    while done < most {
+        let at = ptr.checked_add(done as u64)?;
+        // The page after the end of the string may be missing.
+        let n = (4096 - (at as usize & 4095)).min(chunk.len()).min(most - done);
+        if !read_user_into(&mut chunk[..n], at) {
+            return None;
+        }
+        for (i, &byte) in chunk[..n].iter().enumerate() {
+            // The end sorts before every other byte.
+            let wanted = text.get(done + i).copied().unwrap_or(0);
+            if byte != wanted || byte == 0 {
+                return Some(byte.cmp(&wanted));
+            }
+        }
+        done += n;
+    }
+    None
 }
 
 /// Copy between the kernel and a range of the program that was just checked.

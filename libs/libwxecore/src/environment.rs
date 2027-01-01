@@ -91,11 +91,13 @@ fn expand(value: &str, known: &[(String, String)]) -> String {
     let mut rest = value;
     while let Some((before, after)) = rest.split_once('%') {
         out.push_str(before);
+        let own = format!(r"C:\{}", crate::profile::folder().replace('/', r"\"));
+        let (roaming, local) = (format!(r"{own}\AppData\Roaming"), format!(r"{own}\AppData\Local"));
         let found = after.split_once('%').and_then(|(name, tail)| {
             let fixed = [("SystemRoot", r"C:\Windows"), ("windir", r"C:\Windows"), ("SystemDrive", "C:"),
-                ("ProgramData", r"C:\ProgramData"), ("USERPROFILE", r"C:\Users\Default"),
-                ("APPDATA", r"C:\Users\Default\AppData\Roaming"),
-                ("LOCALAPPDATA", r"C:\Users\Default\AppData\Local")];
+                ("ProgramData", r"C:\ProgramData"), ("USERPROFILE", own.as_str()),
+                ("APPDATA", roaming.as_str()),
+                ("LOCALAPPDATA", local.as_str())];
             let value = known.iter().map(|(n, v)| (n.as_str(), v.as_str())).chain(fixed)
                 .find(|(n, _)| n.eq_ignore_ascii_case(name))?.1;
             Some((value, tail))
@@ -143,15 +145,41 @@ fn read(drive: &str, key: &str) -> Vec<(String, bool, String)> {
         .collect()
 }
 
+/// The default must agree with child_nt_build in the kernel.
+pub(crate) const DEFAULT_BUILD: &str = "19045";
+
+pub(crate) fn select_build(build: &str) -> bool {
+    const KEY: &str = "WXE_COMPAT_BUILD";
+    // A caller may lack SETENV but already have the requested build.
+    // Ask the kernel for changes: approved commands may set variables even
+    // without CAP_SYSTEM. Never claim a change that the kernel denied.
+    let effective = match anyos_std::env::value(KEY).as_deref() {
+        Some("17763") => "17763",
+        Some("19041") => "19041",
+        _ => DEFAULT_BUILD,
+    };
+    effective == build || anyos_std::env::set(KEY, build) == 0
+}
+
 /// Hand the variables over, see `default_environment_entries` in the kernel.
 /// What the command line sets has priority.
 pub(crate) fn publish(drive: &str) {
     seed_key(drive, &user(), &USER);
+    // Every account of Windows has this key. Setups for one user open it to
+    // register their classes, and give up without it.
+    store::create(drive, &format!("80000001-{:08X}/KSOFTWARE/KClasses", anyos_std::process::getuid() as u32));
     let mut all = Vec::new();
     merge(&mut all, read(drive, MACHINE_KEY));
     merge(&mut all, read(drive, &user()));
     let mut set = alloc::vec![0; 8192];
-    let len = (anyos_std::env::list(&mut set) as usize).min(set.len());
+    // Without LISTENV we cannot tell which entries came from the caller.
+    // Leave inherited WXE_ENV_* entries for the loader in that case.
+    // LISTENV reports the required length, even when it could not copy
+    // every entry. A partial list also cannot establish precedence.
+    let len = anyos_std::env::list(&mut set) as usize;
+    if len > set.len() {
+        return;
+    }
     let given = |name: &str| {
         set[..len].split(|&b| b == 0).filter_map(|e| core::str::from_utf8(e).ok()).any(|e| {
             e.strip_prefix("WXE_ENV_").and_then(|e| e.split_once('=')).is_some_and(|(n, _)| n.eq_ignore_ascii_case(name))

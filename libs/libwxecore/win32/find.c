@@ -28,14 +28,13 @@ int WIN(SetFileAttributesW, 8) SetFileAttributesW(const u16 *path, u32 attrs) {
     return wxe_call(0x02d6, U(path), attrs, 0, 0);
 }
 
+u32 WIN(GetFinalPathNameByHandleW, 16) GetFinalPathNameByHandleW(u32 handle, u16 *out, u32 capacity, u32 flags) {
+    return wxe_call(0x030a, handle, U(out), capacity, flags);
+}
 int WIN(GetFileInformationByHandle, 8) GetFileInformationByHandle(u32 handle, void *data) {
     return wxe_call(0x291, handle, U(data), 0, 0);
 }
 
-// The kernel refuses the classes whose records contain a handle.
-int WIN(GetFileInformationByHandleEx, 16) GetFileInformationByHandleEx(u32 handle, u32 class, void *data, u32 bytes) {
-    return wxe_call(0x2d2, handle, class, U(data), bytes);
-}
 int WIN(SetFileInformationByHandle, 16) SetFileInformationByHandle(u32 handle, u32 class, const void *data, u32 bytes) {
     return wxe_call(0x313, handle, class, U(data), bytes);
 }
@@ -649,45 +648,9 @@ u32 WIN(GetShortPathNameW, 12) GetShortPathNameW(const u16 *src, u16 *out, u32 c
     return short_path(src, out, cap, 1);
 }
 
-#ifndef _M_IX86
 #include "path_cch.h"
 
-// Return a pointer into the caller's string. Relative paths have no root.
-long WIN(PathCchSkipRoot, 8) PathCchSkipRoot(const u16 *path, const u16 **end) {
-    const long invalid = (long)0x80070057u;
-    if (!end) return invalid;
-    *end = 0;
-    if (!path || !*path) return invalid;
-    const u16 *p = path;
-    int unc = p[0] == '\\' && p[1] == '\\';
-    if (unc && p[2] == '?' && p[3] == '\\') {
-        p += 4;
-        unc = wxe_uppercase(p[0]) == 'U' && wxe_uppercase(p[1]) == 'N' &&
-              wxe_uppercase(p[2]) == 'C' && p[3] == '\\';
-        if (unc) p += 4;
-    } else if (unc) {
-        p += 2;
-    }
-    if (unc) {
-        for (int i = 0; i < 2; ++i) {
-            if (!*p || *p == '\\') return invalid;
-            while (*p && *p != '\\') {
-                if (p - path >= 32767) return invalid;
-                ++p;
-            }
-            if (*p) ++p;
-        }
-    } else if (*p == '\\' && p == path) {
-        ++p;
-    } else if (wxe_uppercase(*p) >= 'A' && wxe_uppercase(*p) <= 'Z' && p[1] == ':') {
-        p += 2;
-        if (*p == '\\') ++p;
-    } else {
-        return invalid;
-    }
-    *end = p;
-    return 0;
-}
+long __stdcall PathCchSkipRoot(const u16 *, const u16 **); // path_spec.c
 
 // Lexical only. Do not query the filesystem, expand relative paths against
 // the current directory or treat forward slashes as Win32 separators.
@@ -796,7 +759,6 @@ long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 
     HeapFree(heap, 0, buf);
     return result;
 }
-#endif
 
 #ifndef _M_IX86
 DISPATCH_IMPORT int *_errno(void);

@@ -6,6 +6,7 @@
 // pointers have 64 bits in 32-bit programs too.
 #include "dispatcher.h"
 #include "extended_keys.h"
+#include "../keyboard_caps.h"
 #ifdef _M_IX86
 uintptr_t __stdcall GetKeyboardLayout(u32);
 int __stdcall ToUnicodeEx(u32, u32, const uint8_t *, u16 *, int, u32, uintptr_t);
@@ -33,7 +34,7 @@ typedef struct {
 
 enum { SHIFT = 1, CONTROL = 2, ALT = 4, NO_LEVEL = 0x0f, NO_CHARACTER = 0xf000, CAPS = 1 };
 enum { EXTENDED = 0x100, MULTIPLE = 0x200, SPECIAL = 0x400, KEYPAD = 0x800, ALT_GR = 1, VERSION = 0x10000 };
-enum { LAYOUTS = 5, KEYS = 128, SCANS = 0x59 };
+enum { LAYOUTS = 6, KEYS = 128, SCANS = 0x59 };
 
 static const ModifierKey modifier_keys[] = {{0x10, SHIFT}, {0x11, CONTROL}, {0x12, ALT}, {0, 0}};
 static const Digit digits[] = {
@@ -52,7 +53,7 @@ typedef struct {
 } Library;
 static Library libraries[LAYOUTS];
 // The order of GetKeyboardLayout in keyboard.h.
-static const u16 languages[LAYOUTS] = {0x0409, 0x0407, 0x0807, 0x040c, 0x0415};
+static const u16 languages[LAYOUTS] = {0x0409, 0x0407, 0x0807, 0x040c, 0x0415, 0x040a};
 
 static u16 character(u32 key, u32 level, uintptr_t layout) {
     static const uint8_t bits[4] = {0, SHIFT, CONTROL | ALT, SHIFT | CONTROL | ALT};
@@ -88,7 +89,7 @@ static void fill(Library *l, uintptr_t layout) {
             else if (i > 1) alt_gr = 1;
         }
         if (!any) continue;
-        if (key >= 'A' && key <= 'Z') row.attributes = CAPS;
+        if (wxe_caps_key((unsigned)layout, key)) row.attributes = CAPS;
         l->rows[used++] = row;
     }
     l->tables[0] = (Table){{l->rows}, 4, sizeof(Characters)};
@@ -131,4 +132,5 @@ __declspec(dllexport) uint64_t WxeKeyboardGerman(void) { return describe(1); }
 __declspec(dllexport) uint64_t WxeKeyboardSwiss(void) { return describe(2); }
 __declspec(dllexport) uint64_t WxeKeyboardFrench(void) { return describe(3); }
 __declspec(dllexport) uint64_t WxeKeyboardPolish(void) { return describe(4); }
+__declspec(dllexport) uint64_t WxeKeyboardSpanish(void) { return describe(5); }
 #endif

@@ -2,6 +2,7 @@
 // PE32 GDI objects and per-thread window surfaces.
 #include "runtime.h"
 #include "dib_mirror.h"
+#include "caret_pixels.h"
 #include "../gdi_raster.h"
 
 void *malloc(size_t);
@@ -72,6 +73,8 @@ typedef struct {
     DibMirror *mirror; // of the selected bitmap section
     u32 bitmap, stock_pixel, lent;
     u32 width, height;
+    Rect bounds;
+    int collect_bounds;
     unsigned depth;
     SavedDC saved[32];
 } Context;
@@ -205,6 +208,21 @@ int WIN(SetMapMode, 8) SetMapMode(u32 dc, int mode) {
     return GetMapMode(dc);
 }
 
+static int client_size(u32 window, u32 *w, u32 *h);
+// A window can be valid without pixels: hidden, empty, or between the start of
+// DestroyWindow and its return, which other threads see. Drawing then has no
+// effect and still succeeds, as with an empty visible region.
+static int draws_nothing(const Context *d) {
+    u32 w, h;
+    if (d->local_pixels || (d->surface != UINT32_MAX && client_size(d->surface, &w, &h))) return 0;
+    if (!d->owner || wxe_own_window(d->owner)) return 1;
+    SetLastError(6);
+    return 0;
+}
+
+static int updates_locked(u32);
+static int canvas_has_caret(u32);
+static void collect_dialog_fonts(void);
 #include "blit32.h"
 
 // Owner drawing has local coordinates and independent clipping. Retain the
@@ -236,6 +254,7 @@ int WIN(ReleaseDC, 8) ReleaseDC(u32 owner, u32 handle) {
     int ok = d->local_pixels || flush_window(d->surface);
     enter_dc();
     *d = (Context){0};
+    collect_dialog_fonts();
     leave_dc();
     return ok;
 }
@@ -319,99 +338,14 @@ static int in_use(u32 h) {
     return 0;
 }
 
-// Logical fonts are PE-local objects. The host gets a bounded pixel
-// height, never a LOGFONT pointer or an arbitrary widget ID.
-int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
-enum { FONT_BASE = 0x5e000000 };
-typedef struct {
-    int height, width, escapement, orientation, weight;
-    u8 italic, underline, strikeout, charset, output, clip, quality, pitch;
-} FontAttributes;
-typedef struct {
-    FontAttributes attr;
-    u16 face[32];
-} LogicalFont;
-_Static_assert(sizeof(FontAttributes) == 28 && sizeof(LogicalFont) == 92, "LOGFONTW layout");
-static LogicalFont fonts[64];
-static u32 font_ids[64], font_counter;
-static struct {
-    u32 hwnd, font;
-} selected[128];
-static const LogicalFont *font_object(u32 h) {
-    static const LogicalFont fallback = {.attr = {.height = 16, .width = 8, .weight = 400},
-                                         .face = L"System"};
-    if (stock_font(h))
-        return &fallback;
-    unsigned i = h & 63;
-    if ((h >> 24) != (FONT_BASE >> 24) || __atomic_load_n(font_ids + i, __ATOMIC_ACQUIRE) != h)
-        return NULL;
-    return &fonts[i];
-}
-static u32 create_font(const FontAttributes *attr, const void *face, int wide) {
-    LogicalFont value = {.attr = *attr};
-    // LF_FACESIZE includes the terminator. Only convert at an ANSI boundary.
-    if (face) {
-        if (wide) {
-            const u16 *name = face;
-            for (int j = 0; j < 31 && name[j]; j++)
-                value.face[j] = name[j];
-            if ((value.face[30] & 0xfc00) == 0xd800)
-                value.face[30] = 0;
-        } else {
-            const char *name = face;
-            int len = 0;
-            while (len < 31 && name[len])
-                len++;
-            if (len && !MultiByteToWideChar(0, 0, name, len, value.face, 31))
-                return 0;
-        }
-    }
-    for (unsigned i = 0; i < 64; i++) {
-        u32 empty = 0;
-        if (!__atomic_compare_exchange_n(font_ids + i, &empty, UINT32_MAX, 0, __ATOMIC_ACQUIRE,
-                                         __ATOMIC_RELAXED))
-            continue;
-        u32 serial = __atomic_add_fetch(&font_counter, 1, __ATOMIC_RELAXED);
-        u32 id = FONT_BASE | ((serial & 0x3ffff) << 6) | i;
-        fonts[i] = value;
-        __atomic_store_n(font_ids + i, id, __ATOMIC_RELEASE);
-        return id;
-    }
-    SetLastError(8);
-    return 0;
-}
-static u32 indirect_font(const void *font, int wide) {
-    if (!font) {
-        SetLastError(87);
-        return 0;
-    }
-    FontAttributes attr;
-    __builtin_memcpy(&attr, font, sizeof(attr));
-    return create_font(&attr, (const u8 *)font + sizeof(attr), wide);
-}
-u32 WIN(CreateFontIndirectA, 4) CreateFontIndirectA(const void *font) { return indirect_font(font, 0); }
-u32 WIN(CreateFontIndirectW, 4) CreateFontIndirectW(const void *font) { return indirect_font(font, 1); }
-u32 WIN(CreateFontW, 56)
-    CreateFontW(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
-                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const u16 *face) {
-    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
-                           strikeout, charset, output,     clip,        quality, pitch};
-    return create_font(&attr, face, 1);
-}
-u32 WIN(CreateFontA, 56)
-    CreateFontA(int height, int width, int escapement, int orientation, int weight, u32 italic, u32 underline,
-                u32 strikeout, u32 charset, u32 output, u32 clip, u32 quality, u32 pitch, const char *face) {
-    FontAttributes attr = {height,    width,   escapement, orientation, weight,  italic, underline,
-                           strikeout, charset, output,     clip,        quality, pitch};
-    return create_font(&attr, face, 0);
-}
+#include "logical_font32.h"
 // A LOGBRUSH contains three DWORDs on PE32. Keep its original COLORREF
 // (including palette selectors) until a DC resolves it to a display color.
 enum { BRUSH_BASE = 0x5b000000 };
 typedef struct {
     u32 id, color, source, readers;
     Image tile;
-    int mono;
+    int mono, hatch; // hatch is one plus the HS_* index, zero for plain or patterned
 } Brush;
 static Brush brushes[128];
 static u32 brush_counter;
@@ -443,7 +377,9 @@ u32 WIN(CreatePatternBrush, 4) CreatePatternBrush(u32 bitmap) {
     value.tile.bits = wxe_bitmap_snapshot(bitmap, &value.tile.w, &value.tile.h, &value.mono);
     return value.tile.bits ? create_brush(value) : 0;
 }
+#include "hatch32.h"
 u32 WIN(CreateBrushIndirect, 4) CreateBrushIndirect(const u32 *spec) {
+    if (spec && spec[0] == 2) return CreateHatchBrush(spec[2], spec[1]);
     if (spec && spec[0] == 3) return CreatePatternBrush(spec[2]); // BS_PATTERN
     if (!spec || spec[0] != 0) { // BS_SOLID
         SetLastError(spec ? 50 : 87);
@@ -466,9 +402,9 @@ static int get_brush(u32 h, int size, u8 *out) {
             return 0;
         }
         Brush *b = &brushes[h & 127];
-        value[0] = b->source ? 3 : 0;
+        value[0] = b->hatch ? 2 : b->source ? 3 : 0;
         value[1] = b->color;
-        value[2] = b->source;
+        value[2] = b->hatch ? (u32)b->hatch - 1 : b->source;
         leave_dc();
     }
     if (!out) return 12;
@@ -598,13 +534,6 @@ int WIN(Escape, 20) Escape(u32 dc, int escape, int size, const char *in, void *o
     return (void)dc, (void)escape, (void)size, (void)in, (void)out, 0;
 }
 int WIN(UnrealizeObject, 4) UnrealizeObject(u32 object) { return object != 0; }
-// Windows metafiles are not supported, so no handle can exist.
-u32 WIN(SetMetaFileBitsEx, 8) SetMetaFileBitsEx(u32 size, const void *data) {
-    SetLastError(size && data ? 50 : 87);
-    return 0;
-}
-int WIN(PlayMetaFile, 8) PlayMetaFile(u32 dc, u32 file) { return (void)dc, (void)file, SetLastError(6), 0; }
-int WIN(DeleteMetaFile, 4) DeleteMetaFile(u32 file) { return (void)file, SetLastError(6), 0; }
 typedef struct {
     u32 id, count;
     u32 colors[256];
@@ -622,6 +551,9 @@ static Palette *lookup_palette(u32 h) {
     Palette *p = &palettes[h & 63];
     return h && p->id == h ? p : NULL;
 }
+
+#include "wmf32.h"
+#include "gdi_state32.h"
 
 u32 WIN(CreatePalette, 4) CreatePalette(const u16 *spec) {
     if (!spec || spec[0] != 0x300) return 0;
@@ -769,10 +701,7 @@ static int delete_object(u32 h, u32 **tile) {
         SetLastError(6);
         return 0;
     }
-    for (unsigned i = 0; i < 128; i++)
-        if (selected[i].font == h)
-            return 0;
-    return __atomic_compare_exchange_n(font_ids + (h & 63), &h, 0, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    return drop_font(h);
 }
 int WIN(DeleteObject, 4) DeleteObject(u32 h) {
     if ((h >> 24) == 0x57) {
@@ -782,55 +711,17 @@ int WIN(DeleteObject, 4) DeleteObject(u32 h) {
     u32 *tile = NULL;
     enter_dc();
     int ok = delete_object(h, &tile);
+    if (ok) collect_dialog_fonts();
     leave_dc();
     if (tile) free(tile);
     return ok;
-}
-u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
-    if (!hwnd)
-        return 0;
-    if (msg != 0x31) {
-        int height = 13;
-        if (h) {
-            const LogicalFont *font = font_object(h);
-            if (!font)
-                return 0;
-            int n = font->attr.height;
-            if (n < -256 || n > 256)
-                return 0;
-            if (n)
-                height = n < 0 ? -n : n;
-        }
-        if (!wxe_call(0x149, hwnd, height, 0, 0))
-            return 0;
-    }
-    enter_dc();
-    unsigned slot = 128;
-    u32 result = 0;
-    for (unsigned i = 0; i < 128; i++) {
-        if (selected[i].hwnd == hwnd) {
-            slot = i;
-            break;
-        }
-        if (!selected[i].hwnd && slot == 128)
-            slot = i;
-    }
-    if (slot < 128) {
-        if (msg == 0x31)
-            result = selected[slot].font;
-        else {
-            selected[slot].hwnd = h ? hwnd : 0;
-            selected[slot].font = h;
-        }
-    }
-    leave_dc();
-    return result;
 }
 // One retained, top-down ARGB client area per WXE window, shared between
 // ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
 typedef struct Canvas {
     struct Canvas *next;
     u32 window, width, height, *pixels;
+    CaretPixels caret;
     int dirty;
     int check; // the window may have another size by now
 } Canvas;
@@ -931,8 +822,11 @@ static int brush_rect(Context *d, Image *im, Rect area, u32 handle, u32 op) {
         for (int x = l; x < r; ++x) {
             if (src) {
                 color = src[u];
-                if (pattern->mono) color = color & 0xffffff ? background : text;
                 if (++u == pattern->tile.w) u = 0;
+                if (pattern->hatch) {
+                    if (!color && d->opaque == 1) continue;
+                    color = color ? opaque_color(d, pattern->color) : background;
+                } else if (pattern->mono) color = color & 0xffffff ? background : text;
             }
             dst[x] = invert ? dst[x] ^ (color & 0xffffff) : color;
         }
@@ -980,6 +874,7 @@ u32 *wxe_dc_pixels(u32 handle, int *width, int *height) {
         if (!background || background == STOCK + 5 ||
             !brush_rect(d, &im, image_bounds(&im), background, PATCOPY))
             fill(&im, 0, 0, w, h, opaque_color(d, d->background));
+        c->caret = old ? old->caret : (CaretPixels){0};
         c->dirty = 0;
         c->check = 0;
         if (old) {
@@ -1043,15 +938,22 @@ void wxe_dc_end(u32 dc) {
     Context *d = context(dc);
     if (d && d->mirror && d->mirror->drawing) wxe_dib_store(d->mirror);
 }
+#include "caret32.h"
 static int send_frame(u32 window, u32 w, u32 h, const u32 *pixels) {
     u32 info[10] = {40, w, 0u - h, 0x00200001};
     if (window >= 0x40000000) return wxe_call(0x160, window, w, h, U(pixels)) != 0;
     return wxe_call12(0x115, window, 0, 0, w, h, 0, 0, 0, h, U(pixels), U(info), 0) == h;
 }
+#include "update_lock32.h"
 static int flush_canvas(Canvas *c) {
+    if (updates_locked(c->window)) return 1;
     if (!c->dirty)
         return 1;
-    if (!send_frame(c->window, c->width, c->height, c->pixels)) return 0;
+    Image frame = {c->pixels, (int)c->width, (int)c->height, 0};
+    invert_caret_pixels(&frame, c->caret);
+    int sent = send_frame(c->window, c->width, c->height, c->pixels);
+    invert_caret_pixels(&frame, c->caret);
+    if (!sent) return 0;
     c->dirty = 0;
     return 1;
 }
@@ -1060,6 +962,20 @@ static int flush_window(u32 window) {
     Canvas *c = find_canvas(window);
     return !c || flush_canvas(c);
 }
+// The window shows this frame now. Programs such as those with WPF draw only
+// the changed parts from then on, so the canvas has to hold the rest.
+static void keep_frame(u32 dc, u32 window, const u32 *frame, int w, int h) {
+    int columns, rows;
+    u32 *kept = wxe_dc_pixels(dc, &columns, &rows);
+    if (!kept || columns != w || rows != h) {
+        discard_canvas(window);
+        return;
+    }
+    for (int i = 0; i < w * h; ++i) kept[i] = frame[i] | 0xff000000;
+    find_canvas(window)->dirty = 0;
+}
+#include "../gdi_wgl.h"
+
 // Present the same pixels again after the window changed its look.
 void wxe_repaint_layer(u32 window) {
     Canvas *c = find_canvas(window);
@@ -1115,15 +1031,22 @@ int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
 }
 
 void wxe_release_window_dc(u32 hwnd) {
+    release_update_lock(hwnd);
     discard_canvas(hwnd);
     forget_erased(hwnd);
     enter_dc();
-    for (unsigned i = 0; i < 128; i++)
+    for (unsigned i = 0; i < FONT_SLOTS; i++)
         if (selected[i].hwnd == hwnd)
             selected[i].hwnd = selected[i].font = 0;
-    for (unsigned i = 0; i < 32; i++)
-        if (contexts[i].tid == current_tid() && !contexts[i].bitmap && contexts[i].surface == hwnd)
-            contexts[i] = (Context){0};
+    for (unsigned i = 0; i < 32; i++) {
+        Context *d = &contexts[i];
+        if (d->tid != current_tid() || d->bitmap || d->surface != hwnd) continue;
+        // GetDC(NULL) borrows the current surface. Return it to the same
+        // state as before the first window without losing selected objects.
+        if (!d->owner) d->surface = UINT32_MAX;
+        else *d = (Context){0};
+    }
+    collect_dialog_fonts();
     leave_dc();
 }
 
@@ -1148,6 +1071,7 @@ u32 WIN(SelectObject, 8) SelectObject(u32 handle, u32 h) {
     }
     u32 old = *slot;
     *slot = h;
+    collect_dialog_fonts();
     leave_dc();
     return old;
 }
@@ -1275,9 +1199,11 @@ static int paint_part(Context *d, Rect area, u32 handle, u32 op) {
     if ((op == PATCOPY || op == PATINVERT) && handle == STOCK + 5) return 1;
     int w, h;
     u32 *pixels = wxe_dc_pixels(d->handle, &w, &h);
-    if (!pixels) return 0;
+    if (!pixels) return draws_nothing(d);
     Image im = {pixels, w, h, 0};
-    if (!brush_rect(d, &im, overlap(area, dc_bounds(d, w, h)), handle, op)) return 0;
+    area = overlap(area, dc_bounds(d, w, h));
+    if (!brush_rect(d, &im, area, handle, op)) return 0;
+    collect_rect(d, area);
     wxe_dc_dirty(d->handle);
     return 1;
 }
@@ -1339,6 +1265,7 @@ static int rectangle_part(u32 dc, int l, int t, int r, int b) {
             raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13);
         raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
     }
+    collect_rect(d, overlap((Rect){l, t, r, b}, clip));
     wxe_dc_dirty(dc);
     return 1;
 }
@@ -1366,6 +1293,10 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     raster_stroke(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
                   opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
     d->position = (Point){x, y};
+    int pad = p->width / 2;
+    Rect box = {min_i(start.x, end.x) - pad, min_i(start.y, end.y) - pad,
+                max_i(start.x, end.x) + pad + 1, max_i(start.y, end.y) + pad + 1};
+    collect_rect(d, overlap(box, dc_bounds(d, w, h)));
     wxe_dc_dirty(dc);
     return 1;
 }
@@ -1604,40 +1535,7 @@ int WIN(SetStretchBltMode, 8) SetStretchBltMode(u32 dc, int mode) {
     return old;
 }
 
-// RGB SRCCOPY uses point sampling with clipping in destination coordinates.
-int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
-                                 int sx, int sy, int sw, int sh, u32 op) {
-    if (w == sw && h == sh) return BitBlt(dst, x, y, w, h, src, sx, sy, op);
-    if (op != 0xcc0020 || w <= 0 || h <= 0 || sw <= 0 || sh <= 0 ||
-        !limited(x) || !limited(y) || !limited(sx) || !limited(sy) ||
-        !limited(w) || !limited(h) || !limited(sw) || !limited(sh)) return 0;
-    Context *to_dc = context(dst), *from_dc = context(src);
-    if (!to_dc || !from_dc || !device_point(to_dc, &x, &y) || !device_point(from_dc, &sx, &sy)) return 0;
-    int dw, dh, iw, ih;
-    u32 *to = wxe_dc_pixels(dst, &dw, &dh);
-    u32 *from = wxe_dc_pixels(src, &iw, &ih);
-    if (!to || !from) return 0;
-    u32 *snapshot = NULL;
-    if (from == to) {
-        snapshot = malloc(iw * ih * 4);
-        if (!snapshot) return 0;
-        __builtin_memcpy(snapshot, from, iw * ih * 4);
-        from = snapshot;
-    }
-    Rect bounds = dc_bounds(to_dc, dw, dh);
-    u32 kept = copied_bits(to_dc, from_dc);
-    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
-        int row = sy + (int)((u32)j * sh / h);
-        if ((u32)row >= (u32)ih) continue;
-        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
-            int col = sx + (int)((u32)i * sw / w);
-            if ((u32)col < (u32)iw)
-                to[(j + y) * dw + i + x] = from[row * iw + col] & kept;
-        }
-    }
-    if (snapshot) free(snapshot);
-    return finish_blit(to_dc);
-}
+#include "stretch32.h"
 
 // Scale straight ARGB icon pixels. Planes select the mask, the image or both.
 int wxe_draw_icon(uintptr_t dc, int x, int y, int w, int h, uintptr_t brush, u32 planes,
@@ -1668,7 +1566,7 @@ int wxe_draw_icon(uintptr_t dc, int x, int y, int w, int h, uintptr_t brush, u32
 }
 
 // Uncompressed 24 and 32-bit rows with point sampling. An unscaled frame that
-// covers the client area goes to the window host without a canvas copy.
+// covers the client area goes to the window host at once.
 int WIN(StretchDIBits, 52)
 StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
               const u8 *bits, const u32 *info, u32 usage, u32 op) {
@@ -1687,9 +1585,9 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && send_frame(d->surface, w, h, (const u32 *)bits)) {
-        // The frame replaced everything this thread had drawn before.
-        discard_canvas(d->surface);
+        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
+        send_frame(d->surface, w, h, (const u32 *)bits)) {
+        keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);
         return sh;
     }

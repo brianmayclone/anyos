@@ -18,9 +18,9 @@ from run import check
 GUEST = "/System/var/lxe/rootfs/opt/mxe"
 NATIVE = "/Users/Shared/mxe"
 # The own test programs, see system/mxe/libraries.py.
-TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image",
-         "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
-         "share", "fork", "sound", "more", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
+TESTS = ("cxx", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "documents", "table", "image",
+         "values", "editor", "panel", "layout", "arrange", "shapes", "pieces", "glyphs", "textedit", "layers", "network", "remote", "curl", "signals", "faults", "exceptions",
+         "share", "fork", "sound", "more", "xdr", "langinfo", "video", "film", "encode", "drag", "print", "service", "keychain", "trust", "refusals", "undo", "xmltree", "xpc", "cells", "watch", "events", "ports", "zones", "quick", "limit", "surfaces", "places", "libs", "arrays", "matrices")
 ACCESS = "/tmp/mxe-access"
 BROKEN = "/Applications/Broken.app/Contents/MacOS/Broken"
 
@@ -133,43 +133,45 @@ def main():
         shared = args.output / "shared.sh"
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
-    checks = [(f"mac {name} | grep -i -e checks -e fail", "152 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
+    checks = [(f"mac {name} | grep -i -e checks -e fail", "162 checks, 0 failures") for name in ("abi-chained", "abi-opcodes", "abi-fixed")]
     if libraries:
         checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 66 checks, 0 failures"),
                    ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this"),
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 76 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 712 checks, 0 failures"),
-                   ("mac graphics | grep -i -e checks -e fail", "graphics: 106 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 745 checks, 0 failures"),
+                   ("mac graphics | grep -i -e checks -e fail", "graphics: 144 checks, 0 failures"),
                    ("mac text | grep -i -e checks -e fail", "text: 113 checks, 0 failures"),
-                   ("mac appkit | grep -i -e checks -e fail", "107 checks, 0 failures"),
-                   ("mac nib | grep -i -e checks -e fail", "89 checks, 0 failures"),
+                   ("mac appkit | grep -i -e checks -e fail", "132 checks, 0 failures"),
+                   ("mac nib | grep -i -e checks -e fail", "139 checks, 0 failures"),
+                   ("mac documents", "82 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "61 checks, 0 failures"),
-                   ("mac image | grep -i -e checks -e fail", "image: 62 checks, 0 failures"),
+                   ("mac image | grep -i -e checks -e fail", "image: 66 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 35 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 25 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 66 checks, 0 failures"),
-                   ("mac arrange | grep -i -e checks -e fail", "arrange: 60 checks, 0 failures"),
+                   ("mac arrange | grep -i -e checks -e fail", "arrange: 84 checks, 0 failures"),
                    ("mac shapes | grep -i -e checks -e fail", "shapes: 47 checks, 0 failures"),
-                   ("mac pieces | grep -i -e checks -e fail", "pieces: 45 checks, 0 failures"),
-                   ("mac glyphs | grep -i -e checks -e fail", "glyphs: 32 checks, 0 failures"),
+                   ("mac pieces | grep -i -e checks -e fail", "pieces: 219 checks, 0 failures"),
+                   ("mac glyphs | grep -i -e checks -e fail", "glyphs: 44 checks, 0 failures"),
+                   ("mac textedit | grep -i -e checks -e fail", "textedit: 97 checks, 0 failures"),
                    ("mac film | grep -i -e checks -e fail", "film: 164 checks, 0 failures"),
                    ("mac encode | grep -i -e checks -e fail", "encode: 423 checks, 0 failures"),
                    ("mac drag | grep -i -e checks -e fail", "drag: 23 checks, 0 failures"),
                    ("mac print | grep -i -e checks -e fail", "79 checks, 0 failures"),
                    ("mac watch | grep -i -e checks -e fail", "watch: 17 checks, 0 failures"),
-                   ("mac events | grep -i -e checks -e fail", "events: 28 checks, 0 failures"),
+                   ("mac events | grep -i -e checks -e fail", "events: 32 checks, 0 failures"),
                    ("mac ports | grep -i -e checks -e fail", "ports: 119 checks, 0 failures"),
                    ("mac zones | grep -i -e checks -e fail", "zones: 50 checks, 0 failures"),
-                   ("mac quick | grep -i -e checks -e fail", "6625 checks, 0 failures"),
+                   ("mac quick | grep -i -e checks -e fail", "6637 checks, 0 failures"),
                    ("mac limit | grep -i -e checks -e fail", "limit: 11 checks, 0 failures"),
                    ("mac surfaces | grep -i -e checks -e fail", "surfaces: 21 checks, 0 failures"),
-                   ("mac places | grep -i -e checks -e fail", "places: 72 checks, 0 failures"),
+                   ("mac places | grep -i -e checks -e fail", "places: 100 checks, 0 failures"),
                    ("mac arrays | grep -i -e checks -e fail", "arrays: 68 checks, 0 failures"),
                    ("mac matrices | grep -i -e checks -e fail", "matrices: 47 checks, 0 failures"),
-                   ("mac layers | grep -i -e checks -e fail", "layers: 99 checks, 0 failures"),
-                   ("mac network | grep -i -e checks -e fail", "network: 25 checks, 0 failures"),
+                   ("mac layers | grep -i -e checks -e fail", "layers: 104 checks, 0 failures"),
+                   ("mac network | grep -i -e checks -e fail", "network: 31 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
@@ -187,7 +189,9 @@ def main():
                    ("mac faults | grep -i -e checks -e fail", "faults: 30 checks, 0 failures"),
                    ("mac exceptions | grep -i -e checks -e fail", "exceptions: 28 checks, 0 failures"),
                    # Two more where files have extended attributes, which anyOS lacks.
-                   ("mac more | grep -i -e checks -e fail", "more: 154 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 158 checks, 0 failures"),
+                   ("mac xdr | grep -i -e checks -e fail", "xdr: 35 checks, 0 failures"),
+                   ("mac langinfo | grep -i -e checks -e fail", "langinfo: 13 checks, 0 failures"),
                    ("mac values | grep -i -e checks -e fail", "values: 18 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 18 checks, 0 failures")]
         if args.metal_library:

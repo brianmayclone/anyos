@@ -43,6 +43,8 @@ pub mod trail;
 pub mod wolf;
 #[path = "life/wild.rs"]
 pub mod wild;
+#[path = "life/clearance.rs"]
+mod clearance;
 #[path = "life/cave.rs"]
 pub mod cave;
 #[path = "life/spider.rs"]
@@ -336,9 +338,11 @@ impl Life {
                 c.pose(dt);
                 continue;
             }
+            let (last, facing) = (c.pos, c.ahead);
             if c.species.is_adrift() {
                 c.drift(world, people, dark, &mut self.random, dt);
                 c.pose(dt);
+                c.settle(world, last, facing);
                 continue;
             }
             if c.is_animal() {
@@ -371,6 +375,9 @@ impl Life {
             c.give_way(world, &self.cars, dt);
             c.tug(world, people, &mut deeds, dt);
             c.pose(dt);
+            if c.is_animal() {
+                c.settle(world, last, facing);
+            }
         }
         for (id, damage, from) in fights {
             self.hit(id, damage, from, &mut deeds);
@@ -503,6 +510,9 @@ impl Life {
         let place = add(who.pos, scale(side, far));
         let (x, z) = (floor(place[0]), floor(place[2]));
         let Some(y) = ground(world, x, z) else { return };
+        if species == Species::Husk && world.lines.cove().is_some_and(|c| c.quiet(x, z)) {
+            return;
+        }
         if world.get_block(x, y - 1, z) != block::GRASS && world.get_block(x, y - 1, z) != block::SNOW && species != Species::Husk {
             return;
         }
@@ -687,6 +697,11 @@ impl Creature {
         }
         if wish.jump && (self.grounded || wet) {
             self.vel[1] = JUMP;
+        }
+        if let Some(place) = relief::way_out(world, self.pos, |feet| self.fits(world, feet)) {
+            self.pos = place;
+            self.vel = [0.0; 3];
+            self.grounded = true;
         }
         let before = self.pos;
         let stood = core::mem::replace(&mut self.grounded, false);

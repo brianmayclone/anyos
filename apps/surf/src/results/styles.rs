@@ -76,11 +76,10 @@ pub(crate) fn handle_css_done(
 
     let css_text = resources::decode_http_body(&body, &headers);
     crate::surf_log!(
-        "[surf] css fingerprint: href={} chars={} fnv1a={:016x} prefix={:?}",
+        "[surf] css fingerprint: href={} chars={} fnv1a={:016x}",
         href,
         css_text.len(),
-        debug_text_fingerprint(&css_text),
-        debug_text_prefix(&css_text, 120)
+        debug_text_fingerprint(&css_text)
     );
 
     let Some(net_worker::DecodedCss { mut sheet, text }) = parsed else { return };

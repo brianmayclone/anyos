@@ -107,7 +107,23 @@ fn both(p: &Program, start: &Regs) -> [(Regs, [f32; 4]); 2] {
     let mut exec = backend_sw::ShaderExec::new(p.num_regs, 2);
     exec.regs = **start;
     exec.execute(p, &[], &uniforms, Some(&varyings), sample);
+    assert_eq!(context.discarded != 0, exec.discarded);
     [(regs, color), (Box::new(exec.regs), exec.frag_color)]
+}
+
+/// The strength of a highlight, with bases just below 1 as on a flat surface.
+#[test]
+fn powers_match_the_host_on_both_ways() {
+    let mut start: Regs = Box::new([[0.0; 4]; ir::MAX_REGS]);
+    start[1] = [0.95, 0.99, 0.999, 1.5];
+    start[2] = [36.0, 36.0, 36.0, 2.2];
+    let p = program(vec![Inst::Pow(0, 1, 2), Inst::StoreFragColor(0)], vec![], 3);
+    for (_, color) in both(&p, &start) {
+        for i in 0..4 {
+            let want = start[1][i].powf(start[2][i]);
+            assert!((color[i] - want).abs() <= 1e-4 * want, "{color:?}, not {want} at {i}");
+        }
+    }
 }
 
 #[test]
@@ -271,6 +287,19 @@ fn lengths_and_products_agree_closely() {
                 let (a, b) = (got[r][lane], want[r][lane]);
                 assert!((a - b).abs() <= 0.01 * (1.0 + b.abs()) || start[0].contains(&0.0), "register {r}: {:?}, not {:?} from {:?}", got[r], want[r], start[0]);
             }
+        }
+    }
+}
+
+#[test]
+fn conditional_discard_reads_only_the_first_lane() {
+    let p = program(vec![Inst::DiscardIf(0), Inst::LoadConst(1, [1.0; 4])], vec![], 2);
+    assert!(p.discards());
+    for x in [0.0, -0.0, 1.0, -1.0] {
+        let mut start = Box::new([[0.0; 4]; ir::MAX_REGS]);
+        start[0] = [x, 1.0, 1.0, 1.0];
+        for (regs, _) in both(&p, &start) {
+            assert_eq!(regs[1], if x == 0.0 { [1.0; 4] } else { [0.0; 4] });
         }
     }
 }

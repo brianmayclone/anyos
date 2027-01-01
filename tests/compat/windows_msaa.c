@@ -28,6 +28,10 @@ API H CreateWindowExW(U, H, const W *, U, int, int, int, int, H, H, H, H);
 API H DefWindowProcW(H, U, H, H);
 API int DestroyWindow(H);
 API U AccessibleObjectFromWindow(H, U, const Guid *, Object **);
+API U CreateStdAccessibleObject(H, U, const Guid *, Object **);
+API intptr_t LresultFromObject(const Guid *, H, Object *);
+API U ObjectFromLresult(intptr_t, const Guid *, H, Object **);
+API U WindowFromAccessibleObject(Object *, H *);
 
 #define SLOT(o,i,...) ((U(__stdcall *)(Object *, ##__VA_ARGS__))((o)->vt[(i)]))
 static U release(Object *o) { return SLOT(o, 2)(o); }
@@ -41,6 +45,32 @@ static const Guid unknown = {0, 0, 0, {0xc0, [7] = 0x46}};
 static const Guid name = {0x608d3df8, 0x8128, 0x4aa7, {0xa4,0x28,0xf5,0x5e,0x49,0x26,0x72,0x91}};
 static const Guid role = {0xcb905ff2, 0x7bd1, 0x4c05, {0xb3,0xc8,0xe6,0xc2,0x41,0x36,0x4d,0x70}};
 static const U CLIENT = (U)-4, INVALID = 0x80070057u;
+
+// A WM_GETOBJECT reply is good for one retrieval. Even if its slot is
+// reused, the old reply must not consume the next window's reference.
+static int replies(Object *parent, H hwnd, Object *child, H link) {
+    H window = 0;
+    Object *view = NULL;
+    intptr_t first = LresultFromObject(&accessible, 0, parent);
+    if (first <= 0 || ObjectFromLresult(first, &accessible, 0, &view) || !view ||
+        WindowFromAccessibleObject(view, &window) || window != hwnd)
+        return 21;
+    release(view);
+    intptr_t next = LresultFromObject(&accessible, 0, child);
+    if (next <= 0) return 22;
+    view = parent;
+    if ((int32_t)ObjectFromLresult(first, &accessible, 0, &view) >= 0 || view)
+        return 23;
+    if (ObjectFromLresult(next, &accessible, 0, &view) || !view ||
+        WindowFromAccessibleObject(view, &window) || window != link)
+        return 24;
+    release(view);
+    view = child;
+    if ((int32_t)ObjectFromLresult(next, &accessible, 0, &view) >= 0 || view)
+        return 25;
+    return 0;
+}
+
 static int run(void) {
     Object *s = NULL, *a = NULL;
     if (CoCreateInstance(&cls, NULL, 3, &props, &s) != 0x800401f0 || s || CoInitializeEx(NULL, 2))
@@ -130,9 +160,24 @@ static int run(void) {
         SLOT(child_view,10,Variant,W **)(child_view, me, &out) || SysStringLen(out) != 4)
         return 19;
     SysFreeString(out);
-    if (!DestroyWindow(link) || SLOT(child_view,10,Variant,W **)(child_view, me, &out) != INVALID ||
-        out || release(child_view))
+    int status = replies(a, h, child_view, link);
+    if (status) return status;
+    if (!DestroyWindow(link) || SLOT(child_view,10,Variant,W **)(child_view, me, &out) != INVALID || out)
         return 20;
+    oh = UINTPTR_MAX;
+    if ((int32_t)WindowFromAccessibleObject(child_view, &oh) >= 0 || oh)
+        return 26;
+    H replacement = CreateWindowExW(0, (H)L"SysLink", L"New link", 0x50010001,
+                                    8, 8, 180, 34, h, 99, module, 0);
+    Object *fresh = NULL;
+    if (!replacement || CreateStdAccessibleObject(replacement, CLIENT, &accessible, &fresh) || !fresh ||
+        WindowFromAccessibleObject(fresh, &oh) || oh != replacement)
+        return 27;
+    if ((int32_t)WindowFromAccessibleObject(child_view, &oh) >= 0 || oh ||
+        SLOT(child_view,10,Variant,W **)(child_view, me, &out) != INVALID || out)
+        return 28;
+    if (release(fresh) || release(child_view) || !DestroyWindow(replacement))
+        return 29;
     if (!DestroyWindow(h) || SLOT(a,10,Variant,W **)(a, me, &out) != INVALID || out ||
         SLOT(s,11,void *,U,H *,U *,U *)(s, bytes, size, &oh, &oo, &oc) != INVALID)
         return 14;

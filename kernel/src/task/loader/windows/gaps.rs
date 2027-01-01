@@ -14,6 +14,8 @@ const READ_HERE: [usize; 8] = [0, 1, 5, 9, 10, 11, 12, 13];
 /// The header of the .NET runtime. Only its own pages are loaded: in compiled
 /// .NET libraries it stands in front of the code.
 const RUNTIME: usize = 14;
+/// The manifest of a program says which rights it needs, see approval.rs.
+const RESOURCES: usize = 2;
 
 /// Ranges of whole pages in the image, in order. Unused ones are empty.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -78,9 +80,9 @@ impl Gaps {
     fn find(head: &[u8], info: &PeImageInfo) -> Option<Self> {
         let optional = read_u32(head, 0x3c).ok()? as usize + 24;
         let count = read_u32(head, optional + 108).ok()?;
-        let mut needed = [(0u32, 0u32); READ_HERE.len()];
-        for (range, directory) in needed.iter_mut().zip(READ_HERE) {
-            if directory < count as usize {
+        let mut needed = [(0u32, 0u32); READ_HERE.len() + 1];
+        for (range, directory) in needed.iter_mut().zip(READ_HERE.into_iter().chain([RESOURCES])) {
+            if directory < count as usize && !(info.is_dll && directory == RESOURCES) {
                 *range = read_data_dir(head, optional + 112, count, directory).ok()?;
             }
         }
@@ -127,6 +129,12 @@ fn largest_without(start: u32, end: u32, needed: (u32, u32)) -> Option<(u32, u32
 /// names and tables anywhere, not only next to their directory.
 pub(super) fn sufficient(data: &[u8], info: &PeImageInfo) -> bool {
     imports(data, info).is_some() && exports(data, info).is_some() && tls(data, info).is_some()
+        && (info.is_dll || resources(data, info))
+}
+
+fn resources(data: &[u8], info: &PeImageInfo) -> bool {
+    let (rva, size) = info.resources;
+    rva == 0 || size == 0 || rva_to_file_offset(data, info, rva, size as usize).is_some()
 }
 
 fn imports(data: &[u8], info: &PeImageInfo) -> Option<()> {

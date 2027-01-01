@@ -18,6 +18,14 @@ void mainCRTStartup(void) {
         MsiGetFileVersionW(path, v, &nv, l, &nl) != 234 || nv != 9 || nl != 4 ||
         v[0] != '5' || v[1] || l[4])
         ExitProcess(2);
+    // The setup of Visual C++ 2008 asks for the version and looks for two more functions.
+    typedef U(__stdcall *Version)(U *);
+    Version version = (Version)GetProcAddress(m, "DllGetVersion");
+    U info[5] = {sizeof info};
+    if (!version || version(info) || info[1] != 5 || info[2] || info[3] < 7601 || info[4] != 2) ExitProcess(7);
+    info[0] = 12;
+    if (version(info) != 0x80070057) ExitProcess(8);
+    if (!GetProcAddress(m, "MsiSequenceW") || !GetProcAddress(m, "MsiSetFeatureStateW")) ExitProcess(9);
     nv = 32;
     if (MsiGetFileVersionW(path, v, &nv, 0, 0) || nv != 9)
         ExitProcess(3);

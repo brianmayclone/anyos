@@ -6,7 +6,7 @@
 Logs in, scrolls in a terminal and drags its window. After each step the picture
 on the screen is compared with the compositor's finished frame, pixel by pixel.
 --fault: the card copies wrongly or stops, and the desktop has to go on with the
-processor. --sizes changes the resolution with the program of screen_size.rs, which
+processor, also in another size. --sizes changes the resolution with the program of screen_size.rs, which
 asks as the Settings do. --bootloader is one whose third last entry starts with the driver
 ("verbose gpu=i915" instead of "bootlog gpu=i915", or with gpu=amdgpu). --sysroot is changed.
 """
@@ -18,6 +18,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
@@ -60,6 +62,14 @@ panic = "abort"
                          "-Zbuild-std-features=compiler-builtins-mem", "--", "-C", f"link-arg=-T{ROOT}/libs/stdlib/link.ld"],
                         [ROOT / "build/buildsystem/anyelf", "bin", work / "target/x86_64-anyos/release/screensize.elf", to]):
             subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, check=True)
+
+
+def fills_screen(file):
+    """Whether the wallpaper reaches the last row and the last column"""
+    with Image.open(file) as image:
+        picture = image.convert("RGB")
+    width, height = picture.size
+    return all(picture.crop(edge).getbbox() for edge in ((0, height - 1, width, height), (width - 1, 0, width, height)))
 
 
 def stage(args, folder):
@@ -147,13 +157,19 @@ def main():
                 break
             time.sleep(.5)
         shutil.copy(args.output / "screen.png", args.output / f"{step}.png")
+        if resized and args.fault in ("stop", "dead", "lose"):  # the card only knows the frame from before
+            follows = f"-> {resized}\n" in (args.output / "verify.log").read_text(errors="replace").replace("\r", "")
+            full = fills_screen(args.output / f"{step}.png")
+            print(f"{step}: the desktop {'has' if follows else 'does not have'} the new size and "
+                  f"{'fills' if full else 'does not fill'} the screen", flush=True)
+            return follows and full
         print(f"{step}: {line}", flush=True)
         if args.no_copy or args.fault in ("wrong", "hang"):  # the card no longer knows the frame
             return line.startswith(("desktop: nothing", "desktop: the finished frame is gone"))
         return line.startswith("desktop: 0 of ")
 
     args.adjust_qemu = adjust
-    good = True
+    good, resized = True, None
     try:
         while not socket.exists():
             linux_gui.check(model.poll() is None, "the model did not start")
@@ -202,7 +218,7 @@ def main():
                     guest.enter(f"screensize {width} {height}")
                     guest.wait(rb"SIZE %dx%d answer Some\(%d\)" % (width, height, answer), 30)
                     if answer == 0:
-                        size = f"{width}x{height}"
+                        size = resized = f"{width}x{height}"
                     time.sleep(4)
                     good &= look(f"size-{width}x{height}")
                     shown = [l for l in told.read_text().splitlines() if l.startswith("picture:")][-1]

@@ -2,6 +2,34 @@
 //! argv[0] comes from the independently resolved executable path.
 use alloc::{string::String, vec::Vec};
 
+/// What a new program sees as its command line.
+#[derive(Clone, Copy)]
+pub(crate) struct CommandLine<'a> {
+    /// The part behind the name of the program.
+    pub args: &'a str,
+    /// The whole line as CreateProcess received it. The program gets each
+    /// character of it, also spaces at the end and needless quotes. Some
+    /// look for the first space and give up without one.
+    pub exact: Option<&'a str>,
+}
+
+impl<'a> CommandLine<'a> {
+    pub(crate) fn of(args: &'a str) -> Self {
+        Self { args, exact: None }
+    }
+
+    pub(super) fn text(&self, image: &str) -> String {
+        self.exact.map_or_else(|| build_windows_command_line(image, self.args), String::from)
+    }
+}
+
+/// The line of a program that the user or ShellExecute starts. Like the shell
+/// of Windows it puts the path in quotes and a space behind it, also without
+/// arguments. Installers cut their own arguments out of it.
+fn build_windows_command_line(image_path: &str, args: &str) -> String {
+    alloc::format!("\"{}\" {}", image_path, args.trim())
+}
+
 /// Both command lines and the argument vectors of the CRT, laid out for
 /// `base`. The vectors have their own strings: programs may tokenize the
 /// buffers of GetCommandLine in place.

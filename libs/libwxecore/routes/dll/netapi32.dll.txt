@@ -1,3 +1,4 @@
+NetWkstaGetInfo=forward:wxegdi.dll!NetWkstaGetInfo
 NetUserGetInfo=forward:wxegdi.dll!NetUserGetInfo
 NetGetAadJoinInformation=forward:wxegdi.dll!NetGetAadJoinInformation
 NetUserAdd=forward:wxegdi.dll!NetUserAdd

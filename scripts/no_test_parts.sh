@@ -13,3 +13,13 @@ if grep -aq 'starts by itself in a test image' "$build/bootx64.efi"; then
     echo "$build/bootx64.efi is made for a test image" >&2
     exit 1
 fi
+shopt -s nullglob
+kernels=("$build"/kernel/*/release/anyos_kernel.elf)
+[[ ${#kernels[@]} != 0 ]] || { echo "$build has no kernel" >&2; exit 1; }
+for kernel in "${kernels[@]}"; do
+    # Written by kernel/build.rs
+    if switches=$(grep -aoEm1 'Kernel only for tests: [a-z0-9, -]+' "$kernel"); then
+        echo "$kernel: $switches" >&2
+        exit 1
+    fi
+done

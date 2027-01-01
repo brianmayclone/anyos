@@ -343,7 +343,13 @@ impl Pointer {
 
     /// Returns (x, y, scroll, buttons). Only tablets use absolute positions.
     pub fn decode(&mut self, data: &[u8], screen: (u32, u32)) -> Option<(i32, i32, i32, u8)> {
-        if data.len() < self.bytes() || (self.id != 0 && data[0] != self.id) {
+        if self.id != 0 && data.first() != Some(&self.id) {
+            return None;
+        }
+        // A short report from this collection may hide a lift. Reports
+        // from other collections can be shorter without breaking contact.
+        if data.len() < self.bytes() {
+            self.reset_motion();
             return None;
         }
         let data = &data[usize::from(self.id != 0)..];
@@ -414,8 +420,10 @@ mod tests {
         assert_eq!(sample(&[3, 3, 20, 0, 50, 0]), Some((0, 0, 0, 0)));
         assert_eq!(sample(&[3, 7, 20, 0, 50, 0]), Some((0, 0, 0, 1)));
         assert_eq!(sample(&[4, 0, 0, 0, 0, 0]), None);
-        assert_eq!(sample(&[3, 0, 0]), None);
         assert_eq!(sample(&[3, 3, 22, 0, 47, 0]), Some((2, -3, 0, 0)));
+        assert_eq!(sample(&[3, 0, 0]), None);
+        assert_eq!(sample(&[3, 3, 90, 0, 47, 0]), Some((0, 0, 0, 0)));
+        assert_eq!(sample(&[3, 3, 92, 0, 44, 0]), Some((2, -3, 0, 0)));
         assert_eq!(sample(&[3, 0, 0, 0, 0, 0]), Some((0, 0, 0, 0)));
         assert_eq!(sample(&[3, 3, 110, 0, 50, 0]), Some((0, 0, 0, 0)));
         p.reset_motion();

@@ -39,6 +39,9 @@ impl NetworkDriver for Adapter {
     fn driver_name(&self) -> &str {
         "8139cp"
     }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        Some(self.bdf)
+    }
     fn get_mac(&self) -> [u8; 6] {
         core::array::from_fn(|i| unsafe { inb(self.io + i as u16) })
     }

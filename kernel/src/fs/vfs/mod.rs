@@ -10,7 +10,7 @@ pub(crate) mod protected;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
-pub(crate) use protected::{fixed_place, shared_library, system_image, RDPD, SCREENSHOT, VNCD};
+pub(crate) use protected::{fixed_place, linux_software, shared_library, system_image, RDPD, SCREENSHOT, SETTINGS, VNCD};
 pub(crate) use protected::{AXE_HOST, LXEGUI, MXE_HOST_TOOL};
 pub(crate) use protected::{DOCK, DRIVER_ASSISTANCE, NOTIFYD, SESSIONHOST, VDAGENT};
 mod mounts;
@@ -19,6 +19,7 @@ mod esp;
 mod fat_drive;
 mod smb;
 mod extent;
+pub(crate) mod prefetch;
 #[cfg(feature = "kunit")]
 pub(crate) mod extent_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
@@ -41,6 +42,23 @@ pub(crate) use follow::link_root;
 pub(crate) use links::shown_owner;
 #[cfg(feature = "kunit")]
 pub(crate) mod follow_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod home_links_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod open_change_test;
+#[cfg(feature = "kunit")]
+pub(crate) mod rename_new_test;
+mod rename_ways;
+pub(crate) use rename_ways::rename_new;
+use rename_ways::{rename_description, still_named};
+mod new_names;
+mod open_change;
+pub(crate) use open_change::{real_name, set_open_times};
+use open_change::Opened;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod installed;
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) mod installed_test;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -312,13 +330,19 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
     // entry_dirty is false. Compare against the read-side `open-resolve ... size=`
     // log to localize 0-byte files to the write side (commits 0 / skips) vs the
     // read side (commits N, reads back 0).
-    crate::serial_verbose_println!(
-        "[exfat-commit] path={} size={} entry_dirty={} durable={}",
-        commit.path,
-        commit.size,
-        commit.entry_dirty,
-        commit.durable
-    );
+    if crate::drivers::serial::is_verbose() && !crate::drivers::serial::busy() {
+        let left_out = crate::drivers::serial::take_left_out();
+        if left_out != 0 {
+            crate::serial_println!("[exfat-commit] {} lines left out", left_out);
+        }
+        crate::serial_println!(
+            "[exfat-commit] path={} size={} entry_dirty={} durable={}",
+            commit.path,
+            commit.size,
+            commit.entry_dirty,
+            commit.durable
+        );
+    }
     let mut exfat = commit.driver.lock_inner();
     let store = |exfat: &mut crate::fs::exfat::ExFatFs, parent, name: &str| {
         if commit.entry_dirty {
@@ -1753,10 +1777,10 @@ fn prepare_detached_rename(
     }
 }
 
-fn execute_detached_rename(plan: DetachedRename) -> Result<(), FsError> {
+fn execute_detached_rename(plan: DetachedRename, replace: bool) -> Result<(), FsError> {
     match plan.backend {
         DetachedRenameBackend::ExFat(driver) => {
-            Filesystem::rename(driver.as_ref(), &plan.old_path, &plan.new_path)
+            driver.rename_entry_of(&plan.old_path, &plan.new_path, replace)
         }
     }
 }
@@ -2108,33 +2132,6 @@ impl ResolvedEntry {
     pub(crate) fn accepts_change(&self, needed: u16) -> bool {
         enter::permits(self, needed)
     }
-
-    /// The rights of something new in this folder. Native programs name none,
-    /// and it is open to all. In a folder that everybody shares, like `/tmp`,
-    /// only its owner may change it, as the sticky bit already keeps its name.
-    pub(crate) fn mode_of_new(&self, mode: Option<u16>) -> u16 {
-        use crate::fs::permissions::{posix::sticky, DEFAULT_MODE};
-        mode.unwrap_or(if sticky(self.mode) { 0xF11 } else { DEFAULT_MODE })
-    }
-
-    /// Whom a new name in this folder belongs to. What LXE installs belongs to
-    /// root. Its helpers still have to set the modes of their own files. A
-    /// folder of approved Windows installations passes on its owner to what
-    /// root adds. It was read together with the folder under the lock of the
-    /// volume, so nobody can put something else in its place. This counts only
-    /// on the volume of the `system`: a removable drive can name any owner.
-    pub(crate) fn owner_of_new(&self, system: bool) -> (u16, u16) {
-        use crate::task::{scheduler, users::windows_setup};
-        if self.maintained && !scheduler::current_thread_abi().is_linux() {
-            return (0, 0);
-        }
-        if system && windows_setup::keeps(self.uid, self.mode) && scheduler::current_thread_is_root()
-            && windows_setup::available()
-        {
-            return (windows_setup::UID, windows_setup::GID);
-        }
-        (scheduler::current_thread_uid(), scheduler::current_thread_gid())
-    }
 }
 
 /// Initialize the VFS, reserving file descriptors 0-2 for stdin/stdout/stderr.
@@ -2476,7 +2473,7 @@ pub(crate) fn open_registry(path: &str, flags: FileFlags) -> Result<FileDescript
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn resize_registry(path: &str, size: u64) -> Result<(), FsError> {
     let _internal = enter::Internal::begin();
-    truncate_backing(path, size)
+    truncate_backing(path, size, None)
 }
 /// Whether this is the volume that the system runs from
 pub(crate) fn system_volume(fs: &ExFatFs) -> bool {
@@ -2519,7 +2516,7 @@ pub(crate) fn open_readable(path: &str) -> Result<FileDescriptor, FsError> {
 fn open_routed(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
-    confined::open(path, &flags)?;
+    let required = if confined::open(path, &flags)? { 0 } else { required };
     confinement::open(path, flags.write || flags.create || flags.truncate || flags.append)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
@@ -3771,8 +3768,8 @@ fn execute_detached_read(plan: &DetachedRead, buf: &mut [u8]) -> Result<usize, F
             DetachedReadBackend::Fat(drive) => drive.lock().read(plan.inode, plan.size as u32, offset, chunk),
             DetachedReadBackend::Esp(driver) => {
                 let driver = driver.lock();
-                let fs = driver.reader();
                 let rel = esp::relative(&plan.path)?;
+                let fs = driver.reader(rel)?;
                 if fs.lookup(rel)?.0 != plan.inode {
                     return Err(FsError::BadFd);
                 }
@@ -5243,6 +5240,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
             if let Some(name) = mp.path.strip_prefix(folder) {
                 if !name.contains('/') && !name.is_empty() {
                     entries.push(DirEntry {
+                        atime: 0,
                         mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
@@ -5322,6 +5320,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
                 let mut out = Vec::with_capacity(entries.len());
                 for e in entries {
                     out.push(DirEntry {
+                        atime: 0,
                         mtime_nsec: 0,
                         mtime: 0,
                         dos_attrs: 0,
@@ -5441,6 +5440,7 @@ fn add_virtual_root_entries_snapshot(
 ) {
     if add_boot && !entries.iter().any(|e| e.name == "boot") {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
@@ -5455,6 +5455,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_dev {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
@@ -5469,6 +5470,7 @@ fn add_virtual_root_entries_snapshot(
     }
     if add_mnt {
         entries.push(DirEntry {
+            atime: 0,
             mtime_nsec: 0,
             mtime: 0,
             dos_attrs: 0,
@@ -5721,22 +5723,10 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(None, old_path, new_path)
+    rename_file(None, old_path, new_path, true)
 }
 
-/// Rename the file behind an open description, on exFAT only. The check of its
-/// name and the rename happen under the same gates, as every rename and
-/// removal of a name takes them.
-fn rename_description(id: FileDescriptor, old_path: &str, new_path: &str) -> Result<(), FsError> {
-    rename_file(Some(id), old_path, new_path)
-}
-
-fn still_named(id: FileDescriptor, path: &str) -> bool {
-    vfs_lock().as_ref().and_then(|state| state.open_files.get(id as usize)?.as_ref())
-        .is_some_and(|file| !file.name_gone() && file.name().eq_ignore_ascii_case(path))
-}
-
-fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> Result<(), FsError> {
+fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str, replace: bool) -> Result<(), FsError> {
     confined::change(old_path)?;
     confined::change(new_path)?;
     confinement::rename(old_path, new_path)?;
@@ -5765,7 +5755,8 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
         return Err(FsError::PermissionDenied);
     }
     if let Some(result) = links::rename(old_path, new_path) {
-        return if open.is_some() { Err(FsError::NotSupported) } else { result };
+        // Two names of one file: the new one is not free.
+        return if open.is_some() { Err(FsError::NotSupported) } else if replace { result } else { result.and(Err(FsError::AlreadyExists)) };
     }
     sync_open_exfat_path(old_path, Reach::Disk)?;
     sync_open_exfat_path(new_path, Reach::Disk)?;
@@ -5775,17 +5766,16 @@ fn rename_file(open: Option<FileDescriptor>, old_path: &str, new_path: &str) -> 
             return Err(FsError::PermissionDenied);
         }
         #[cfg(target_arch = "x86_64")]
-        let _leaving = (!old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
-        execute_detached_rename(plan)?;
+        let _leaving = (replace && !old_path.eq_ignore_ascii_case(new_path)).then(|| shm::content_leaves(new_path));
+        execute_detached_rename(plan, replace)?;
         retarget_open_exfat_paths_after_rename(old_path, new_path);
         return Ok(());
     }
-    if open.is_some() {
+    if open.is_some() || !replace {
         return Err(FsError::NotSupported);
     }
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
-
 
     // --- FUSE rename (same-mount only) -----------------------------------
     let fuse_old = enter_submount(old_path, &state.mount_points)
@@ -6346,14 +6336,18 @@ static NEXT_COOKIE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU6
 
 /// Identify the open file description, not its reusable slot or path.
 /// The cookie is shared by dup and fork and retired with the description.
+fn identify(file: &mut OpenFile) -> u64 {
+    if file.lock_cookie == 0 {
+        file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+    file.lock_cookie
+}
+
 pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string::String, u64, bool)> {
     let mut vfs = vfs_lock();
     let file = vfs.as_mut()?.open_files.get_mut(slot as usize)?.as_mut()?;
     if file.refcount == 0 { return None; }
-    if file.lock_cookie == 0 {
-        file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-    }
-    Some((String::from(file.name()), file.lock_cookie, file.flags.write))
+    Some((String::from(file.name()), identify(file), file.flags.write))
 }
 
 /// Temporarily retain the same description when extending an existing
@@ -6525,19 +6519,19 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    links::following(path, |path| truncate_backing(path, new_size))
+    links::following(path, |path| truncate_backing(path, new_size, None))
 }
 
-fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+fn truncate_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     #[cfg(target_arch = "x86_64")]
     mapped::finish(path);
-    resize_backing(path, new_size)?;
+    resize_backing(path, new_size, opened)?;
     #[cfg(target_arch = "x86_64")]
     file_pages::truncated(path, new_size);
     Ok(())
 }
 
-fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(), FsError> {
     // Flush every open writer's append buffer for this path BEFORE mutating the
     // directory entry / FAT chain — exactly as rename/stat/read_at already do.
     // Without this, a writer that still holds an unflushed append buffer (with a
@@ -6549,6 +6543,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
         = prepare_detached_stat(path, true)
     {
         let _gate = extent::gate(path);
+        opened.map_or(Ok(()), |opened| opened.check())?;
         extent::settle(path)?;
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
@@ -6651,15 +6646,15 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             let object = file.path.clone();
             drop(vfs);
             protected::descriptor(slot_id)?;
-            return truncate_backing(&object, new_size);
+            return truncate_backing(&object, new_size, None);
         }
         (file.path.clone(), file.fs_id, file.mount_pin.clone())
     };
 
-    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
     if matches!(fs_id, 3 | 6) {
-        return Ok(()); // Already updated all matching descriptions.
+        return open_change::truncate(slot_id, path, new_size);
     }
+    truncate_to(&tmpfs::disk_name(path.clone(), pin)?, new_size)?;
 
     let mut vfs = vfs_lock();
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
@@ -7711,13 +7706,14 @@ pub(crate) fn set_times(
     if let Some((drive, rest)) = fat_drive::volume(path) {
         return fat_drive::set_times(&drive, path, rest, change);
     }
-    with_attributes(path, |path| set_stored_times(path, change, checked_permissions))
+    with_attributes(path, |path| set_stored_times(path, change, Some(checked_permissions), None))
 }
 
 fn set_stored_times(
     path: &str,
     change: TimeUpdate,
-    checked_permissions: (u16, u16, u16),
+    checked_permissions: Option<(u16, u16, u16)>,
+    opened: Option<Opened>,
 ) -> Result<FileTimes, FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false)
@@ -7730,6 +7726,8 @@ fn set_stored_times(
     // A later close must not overwrite an explicit mtime with the timestamp
     // of an earlier buffered write. No global VFS lock during disk I/O.
     sync_open_exfat_path(path, Reach::Others)?;
+    let _gate = opened.is_some().then(|| extent::gate(path));
+    opened.map_or(Ok(()), |opened| opened.check())?;
     let times = driver.lock_inner().set_times(&relative, change, checked_permissions)?;
     let mut vfs = vfs_lock();
     if let Some(state) = vfs.as_mut() {

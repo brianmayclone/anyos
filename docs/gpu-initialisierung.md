@@ -543,8 +543,10 @@ Generationen bleiben beim Prozessor.
 Bevor der Desktop die Karte nutzt, kopiert der Kernel ein Muster und vergleicht es. Flächen unter
 32 KiB kopiert immer der Prozessor. Ist das Muster falsch oder braucht eine Kopie länger als eine
 Sekunde, kopiert der Prozessor bis zum nächsten Start alles, der Compositor merkt davon nur die
-Pause. Lässt sich eine hängende Kopiereinheit nicht neu starten, legt amdgpu hier nur sie still.
-Die ganze Karte zurückzusetzen, wie unter Linux, würde das Bild abschalten.
+Pause. Gibt die Karte den Bildspeicher danach nicht mehr frei, bleibt er bei einem Wechsel der
+Auflösung belegt, und der Compositor zeichnet in einen neuen. Lässt sich eine hängende
+Kopiereinheit nicht neu starten, legt amdgpu hier nur sie still. Die ganze Karte zurückzusetzen,
+wie unter Linux, würde das Bild abschalten.
 
 ```bash
 python3 tests/drivers/desktop_copy.py --card amd --sysroot DIR --bootloader FILE --output DIR

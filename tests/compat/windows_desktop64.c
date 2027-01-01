@@ -36,7 +36,7 @@ int _fltused = 1;
 static int near(double a, double b) { double d = a - b; return d < 1e-12 && d > -1e-12; }
 IMPORT H CreateFileW(const W *, U, U, void *, U, U, H);
 IMPORT int CloseHandle(H), GetFileInformationByHandle(H, U *);
-IMPORT U NtQueryVolumeInformationFile(H, uint64_t *, void *, U, U);
+IMPORT U NtQueryVolumeInformationFile(H, uint64_t *, void *, U, U), NtQueryInformationFile(H, uint64_t *, void *, U, U);
 IMPORT void *VirtualAlloc(void *, uint64_t, U, U);
 IMPORT int VirtualFree(void *, uint64_t, U);
 IMPORT U GetLastError(void);
@@ -69,6 +69,19 @@ static U volume(void) {
     if (NtQueryVolumeInformationFile(f, io, size, sizeof size, 3) || !size[0] || size[1] > size[0]) return 63;
     if (NtQueryVolumeInformationFile(f, io, data, 16, 5) != 0x80000005u || data[2] != 8) return 64;
     if (NtQueryVolumeInformationFile(f, io, data, 4, 1) != 0xc0000004u) return 65;
+    // Node.js asks for all at once and takes a name that is cut off as success.
+    U all[80], cut[27];
+    all[79] = cut[26] = 0x55aa;
+    if (NtQueryInformationFile(f, io, all, 316, 18) || all[8] != info[0] || all[12] != info[9] || all[13] != info[8] ||
+        all[14] != info[10] || all[15] >> 8 || all[16] != info[12] || all[24] != 60 || io[1] != 160 ||
+        *(W *)(all + 25) != '\\' || all[79] != 0x55aa) return 67;
+    if (NtQueryInformationFile(f, io, cut, 104, 18) != 0x80000005u || cut[24] != 60 || cut[26] != 0x55aa) return 68;
+    if (NtQueryInformationFile(f, io, all, 103, 18) != 0xc0000004u || NtQueryInformationFile(f, io, all, 40, 4) ||
+        all[8] != info[0] || NtQueryInformationFile(f, io, all, 24, 5) || all[2] != info[9]) return 69;
+    CloseHandle(f);
+    if (NtQueryInformationFile(f, io, all, 316, 18) >> 30 != 3) return 74;
+    f = CreateFileW(L"C:\\Windows", 0x80, 7, NULL, 3, 0x2000000, 0);
+    if (f == UINTPTR_MAX || NtQueryInformationFile(f, io, all, 316, 18) || !(all[8] & 16) || all[15] >> 8 != 1) return 75;
     CloseHandle(f);
     return NtQueryVolumeInformationFile(f, io, data, sizeof data, 1) >> 30 == 3 ? 0 : 66;
 }

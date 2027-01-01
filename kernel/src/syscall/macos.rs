@@ -34,6 +34,8 @@ const NEW_NAMESPACES: u64 = 0x7e02_0000;
 /// Vulkan of the graphics card, see `syscall::vulkan`. The host has a driver of
 /// its own for the processor and asks only for a card.
 const GRAPHICS: u64 = 0x4159_564e;
+/// `aos`, see `handlers::commands`
+const COMMANDS: u64 = 0x4159_434d;
 
 /// The file that tells programs which name server the network has. macOS
 /// keeps it up to date, so it is made from the configuration on each access.
@@ -83,7 +85,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         42..=52 | 54 | 55 | 288 => 0, // the socket call decided
         56 if a1 & NEW_NAMESPACES != 0 => return None,
         56 if a1 & THREAD_CALL != 0 => CAP_THREAD,
-        56..=59 | 62 | 141 => CAP_PROCESS,
+        56..=59 | 62 | 141 | COMMANDS => CAP_PROCESS,
         _ => return None,
     })
 }

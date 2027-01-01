@@ -18,28 +18,26 @@ fn perm_path(uid: u16, app_id: &str) -> String {
 /// Ensure the directory `/System/users/perm/{uid}/` exists, creating
 /// intermediate directories as needed.
 ///
-/// Each level is created explicitly and errors are swallowed only for
-/// AlreadyExists — a missing parent (e.g. a read-only / not-yet-mounted
-/// `/System`) is logged so the downstream `write_stored_perms` NotFound
-/// failure has an obvious breadcrumb instead of failing silently.
+/// An ordinary account may not create anything in `/System`, also not a folder
+/// that is there already, so only a missing folder is created. A failure, such
+/// as with a read-only `/System`, is logged, as the file cannot be written then.
 fn ensure_perm_dir(uid: u16) {
-    for dir in ["/System/users", "/System/users/perm"] {
+    let own = format!("/System/users/perm/{}", uid);
+    for dir in ["/System/users", "/System/users/perm", &own] {
+        if is_folder(dir) {
+            continue;
+        }
         match vfs::mkdir(dir) {
-            Ok(_) => {}
-            Err(crate::fs::vfs::FsError::AlreadyExists) => {}
+            Ok(_) | Err(vfs::FsError::AlreadyExists) => {}
             Err(e) => {
                 crate::serial_println!("PERM: ensure_perm_dir: mkdir('{}') failed: {:?}", dir, e);
             }
         }
     }
-    let dir = format!("/System/users/perm/{}", uid);
-    match vfs::mkdir(&dir) {
-        Ok(_) => {}
-        Err(crate::fs::vfs::FsError::AlreadyExists) => {}
-        Err(e) => {
-            crate::serial_println!("PERM: ensure_perm_dir: mkdir('{}') failed: {:?}", dir, e);
-        }
-    }
+}
+
+fn is_folder(path: &str) -> bool {
+    vfs::stat(path).is_ok_and(|s| s.file_type == crate::fs::file::FileType::Directory)
 }
 
 /// Whether a bundle lies in a folder of the system. Bundles elsewhere, such as
@@ -77,6 +75,10 @@ pub fn read_stored_perms(uid: u16, app_id: &str) -> Option<CapSet> {
 /// the grant, as the switches in Settings do.
 /// Returns `true` on success.
 pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet) -> bool {
+    write_labelled(uid, app_id, granted, asked, "")
+}
+
+fn write_labelled(uid: u16, app_id: &str, granted: CapSet, asked: CapSet, label: &str) -> bool {
     let _internal = vfs::enter::Internal::begin();
     let before = read_decision(uid, app_id).and_then(|d| d.asked);
     ensure_perm_dir(uid);
@@ -84,6 +86,9 @@ pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet
     let mut content = format!("granted=0x{:x}\n", granted);
     if asked != 0 || before.is_some() {
         content += &format!("asked=0x{:x}\n", asked | before.unwrap_or(0));
+    }
+    if !label.is_empty() {
+        content += &format!("label={label}\n");
     }
     let flags = FileFlags {
         read: true,
@@ -128,6 +133,20 @@ pub fn write_stored_perms(uid: u16, app_id: &str, granted: CapSet, asked: CapSet
     }
 }
 
+/// The user lets this program start commands of anyOS from now on.
+/// `label` is one line that tells it from others with the same name.
+pub(crate) fn allow_commands(uid: u16, app_id: &str, label: &str) -> bool {
+    let granted = read_stored_perms(uid, app_id).unwrap_or(0);
+    let asked = super::commands::CAP_COMMANDS;
+    // The same program before an update
+    for (old, caps, name) in list_apps_with_perms(uid) {
+        if name == label && old != app_id && caps == asked {
+            delete_stored_perms(uid, &old);
+        }
+    }
+    write_labelled(uid, app_id, granted | asked, asked, label)
+}
+
 /// Delete stored permissions for (uid, app_id). Returns `true` if the file was deleted.
 pub fn delete_stored_perms(uid: u16, app_id: &str) -> bool {
     let _internal = vfs::enter::Internal::begin();
@@ -136,8 +155,8 @@ pub fn delete_stored_perms(uid: u16, app_id: &str) -> bool {
 }
 
 /// List all app IDs with stored permissions for a given uid.
-/// Returns a vector of `(app_id, granted_caps)` pairs.
-pub fn list_apps_with_perms(uid: u16) -> Vec<(String, CapSet)> {
+/// Returns a vector of `(app_id, granted_caps, label)`. Most have no label.
+pub fn list_apps_with_perms(uid: u16) -> Vec<(String, CapSet, String)> {
     let _internal = vfs::enter::Internal::begin();
     let dir = format!("/System/users/perm/{}", uid);
     let entries = match vfs::read_dir(&dir) {
@@ -149,8 +168,11 @@ pub fn list_apps_with_perms(uid: u16) -> Vec<(String, CapSet)> {
     for entry in &entries {
         if entry.file_type == crate::fs::file::FileType::Regular {
             let app_id = &entry.name;
-            if let Some(granted) = read_stored_perms(uid, app_id) {
-                result.push((app_id.clone(), granted));
+            let Ok(data) = vfs::read_file_to_vec(&perm_path(uid, app_id)) else { continue };
+            let text = core::str::from_utf8(&data).unwrap_or("");
+            if let Some(decision) = parse_decision(text) {
+                let label = text.lines().find_map(|line| line.strip_prefix("label=")).unwrap_or("");
+                result.push((app_id.clone(), decision.granted, label.into()));
             }
         }
     }

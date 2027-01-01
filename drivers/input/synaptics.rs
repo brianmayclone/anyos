@@ -6,11 +6,8 @@
 //!
 //! Whatever is not understood leaves the touchpad the simple mouse it was.
 
-/// The commands of a PS/2 device, each with its acknowledgement.
-pub(crate) trait Port {
-    fn send(&mut self, byte: u8) -> Option<()>;
-    fn reply(&mut self) -> Option<u8>;
-}
+use super::touch::{Event, Hand};
+use super::{Answers, Port};
 
 /// Four times two bits, as the argument of "set resolution".
 fn special(port: &mut impl Port, value: u8) -> Option<()> {
@@ -24,7 +21,7 @@ fn special(port: &mut impl Port, value: u8) -> Option<()> {
 fn query(port: &mut impl Port, what: u8) -> Option<[u8; 3]> {
     special(port, what)?;
     port.send(0xe9)?;
-    Some([port.reply()?, port.reply()?, port.reply()?])
+    port.replies()
 }
 
 const IDENTITY: u8 = 0x47;
@@ -45,22 +42,38 @@ pub(crate) struct Pad {
 
 /// The questions by which touchpads tell what they are: this one, and for
 /// others "scale 1:1" three times. A simple mouse answers with its settings.
-pub(crate) fn ask(port: &mut impl Port) -> [Option<[u8; 3]>; 2] {
+pub(crate) fn ask(port: &mut impl Port) -> Answers {
     let first = query(port, 0);
     if first.is_none_or(|a| version(a).is_some()) {
         return [first, None];
     }
     let mut other = || {
-        for byte in [0xe6, 0xe6, 0xe6, 0xe9] {
+        // Reporting has to be off, or ELAN touchpads do not understand it.
+        for byte in [0xf5, 0xe6, 0xe6, 0xe6, 0xe9] {
             port.send(byte)?;
         }
-        Some([port.reply()?, port.reply()?, port.reply()?])
+        port.replies()
     };
     [first, other()]
 }
 /// Major and minor, if it is one of these.
 pub(crate) fn version([minor, id, major]: [u8; 3]) -> Option<(u8, u8)> {
     (id == IDENTITY).then_some((major & 15, minor))
+}
+
+/// Whether it can go to the SMBus, and what has to be known there: if the whole
+/// surface is a button, and if the buttons of the stick are wired to it.
+pub(crate) fn on_smbus(port: &mut impl Port, version: (u8, u8)) -> Option<(bool, bool)> {
+    let able = query(port, 2)?[0];
+    if able & 0x80 == 0 || able >> 4 & 7 < 4 {
+        return None;
+    }
+    let [first, second, _] = query(port, 0x0c)?;
+    if second & 0x40 == 0 {
+        return None;
+    }
+    let stick = version >= (7, 5) && query(port, 1)?[0] & 2 != 0 && query(port, 0x10)?[0] & 1 != 0;
+    Some((first & 0x10 != 0 || second & 1 != 0, stick))
 }
 
 /// Switches it over. After None the caller has to restore the defaults.
@@ -143,50 +156,24 @@ impl Stream {
     }
 }
 
-const LEFT: u8 = 1;
-const RIGHT: u8 = 2;
-const MIDDLE: u8 = 4;
 /// Pressure of a finger that arrives, and of one that is still there
 const ARRIVES: u8 = 30;
 const STAYS: u8 = 25;
-/// Units by which a resting finger trembles
-const TREMBLE: i32 = 6;
-const TAP_MS: u32 = 180;
-
-#[derive(Clone, Copy, Debug)]
-struct Touch {
-    began: u32,
-    /// Position without the trembling, and the one where it began
-    at: (i32, i32),
-    start: (i32, i32),
-    fingers: u8,
-    most: u8,
-    moved: bool,
-}
-
-/// What the fingers mean.
+/// What the packets say about the fingers.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Fingers {
     pad: Pad,
-    touch: Option<Touch>,
+    hand: Hand,
     palm: bool,
-    rest: i32,
-    /// Buttons of the surface and of the stick
-    surface: u8,
+    /// Buttons of the stick, which come in packets of either kind
     keys: u8,
     stick: u8,
 }
 
-/// Right, down, wheel, buttons
-pub(crate) type Event = (i32, i32, i32, u8);
-
 impl Fingers {
     pub fn new(pad: Pad) -> Self {
-        Self { pad, touch: None, palm: false, rest: 0, surface: 0, keys: 0, stick: 0 }
-    }
-
-    fn buttons(&self) -> u8 {
-        self.surface | self.keys | self.stick
+        let size = (pad.high.0 - pad.low.0, pad.high.1 - pad.low.1);
+        Self { pad, hand: Hand::new(size, pad.clickpad), palm: false, keys: 0, stick: 0 }
     }
 
     /// At most two events, because a tap is a button that goes down and up.
@@ -199,7 +186,7 @@ impl Fingers {
                 if p[1] & 0xc8 == 8 {
                     self.stick = p[1] & 7;
                     let sign = |bit: u8, byte: u8| i32::from(byte) - if p[1] & bit != 0 { 256 } else { 0 };
-                    event((sign(0x10, p[4]), -sign(0x20, p[5]), 0, self.buttons()));
+                    event((sign(0x10, p[4]), -sign(0x20, p[5]), 0, self.hand.surface() | self.keys | self.stick));
                 }
                 return;
             }
@@ -218,71 +205,21 @@ impl Fingers {
         }
         let x = i32::from(low.0) | i32::from(p[1] & 15) << 8 | i32::from(p[3] & 0x10) << 8;
         let y = i32::from(low.1) | i32::from(p[1] >> 4) << 8 | i32::from(p[3] & 0x20) << 7;
-        let here = (x.clamp(self.pad.low.0, self.pad.high.0), self.pad.high.1 - y.clamp(self.pad.low.1, self.pad.high.1));
-        let size = (self.pad.high.0 - self.pad.low.0, self.pad.high.1 - self.pad.low.1);
+        let here = (x.clamp(self.pad.low.0, self.pad.high.0) - self.pad.low.0, self.pad.high.1 - y.clamp(self.pad.low.1, self.pad.high.1));
         // A palm cancels a tap. Its edge can look like a new finger
         // before pressure falls, so ignore motion until the contact ends.
         if width >= 13 || self.palm {
-            self.touch = None;
+            self.hand.forget();
             self.palm = pressure >= STAYS;
         }
         let fingers = match width {
             _ if self.palm => 0,
-            _ if pressure < if self.touch.is_some() { STAYS } else { ARRIVES } => 0,
+            _ if pressure < if self.hand.touching() { STAYS } else { ARRIVES } => 0,
             0 => 2,
             1 => 3,
             _ => 1,
         };
-        let pressed = if self.pad.clickpad { (p[0] ^ p[3]) & 1 != 0 } else { p[0] & 3 != 0 };
-        self.surface = match () {
-            _ if !pressed => 0,
-            _ if !self.pad.clickpad => p[0] & 3,
-            // It stays what it was when the surface went down.
-            _ if self.surface != 0 => self.surface,
-            _ if fingers >= 2 => RIGHT,
-            _ if fingers == 1 && here.1 > size.1 * 85 / 100 && here.0 > (self.pad.low.0 + self.pad.high.0) / 2 => RIGHT,
-            _ => LEFT,
-        };
-
-        let old = self.touch.take();
-        if fingers == 0 {
-            self.rest = 0;
-            let tap = old.filter(|t| !t.moved && !pressed && now.wrapping_sub(t.began) <= TAP_MS);
-            if let Some(t) = tap {
-                let button = [LEFT, RIGHT, MIDDLE][usize::from(t.most.clamp(1, 3)) - 1];
-                event((0, 0, 0, self.buttons() | button));
-            }
-            return event((0, 0, 0, self.buttons()));
-        }
-        let mut t = old.unwrap_or(Touch { began: now, at: here, start: here, fingers, most: fingers, moved: false });
-        t.most = t.most.max(fingers);
-        t.moved |= pressed;
-        let (mut right, mut down, mut wheel) = (0, 0, 0);
-        if t.fingers != fingers {
-            // The position may now be that of another finger.
-            (t.fingers, t.at, t.start) = (fingers, here, here);
-            self.rest = 0;
-        } else {
-            let calm = |old: i32, new: i32| old + (new - old - TREMBLE).max(0) + (new - old + TREMBLE).min(0);
-            let next = (calm(t.at.0, here.0), calm(t.at.1, here.1));
-            t.moved |= (next.0 - t.start.0).abs() > size.0 / 40 || (next.1 - t.start.1).abs() > size.1 / 25;
-            // From the edge, so that nothing is lost between the pixels.
-            let pixel = |at: (i32, i32)| {
-                let of = |at: i32, size: i32, pixels: u32| (i64::from(at) * i64::from(pixels) / i64::from(size)) as i32;
-                (of(at.0 - self.pad.low.0, size.0, screen.0), of(at.1, size.1, screen.1))
-            };
-            let (from, to) = (pixel(t.at), pixel(next));
-            t.at = next;
-            if fingers == 1 || pressed {
-                (right, down) = (to.0 - from.0, to.1 - from.1);
-            } else if fingers == 2 {
-                let step = (screen.1 / 32).clamp(8, 128) as i32;
-                let way = to.1 - from.1 + self.rest;
-                wheel = (way / step).clamp(-8, 8);
-                self.rest = way % step;
-            }
-        }
-        self.touch = Some(t);
-        event((right, down, wheel, self.buttons()));
+        let pressed = if self.pad.clickpad { (p[0] ^ p[3]) & 1 } else { p[0] & 3 };
+        self.hand.frame(fingers, here, pressed, self.keys | self.stick, now, screen, event);
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Events of the firmware on their way to the desktop: buttons, lid, power
 //! adapter and special keys. `drivers/platform/acpi_events.h` recognizes them.
+use super::watch;
 use crate::{
     arch::x86::{ioapic, irq, pit},
     fs::vfs,
@@ -8,22 +9,23 @@ use crate::{
     task::scheduler,
 };
 use alloc::collections::VecDeque;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Numbers of `acpi_events.h`. The desktop gets them unchanged.
-const POWER_BUTTON: u32 = 1;
-const SLEEP_BUTTON: u32 = 2;
+pub(crate) const POWER_BUTTON: u32 = 1;
+pub(crate) const SLEEP_BUTTON: u32 = 2;
 pub(crate) const LID: u32 = 3;
 const ADAPTER: u32 = 4;
 const BATTERY: u32 = 5;
 const BRIGHTNESS_UP: u32 = 6;
 const BRIGHTNESS_DOWN: u32 = 7;
+const WIRELESS: u32 = 9;
 const UNKNOWN: u32 = 18;
 /// Only for the kernel
 const SPEEDS: u32 = 19;
 
 extern "C" {
-    fn anyos_sci();
+    fn anyos_sci() -> u32;
     fn anyos_run_work() -> u32;
     fn anyos_events_start() -> u32;
     fn anyos_events_summary() -> u32;
@@ -38,12 +40,23 @@ static LIMIT: AtomicBool = AtomicBool::new(false);
 static PENDING: AtomicBool = AtomicBool::new(false);
 static WORKER: AtomicU32 = AtomicU32::new(0);
 static LID_STATE: AtomicU32 = AtomicU32::new(0);
-/// Direction and time of the last brightness key. Some computers report one
+/// The last brightness or radio key and its time. Some computers report one
 /// press in two ways.
 static LAST_KEY: Spinlock<(u32, u64)> = Spinlock::new((0, 0));
+/// The same for the power button. Without this, the second report would count
+/// as a press of its own after the first one has woken the computer.
+static LAST_POWER: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn repeated(last: &AtomicU64, now: u64) -> bool {
+    let now = now.max(1);
+    let before = last.swap(now, Ordering::AcqRel);
+    before != 0 && now.saturating_sub(before) < 100
+}
 
 pub(crate) fn wake() {
     anyos_power_wake();
+}
+pub(super) fn worker() -> u32 {
+    WORKER.load(Ordering::Acquire)
 }
 /// Does the power worker carry out requests?
 pub(crate) fn ready() -> bool {
@@ -59,7 +72,7 @@ extern "C" fn anyos_power_wake() {
     }
 }
 fn interrupt(_: u8) {
-    unsafe { anyos_sci() }
+    watch::WATCH.interrupt(unsafe { anyos_sci() } != 0);
 }
 #[no_mangle]
 extern "C" fn anyos_connect_sci() {
@@ -73,10 +86,24 @@ extern "C" fn anyos_connect_sci() {
 }
 #[no_mangle]
 extern "C" fn anyos_ec_query() -> u32 {
-    super::acpi_ec::query(&mut super::EcPorts).map_or(0, u32::from)
+    let answer = super::acpi_ec::query(&mut super::EcPorts);
+    watch::WATCH.answer(answer, pit::real_ms_since_boot());
+    match answer {
+        super::acpi_ec::Answer::Event(number) => number.into(),
+        _ => 0,
+    }
 }
 #[no_mangle]
-extern "C" fn anyos_power_event(kind: u32, value: u32) {
+extern "C" fn anyos_firmware_key(scancode: u32) {
+    for release in [0, 0x80] {
+        crate::drivers::input::keyboard::handle_key(scancode as u8 | release, scancode & 0x100 != 0);
+    }
+}
+#[no_mangle]
+pub(crate) extern "C" fn anyos_power_event(kind: u32, value: u32) {
+    if kind == POWER_BUTTON && repeated(&LAST_POWER, pit::elapsed_100ns() / 10_000) {
+        return;
+    }
     let wakes = match kind {
         POWER_BUTTON | SLEEP_BUTTON => true,
         LID => value != 0,
@@ -86,10 +113,14 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
     if wakes && super::sleep::wake() && kind != LID {
         return;
     }
+    // Firmware may report the button that woke the computer only afterwards.
+    if matches!(kind, POWER_BUTTON | SLEEP_BUTTON) && super::sleep::just_ended() {
+        return;
+    }
     match kind {
         ADAPTER | BATTERY => return SAMPLE.store(true, Ordering::Release),
         SPEEDS => return LIMIT.store(true, Ordering::Release),
-        BRIGHTNESS_UP | BRIGHTNESS_DOWN => {
+        BRIGHTNESS_UP | BRIGHTNESS_DOWN | WIRELESS => {
             let now = pit::elapsed_100ns() / 10_000;
             let before = core::mem::replace(&mut *LAST_KEY.lock(), (kind, now));
             if before.0 == kind && now.wrapping_sub(before.1) < 40 {
@@ -97,7 +128,7 @@ extern "C" fn anyos_power_event(kind: u32, value: u32) {
             }
         }
         LID => LID_STATE.store(value + 1, Ordering::Release),
-        POWER_BUTTON if nobody_listens() => {
+        POWER_BUTTON if nobody_listens() || nobody_sees() => {
             static ONCE: AtomicBool = AtomicBool::new(false);
             if !ONCE.swap(true, Ordering::AcqRel) && scheduler::spawn(turn_off, 100, "power-button") == 0 {
                 ONCE.store(false, Ordering::Release);
@@ -117,12 +148,19 @@ fn nobody_listens() -> bool {
     let now = pit::real_ms_since_boot();
     alone(COMPOSITOR_TID.load(Ordering::Acquire), DESKTOP_GONE_MS.load(Ordering::Acquire), now)
 }
+/// The menu that the desktop opens is of no use on a dark screen.
+fn nobody_sees() -> bool {
+    #[cfg(not(test))]
+    return crate::drivers::nt::button_turns_off();
+    #[cfg(test)]
+    false
+}
 pub(crate) fn alone(desktop: u32, gone: u64, now: u64) -> bool {
     desktop == 0 && now.saturating_sub(gone) >= 60_000
 }
 /// Needs a thread of its own: the power worker prepares the firmware for it.
 extern "C" fn turn_off() {
-    crate::serial_println!("[ACPI] power button without a desktop");
+    crate::serial_println!("[ACPI] power button without a desktop or a picture");
     crate::syscall::handlers::sys_shutdown(0);
 }
 pub(crate) fn push(kind: u32, value: u32) {
@@ -202,12 +240,15 @@ pub(super) fn start() -> bool {
         crate::boot::repeat_legacy_input();
     }
     crate::serial_println!(
-        "[ACPI] events {}: lid={} keys={} controller={} brightness levels={}",
+        "[ACPI] events {}: lid={} keys={} Intel={} WMI={} own={} controller={} brightness levels={}",
         if started { "on" } else { "unavailable" },
         ["none", "closed", "open"][lid.min(2) as usize],
         ["none", "ThinkPad", "IdeaPad", "both"][(found >> 1 & 3) as usize],
+        ["none", "event filter", "buttons", "both"][(found >> 5 & 3) as usize],
+        found >> 7 & 1,
+        found >> 16 & 1,
         found >> 4 & 1,
-        found >> 8,
+        found >> 8 & 0xff,
     );
     started
 }
@@ -215,6 +256,8 @@ pub(super) fn start() -> bool {
 pub(super) fn run() {
     PENDING.store(false, Ordering::Release);
     unsafe { anyos_run_work() };
+    watch::round();
+    super::methods::work();
     super::backlight::work();
 }
 /// Run what came in and sleep until something new happens or `ms` are over.

@@ -36,11 +36,58 @@ pub(crate) fn lfn_extract_chars(entry: &[u8]) -> [u16; 13] {
     chars
 }
 
+/// The entries of a long name have to follow each other from the last part
+/// down to the first, right before the short name with their checksum.
+/// Anything else is left over or damaged, and only the short name counts.
+pub(crate) struct LongName {
+    chars: [u16; Self::PARTS * 13],
+    len: usize,
+    checksum: u8,
+    /// Parts that still have to come
+    missing: Option<usize>,
+}
+
+impl LongName {
+    /// A name has up to 255 characters.
+    const PARTS: usize = 20;
+
+    pub(crate) fn new() -> Self {
+        Self { chars: [0; Self::PARTS * 13], len: 0, checksum: 0, missing: None }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.missing = None;
+    }
+
+    /// Add an entry. Returns whether a name starts here, and `clear`s one that
+    /// it does not belong to.
+    pub(crate) fn add(&mut self, entry: &[u8]) -> bool {
+        let part = usize::from(entry[0] & 0x3F);
+        let starts = entry[0] & 0x40 != 0;
+        if starts {
+            self.missing = Some(part);
+            self.checksum = entry[13];
+            self.len = part * 13;
+        }
+        if self.missing != Some(part) || self.checksum != entry[13] || !(1..=Self::PARTS).contains(&part) {
+            self.clear();
+            return false;
+        }
+        self.chars[(part - 1) * 13..part * 13].copy_from_slice(&lfn_extract_chars(entry));
+        self.missing = Some(part - 1);
+        starts
+    }
+
+    /// The characters if the name is complete and belongs to this short name
+    pub(crate) fn of(&self, short: &[u8]) -> Option<&[u16]> {
+        (self.missing == Some(0) && lfn_checksum(short) == self.checksum).then(|| &self.chars[..self.len])
+    }
+}
+
 /// Convert a UTF-16LE LFN buffer to a String (ASCII only).
-pub(crate) fn lfn_to_string(buf: &[u16], max_len: usize) -> String {
+pub(crate) fn lfn_to_string(buf: &[u16]) -> String {
     let mut s = String::new();
-    for i in 0..max_len {
-        let c = buf[i];
+    for &c in buf {
         if c == 0x0000 || c == 0xFFFF {
             break;
         }
@@ -54,30 +101,10 @@ pub(crate) fn lfn_to_string(buf: &[u16], max_len: usize) -> String {
 }
 
 /// Check if an accumulated LFN buffer matches a name (case-insensitive).
-pub(crate) fn lfn_name_matches(lfn_buf: &[u16], lfn_max: usize, name: &str) -> bool {
-    let mut lfn_len = 0;
-    for i in 0..lfn_max {
-        if lfn_buf[i] == 0x0000 || lfn_buf[i] == 0xFFFF {
-            break;
-        }
-        lfn_len += 1;
-    }
-    if lfn_len != name.len() {
-        return false;
-    }
-    for (i, b) in name.bytes().enumerate() {
-        if i >= lfn_max {
-            return false;
-        }
-        let lfn_char = lfn_buf[i];
-        if lfn_char >= 128 {
-            return false;
-        }
-        if (lfn_char as u8).to_ascii_lowercase() != b.to_ascii_lowercase() {
-            return false;
-        }
-    }
-    true
+pub(crate) fn lfn_name_matches(buf: &[u16], name: &str) -> bool {
+    let len = buf.iter().position(|&c| c == 0x0000 || c == 0xFFFF).unwrap_or(buf.len());
+    len == name.len()
+        && buf.iter().zip(name.bytes()).all(|(&c, b)| c < 128 && (c as u8).eq_ignore_ascii_case(&b))
 }
 
 /// Check if a filename requires LFN entries (doesn't fit 8.3 format).

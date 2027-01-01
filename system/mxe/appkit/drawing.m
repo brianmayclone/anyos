@@ -29,6 +29,11 @@ static void values(NSColor *c, CGFloat v[4]) { if (!c->_system) { memcpy(v, c->_
 #define X(n, l, d) + (NSColor *)n { return look(LOOK_##n); }
 LOOKS(X)
 #undef X
+// Keep the dynamic colours themselves so an existing list follows appearance changes.
++ (void)mxeFillSystemList:(NSColorList *)list {
+  for (size_t i = 1; i < sizeof table / sizeof *table; ++i)
+    [list setColor:look(i) forKey:[NSString stringWithUTF8String:table[i].name]];
+}
 #define PLAIN(n, r, g, b, a) + (NSColor *)n { static NSColor *c; static dispatch_once_t o; dispatch_once(&o, ^{ c = [made(r, g, b, a) retain]; }); return c; }
 PLAIN(blackColor, 0, 0, 0, 1) PLAIN(whiteColor, 1, 1, 1, 1) PLAIN(grayColor, .5, .5, .5, 1) PLAIN(darkGrayColor, 1 / 3., 1 / 3., 1 / 3., 1) PLAIN(lightGrayColor, 2 / 3., 2 / 3., 2 / 3., 1) PLAIN(redColor, 1, 0, 0, 1) PLAIN(greenColor, 0, 1, 0, 1) PLAIN(blueColor, 0, 0, 1, 1) PLAIN(cyanColor, 0, 1, 1, 1) PLAIN(yellowColor, 1, 1, 0, 1) PLAIN(magentaColor, 1, 0, 1, 1) PLAIN(orangeColor, 1, .5, 0, 1) PLAIN(purpleColor, .5, 0, .5, 1) PLAIN(brownColor, .6, .4, .2, 1) PLAIN(clearColor, 0, 0, 0, 0)
 // Colours of the desktop are looked up by their name, the others have components.
@@ -108,6 +113,7 @@ static CGBlendMode mode(NSCompositingOperation o) { static const CGBlendMode m[]
 void NSRectFillUsingOperation(NSRect r, NSCompositingOperation o) { CGContextRef c = now(); if (!c) return; CGContextSaveGState(c); CGContextSetBlendMode(c, mode(o)); CGContextFillRect(c, r); CGContextRestoreGState(c); }
 void NSRectFill(NSRect r) { NSRectFillUsingOperation(r, NSCompositingOperationCopy); }
 void NSRectFillList(const NSRect *r, NSInteger n) { for (NSInteger i = 0; i < n; i++) NSRectFill(r[i]); }
+void NSRectFillListUsingOperation(const NSRect *r, NSInteger n, NSCompositingOperation o) { for (NSInteger i = 0; i < n; i++) NSRectFillUsingOperation(r[i], o); }
 void NSRectFillListWithColors(const NSRect *r, NSColor *const *k, NSInteger n) { CGContextRef c = now(); if (!c) return; CGContextSaveGState(c); for (NSInteger i = 0; i < n; i++) { [k[i] setFill]; NSRectFill(r[i]); } CGContextRestoreGState(c); }
 void NSFrameRectWithWidth(NSRect r, CGFloat w) { NSRect e[4] = {{r.origin, {r.size.width, w}}, {{r.origin.x, NSMaxY(r) - w}, {r.size.width, w}}, {{r.origin.x, r.origin.y + w}, {w, r.size.height - 2 * w}}, {{NSMaxX(r) - w, r.origin.y + w}, {w, r.size.height - 2 * w}}}; NSRectFillList(e, 4); }
 void NSFrameRect(NSRect r) { NSFrameRectWithWidth(r, 1); }
@@ -144,6 +150,7 @@ static CGFloat usual_width = 1;
 - (void)appendBezierPathWithRect:(NSRect)r { CGPathAddRect(_p, NULL, r); }
 - (void)appendBezierPathWithOvalInRect:(NSRect)r { CGPathAddEllipseInRect(_p, NULL, r); }
 - (void)appendBezierPathWithRoundedRect:(NSRect)r xRadius:(CGFloat)x yRadius:(CGFloat)y { r = CGRectStandardize(r); CGPathAddRoundedRect(_p, NULL, r, fmax(0, fmin(x, r.size.width / 2)), fmax(0, fmin(y, r.size.height / 2))); }
+- (void)appendBezierPathWithArcFromPoint:(NSPoint)a toPoint:(NSPoint)b radius:(CGFloat)r { CGPathAddArcToPoint(_p, NULL, a.x, a.y, b.x, b.y, r); }
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b clockwise:(BOOL)cw { CGPathAddArc(_p, NULL, c.x, c.y, r, a * M_PI / 180, b * M_PI / 180, cw); }
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b { [self appendBezierPathWithArcWithCenter:c radius:r startAngle:a endAngle:b clockwise:NO]; }
 - (void)setLineDash:(const CGFloat *)d count:(NSInteger)n phase:(CGFloat)p { _dashes = d ? (size_t)MAX(0, MIN(n, 8)) : 0; if (_dashes) memcpy(_dash, d, _dashes * sizeof *d); _phase = p; }
@@ -190,9 +197,15 @@ static NSFont *family(NSString *n, CGFloat s, NSFontWeight w) { NSDictionary *d 
 @implementation NSFont (AppKit)
 + (NSFont *)fontWithName:(NSString *)n size:(CGFloat)s { return n ? [(id)CTFontCreateWithName((CFStringRef)n, s > 0 ? s : 12, NULL) autorelease] : nil; }
 + (NSFont *)fontWithDescriptor:(NSFontDescriptor *)d size:(CGFloat)s { return d ? [(id)CTFontCreateWithFontDescriptor((CTFontDescriptorRef)d, s, NULL) autorelease] : nil; }
-+ (NSFont *)systemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"Inter", s, w); }
-+ (NSFont *)systemFontOfSize:(CGFloat)s { return family(@"Inter", s, 0); }
-+ (NSFont *)boldSystemFontOfSize:(CGFloat)s { return family(@"Inter", s, NSFontWeightBold); }
++ (NSFont *)systemFontOfSize:(CGFloat)s weight:(NSFontWeight)w {
+  if ((s == 0 || s == [NSFont systemFontSize]) && (w == NSFontWeightRegular || w == NSFontWeightBold)) {
+    CTFontUIFontType type = w == NSFontWeightBold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem;
+    return [(id)CTFontCreateUIFontForLanguage(type, s, NULL) autorelease];
+  }
+  return family(@"Inter", s, w);
+}
++ (NSFont *)systemFontOfSize:(CGFloat)s { return [self systemFontOfSize:s weight:NSFontWeightRegular]; }
++ (NSFont *)boldSystemFontOfSize:(CGFloat)s { return [self systemFontOfSize:s weight:NSFontWeightBold]; }
 + (NSFont *)monospacedSystemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"JetBrains Mono", s, w); }
 + (NSFont *)monospacedDigitSystemFontOfSize:(CGFloat)s weight:(NSFontWeight)w { return family(@"Inter", s, w); }
 + (NSFont *)userFontOfSize:(CGFloat)s { return family(@"Inter", s > 0 ? s : 12, 0); }
@@ -208,9 +221,41 @@ SAME(labelFontOfSize, 10) SAME(menuFontOfSize, 13) SAME(menuBarFontOfSize, 13) S
 - (CGFloat)capHeight { return CTFontGetCapHeight(F); } - (CGFloat)xHeight { return CTFontGetXHeight(F); } - (CGFloat)underlinePosition { return CTFontGetUnderlinePosition(F); } - (CGFloat)underlineThickness { return CTFontGetUnderlineThickness(F); } - (CGFloat)italicAngle { return CTFontGetSlantAngle(F); }
 - (NSFontDescriptor *)fontDescriptor { return [(id)CTFontCopyFontDescriptor(F) autorelease]; }
 - (NSRect)boundingRectForFont { return CTFontGetBoundingBox(F); }
+- (NSSize)advancementForCGGlyph:(CGGlyph)glyph {
+  if (glyph >= CTFontGetGlyphCount(F)) return NSZeroSize;
+  CGSize advance = CGSizeZero;
+  CTFontGetAdvancesForGlyphs(F, kCTFontOrientationHorizontal, &glyph, &advance, 1);
+  return advance;
+}
+- (NSSize)advancementForGlyph:(NSGlyph)glyph {
+  // Check legacy glyphs before narrowing to the 16-bit Core Graphics type.
+  if (glyph == NSNullGlyph || glyph > UINT16_MAX) return NSZeroSize;
+  return [self advancementForCGGlyph:(CGGlyph)glyph];
+}
 - (NSSize)maximumAdvancement { CGGlyph g = 0; UniChar w = 'W'; CTFontGetGlyphsForCharacters(F, &w, &g, 1); CGSize a; CTFontGetAdvancesForGlyphs(F, 0, &g, &a, 1); return [self isFixedPitch] ? NSMakeSize(a.width, 0) : NSMakeSize(CTFontGetBoundingBox(F).size.width, 0); }
 - (BOOL)isFixedPitch { return (CTFontGetSymbolicTraits(F) & kCTFontTraitMonoSpace) != 0; }
-- (void)set { }
+- (void)set { [self setInContext:[NSGraphicsContext currentContext]]; }
+- (void)setInContext:(NSGraphicsContext *)context {
+  CGContextRef c = [context CGContext];
+  if (!c) return;
+  CGFontRef font = CTFontCopyGraphicsFont(F, NULL);
+  if (!font) return;
+  CGContextSetFont(c, font);
+  CGContextSetFontSize(c, CTFontGetSize(F));
+  CGFontRelease(font);
+}
+// The same font serves for the screen and for paper.
+- (NSFont *)screenFont { return self; }
+- (NSFont *)printerFont { return self; }
+// CoreText uses scalable screen fonts with fractional advances. Fall back
+// to this face for legacy integer requests without changing shared metrics.
+- (NSFontRenderingMode)renderingMode { return NSFontAntialiasedRenderingMode; }
+- (NSFont *)screenFontWithRenderingMode:(NSFontRenderingMode)mode {
+  if (mode > NSFontAntialiasedIntegerAdvancementsRenderingMode) return nil;
+  return mode == NSFontAntialiasedRenderingMode ? self.printerFont : self.screenFont;
+}
+- (NSFont *)fontWithSize:(CGFloat)s { return [(id)CTFontCreateCopyWithAttributes(F, s, NULL, NULL) autorelease]; }
+- (NSCharacterSet *)coveredCharacterSet { return [(id)CTFontCopyCharacterSet(F) autorelease]; }
 @end
 
 CTTextAlignment NSTextAlignmentToCTTextAlignment(NSTextAlignment a) { return a == NSTextAlignmentRight ? kCTTextAlignmentRight : a == NSTextAlignmentCenter ? kCTTextAlignmentCenter : (CTTextAlignment)a; }

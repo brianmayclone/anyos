@@ -20,7 +20,7 @@ import sys
 
 KERNEL_SOURCES = ["kernel", "drivers", "libs/libgpu_abi", "libs/libinf", "libs/libiso", "libs/libtls",
                   "libs/libwifi", "libs/libwxeui", "libs/libzip", "libs/libzip_client",
-                  "third_party/rtw89", "third_party/uacpi", "Cargo.toml", "Cargo.lock",
+                  "third_party/rtw88", "third_party/rtw89", "third_party/uacpi", "Cargo.toml", "Cargo.lock",
                   "x86_64-anyos.json", "aarch64-anyos.json", "rust-toolchain.toml"]
 
 

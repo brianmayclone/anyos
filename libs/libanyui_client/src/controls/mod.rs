@@ -26,6 +26,8 @@ mod progressbar;
 mod radiobutton;
 mod searchfield;
 mod segmented;
+mod suggestion_list;
+mod tile_grid;
 mod timeline;
 mod findbar;
 mod slider;
@@ -43,6 +45,8 @@ mod treeview;
 // ── Container controls (can have children) ──
 mod alert;
 mod antialiasfiltercontainer;
+mod questionbox;
+mod richpages;
 mod richtexteditor;
 mod card;
 mod contextmenu;
@@ -74,7 +78,7 @@ pub use button::Button;
 pub use canvas::Canvas;
 pub use checkbox::Checkbox;
 pub use colorpickerdialog::ColorPickerDialog;
-pub use colorwell::ColorWell;
+pub use colorwell::{ColorWell, Palette};
 pub use datagrid::{
     ColumnDef, DataGrid, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, SELECTION_MULTI, SELECTION_SINGLE,
     SORT_ASCENDING, SORT_DESCENDING, SORT_NONE, SORT_NUMERIC, SORT_STRING,
@@ -99,11 +103,13 @@ pub use spinner::Spinner;
 pub use statusindicator::StatusIndicator;
 pub use stepper::Stepper;
 pub use tag::Tag;
-pub use richtexteditor::{RichTextEditor, RichProp};
+pub use questionbox::QuestionBox;
+pub use richpages::{PageItem, RichPages};
+pub use richtexteditor::{RichTextEditor, RichProp, RtfError};
 pub use textarea::{
     TextArea, TEXT_CENTER, TEXT_DIGITS, TEXT_LOWER, TEXT_PASSWORD, TEXT_RIGHT, TEXT_SINGLE, TEXT_UPPER,
 };
-pub use findbar::FindBar;
+pub use findbar::{FindBar, Finds};
 pub use texteditor::{TextEditor, CaretCommand, FindStep, LineCommand, FIND_CASE, FIND_PATTERN, FIND_WORD, MARK_CALLER, MARK_CONDITION, MARK_HERE, MARK_IDLE, MARK_NOTED, MARK_SET};
 pub use textfield::TextField;
 pub use toggle::Toggle;
@@ -124,6 +130,8 @@ pub use expander::Expander;
 pub use flowpanel::FlowPanel;
 pub use groupbox::GroupBox;
 pub use listbox::ListBox;
+pub use suggestion_list::{Suggestion, SuggestionList};
+pub use tile_grid::{TileGrid, TilePicture};
 pub use navigationbar::NavigationBar;
 pub use radiogroup::RadioGroup;
 pub use scrollview::ScrollView;
@@ -138,7 +146,7 @@ pub use view::View;
 pub use window::{
     Window, WIN_FLAG_ALPHA_HIT_TEST, WIN_FLAG_ALWAYS_ON_TOP, WIN_FLAG_BORDERLESS,
     WIN_FLAG_NOT_RESIZABLE, WIN_FLAG_NO_CLOSE, WIN_FLAG_NO_MAXIMIZE, WIN_FLAG_NO_MINIMIZE,
-    WIN_FLAG_NO_ACTIVATE, WIN_FLAG_NO_FOCUS_ON_CLICK, WIN_FLAG_DESKTOP, WIN_FLAG_SHADOW, WIN_FLAG_SKIP_TASKBAR,
+    WIN_FLAG_NO_ACTIVATE, WIN_FLAG_NO_FOCUS_ON_CLICK, WIN_FLAG_DESKTOP, WIN_FLAG_SHADOW, WIN_FLAG_SKIP_TASKBAR, WIN_FLAG_OWN_F10,
 };
 
 pub use filedialog::{FileDialog, FilePanel};

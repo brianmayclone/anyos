@@ -292,15 +292,40 @@ int wxe_exclusive_pointer(int on) {
 
 // Native mouse coordinates are client relative except for wheel messages.
 // Apply the screen-space clip before capture and child hit testing.
-void wxe_confine_mouse(uint64_t *event) {
+u32 wxe_confine_mouse(uint64_t *event) {
     int area[4];
-    if (event[1] < 0x200 || event[1] > 0x20e || !cursor_bounds(area)) return;
+    if (event[1] < 0x200 || event[1] > 0x20e || !cursor_bounds(area)) return 0;
+    const u32 before = (u32)event[3];
     int wheel = event[1] == 0x20a || event[1] == 0x20e;
-    int point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+    int point[] = {(int16_t)before, (int16_t)(before >> 16)};
     if (!wheel) MapWindowPoints(event[0], 0, (u32 *)point, 1);
     confine_point(point, area);
     if (!wheel) MapWindowPoints(0, event[0], (u32 *)point, 1);
     event[3] = ((u32)point[0] & 0xffff) | ((u32)point[1] << 16);
+    const u32 after = (u32)event[3];
+    return ((before - after) & 0xffff) | (((before >> 16) - (after >> 16)) << 16);
+}
+
+// A program may hide and clip its pointer and read raw input without ever
+// setting a position, as SDL does. Its motion must not end at the edge of the
+// screen either. The pointer then stays where the clip holds it.
+void wxe_capture_clipped(const uint64_t *event) {
+    int pos[2];
+    if (event[1] != 0x200) return;
+    wxe_window_lock();
+    int wanted = cursor_limited && !pointer_relative && !pointer_exclusive && wxe_raw_mouse();
+    wxe_window_unlock();
+    if (!wanted || GetForegroundWindow() != event[0]) return;
+    GetCursorPos(pos);
+    if (!wxe_capture_pointer(1)) return;
+    wxe_window_lock();
+    if (cursor_limited) {
+        pointer_relative = 1;
+        pointer_virtual[0] = pos[0];
+        pointer_virtual[1] = pos[1];
+        confine_point(pointer_virtual, cursor_area);
+    }
+    wxe_window_unlock();
 }
 
 // Turn relative motion into the position that the program expects. Returns

@@ -24,6 +24,7 @@ anyos_std::entry!(main);
 mod assets;
 mod retire_asl;
 mod retire_code;
+mod user_files;
 
 const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "profile/power",
@@ -240,6 +241,15 @@ fn apply_power_config() {
     }
 }
 
+fn apply_computer_name() {
+    use libconf_schema::computer;
+    let saved = computer::schema("init");
+    let _ = saved.register();
+    if let Some(name) = saved.read_string(computer::NAME).filter(|n| computer::valid(n)) {
+        anyos_std::sys::set_hostname(&name);
+    }
+}
+
 fn apply_kernel_config() {
     apply_swap_config();
 }
@@ -296,15 +306,18 @@ fn worker_entry() {
     if recovering {
         recover_pending_upgrade();
     }
+    refresh_loader();
     if libanypkg::install::recover(libanypkg::install::APPLICATIONS) {
         println!("init: finished an interrupted installation of an application");
     }
     retire_asl::migrate(recovering);
     retire_code::migrate(recovering);
+    user_files::take_over(recovering, set_status);
 
     if wait_for_confd_ready() {
         apply_power_config();
         apply_kernel_config();
+        apply_computer_name();
     }
     set_status("Starting services…");
     PROGRESS.store(15, Ordering::Release);
@@ -327,6 +340,15 @@ fn finish_update() {
             process::reboot();
         }
         Err(_) => println!("init: the interrupted update could not be finished"),
+    }
+}
+
+/// The updater of the release before only stored the new boot loader.
+fn refresh_loader() {
+    match libupdate::loader::refresh() {
+        Ok(false) => {}
+        Ok(true) => println!("init: updated the boot loader"),
+        Err(why) => println!("init: the boot loader stays as it is ({})", why),
     }
 }
 

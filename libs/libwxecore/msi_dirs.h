@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // CostFinalize computes virtual Windows paths only. Never create a directory
 // or authorize file publication from the client-side Directory table.
-enum { DIR_MAX = 4096, DIR_NAME = 72, DIR_PATH = 260 };
+enum { DIR_MAX = 4096, DIR_NAME = 127, DIR_PATH = 260 };
 struct CostDirectory {
     Unit key[DIR_NAME + 1];
     unsigned key_len, parent, leaf, preset, state;
@@ -92,7 +92,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
     static const struct { const Unit *name, *path; } more[] = {
         {L"System16Folder", L"C:\\Windows\\System"},
         {L"TempFolder", L"C:\\Users\\Default\\AppData\\Local\\Temp"},
-        {L"AdminToolsFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
+        {L"AdminToolsFolder", L"C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Administrative Tools"},
         {L"StartupFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup"},
         {L"SendToFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\SendTo"},
         {L"TemplateFolder", L"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Templates"},
@@ -120,7 +120,7 @@ static const Unit *dir_standard(const Unit *key, Unit *buf) {
         }
     }
     for (unsigned j = 0; j < sizeof more / sizeof more[0]; ++j)
-        if (same_property(base, more[j].name)) return more[j].path;
+        if (same_property(base, more[j].name)) return own_path(more[j].path, buf);
     return standard_property(base, buf);
 }
 
@@ -214,7 +214,7 @@ static unsigned dir_walk(struct Database *db, const struct View *v, const struct
         for (unsigned j = 0; j < d->key_len; ++j) {
             Unit c = upper(d->key[j]);
             if (c != '_' && !(c >= 'A' && c <= 'Z') &&
-                !(j && (c == '.' || (c >= '0' && c <= '9'))))
+                !(j && (c == '.' || c == '@' || (c >= '0' && c <= '9'))))
                 return OPEN_FAILED;
         }
         unsigned slot = dir_index(d->key, map, dirs);
@@ -414,10 +414,22 @@ done:
     return result;
 }
 
+static unsigned move_directory(unsigned handle, struct Database *db, const Unit *name, const Unit *value) {
+    unsigned n;
+    if (!value || !dir_absolute(value, &n)) return 267;
+    // Check the existing destination without creating missing folders.
+    // A trailing separator can hide a file from GetFileAttributesW.
+    Unit path[DIR_PATH];
+    if (n > 3 && value[n - 1] == '\\') --n;
+    for (unsigned i = 0; i < n; ++i) path[i] = value[i];
+    path[n] = 0;
+    unsigned attr = GetFileAttributesW(path);
+    return attr == UINT32_MAX || (attr & (16 | 1)) == 16 ? resolve_cost_directories(handle, 0, db, name, path) : 267;
+}
+
 unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *value) {
     if (!name || !*name || !value) return INVALID;
-    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
-    int immediate = slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == handle;
+    int immediate = inside_action(handle);
     lock_slots();
     struct Slot *s = lookup(handle, SESSION);
     if (!s) return finish(BAD_HANDLE);
@@ -427,18 +439,7 @@ unsigned API MsiSetTargetPathW(unsigned handle, const Unit *name, const Unit *va
     if (nested && !immediate) return finish(170);
     if (!nested) s->action_running = 1;
     finish(0);
-    unsigned n, status = 267;
-    if (dir_absolute(value, &n)) {
-        // Check the existing destination without creating missing folders.
-        // A trailing separator can hide a file from GetFileAttributesW.
-        Unit path[DIR_PATH];
-        if (n > 3 && value[n - 1] == '\\') --n;
-        for (unsigned i = 0; i < n; ++i) path[i] = value[i];
-        path[n] = 0;
-        unsigned attr = GetFileAttributesW(path);
-        if (attr == UINT32_MAX || (attr & (16 | 1)) == 16)
-            status = resolve_cost_directories(handle, 0, s->db, name, path);
-    }
+    unsigned status = move_directory(handle, s->db, name, value);
     if (nested) return status;
     lock_slots();
     s->action_running = 0;

@@ -3,7 +3,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 CreateEventW@16 WaitForSingleObject@8 CloseHandle@4 CreateIoCompletionPort@16 GetQueuedCompletionStatus@20 SetFileCompletionNotificationModes@8 >"$work/kernel32.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 CreateEventW@16 WaitForSingleObject@8 CloseHandle@4 CreateIoCompletionPort@16 GetQueuedCompletionStatus@20 SetFileCompletionNotificationModes@8 SetHandleInformation@12 GetHandleInformation@8 >"$work/kernel32.def"
 cat >"$work/ws.def" <<'DEF'
 LIBRARY WS2_32.dll
 EXPORTS
@@ -16,6 +16,8 @@ EXPORTS
  inet_addr@4 @11 NONAME
  WSASocketA@24
  WSASocketW@24
+ WSAEnumProtocolsA@12
+ WSAEnumProtocolsW@12
  bind@12 @2 NONAME
  closesocket@4 @3 NONAME
  connect@12 @4 NONAME
@@ -56,7 +58,7 @@ fi
 if [[ ${2:-} == x64-legacy ]]; then
     # Open via WS2_32, use legacy sockets and clean up via WSOCK32.
     # Split the v2-only APIs out of the original import library.
-    v2='^ (WSAStartup|WSASocketA|WSASocketW|WSAIoctl|WSACreateEvent|WSACloseEvent|WSAEventSelect|WSAEnumNetworkEvents|WSAWaitForMultipleEvents|getaddrinfo|freeaddrinfo)( |$)'
+    v2='^ (WSAStartup|WSASocketA|WSASocketW|WSAEnumProtocolsA|WSAEnumProtocolsW|WSAIoctl|WSACreateEvent|WSACloseEvent|WSAEventSelect|WSAEnumNetworkEvents|WSAWaitForMultipleEvents|getaddrinfo|freeaddrinfo)( |$)'
     { head -2 "$work/ws.def"; grep -E "$v2" "$work/ws.def"; } >"$work/v2.def"
     grep -Ev "$v2" "$work/ws.def" | sed 's/WS2_32.dll/WSOCK32.dll/; s/ @[0-9]* NONAME//' >"$work/legacy.def"
     mv "$work/legacy.def" "$work/ws.def"

@@ -58,6 +58,21 @@ fn module_id(name: &str) -> bool {
         })
 }
 
+// Merging appends a dot and the module GUID to a component key. Only
+// discount that suffix when it belongs to this link's declared module.
+fn component_key(name: &str, module: &str) -> bool {
+    if name.len() <= 72 {
+        return key(name);
+    }
+    let Some((prefix, suffix)) = name.rsplit_once('.') else {
+        return false;
+    };
+    key(prefix) && module_id(module) && module.rsplit_once('.').map(|(_, id)| id) == Some(suffix)
+}
+
+#[cfg(test)]
+mod link_tests;
+
 fn version(text: &str) -> bool {
     let mut parts = text.split('.');
     parts
@@ -114,7 +129,10 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
         let component = text(links, i)?;
         let id = text(links, n + i)?;
         let lang = word(links, 2 * (2 * n + i))? ^ 0x8000;
-        if !key(component) || !components.remove(component) || !declared.contains(&(id, lang)) {
+        if !declared.contains(&(id, lang))
+            || !component_key(component, id)
+            || !components.remove(component)
+        {
             return None;
         }
     }
@@ -128,14 +146,10 @@ fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
     let n = rows(table, 4, 512)?;
     for i in 0..n {
         let name = *pool.get(word(table, 2 * i)?)?;
-        // Only icons of shortcuts need the extension of their target.
-        let ext = name.rsplit_once('.').map_or("ico", |(_, ext)| ext);
+        // The part behind a dot can also be the identifier of a merge module.
         // Data is an object marker, not a string-pool index. Metadata
         // decoding retains the presence of validated nonempty streams.
         if !key(name)
-            || !["ico", "exe", "dll"]
-                .iter()
-                .any(|e| ext.eq_ignore_ascii_case(e))
             || word(table, 2 * (n + i))? != 1
             || !names.insert(name)
             || db.get(&format!("Icon.{name}"))?.is_empty()
@@ -157,12 +171,88 @@ fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
     Some(())
 }
 
+// A merged product may retain the module's original sequence numbers.
+// Only the product sequence runs. Require an unambiguous counterpart for
+// each standard action and preserve their relative order across renumbering.
+fn module_sequence(db: &Streams, pool: &[&str], module: &str, product: &str) -> Option<()> {
+    let source = db.get(&format!("!{module}"))?;
+    let target = db.get(&format!("!{product}"))?;
+    schema(db, pool, module, &[
+        ("Action", 0x2d40), ("Sequence", 0x1502), ("BaseAction", 0x1d40),
+        ("After", 0x1502), ("Condition", 0x1dff),
+    ])?;
+    schema(db, pool, product, &[
+        ("Action", 0x2d48), ("Condition", 0x1dff), ("Sequence", 0x1502),
+    ])?;
+    let n = rows(source, 10, 3)?;
+    if n == 0 { return None; }
+    let m = rows(target, 6, 4096)?;
+    let mut positions = alloc::vec::Vec::new();
+    for i in 0..n {
+        let name = *pool.get(word(source, 2 * i)?)?;
+        let order = word(source, 2 * (n + i))?;
+        if !(name == "AppSearch" || (product == "InstallExecuteSequence"
+            && matches!(name, "RemoveFiles" | "InstallFiles")))
+            || order <= 0x8000
+            || word(source, 2 * (2 * n + i))? != 0
+            || word(source, 2 * (3 * n + i))? != 0
+            || word(source, 2 * (4 * n + i))? != 0
+        {
+            return None;
+        }
+        if let Some(actions) = db.get("!CustomAction").filter(|v| !v.is_empty()) {
+            for j in 0..rows(actions, super::action_width(db, pool)?, super::MAX_ROWS)? {
+                if *pool.get(word(actions, 2 * j)?)? == name {
+                    return None;
+                }
+            }
+        }
+        let mut found = None;
+        for j in 0..m {
+            if *pool.get(word(target, 2 * j)?)? == name {
+                if found.is_some() || word(target, 2 * (m + j))? != 0 {
+                    return None;
+                }
+                found = Some(word(target, 2 * (2 * m + j))?);
+            }
+        }
+        let actual = found?;
+        let mut count = 0;
+        for j in 0..m {
+            if word(target, 2 * (2 * m + j))? == actual {
+                count += 1;
+            }
+        }
+        if actual <= 0x8000 || count != 1 || positions.iter().any(|&(a, b)| {
+            a == order || b == actual || (a < order) != (b < actual)
+        }) {
+            return None;
+        }
+        positions.push((order, actual));
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod sequence_tests;
+
 pub(super) fn validate(db: &Streams, pool: &[&str]) -> Option<()> {
     let data = |name: &str| db.get(name).map_or(&[][..], |v| v.as_slice());
     let signatures = data("!ModuleSignature");
     let links = data("!ModuleComponents");
     if !signatures.is_empty() || !links.is_empty() {
         modules(db, pool, signatures, links)?;
+    }
+    for (module, product) in [
+        ("ModuleInstallExecuteSequence", "InstallExecuteSequence"),
+        ("ModuleInstallUISequence", "InstallUISequence"),
+    ] {
+        if !data(&format!("!{module}")).is_empty() {
+            if signatures.is_empty() {
+                return None;
+            }
+            module_sequence(db, pool, module, product)?;
+        }
     }
     let table = data("!Icon");
     if !table.is_empty() {

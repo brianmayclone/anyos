@@ -47,10 +47,12 @@ fn clear(world: &World, [x, y, z]: [i32; 3], end: i32) -> Option<i32> {
         let id = world.get_block(x, *y, z);
         !block::is_solid(id) || block::is_transparent(id)
     };
-    // The trunk of a tree is no roof for the ground it stands on.
+    // The trunk of a tree is no roof, neither for the ground it stands on nor
+    // for its own bark further down.
     let ground = world.natural(x, z);
-    let trunk = if ground > 0 && (ground..=ground + 1).contains(&y) { (ground + 1..).take_while(|&y| world.get_block(x, y, z) == block::WOOD_LOG).count() as i32 } else { 0 };
-    let y = if trunk > 0 { ground + 1 + trunk } else { y };
+    let trunk = (ground + 1..).take_while(|&y| world.get_block(x, y, z) == block::WOOD_LOG).count() as i32;
+    let inside = ground > 0 && trunk > 0 && (ground..=ground + trunk).contains(&y);
+    let y = if inside { ground + 1 + trunk } else { y };
     (y..end.max(y + 1)).find(open)
 }
 

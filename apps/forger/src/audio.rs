@@ -2,6 +2,9 @@
 //! has to be announced by the rules, most of it shows in the world itself.
 
 pub mod sounds;
+pub(crate) mod recording;
+mod soundtrack;
+mod output;
 
 use alloc::vec::Vec;
 
@@ -21,8 +24,10 @@ const AHEAD: usize = 4800;
 const PACE: f32 = 2.1;
 
 pub struct Sound {
-    pub(crate) mixer: Mixer,
+    pub(crate) mixer: output::Output,
     pub(crate) talk: crate::voices::Talk,
+    score: soundtrack::Score,
+    ahead: usize,
     ready: Vec<i16>,
     pub random: Random,
     available: bool,
@@ -34,7 +39,8 @@ pub struct Sound {
     last: V3,
     fell: f32,
     swims: bool,
-    tap: f32,
+    /// Blows heard so far, see `Swing::met`.
+    met: u32,
     /// Doors and lids that move at the moment.
     doors: Vec<([i32; 3], crate::block::Id)>,
     struck: f32,
@@ -81,8 +87,10 @@ impl Sound {
     pub fn new() -> Self {
         let now = anyos_std::sys::uptime_ms();
         Self {
-            mixer: Mixer::new(now),
+            mixer: output::open(now),
             talk: Default::default(),
+            score: Default::default(),
+            ahead: AHEAD,
             ready: Vec::new(),
             random: Random(now | 1),
             available: audio::audio_is_available(),
@@ -93,7 +101,7 @@ impl Sound {
             last: [0.0; 3],
             fell: 0.0,
             swims: false,
-            tap: 0.0,
+            met: 0,
             doors: Vec::new(),
             struck: 0.0,
             flash: 0.0,
@@ -134,9 +142,17 @@ impl Sound {
         self.play(sound, Place { volume, side, speed });
     }
 
+    /// A note in the world that has to be in tune.
+    pub fn note(&mut self, sound: &[Layer], pos: V3, volume: f32, reach: f32, speed: f32) {
+        let way = sub(pos, self.pos);
+        let far = length(way);
+        let volume = volume / (1.0 + (far / reach) * (far / reach));
+        self.play(sound, Place { volume, side: dot(way, self.right) / far.max(1.0), speed });
+    }
+
     /// Halls and passages give everything back, later and duller.
     fn play(&mut self, sound: &[Layer], place: Place) {
-        self.mixer.play(sound, place);
+        self.mixer.borrow_mut().play(sound, place);
         if self.hall < 0.15 {
             return;
         }
@@ -147,7 +163,7 @@ impl Sound {
             }
             let late = late * (0.55 + self.hall * 0.6);
             let back: Vec<Layer> = sound.iter().map(|l| Layer { delay: l.delay + late, band: (l.band.0, l.band.1.min(2600.0)), attack: l.attack + 0.008, ..*l }).collect();
-            self.mixer.play(&back, Place { volume, side: (place.side * 0.4 + side).clamp(-1.0, 1.0), ..place });
+            self.mixer.borrow_mut().play(&back, Place { volume, side: (place.side * 0.4 + side).clamp(-1.0, 1.0), ..place });
         }
     }
 
@@ -164,19 +180,11 @@ impl Sound {
         if !self.available {
             return;
         }
-        if self.ready.is_empty() && !self.mixer.silent() {
-            let frames = AHEAD.saturating_sub(audio::audio_pending_frames() as usize).min(4096);
-            if frames >= 256 {
-                self.ready.resize(frames * 2, 0);
-                self.mixer.render(&mut self.ready);
-            }
+        #[cfg(all(feature = "native", not(target_family = "wasm")))]
+        if self.mixer.running() {
+            return;
         }
-        if !self.ready.is_empty() {
-            // Samples are little endian in memory already.
-            let bytes = unsafe { core::slice::from_raw_parts(self.ready.as_ptr().cast::<u8>(), self.ready.len() * 2) };
-            let taken = audio::audio_write(bytes) as usize;
-            self.ready.drain(..(taken / 4 * 2).min(self.ready.len()));
-        }
+        output::pump(&mut self.mixer.borrow_mut(), &mut self.ready, self.ahead);
     }
 }
 
@@ -186,19 +194,25 @@ pub fn tick(s: &mut GameState) {
     let mut a = core::mem::replace(&mut s.sound, None);
     if let Some(a) = &mut a {
         let volume = s.settings.volume as f32 / 100.0;
-        a.mixer.volume = volume * volume * 1.4;
+        a.mixer.borrow_mut().volume = volume * volume * 1.4;
         let dt = (now.wrapping_sub(a.then) as f32 / 1000.0).min(0.2);
+        // Without a thread that mixes, as in browsers, slow pictures need more
+        // sound ahead. Fast ones keep the short queue.
+        if cfg!(feature = "native") {
+            a.ahead = libsynth::lookahead(a.ahead, now.wrapping_sub(a.then));
+        }
         a.then = now;
         if s.in_world {
             listen(a, s, now, dt);
         } else {
             a.playing = false;
             for (slot, noise) in [sounds::HULL, sounds::ROLL, sounds::HISS] {
-                a.mixer.ambience(slot, noise, 0.0, 0.0);
+                a.mixer.borrow_mut().ambience(slot, noise, 0.0, 0.0);
             }
             s.sim.bodies.heard.clear();
             surroundings(a, s, 0.5);
         }
+        a.score.tick(s, now, a.available, &a.mixer);
         a.pump(now);
     }
     s.sound = a;
@@ -227,7 +241,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
         walk(a, s, foot, dt);
         creatures(a, s, dt);
         crafts(a, s, begins, dt);
-        dig(a, s, dt);
+        dig(a, s);
         doors(a, s);
         for (id, pos, amount) in core::mem::take(&mut s.sim.bodies.heard) {
             a.at(sounds::material(id).smash, pos, (amount as f32 / 14.0).clamp(0.35, 1.0), 9.0);
@@ -258,7 +272,7 @@ fn listen(a: &mut Sound, s: &mut GameState, now: u32, dt: f32) {
     }
     if still {
         for (slot, noise) in [sounds::HULL, sounds::ROLL, sounds::HISS] {
-            a.mixer.ambience(slot, noise, 0.0, 0.0);
+            a.mixer.borrow_mut().ambience(slot, noise, 0.0, 0.0);
         }
     }
     (a.struck, a.owned, a.last) = (s.struck, owned, foot);
@@ -428,11 +442,11 @@ fn crafts(a: &mut Sound, s: &GameState, begins: bool, dt: f32) {
     }
     let hiss = trains(a, s, &mut roll, dt);
     let (slot, noise) = sounds::HISS;
-    a.mixer.ambience(slot, noise, hiss.0 * 0.12, hiss.1 * 0.7);
+    a.mixer.borrow_mut().ambience(slot, noise, hiss.0 * 0.12, hiss.1 * 0.7);
     let (slot, noise) = sounds::HULL;
-    a.mixer.ambience(slot, noise, hull.0 * 0.5, hull.1 * 0.7);
+    a.mixer.borrow_mut().ambience(slot, noise, hull.0 * 0.5, hull.1 * 0.7);
     let (slot, noise) = sounds::ROLL;
-    a.mixer.ambience(slot, noise, roll.0 * 0.9, roll.1 * 0.7);
+    a.mixer.borrow_mut().ambience(slot, noise, roll.0 * 0.9, roll.1 * 0.7);
 }
 
 /// Trains: blows with the turn of the wheels, joints of the track, whistles.
@@ -496,14 +510,13 @@ fn doors(a: &mut Sound, s: &GameState) {
     a.doors = now;
 }
 
-/// Blows on the block being mined.
-fn dig(a: &mut Sound, s: &GameState, dt: f32) {
-    a.tap -= dt;
-    if let Some(target) = s.mining_target.filter(|_| s.mining_progress > 0.0) {
-        if a.tap <= 0.0 {
-            a.tap = 0.24;
-            a.at(sounds::material(target.block_id).touch, crate::sim::middle([target.x, target.y, target.z]), 0.75, 8.0);
-        }
+/// Blows on the block being mined, the last one breaks it.
+fn dig(a: &mut Sound, s: &GameState) {
+    let grasp = &s.renderer.movers.grasp;
+    if core::mem::replace(&mut a.met, grasp.swing.met) != grasp.swing.met {
+        let sound = sounds::material(grasp.id);
+        let (layers, loud) = if grasp.broke { (sound.smash, 0.55) } else { (sound.touch, 0.75) };
+        a.at(layers, crate::sim::middle(grasp.cell), loud, 8.0);
     }
 }
 
@@ -519,7 +532,7 @@ fn sky(a: &mut Sound, s: &GameState, now: u32, dt: f32) {
         a.thunder = None;
         let side = a.random.around(1.0);
         let speed = 0.8 + a.random.unit() * 0.35;
-        a.mixer.play(sounds::THUNDER, Place { volume: volume.max(0.3) * (1.0 - a.inside * 0.4), side, speed });
+        a.mixer.borrow_mut().play(sounds::THUNDER, Place { volume: volume.max(0.3) * (1.0 - a.inside * 0.4), side, speed });
         let _ = when;
     }
     let dark = crate::rest::dark(crate::clock::hour(now));
@@ -533,7 +546,7 @@ fn sky(a: &mut Sound, s: &GameState, now: u32, dt: f32) {
             let volume = (0.35 + a.random.unit() * 0.65) * (1.0 - a.inside);
             let side = a.random.around(1.0);
             let speed = 0.85 + a.random.unit() * 0.35;
-            a.mixer.play(song, Place { volume, side, speed });
+            a.mixer.borrow_mut().play(song, Place { volume, side, speed });
         }
     }
     if let Some((pos, _)) = s.renderer.movers.insects.hum(a.pos).filter(|_| a.random.unit() < dt * 2.6) {
@@ -622,9 +635,9 @@ fn surroundings(a: &mut Sound, s: &GameState, loud: f32) {
     let height = if s.in_world { ((a.pos[1] - 72.0) / 40.0).clamp(0.0, 0.5) } else { 0.1 };
     let deep = if below { 1.4 } else if s.in_world && a.inside > 0.9 && a.pos[1] < 60.0 { 0.8 } else { 0.0 };
     let set = |m: &mut Mixer, (slot, noise), volume| m.ambience(slot, noise, volume, 0.0);
-    set(&mut a.mixer, sounds::RAIN, fall * (1.0 - flakes) * 0.42 * air);
-    set(&mut a.mixer, sounds::WIND, (0.12 + cloud * 0.3 + fall * 0.35 + height) * air);
-    set(&mut a.mixer, sounds::WATER, if s.in_world { a.water * 0.2 * air } else { 0.0 });
-    set(&mut a.mixer, sounds::DEEP, deep * loud);
-    set(&mut a.mixer, sounds::FIRE, if s.in_world { a.fire * 0.3 * loud } else { 0.0 });
+    set(&mut a.mixer.borrow_mut(), sounds::RAIN, fall * (1.0 - flakes) * 0.42 * air);
+    set(&mut a.mixer.borrow_mut(), sounds::WIND, (0.12 + cloud * 0.3 + fall * 0.35 + height) * air);
+    set(&mut a.mixer.borrow_mut(), sounds::WATER, if s.in_world { a.water * 0.2 * air } else { 0.0 });
+    set(&mut a.mixer.borrow_mut(), sounds::DEEP, deep * loud);
+    set(&mut a.mixer.borrow_mut(), sounds::FIRE, if s.in_world { a.fire * 0.3 * loud } else { 0.0 });
 }

@@ -108,7 +108,7 @@ pub(crate) const PAGE_WRITABLE: u64 = 1 << 1;
 pub(crate) const PAGE_USER: u64 = 1 << 2;
 /// Page table entry flag: Page-level Write-Through.
 /// With PAT1 reprogrammed to WC, PWT=1 selects Write-Combining.
-const PAGE_PWT: u64 = 1 << 3;
+pub(crate) const PAGE_PWT: u64 = 1 << 3;
 /// Page directory/table flag: leaf entry maps a huge page.
 const PAGE_HUGE: u64 = 1 << 7;
 
@@ -607,6 +607,16 @@ pub(crate) fn map_device_page(virt: VirtAddr, phys: PhysAddr, write: bool, cachi
 /// Remove a driver's pages from any address space that the caller keeps
 /// alive. Returns whether there were any, the caller then has to flush.
 pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
+    change_device_pages(pd, start, end, None)
+}
+/// The same, but the program sees `instead` in the place of each page, with the same
+/// rights. That page is ordinary memory which stays for ever.
+pub(crate) fn replace_device_pages(pd: PhysAddr, start: u64, end: u64, instead: PhysAddr) -> bool {
+    change_device_pages(pd, start, end, Some(instead))
+}
+fn change_device_pages(pd: PhysAddr, start: u64, end: u64, instead: Option<PhysAddr>) -> bool {
+    // Bit 7 of an entry for 4 KiB chooses the kind of caching, as the two others.
+    const CACHING: u64 = PAGE_PWT | 1 << 4 | 1 << 7;
     let saved = lock_page_table_mutation();
     let mut removed = false;
     let mut addr = start;
@@ -620,7 +630,8 @@ pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
             entry = unsafe { slot.read_volatile() };
             if shift == 12 {
                 if entry & PAGE_PRESENT != 0 && entry & PTE_PRIVATE_DEVICE != 0 {
-                    unsafe { slot.write_volatile(0) };
+                    let next = instead.map_or(0, |p| entry & !(ADDR_MASK | CACHING) | p.as_u64());
+                    unsafe { slot.write_volatile(next) };
                     removed = true;
                 }
                 addr += FRAME_SIZE as u64;
@@ -1891,7 +1902,8 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
         return None;
     }
     let mut result = None;
-    let native = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AnyOs;
+    use crate::task::abi::AbiPersonality::{AnyOs, WindowsI386, WindowsX86_64};
+    let own_table = matches!(crate::task::scheduler::current_thread_abi(), AnyOs | WindowsI386 | WindowsX86_64);
     super::vma::with_area(pd, addr, |maps, reserved| {
         let i = maps.regions.partition_point(|m| m.end <= addr);
         let shared = match maps.regions.get(i).filter(|m| m.start <= addr) {
@@ -1901,9 +1913,9 @@ pub(crate) fn pin_guest_page(pd: PhysAddr, addr: u64) -> Option<PhysAddr> {
                 }
                 Some(m.shared)
             }
-            // Native programs: the entry itself tells what kind of page it is.
+            // Native and Windows programs: the entry itself tells what kind of page it is.
             // Those from the graphics service are shared.
-            None if reserved && native => None,
+            None if reserved && own_table => None,
             None => return,
         };
         let saved = lock_page_table_mutation();
@@ -2236,6 +2248,11 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
     let copy = read_pte(virt);
     unlock_page_table_mutation(saved);
 
+    // Another thread has just given the page back. The instruction runs again
+    // and then finds no page, for which it gets a new one.
+    if result.is_none() && copy & PAGE_PRESENT == 0 {
+        return true;
+    }
     let Some(old_pte) = result else { return false };
     if copy & (settling | PAGE_WRITABLE) != settling {
         if old_pte != 0 {
@@ -2470,6 +2487,16 @@ pub(crate) fn exchange_readonly_pages(src: u64, dst: u64, len: u64) -> bool {
 /// page-table level. Release the mutation lock between leaf tables.
 pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {
     apply_user_protection(addr, end, prot, false)
+}
+
+/// The same for pages that the program has never touched, because it does not
+/// know their address yet. The kernel fills new pages through its own window,
+/// so a processor can only have guessed a translation from the pages beside
+/// them, and then the change counts there a little later. Asking all processors
+/// that run the program would take longer than everything else in the start of
+/// a thread.
+pub(crate) fn protect_untouched_pages(addr: u64, end: u64, prot: u64) -> bool {
+    change_user_protection(addr, end, prot, false).1
 }
 
 /// Let read-only pages of a shared object be copied on write. Each entry keeps
@@ -2871,6 +2898,8 @@ pub fn kunit_cow_fork_and_fault() -> bool {
             handle_cow_fault(DATA, false)
                 && read_pte(VirtAddr::new(DATA)) & ADDR_MASK == data.as_u64()
                 && !handle_cow_fault(TEXT, false)
+                // Given back since the fault: once more, without a page.
+                && handle_cow_fault(ANON + (1 << 30), false)
                 && !try_reclaim_exclusive_cow(VirtAddr::new(TEXT))
                 && try_reclaim_exclusive_cow(VirtAddr::new(ANON))
                 && read_pte(VirtAddr::new(ANON)) & (ADDR_MASK | PTE_COW | PAGE_WRITABLE | PAGE_NX)

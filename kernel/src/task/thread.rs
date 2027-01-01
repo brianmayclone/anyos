@@ -312,9 +312,11 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
-    /// Gave up its CPU by itself, was woken at this tick and has not run
-    /// since. Such a thread may go on anywhere, even inside the kernel.
+    /// Is new, or gave up its CPU by itself and was woken, at this tick, and
+    /// has not run since. Such a thread may go on anywhere, even inside the kernel.
     pub(crate) woken_at: Option<u32>,
+    /// How often it ended the rest of a CPU, for diagnostics.
+    pub(crate) idle_starts: u32,
     /// An expired or short polling timeout should not displace equal-priority work.
     pub(crate) short_timeout: bool,
     pub name: [u8; 32],
@@ -353,6 +355,9 @@ pub struct Thread {
     /// A sibling won exit_group/exec. Unwind any in-flight kernel operation
     /// before detaching the address space at the next user return.
     pub linux_retire_requested: bool,
+    /// While a Linux leader is exiting, the last worker supplies the status.
+    /// This is private to teardown, not a waitable exit_code.
+    pub(crate) linux_leader_exit: Option<u32>,
     /// External WXE termination. Unlike a retiring sibling this leader
     /// still owns the PD and must finish its own cleanup and exit status.
     pub(crate) windows_exit_requested: Option<u32>,
@@ -379,6 +384,10 @@ pub struct Thread {
     pub pty_id: u32,
     /// Monotonic boot ticks at creation, retained across exec.
     pub created_ticks: u64,
+    /// Stable across exec and independent of recycled TIDs and page tables.
+    pub(crate) task_serial: u64,
+    /// Linux workers share the serial of their process leader.
+    pub(crate) process_serial: u64,
     /// CPU ticks consumed by this thread (incremented each scheduler tick while running).
     pub cpu_ticks: u32,
     /// CPU samples taken in kernel mode, a subset of cpu_ticks.
@@ -460,6 +469,10 @@ pub struct Thread {
     pub origin: Option<alloc::sync::Arc<str>>,
     /// Loader-derived system image identity, independent of title and Info.conf.
     pub system_image: u32,
+    /// The sign-in at this computer that the program comes from, or 0. Only the
+    /// desktop gives it, and children keep it. Services and sign-ins over the
+    /// network have none.
+    pub sign_in: u32,
     /// User ID — 0 = root, >=1000 for regular users.
     /// For Linux ABI threads this is the effective UID.
     pub uid: u16,
@@ -473,6 +486,8 @@ pub struct Thread {
     pub(crate) task_group: Option<alloc::sync::Arc<crate::task::scheduler::resources::TaskGroup>>,
     pub linux_identity: crate::task::linux_identity::LinuxIdentity,
     pub(crate) linux_job: LinuxJob,
+    /// See `scheduler::AsSystem`
+    pub(crate) as_system: bool,
     pub linux_real_uid: u16,
     pub linux_saved_uid: u16,
     pub linux_fs_uid: u16,
@@ -525,6 +540,8 @@ pub struct Thread {
     pub linux_fs_base: u64,
     /// User GS base for the Windows x64 TEB or Linux i386 TLS, otherwise zero.
     pub user_gs_base: u64,
+    /// What a Windows driver sees as its current thread, zero for all others
+    pub(crate) driver_thread: u64,
     /// Linux clear_child_tid userspace pointer for CLONE_CHILD_CLEARTID.
     pub linux_clear_child_tid: u64,
     /// Per-task futex list head in the task's current ABI. Never inherited.
@@ -541,12 +558,23 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    /// For a thread that has crashed: what `retiring_pd` has to be from now on. A driver's
+    /// thread has no address space, but may visit the one of a program.
+    pub(super) fn last_address_space(&mut self) -> Option<PhysAddr> {
+        self.page_directory.take().or(self.retiring_pd)
+    }
+
     /// User and group for native checks and for all credentials of Linux.
     pub(crate) fn set_identity(&mut self, uid: u16, gid: u16) {
         (self.uid, self.gid) = (uid, gid);
         self.linux_identity.leave_desktop();
         (self.linux_real_uid, self.linux_saved_uid, self.linux_fs_uid) = (uid, uid, uid);
         (self.linux_real_gid, self.linux_saved_gid, self.linux_fs_gid) = (gid, gid, gid);
+    }
+
+    /// User and group for what the thread itself does right now
+    pub(crate) fn acts(&self) -> (u16, u16) {
+        if self.as_system { (0, 0) } else { (self.uid, self.gid) }
     }
 
     /// User and group of the process, also while the thread runs as another user
@@ -709,8 +737,12 @@ impl Thread {
         let len = bytes.len().min(31);
         name_buf[..len].copy_from_slice(&bytes[..len]);
 
+        static NEXT_SERIAL: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+        let task_serial = NEXT_SERIAL.fetch_add(1, Ordering::Relaxed);
         Some(Thread {
             tid,
+            task_serial,
+            process_serial: task_serial,
             state: AtomicThreadState::new(ThreadState::Ready),
             context,
             kernel_stack: stack,
@@ -718,6 +750,7 @@ impl Thread {
             batch: false,
             wake_cpu_ticks: 0,
             woken_at: None,
+            idle_starts: 0,
             short_timeout: false,
             name: name_buf,
             exit_code: None,
@@ -736,6 +769,7 @@ impl Thread {
             cleanup: Default::default(),
             cascade: Default::default(),
             linux_retire_requested: false,
+            linux_leader_exit: None,
             windows_exit_requested: None,
             worker_start: WorkerStart::Normal,
             brk: 0,
@@ -787,12 +821,14 @@ impl Thread {
             app_id: [0; 64],
             origin: None,
             system_image: 0,
+            sign_in: 0,
             uid: 0,
             gid: 0,
             limits: crate::task::restriction::Limits::NONE,
             task_group: None,
             linux_identity: crate::task::linux_identity::LinuxIdentity::initial(),
             linux_job: LinuxJob::default(),
+            as_system: false,
             linux_real_uid: 0,
             linux_saved_uid: 0,
             linux_fs_uid: 0,
@@ -818,6 +854,7 @@ impl Thread {
             linux_exe: None,
             linux_fs_base: 0,
             user_gs_base: 0,
+            driver_thread: 0,
             linux_clear_child_tid: 0,
             linux_robust_list: 0,
         })

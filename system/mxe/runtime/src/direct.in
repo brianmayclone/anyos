@@ -26,7 +26,7 @@ direct! {
     mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48     openpty pause pipe posix_openpt pow powf powl pread printf
     ptsname putchar putenv puts putwchar pwrite quick_exit rand
-    rand_r random readv remainder remainderf     remque remquo rint rintf rintl round roundf roundl scalb scalbln scalbn
+    rand_r random remainder remainderf     remque remquo rint rintf rintl round roundf roundl scalb scalbln scalbn
     scalbnf scanf sched_get_priority_max sched_get_priority_min sched_yield seed48
     sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setegid setenv seteuid
     setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid

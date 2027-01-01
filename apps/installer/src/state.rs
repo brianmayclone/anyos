@@ -7,7 +7,7 @@ use libanyui_client as ui;
 
 // ── Worker thread atomics ──────────────────────────────────────────────────
 
-pub const LANG_CODES: [&str; 5] = ["en", "de", "fr", "it", "gsw"];
+pub use anyos_std::i18n::LANG_CODES;
 pub static LANGUAGE: AtomicU32 = AtomicU32::new(0);
 
 pub static WORKER_ACTIVE: AtomicBool = AtomicBool::new(false);

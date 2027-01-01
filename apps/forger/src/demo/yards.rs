@@ -193,3 +193,34 @@ pub fn trench(s: &mut GameState) -> Demo {
         }
     }))
 }
+
+/// A dry pit and a pond in low land, equally deep and side by side.
+pub fn pit(s: &mut GameState) -> Demo {
+    use crate::block::*;
+    use crate::world::SEA_LEVEL;
+    let (px, _, pz) = s.player.position();
+    let (x, z) = (px as i32, pz as i32 - 6);
+    let w = &mut s.sim.world;
+    for dx in -16..=16 {
+        for dz in -12..=12 {
+            for h in SEA_LEVEL - 8..=w.top(x + dx, z + dz).max(SEA_LEVEL) {
+                let id = match h - SEA_LEVEL {
+                    1.. => AIR,
+                    0 => GRASS,
+                    -2..=-1 => DIRT,
+                    _ => STONE,
+                };
+                w.set_block(x + dx, h, z + dz, id);
+            }
+        }
+    }
+    for dz in -4..=3 {
+        for h in SEA_LEVEL - 4..=SEA_LEVEL {
+            (-11..=-5).for_each(|dx| w.set_block(x + dx, h, z + dz, WATER));
+            (4..=10).for_each(|dx| w.set_block(x + dx, h, z + dz, AIR));
+        }
+    }
+    let from = [x as f32 + 1.0, SEA_LEVEL as f32 + 9.0, z as f32 + 11.0];
+    super::camera::look(s, from, [x as f32 + 2.0, SEA_LEVEL as f32 - 1.0, z as f32]);
+    Demo::of(Scene::steps(|_, _| {}))
+}

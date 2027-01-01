@@ -212,8 +212,8 @@ impl Check {
         ];
         // Nobody could choose a language without input.
         let german = [
-            "Drücken Sie eine Taste oder bewegen Sie den Zeiger.",
-            "Passiert nichts, fotografieren Sie diese Seite. Danach geht es mit USB-Tastatur oder -Maus weiter.",
+            "Drücke eine Taste oder bewege den Zeiger.",
+            "Passiert nichts, fotografiere diese Seite. Danach geht es mit USB-Tastatur oder -Maus weiter.",
         ];
         let both = !asked && LANGUAGE.load(core::sync::atomic::Ordering::Acquire) == 0;
         for (i, line) in help.iter().chain(&german).enumerate() {
@@ -245,12 +245,15 @@ impl Check {
             } else {
                 (false, "Built-in keyboard not found")
             },
-            if has(PAD_MOVED) {
+            if has(PAD_MOVED) && has(PAD_READY) {
                 (true, "Touchpad works")
             } else if has(PAD_READY) {
                 (false, "Touchpad ready, but no movement has arrived")
             } else if has(PAD_FOUND) {
                 (false, "Touchpad found, but it does not answer")
+            } else if has(PAD_MOVED) {
+                // A mouse, a pointing stick or a touchpad that acts as a mouse
+                (true, "Pointer works")
             } else {
                 (false, "Touchpad not found")
             },

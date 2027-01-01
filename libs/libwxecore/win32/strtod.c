@@ -282,7 +282,11 @@ CRT void *_create_locale(int category, const char *name) {
     return (void *)&c_locale;
 }
 CRT void _free_locale(void *locale) { (void)locale; }
-#else
+CRT double _wcstod_l(const u16 *text, u16 **end, const void *locale) {
+    (void)locale; // PE32 supports only the C locale.
+    return wcstod(text, end);
+}
+#endif
 CRT double strtold(const char *text, char **end) { return strtod(text, end); } // long double is double
 CRT float strtof(const char *text, char **end) {
     size_t used;
@@ -292,4 +296,3 @@ CRT float strtof(const char *text, char **end) {
         *end = text ? (char *)text + used : NULL;
     return result.number;
 }
-#endif

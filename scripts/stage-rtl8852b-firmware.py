@@ -50,11 +50,16 @@ def stage(output: Path, root: Path = Path(__file__).resolve().parents[1]) -> Non
         ("iwl_wifi/pnvm.sha256", "intel/iwlwifi"),
         ("iwl_wifi/ucode.sha256", "intel/iwlwifi"),
         ("wlan/firmware.sha256", "rtw89"),
+        ("wlan/rtw88.sha256", "rtw88"),
     ):
         manifest = root / "drivers/network" / filename
         for entry in manifest.read_text().splitlines():
             expected, name = entry.split()
             fetch(output.parent / name, BASE + f"{source}/{name}?format=TEXT", expected)
+    # Corrections for wired adapters, beside the folder of Wi-Fi
+    for entry in (root / "drivers/network/realtek/firmware.sha256").read_text().splitlines():
+        expected, name = entry.split()
+        fetch(output.parent.parent / "ethernet" / name, BASE + f"rtl_nic/{name}?format=TEXT", expected)
     fetch(output, URL, SHA256)
 
 

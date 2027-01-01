@@ -533,7 +533,7 @@ pub fn disk_list(buf: &mut [u8]) -> u32 {
 ///   [0]      index (u8)
 ///   [1]      part_type (see `partition::partition_type_name`)
 ///   [2]      bootable (0 or 1)
-///   [3]      scheme (0=None, 1=MBR, 2=GPT)
+///   [3]      scheme (0=MBR, 1=GPT, 2=None)
 ///   [4..8]   padding
 ///   [8..16]  start_lba (u64 LE)
 ///   [16..24] size_sectors (u64 LE)
@@ -1331,6 +1331,21 @@ pub fn own_driver_log(name: &str) -> alloc::string::String {
 /// driver until the next start. -19: no package or device.
 pub fn start_windows_driver(at: [u8; 3]) -> i32 {
     syscall3(SYS_DEVIOCTL, 9, 0x0711, at.as_ptr() as u64) as i32
+}
+/// Whether anyOS can use a Windows display driver on this card in this start.
+/// Requires CAP_DEVICE.
+pub fn windows_display_usable(at: [u8; 3]) -> bool {
+    windows_display(at, 0) == 0
+}
+/// Stop the Windows display driver of a card. The desktop returns to the driver
+/// of anyOS first. False if that is only possible at the next start. Requires UID 0 and
+/// CAP_DEVICE.
+pub fn stop_windows_display(at: [u8; 3]) -> bool {
+    windows_display(at, 1) == 0
+}
+fn windows_display([bus, slot, function]: [u8; 3], what: u8) -> u32 {
+    let request = [bus, slot, function, what];
+    syscall3(SYS_DEVIOCTL, 9, 0x071d, request.as_ptr() as u64) as u32
 }
 /// Changes whenever a Windows driver changes its state. Requires CAP_DEVICE.
 pub fn windows_driver_revision() -> u32 {

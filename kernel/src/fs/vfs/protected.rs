@@ -17,13 +17,15 @@ pub(crate) const NOTIFYD: u32 = 27;
 pub(crate) const VDAGENT: u32 = 28;
 pub(crate) const DRIVER_ASSISTANCE: u32 = 30;
 pub(crate) const AXE_HOST: u32 = 31;
+pub(crate) const LOGIN: u32 = 32;
 pub(crate) const LXEGUI: u32 = 21;
 pub(crate) const MXE_HOST_TOOL: u32 = 15;
+pub(crate) const SETTINGS: u32 = 14;
 
 /// Folders of `/` that ship with the system, beside those with rules of their own.
 const SHIPPED: [&str; 5] = ["boot", "Libraries", "media", "install", "src"];
 
-const IMAGES: [(&str, u32); 28] = [
+const IMAGES: [(&str, u32); 30] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -34,7 +36,7 @@ const IMAGES: [(&str, u32); 28] = [
     ("/System/bin/keyringd", 11),
     ("/System/bin/spoold", 12),
     ("/System/bin/driverctl", 13),
-    ("/Applications/Settings.app/Settings", 14),
+    ("/Applications/Settings.app/Settings", SETTINGS),
     ("/System/bin/mxe", MXE_HOST_TOOL),
     ("/Applications/anyOS Studio.app/anyOS Studio", 16),
     ("/System/certdialog", 17),
@@ -52,6 +54,8 @@ const IMAGES: [(&str, u32); 28] = [
     ("/Applications/Remote Driver Assistance.app/Remote Driver Assistance", DRIVER_ASSISTANCE),
     ("/System/bin/confd", 29),
     ("/System/bin/axe", AXE_HOST),
+    ("/System/login", LOGIN),
+    ("/Applications/Finder.app/Finder", 33),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -84,6 +88,22 @@ pub(crate) fn fixed_place(path: &str) -> bool {
     matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && matches!(scope(path), Some(SYSTEM_PARENT | APPLICATIONS))
 }
 
+/// Whether this belongs to the Linux environment of all accounts. Only
+/// administrators change it, and whoever has the approval of one.
+pub(crate) fn linux_software(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(LINUX_RUNTIME) && path.starts_with("/System/var/lxe/rootfs/")
+}
+
+/// Whether this belongs to the Windows environment of all accounts. Only root
+/// and approved installations change it.
+pub(crate) fn windows_software(path: &str) -> bool {
+    matches!(super::tmpfs::route(path), super::tmpfs::Route::Native) && scope(path) == Some(WINDOWS_RUNTIME) && setup_area(path)
+}
+
+/// Whether this belongs to the environment that all Windows programs share.
+pub(crate) fn shared_windows(path: &str) -> bool {
+    scope(path) == Some(WINDOWS_RUNTIME)
+}
 pub(super) fn scope(path: &str) -> Option<u32> {
     if path.split('/').any(|p| p == "..") {
         return classify(&super::path::normalize_path(path));
@@ -192,9 +212,15 @@ fn classify(path: &str) -> Option<u32> {
         if top.eq_ignore_ascii_case("opt") && parts.next().is_some_and(android) {
             return Some(SYSTEM_PARENT);
         }
+        // The kernel provides what is in here. Only shared memory with a name is
+        // made by programs of all accounts.
+        if top.eq_ignore_ascii_case("dev") {
+            let shared = parts.next().is_some_and(|d| d.eq_ignore_ascii_case("shm")) && parts.next().is_some();
+            return (!shared).then_some(LINUX_RUNTIME);
+        }
         // Per-user files, volatile data and mount points are not system software.
         if [
-            "tmp", "run", "dev", "sys", "proc", "home", "root", "mnt", "media",
+            "tmp", "run", "proc", "home", "root", "mnt", "media",
         ]
         .iter()
         .any(|d| d.eq_ignore_ascii_case(top))
@@ -204,40 +230,11 @@ fn classify(path: &str) -> Option<u32> {
         return Some(LINUX_RUNTIME);
     }
     if env.eq_ignore_ascii_case("wxe") {
-        let Some(dir) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        // Downloads are checked in the cache and then unpacked for all users.
-        if ["db", "cache"].iter().any(|d| d.eq_ignore_ascii_case(dir)) {
-            return Some(WINDOWS_RUNTIME);
-        }
-        if !dir.eq_ignore_ascii_case("drive_c") {
-            return None;
-        }
-        let Some(top) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        // System tasks can run shared Windows components at boot. Protect
-        // their directories and parents against replacement by other users.
-        if top.eq_ignore_ascii_case("Program Files") || top.eq_ignore_ascii_case("Program Files (x86)") {
-            return match parts.next() {
-                None => Some(WINDOWS_RUNTIME),
-                Some(dir) if dir.eq_ignore_ascii_case("Common Files") => Some(WINDOWS_RUNTIME),
-                _ => None,
-            };
-        }
-        if !top.eq_ignore_ascii_case("Windows") {
-            return None;
-        }
-        let Some(system) = parts.next() else {
-            return Some(WINDOWS_RUNTIME);
-        };
-        return ["System32", "SysWOW64"]
-            .iter()
-            .any(|d| d.eq_ignore_ascii_case(system))
-            .then_some(WINDOWS_RUNTIME);
+        return windows_folders::shared(parts).then_some(WINDOWS_RUNTIME);
     }
-    None
+    // Only administrators add something to the folder itself. Below, the rights
+    // of the files decide.
+    parts.next().is_none().then_some(SYSTEM_PARENT)
 }
 
 // Cache builders are narrowly scoped to their own output and temporary
@@ -377,14 +374,24 @@ fn may_grant(path: &str, uid: u16) -> bool {
     own_grants(path, uid) && crate::task::scheduler::current_thread_capabilities() & CAP_MANAGE_PERMS != 0
 }
 
+/// Settings of the computer that an administrator changes without a question.
+/// Nothing in them names a program or an account.
+fn may_set(path: &str) -> bool {
+    ["language.conf", "timezone.conf", "network-time.conf"].iter().any(|name| path.strip_prefix("/System/settings/") == Some(*name))
+        && authorization::allowed(SYSTEM_PARENT)
+}
+
 fn own_grants(path: &str, uid: u16) -> bool {
     let Some(rest) = path.strip_prefix("/System/users/perm/") else { return false };
     let mut parts = rest.split('/');
     parts.next().is_some_and(|dir| dir == alloc::format!("{}", uid)) && parts.all(|p| p != "..")
 }
 
+mod windows_folders;
 #[cfg(any(test, feature = "kunit"))]
 pub(crate) mod setup_tests;
+#[cfg(feature = "kunit")]
+pub(crate) mod places_test;
 
 enum SetupOperation {
     CreateDirectory,
@@ -437,7 +444,7 @@ pub(super) fn setup_removes(path: &str, owner: u16, directory: bool, link: bool)
 /// The rights of the files still count. A sandbox that it starts gets nothing.
 fn setup_may(path: &str, uid: u16) -> bool {
     use crate::task::users::windows_setup;
-    uid == windows_setup::UID && windows_setup::manages() && setup_area(path)
+    uid == windows_setup::UID && (windows_setup::manages() && setup_area(path) || windows_folders::service_profile(path))
 }
 
 fn setup_area(path: &str) -> bool {
@@ -474,6 +481,11 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
         if action == APPLICATIONS {
             return if authorization::applications() { Ok(()) } else { Err(FsError::PermissionDenied) };
         }
+        // An administrator starts a program as root for this, after a question.
+        // The kernel keeps the accounts while it runs a call of theirs.
+        if action == SYSTEM_PARENT && crate::task::scheduler::current_thread_uid() != 0 && !super::enter::internal() {
+            return Err(FsError::PermissionDenied);
+        }
         if !authorization::allowed(action)
             && (tools.is_empty() || !authorization::cache_worker(tools))
         {
@@ -505,7 +517,7 @@ fn allowed_change(path: &str) -> Result<(), FsError> {
     super::confined::change(path)?;
     super::fat_drive::change(path)?;
     let uid = crate::task::scheduler::current_thread_uid();
-    if may_grant(path, uid) || setup_may(path, uid) {
+    if may_grant(path, uid) || may_set(path) || setup_may(path, uid) {
         return Ok(());
     }
     if setup_sandbox(path, uid) {
@@ -527,7 +539,7 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .ok_or(FsError::BadFd)?;
         let path = file.name();
         // Files without a place in the tree have no folder to protect.
-        if !path.contains('/') || may_grant(path, uid) || setup_may(path, uid) {
+        if !path.contains('/') || may_grant(path, uid) || may_set(path) || setup_may(path, uid) {
             return Ok(());
         }
         if setup_sandbox(path, uid) {
@@ -573,7 +585,7 @@ pub(super) fn same_scope(a: &str, b: &str) -> bool {
     let shared = scope(a);
     shared == scope(b) && cache_builder(a) == cache_builder(b)
         && (shared != Some(WINDOWS_RUNTIME) || crate::task::scheduler::current_thread_uid() != UID
-            || setup_area(a) == setup_area(b))
+            || (setup_area(a) == setup_area(b) && windows_folders::service_profile(a) == windows_folders::service_profile(b)))
 }
 
 #[cfg(test)]
@@ -696,6 +708,10 @@ mod tests {
             "/System/var/lxe/staging/7",
             "/system/var/lxe/rootfs/etc/profile",
             "/System/var/lxe/rootfs/tmp/../usr/bin/gcc",
+            "/System/var/lxe/rootfs/dev",
+            "/System/var/lxe/rootfs/Dev/a",
+            "/System/var/lxe/rootfs/dev/shm",
+            "/System/var/lxe/rootfs/sys/fs/cgroup",
         ] {
             assert_eq!(scope(p), Some(LINUX_RUNTIME));
         }
@@ -715,6 +731,7 @@ mod tests {
             "/System/var/wxe/drive_c/Users/Documents",
             "/System/var/lxe/rootfs/home/user/doc",
             "/System/var/lxe/rootfs/root/.cache",
+            "/System/var/lxe/rootfs/dev/shm/a",
             "/System/var/lxe/staging/7/0",
             "/System/var/lxe-alt/rootfs/usr",
         ] {

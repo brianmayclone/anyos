@@ -17,11 +17,11 @@ RED, GREEN = (255, 0, 0), (0, 255, 0)
 RESULT = b'WEBVIEW_OK ["Pressed","https://example.test/app/",42]'
 
 
-def button(image, color, top=65):
+def button(image, color, top=65, *, exact_width=False):
     # At scale 1000 the button covers 200×60 pixels, apart from the
     # label and cursor. Ignore isolated patches of color in the window.
-    left = 302
-    # Include the upper edge even when a button is a few pixels too high.
+    left = 302 - 3
+    # Include the leading edges even when a button shifts up or left.
     top -= 3
     area = image.crop((left, top, left + 240, top + 160))
     rows = [0] * area.height
@@ -36,14 +36,16 @@ def button(image, color, top=65):
     if len(xs) < 180 or len(ys) < 54:
         return None
     width, height = xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
+    if exact_width and width != 200:
+        return None
     if 198 <= width <= 202 and 58 <= height <= 62:
         return left + (xs[0] + xs[-1]) // 2, top + (ys[0] + ys[-1]) // 2
     return None
 
 
-def initial_size(image):
+def initial_size(image, height=300):
     # The gradient ends against the black Android parent on both axes.
-    x, y = 302 + 400 - 1, 65 + 300 - 1
+    x, y = 302 + 400 - 1, 65 + height - 1
     black = (0, 0, 0)
     return (image.getpixel((x, y)) != black and image.getpixel((x + 1, y)) == black
             and image.getpixel((x, y + 1)) == black)
@@ -57,15 +59,15 @@ def resized(image):
             and image.getpixel((x, y + 1)) == (0, 0, 0))
 
 
-def wait_button(guest, name, color, *, after_resize=False, top=65):
+def wait_button(guest, name, color, *, after_resize=False, top=65, height=300, exact_width=False):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         guest.screenshot(name)
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{name}.png")) as image:
             check(image.size == (1024, 768), "requires the standard test desktop")
             rgb = image.convert("RGB")
-            center = button(rgb, color, top)
-            if not (resized(rgb) if after_resize else initial_size(rgb)):
+            center = button(rgb, color, top, exact_width=exact_width)
+            if not (resized(rgb) if after_resize else initial_size(rgb, height)):
                 center = None
         if center is not None:
             return center
@@ -225,6 +227,7 @@ def exercise_navigation(guest, qmp):
 ENCODED = [b'WEBVIEW_ENCODED_OK ' + step + b' ["Pressed",233,8364]'
            for step in (b"clicked", b"base64", b"utf8", b"mime")]
 TITLES = [b"WEBVIEW_PROGRESS_OK 100", b"WEBVIEW_TITLE_OK 1 Page of a program",
+          b"WEBVIEW_FINISHED_OK initial",
           b"WEBVIEW_HEIGHT_OK before 1200 300", b"WEBVIEW_HEIGHT_OK after 1200 300",
           b"WEBVIEW_TITLE_OK 2 Changed", b"WEBVIEW_HEIGHT_OK grown 1560 300"]
 
@@ -235,7 +238,7 @@ def verify_offline(log, expected):
     check(re.search(rb"AXE_WINDOW_CLOSED 0\s", log), "incomplete window status")
     start = log.index(b"spawn: '/System/bin/webview'")
     end = log.index(b"AXE_WINDOW_CLOSED")
-    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|ENCODED|PAGING)_OK [^\r\n]*", log))
+    reports = list(re.finditer(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|FINISHED|ENCODED|PAGING|RESIZE|SCROLL|CLEAR|POSITION|NESTED)_OK [^\r\n]*", log))
     check([m[0] for m in reports] == expected and b"WEBVIEW_FAILED" not in log
           and all(start < m.start() < end for m in reports), "wrong offline callback sequence")
     return tid
@@ -264,22 +267,22 @@ def exercise_encoded(guest, qmp):
 
 def exercise_titles(guest, qmp):
     """Match both UI title callbacks to the page and its click."""
-    first, grown = TITLES[1], TITLES[-1]
+    first, grown = TITLES[2], TITLES[-1]
     failure = rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED"
     log = guest.log.read_bytes()
     if first not in log:
         log = guest.wait(first + failure, 30)
-    check(first in log and b"WEBVIEW_FAILED" not in log, "missing initial title")
+    check(first in log and b"WEBVIEW_FAILED" not in log, "missing initial page completion")
     center = wait_button(guest, "title-before", RED)
     log = guest.log.read_bytes()
-    check(not any(item in log for item in TITLES[2:]) and b"WEBVIEW_FAILED" not in log,
+    check(not any(item in log for item in TITLES[3:]) and b"WEBVIEW_FAILED" not in log,
           "title changed before click")
     with pointer(guest, qmp) as mouse:
         mouse(center, "left-down", "left-up", (804, 410))
     guest.wait(grown + failure, 30)
     check(wait_button(guest, "title-after", GREEN) == center, "title button moved")
     log = guest.log.read_bytes()
-    check(re.findall(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS)_OK [^\r\n]*", log) == TITLES
+    check(re.findall(rb"WEBVIEW_(?:TITLE|HEIGHT|PROGRESS|FINISHED)_OK [^\r\n]*", log) == TITLES
           and b"WEBVIEW_FAILED" not in log, "wrong title sequence")
     print("PASS AXE titles and document growth at fixed viewport height", center)
 
@@ -304,3 +307,89 @@ def exercise_paging(guest, qmp, *, short=False):
             actual = wait_button(guest, f"paging-{step}", color, top=65 + offset)
             check(actual == (center[0], center[1] + offset), f"wrong page offset at step {step}")
     print("PASS AXE page steps, edge jumps and immediate reversals", center)
+
+
+RESIZE = [b"WEBVIEW_RESIZE_OK 1 317 883", b"WEBVIEW_SCROLL_OK 0 883",
+          b"WEBVIEW_RESIZE_OK 2 400 800", b"WEBVIEW_SCROLL_OK 883 800",
+          b"WEBVIEW_RESIZE_OK 3 400 400", b"WEBVIEW_SCROLL_OK 800 400",
+          b"WEBVIEW_RESIZE_OK 4 400 0", b"WEBVIEW_SCROLL_OK 400 0"]
+
+
+def exercise_page_resize(guest, qmp):
+    """Check the last section before and after extending the viewport."""
+    center = wait_button(guest, "extent-0", RED, height=317)
+    pictures = [(YELLOW, 317, 17), (YELLOW, 400, 100), (BLUE, 400, 200), (RED, 400, 0)]
+    with pointer(guest, qmp) as mouse:
+        for step, (color, height, dy) in enumerate(pictures, 1):
+            mouse(center, "left-down", "left-up", (804, 410))
+            expected = RESIZE[2 * step - 1]
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, f"wrong scroll metrics at step {step}")
+            actual = wait_button(guest, f"extent-{step}", color, height=height, top=65 + dy)
+            check(actual == (401, 94 + dy), f"wrong button after resize step {step}")
+    print("PASS AXE viewport growth at bottom and two steps back")
+
+
+CLEAR = [b"WEBVIEW_CLEAR_OK down", b"WEBVIEW_CLEAR_OK 900 0", b"WEBVIEW_CLEAR_OK callbacks 24"]
+
+
+def cleared_page(image):
+    if image.size != (1024, 768):
+        return False
+    colors = image.crop((302, 65, 702, 365)).getcolors(1)
+    return colors in ([(120000, (0, 0, 0))], [(120000, (255, 255, 255))])
+
+
+def exercise_page_clear(guest, qmp):
+    center = wait_button(guest, "clear-top", RED)
+    with pointer(guest, qmp) as mouse:
+        for index, expected in enumerate(CLEAR[:2]):
+            mouse(center, "left-down", "left-up", (804, 410))
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, "unexpected clearView state")
+            if index == 0:
+                check(wait_button(guest, "clear-bottom", YELLOW) == center, "missing bottom")
+    log = guest.wait(CLEAR[2] + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+    check(CLEAR[2] in log, "missing or reordered callbacks after clearView")
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        guest.screenshot("clear-empty")
+        with Image.open(guest.log.with_name(f"{guest.log.stem}-clear-empty.png")) as image:
+            if cleared_page(image.convert("RGB")):
+                print("PASS AXE clearView reset from 900 to 0 and blank viewport")
+                return
+        time.sleep(.2)
+    raise TimeoutError("page still visible after clearView")
+
+
+POSITION = [b"WEBVIEW_POSITION_OK %d %d" % (i, y)
+            for i, y in enumerate((217, 517, 900, 600, 0), 1)]
+
+
+def exercise_position(guest, qmp):
+    center = wait_button(guest, "position-0", RED)
+    with pointer(guest, qmp) as mouse:
+        for step, color in enumerate((GREEN, BLUE, YELLOW, BLUE, RED), 1):
+            mouse(center, "left-down", "left-up", (804, 410))
+            expected = POSITION[step - 1]
+            log = guest.wait(expected + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(expected in log, f"scrollTo/By offset mismatch at step {step}")
+            dy = 83 if step <= 2 else 0
+            actual = wait_button(guest, f"position-{step}", color, top=65 + dy, exact_width=True)
+            check(actual == (401, 94 + dy), f"scrollTo/By picture mismatch at step {step}")
+    print("PASS AXE absolute and relative view scrolling")
+
+
+NESTED = [b"WEBVIEW_NESTED_OK 217 517 217", b"WEBVIEW_NESTED_OK top"]
+
+
+def exercise_nested(guest, qmp):
+    center = wait_button(guest, "nested-start", RED)
+    with pointer(guest, qmp) as mouse:
+        for i, (color, dy) in enumerate(((GREEN, 83), (RED, 0))):
+            mouse(center, "left-down", "left-up", (804, 410))
+            log = guest.wait(NESTED[i] + rb"|WEBVIEW_FAILED|AXE_WINDOW_CLOSED", 30)
+            check(NESTED[i] in log, "listener scroll return failed")
+            actual = wait_button(guest, f"nested-{i}", color, top=65 + dy)
+            check(actual == (401, 94 + dy), "unexpected section after nested scrolling")
+    print("PASS AXE listener returned to the reported offset and paged up")

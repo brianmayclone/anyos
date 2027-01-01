@@ -26,11 +26,27 @@ pub fn sys_getgid() -> u32 {
     crate::task::scheduler::current_thread_gid() as u32
 }
 
+/// The sign-in screen, and the guided start that makes the first account
+#[cfg(target_arch = "x86_64")]
+fn at_screen(image: u32) -> bool {
+    use crate::fs::vfs::protected::{LOGIN, SETTINGS};
+    // Of the pages of Settings only this one signs somebody in.
+    image == LOGIN || image == SETTINGS
+}
+
+/// After a sign-in: tells the graphics driver if it was at the screen.
+fn signed_in_at_screen() {
+    #[cfg(target_arch = "x86_64")]
+    if at_screen(crate::task::scheduler::current_system_image()) {
+        crate::drivers::module::graphics_trial::signed_in();
+    }
+}
+
 /// SYS_AUTHENTICATE: Verify credentials and set uid/gid on the calling process.
 /// arg1 = username_ptr (null-terminated), arg2 = password_ptr (null-terminated).
 /// Returns 0 on success, u32::MAX on failure.
 pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
-    if crate::task::users::windows_setup::is_current() {
+    if crate::task::users::windows_setup::is_current() || crate::task::scheduler::current_is_command() {
         return u32::MAX;
     }
     let username = match read_user_str_safe(username_ptr) {
@@ -48,6 +64,7 @@ pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
             crate::task::scheduler::set_process_identity(tid, uid, gid);
             #[cfg(target_arch = "x86_64")]
             crate::drivers::module::own::signed_in();
+            signed_in_at_screen();
             crate::serial_verbose_println!(
                 "  AUTH: T{} authenticated as {}(uid={}, gid={})",
                 tid,
@@ -152,7 +169,9 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
 /// 1 to say that it is finished,
 /// 2 to ask whether Windows code takes the caller for an administrator,
 /// 3 to say that the calling thread begins with it
-pub fn sys_wxe_adopt(out: u64) -> u32 {
+/// arg2 = 1 to close the programs of older versions instead. The third number is
+/// that of programs that stay open.
+pub fn sys_wxe_adopt(out: u64, what: u32) -> u32 {
     use crate::fs::vfs::windows_shared;
     use crate::task::users::windows_setup;
     if out == 0 {
@@ -175,7 +194,7 @@ pub fn sys_wxe_adopt(out: u64) -> u32 {
     if !crate::task::scheduler::current_thread_is_root() || !windows_setup::available() {
         return u32::MAX;
     }
-    match windows_shared::adopt() {
+    match if what == 1 { windows_shared::close_programs() } else { windows_shared::adopt() } {
         Ok(counts) => {
             let mut bytes = [0u8; 12];
             for (to, n) in bytes.chunks_exact_mut(4).zip(counts) {
@@ -223,6 +242,12 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
         _ => &homedir_default,
     };
 
+    use crate::task::users::first::names;
+    let plain = |text: &str| !text.contains(':') && !text.chars().any(char::is_control);
+    if !names::valid(username) || names::reserved(username) || !plain(fullname) || !plain(homedir) {
+        return u32::MAX;
+    }
+
     let uid = crate::task::users::next_uid();
     if uid == 0 {
         return u32::MAX;
@@ -233,15 +258,7 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
         return u32::MAX;
     }
     if crate::task::users::add_user(username, password, uid, gid, fullname, homedir) {
-        // Create home directory
-        let _ = crate::fs::vfs::mkdir(homedir);
-        let docs = alloc::format!("{}/Documents", homedir);
-        let _ = crate::fs::vfs::mkdir(&docs);
-
-        // Set ownership on home directory
-        let _ = crate::fs::vfs::set_owner(&docs, uid, gid);
-        let _ = crate::fs::vfs::set_owner(homedir, uid, gid);
-        let _ = crate::fs::vfs::set_mode(homedir, 0xFF0); // owner+group full, others none
+        crate::task::users::make_home(homedir, uid, gid);
 
         crate::serial_verbose_println!(
             "  ADDUSER: Created user '{}' uid={} gid={} home={}",
@@ -272,7 +289,7 @@ pub fn sys_deluser(uid: u32) -> u32 {
 /// data_ptr -> [username_ptr: u64, old_password_ptr: u64, new_password_ptr: u64]
 /// Root can change any password (old_password ignored).
 /// Non-root must provide correct old_password and can only change own password.
-/// Returns 0 on success, u32::MAX on failure.
+/// Returns 0 on success, u32::MAX if refused, u32::MAX - 1 if it could not be saved.
 pub fn sys_chpasswd(data_ptr: u64) -> u32 {
     let raw = match copy_user_bytes(data_ptr, 24, 24) {
         Some(v) => v,
@@ -299,29 +316,11 @@ pub fn sys_chpasswd(data_ptr: u64) -> u32 {
     if crate::task::users::windows_setup::is_current() {
         return u32::MAX;
     }
-    let caller_uid = crate::task::scheduler::current_thread_uid();
-    let is_root = caller_uid == 0;
-
-    if !is_root {
-        // Non-root: verify the target is the caller's own account
-        let target = match crate::task::users::lookup_username(username) {
-            Some(u) => u,
-            None => return u32::MAX,
-        };
-        if target.uid != caller_uid {
-            return u32::MAX; // can only change own password
-        }
-        // Verify old password
-        if crate::task::users::authenticate(username, old_password).is_none() {
-            return u32::MAX;
-        }
-    }
-
-    if crate::task::users::change_password(username, new_password) {
-        crate::serial_verbose_println!("  CHPASSWD: Password changed for '{}'", username);
-        0
-    } else {
-        u32::MAX
+    use crate::task::users::NewPassword;
+    match crate::task::users::new_password(username, old_password, new_password) {
+        NewPassword::Stored => 0,
+        NewPassword::Refused => u32::MAX,
+        NewPassword::NotSaved => u32::MAX - 1,
     }
 }
 
@@ -466,6 +465,8 @@ pub fn sys_set_identity(uid: u32) -> u32 {
     // Get current thread's TID to find all threads in this process
     let tid = crate::task::scheduler::current_tid();
     crate::task::scheduler::set_process_identity(tid, uid16, gid);
+    // The login has checked the account of a directory itself.
+    signed_in_at_screen();
     0
 }
 
@@ -549,9 +550,10 @@ pub fn sys_perm_list(buf_ptr: u64, buf_size: u32) -> u32 {
     let mut out = alloc::vec::Vec::with_capacity(cap);
     let mut count = 0u32;
 
-    for (app_id, granted) in &apps {
-        // Format: "app_id\x1Fgranted_hex\n"
-        let entry = alloc::format!("{}\x1F{:x}\n", app_id, granted);
+    for (app_id, granted, label) in &apps {
+        // Format: "app_id\x1Fgranted_hex\n", with "\x1Flabel" before the end if there is one
+        let mark = if label.is_empty() { "" } else { "\x1F" };
+        let entry = alloc::format!("{}\x1F{:x}{}{}\n", app_id, granted, mark, label);
         let bytes = entry.as_bytes();
         if out.len() + bytes.len() > cap {
             break;
@@ -680,6 +682,37 @@ pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
         Some(data) if data.len() <= len as usize && copy_to_user_bytes(ptr, &data, data.len()) => data.len() as u32,
         _ => u32::MAX,
     }
+}
+
+/// The guided start before the first sign-in. Without data: bit 0, an account
+/// has to be made; bit 1, somebody else than root manages the computer. With
+/// `name NUL password NUL full name`: make it and return its number.
+/// Everybody else only learns bit 2: whether the caller is an administrator.
+/// Only root asks, and only the guided start in Settings makes it.
+pub fn sys_first_account(ptr: u64, size: u64) -> u32 {
+    use crate::{fs::vfs::SETTINGS, task::{scheduler, users::first}};
+    let (uid, gid) = scheduler::current_process_identity();
+    let own = u32::from(super::authorization::administrator(uid, gid)) << 2;
+    if !scheduler::current_thread_is_root() {
+        return if size == 0 { own } else { u32::MAX };
+    }
+    if size == 0 {
+        return u32::from(first::needed()) | u32::from(first::administrator_exists()) << 1 | own;
+    }
+    if scheduler::current_system_image() != SETTINGS {
+        return u32::MAX;
+    }
+    let Some(mut bytes) = copy_user_bytes(ptr, size as usize, 256) else { return u32::MAX };
+    let made = core::str::from_utf8(&bytes).ok().and_then(|text| {
+        let mut parts = text.split('\0');
+        let (name, password, full) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() || password.len() > 64 { return None }
+        first::create(name, password, full)
+    });
+    for byte in &mut bytes {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
+    made.map_or(u32::MAX, u32::from)
 }
 
 /// Only the administrator can change login bindings or inspect disabled accounts.

@@ -28,7 +28,7 @@ pub(crate) fn surf_log_times() -> (u32, u32) {
 pub(crate) fn surf_log_print(args: fmt::Arguments<'_>) {
     let (now_ms, elapsed_ms) = surf_log_times();
     let message = alloc::fmt::format(args);
-    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, libwebview::url_privacy::diagnostic(&message));
+    anyos_std::println!("[surf +{}ms @{}ms] {}", elapsed_ms, now_ms, log_privacy::clean(&message));
 }
 
 extern "C" fn deferred_kill_timer_cb(userdata: u64) {
@@ -52,6 +52,7 @@ macro_rules! surf_log {
 }
 
 mod address;
+mod log_privacy;
 mod address_field;
 mod bookmarks;
 mod downloads;
@@ -62,6 +63,8 @@ mod image_priority;
 mod image_size;
 mod keyboard;
 mod key_batch;
+mod load_bar;
+mod load_progress;
 mod local_address;
 mod config;
 mod deflate {
@@ -87,11 +90,14 @@ mod file_input;
 mod net_worker;
 mod page_numbers;
 mod places;
+mod problems;
 mod rendering;
 mod resources;
 mod results;
 mod svg_sprites;
 mod settings;
+mod start_page;
+mod suggestions;
 mod script_order;
 mod printing;
 mod script_run;
@@ -105,6 +111,7 @@ mod timer;
 mod tls;
 mod ui;
 mod not_opened;
+mod other_browser;
 mod ws;
 
 anyos_std::entry!(main);
@@ -143,17 +150,6 @@ fn debug_text_fingerprint(text: &str) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
-}
-
-fn debug_text_prefix(text: &str, max_chars: usize) -> String {
-    let mut out = String::new();
-    for ch in text.chars().take(max_chars) {
-        match ch {
-            '\n' | '\r' | '\t' => out.push(' '),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 fn phase_name(phase: PageLoadPhase) -> &'static str {
@@ -240,10 +236,9 @@ struct AppState {
     /// What Surf itself put into the address field. Any other text there is
     /// an address that is being typed.
     url_shown: String,
-    /// Line below the toolbar, coloured while a page loads. It always keeps
-    /// its place, so that nothing below it moves.
-    load_line: ui_lib::View,
     tab_bar_view: ui_lib::TabBar,
+    /// Room above the page for the bar that offers another browser.
+    other_browser_place: ui_lib::View,
     content_view: ui_lib::View,
     status_label: ui_lib::Label,
     /// DevTools window (Inspector / Console / Network / …).
@@ -299,6 +294,8 @@ struct AppState {
     deferred_resize_pending: bool,
     /// Timer ID for theme refresh polling (0 = not running).
     theme_timer: u32,
+    /// Looks after the pages that load, 0 while there are none.
+    load_timer: u32,
     /// Last observed compositor theme state.
     last_theme_light: bool,
     /// User settings (homepage, etc.).
@@ -308,6 +305,8 @@ struct AppState {
     /// Startup URL delayed until the first dock layout has produced a real
     /// content viewport.
     pending_start_url: Option<String>,
+    /// That address comes from the command line and not from the settings.
+    start_url_given: bool,
 }
 
 static mut STATE: Option<AppState> = None;
@@ -677,6 +676,7 @@ pub(crate) fn refresh_active_viewport_tiles() {
 /// A worker temporarily owns the DOM. Check the actual scroll offset as
 /// soon as it returns, before the next timer or script takes it away again.
 fn resume_viewport_after_js(tab_index: usize) {
+    refresh_density_images(tab_index);
     callbacks::drain_pointer(tab_index);
     keyboard::drain(tab_index);
     callbacks::drain_submit(tab_index);
@@ -706,8 +706,9 @@ fn apply_js_host_mutations(tab_index: usize) {
             // cookies, through the synchronous host accessor.
             libwebview::js::DomMutation::SetCookie { .. } => {}
             libwebview::js::DomMutation::FormSubmit { form_node_id } => {
-                crate::callbacks::submit_form(&mut st.tabs[tab_index], form_node_id);
-                return;
+                if crate::callbacks::submit_form(tab_index, form_node_id) {
+                    return;
+                }
             }
             libwebview::js::DomMutation::ChooseFiles { node_id } => file_input::ask(tab_index, node_id),
             _ => {}
@@ -840,8 +841,13 @@ fn run_pending_start_navigation() {
         st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
         let text = st.tabs[st.active_tab].url_text.clone();
         ui::show_address(&text);
+        if st.start_url_given {
+            other_browser::given(st.active_tab, &url);
+        }
         crate::surf_log!("[surf] startup navigation after initial viewport resize");
         tab::navigate(&url);
+    } else {
+        start_page::update();
     }
 }
 
@@ -972,6 +978,7 @@ fn main() {
         return;
     }
     i18n::init();
+    problems::init();
 
     if !libsvg_client::init() {
         crate::surf_log!("[surf] WARN: libsvg.so not available — SVG images disabled");
@@ -1052,20 +1059,14 @@ fn main() {
     }
     toolbar.add(&url_field);
 
-    // Line that shows loading (DOCK_TOP, 3px, below toolbar).
-    let load_line = ui_lib::View::new();
-    load_line.set_dock(ui_lib::DOCK_TOP);
-    load_line.set_size(0, 3);
-    load_line.set_color(tc.toolbar_bg);
-    win.add(&load_line);
-
     // Hamburger context menu.
     let menu_items = anyos_std::format!(
-        "{}|{}|-|{}|{}|-|{}|{}|-|{}|{}",
+        "{}|{}|-|{}|{}|{}|-|{}|{}|-|{}|{}",
         i18n::t("New Tab"),
         i18n::t("Close Tab"),
         i18n::t("Bookmarks"),
         i18n::t("Fullscreen"),
+        i18n::t("Open in another browser"),
         i18n::t("Settings"),
         i18n::t("Developer Tools"),
         i18n::t("About Surf"),
@@ -1079,6 +1080,12 @@ fn main() {
     tab_bar_view.set_dock(ui_lib::DOCK_TOP);
     tab_bar_view.set_size(0, 30);
     win.add(&tab_bar_view);
+
+    let other_browser_place = ui_lib::View::new();
+    other_browser_place.set_dock(ui_lib::DOCK_TOP);
+    other_browser_place.set_size(0, other_browser::HEIGHT);
+    other_browser_place.set_visible(false);
+    win.add(&other_browser_place);
 
     // ── DevTools window (Inspector / Console / Network / …) ────────────────
     let devtools = devtools::build();
@@ -1136,8 +1143,8 @@ fn main() {
             btn_menu,
             url_field,
             url_shown: String::new(),
-            load_line,
             tab_bar_view,
+            other_browser_place,
             content_view,
             status_label,
             devtools,
@@ -1169,10 +1176,12 @@ fn main() {
             resize_timer: 0,
             deferred_resize_pending: false,
             theme_timer: 0,
+            load_timer: 0,
             last_theme_light: ui_lib::theme::is_light(),
             config: surf_config,
             bookmarks: surf_bookmarks,
             pending_start_url,
+            start_url_given: !arg_url.is_empty(),
         });
     }
 
@@ -1189,6 +1198,7 @@ fn main() {
         .menu(i18n::t("File"))
         .item(1, i18n::t("New Tab"), 0)
         .item(2, i18n::t("Close Tab"), 0)
+        .item(5, i18n::t("Open in another browser"), 0)
         .separator()
         .item_with_icon(printing::MENU_PRINT,
             &alloc::format!("{}\t{}+P", i18n::t("Print…"), i18n::t("Ctrl")),
@@ -1220,6 +1230,7 @@ fn main() {
                 ui::close_tab(st.active_tab);
             }
             3 => downloads::quit(),
+            5 => other_browser::open_current(),
             printing::MENU_PRINT => printing::current(),
             10 => bookmarks::add_current_page(),
             11 => bookmarks::open_bookmark_manager(),
@@ -1264,10 +1275,11 @@ fn main() {
             } // Close Tab
             3 => bookmarks::open_bookmark_manager(),
             4 => media::fullscreen::toggle(),
-            6 => settings::open_settings(),
-            7 => ui::toggle_devtools(),
-            9 => ui_lib::show_about(),
-            10 => downloads::quit(),
+            5 => other_browser::open_current(),
+            7 => settings::open_settings(),
+            8 => ui::toggle_devtools(),
+            10 => ui_lib::show_about(),
+            11 => downloads::quit(),
             _ => {}
         }
     });
@@ -1275,7 +1287,11 @@ fn main() {
     address_field::select_on_first_click(&st.url_field);
 
     // URL field: navigate on Enter.
+    suggestions::init(&st.win, &st.url_field);
     st.url_field.on_submit(|e| {
+        if suggestions::submit() {
+            return;
+        }
         let mut buf = [0u8; 2048];
         let len = ui_lib::Control::from_id(e.id).get_text(&mut buf);
         if len > 0 {
@@ -1292,7 +1308,10 @@ fn main() {
         ui::switch_tab(e.index as usize);
     });
 
-    win.on_focus(|_| downloads::set_behind(false));
+    win.on_focus(|_| {
+        downloads::set_behind(false);
+        other_browser::look_again();
+    });
     win.on_blur(|_| downloads::set_behind(true));
     win.on_close_request(|_| {
         downloads::quit();
@@ -1342,7 +1361,7 @@ fn main() {
         let shift = e.shift();
         let key = keyboard::shortcut(&e);
 
-        if devtools::debug_key(key) {
+        if !ctrl && suggestions::key(key) || devtools::debug_key(key) {
             return;
         } else if keyboard::history_shortcut(&e) {
             if key == ui_lib::KEY_LEFT {

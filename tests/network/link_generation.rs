@@ -1,6 +1,10 @@
 //! Exercise production ARP/NDP and Ethernet after a simulated link switch.
 extern crate alloc;
 
+type Settings = [types::Ipv4Addr; 4];
+mod lease {
+    pub fn forget(_: super::types::MacAddr) {}
+}
 mod health {
     use core::sync::atomic::AtomicU32;
     pub static NOT_SENT: AtomicU32 = AtomicU32::new(0);

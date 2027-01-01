@@ -57,3 +57,22 @@ OLE_TIME(VariantTimeToSystemTime, 12)(double date, SystemTime *out) {
     return 1;
 }
 OLE_TIME(SystemTimeToVariantTime, 8)(const SystemTime *t, double *out) { return t && out && join_date(t, out); }
+
+// Use the same calendar and clock preferences as the caller’s Win32 formatting APIs.
+static u32 date_bstr(double date, u32 lcid, u32 flags, u16 **out) {
+    Udate value;
+    u16 text[160];
+    int n = 0;
+    if (!out) return 0x80070057u;
+    *out = NULL;
+    if ((flags & 3) == 3) return 0x80070057u; // time only and date only conflict
+    if (!split_date(date, &value)) return 0x80020005u;
+    int days = (int32_t)date != 0, time = value.st.hour || value.st.minute || value.st.second;
+    int show_date = !(flags & 1) && (days || !time || (flags & 2)), show_time = !(flags & 2) && (time || (flags & 1));
+    if (!lcid) lcid = 0x400;
+    if (show_date) n = GetDateFormatW(lcid, 1, &value.st, NULL, text, 80);
+    if (show_date && !n) return 0x80070057u;
+    if (show_date && show_time) text[n - 1] = ' ';
+    if (show_time && !GetTimeFormatW(lcid, 0, &value.st, NULL, text + n, 80)) return 0x80070057u;
+    return (*out = SysAllocString(text)) ? 0 : 0x8007000eu;
+}

@@ -1,9 +1,8 @@
 //! Mouse, keyboard and clipboard of the desktop for the app.
-use super::characters::{plain, sign};
+use super::characters::{paste, plain, sign};
 use super::protocol::event;
 use super::layout::resized;
 use super::{app, send};
-use anyos_std::{vec, String};
 use libanyui_client as ui;
 
 pub(super) fn pointer(action: i32, x: i32, y: i32) {
@@ -48,7 +47,7 @@ pub(super) fn key(key: &ui::KeyEvent, action: i32) {
     let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(if key.keycode == ui::KEY_SPACE { ' ' as u32 } else { key.char_code })).flatten())
         .or_else(|| shortcut.then(|| sign(key.char_code)).flatten());
     if let Some(code) = code {
-        if shortcut && action == 0 {
+        if paste(code, action, shortcut, app().awake.front) {
             offer_clipboard();
         }
         send(event::KEY, action, code, meta, 0);
@@ -57,16 +56,14 @@ pub(super) fn key(key: &ui::KeyEvent, action: i32) {
     }
 }
 
-/// Text copied elsewhere becomes available to the app that has the focus.
-pub(super) fn offer_clipboard() {
-    let mut bytes = vec![0; 65536];
-    let length = (ui::clipboard_get(&mut bytes) as usize).min(bytes.len());
-    let Ok(text) = core::str::from_utf8(&bytes[..length]) else { return };
-    if text != app().clipboard {
-        app().clipboard = String::from(text);
-        send(event::CLIP, length as i32, 0, 0, 0);
-        app().output.extend_from_slice(text.as_bytes());
-    }
+/// Queue the current text immediately before the paste key. The app can clear
+/// its private clip between two pastes, even if the desktop text is unchanged.
+fn offer_clipboard() {
+    let (bytes, _) = anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked);
+    // Clear a stale Android clip when the desktop has no usable text.
+    let text = core::str::from_utf8(&bytes).unwrap_or_default().as_bytes();
+    send(event::CLIP, text.len() as i32, 0, 0, 0);
+    app().output.extend_from_slice(text);
 }
 
 pub(super) fn connect_window() {
@@ -102,7 +99,6 @@ pub(super) fn connect_window() {
     a.window.on_focus(|_| {
         app().awake.front = true;
         super::awake::tick();
-        offer_clipboard();
         send(event::FOCUS, 1, 0, 0, 0);
     });
     a.window.on_blur(|_| {

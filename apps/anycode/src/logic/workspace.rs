@@ -9,11 +9,11 @@ pub const DOTNET: &str = "/Program Files/dotnet/dotnet.exe";
 
 pub fn sdk_hint(wxe: bool, dotnet: bool, sdk: bool) -> Option<&'static str> {
     match (wxe, dotnet, sdk) {
-        (false, _, _) => Some("WXE is missing. Set up WXE before building .NET projects."),
+        (false, _, _) => Some("Windows support is missing. Set it up before building .NET projects."),
         (true, false, _) => {
-            Some(r"Install the Windows .NET SDK in WXE under C:\Program Files\dotnet.")
+            Some(r"Install the Windows .NET SDK under C:\Program Files\dotnet.")
         }
-        (true, true, false) => Some("WXE has dotnet but needs the full .NET SDK to build."),
+        (true, true, false) => Some("Windows has dotnet but needs the full .NET SDK to build."),
         (true, true, true) => None,
     }
 }
@@ -381,7 +381,7 @@ Project("{abc}") = "Bin", "bin\bin.vcxproj", "{id}""#;
     fn launcher_and_runtime_alone_are_not_an_sdk() {
         assert!(sdk_hint(false, true, true)
             .unwrap()
-            .contains("WXE is missing"));
+            .contains("Windows support is missing"));
         assert!(sdk_hint(true, false, false)
             .unwrap()
             .contains("Install the Windows .NET SDK"));

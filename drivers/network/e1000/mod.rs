@@ -871,6 +871,9 @@ impl super::NetworkDriver for E1000NetworkDriver {
     fn driver_name(&self) -> &str {
         self.0.driver()
     }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        E1000_STATE.lock().as_ref().map(|e| e.bdf)
+    }
     fn retire(&mut self) -> bool {
         let old = E1000_STATE.lock().take();
         let Some(e) = old else { return false };

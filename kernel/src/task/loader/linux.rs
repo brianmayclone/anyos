@@ -29,6 +29,10 @@ const LXE_ROOTFS: &str = "/System/var/lxe/rootfs";
 const LINUX_MAIN_DYN_BASE: u64 = 0x0000_5555_0000_0000;
 const LINUX_INTERP_BASE: u64 = 0x0000_7000_0000_0000;
 
+fn random_offset(max_pages: u32) -> u32 {
+    if crate::syscall::linux::personality::randomizes() { random_page_offset(max_pages) } else { 0 }
+}
+
 /// A program above 4 GiB leaves the space below the usual window free.
 fn low_window(brk: u64) -> (u64, u64) {
     use crate::memory::user_vmap::{LXE_PIE_BASE, MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
@@ -517,7 +521,7 @@ fn load_linux_image_into_pd(
     } else {
         map_linux_sigreturn_trampoline(pd_phys)?
     };
-    let stack_aslr_offset = random_page_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
+    let stack_aslr_offset = random_offset(ASLR_STACK_MAX_PAGES) as u64 * PAGE_SIZE;
     let aslr_stack_top = (if compat { I386_STACK_TOP } else { USER_STACK_TOP }) - stack_aslr_offset;
     let stack_bottom = aslr_stack_top - USER_STACK_PAGES * PAGE_SIZE;
     let stack_flags = PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag();
@@ -671,8 +675,8 @@ fn build_spawn_argv(path: &str, args: &str) -> alloc::vec::Vec<alloc::string::St
 /// `lxe run --user` names, see bin/lxe/linux/user.c. Only root uses `/root`.
 /// Programs run what they find there, so nobody else may be able to change it.
 fn default_envp(rootfs: &str, uid: u16) -> alloc::vec::Vec<alloc::string::String> {
-    let user = if uid == 0 { "root".into() } else { alloc::format!("lxe-{uid}") };
-    let own = if uid == 0 { "/root".into() } else { alloc::format!("/home/{user}") };
+    let user = crate::task::users::linux_name::of(rootfs, uid);
+    let own = if uid == 0 { "/root".into() } else { alloc::format!("/home/lxe-{uid}") };
     let private = |(owner, _, mode): (u16, u16, u16)| {
         owner == uid && crate::fs::permissions::posix::shown(mode, true) & 0o222 == 0o200
     };
@@ -819,7 +823,7 @@ pub(super) fn load_and_run_with_args_x86_64(
         return Err("Failed to create thread");
     }
 
-    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
+    let mmap_rand = random_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low_window(result.brk));
@@ -830,8 +834,11 @@ pub(super) fn load_and_run_with_args_x86_64(
     let exe = load_path.strip_prefix(&linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
     let mut cwd = [0u8; 512];
-    let len = if is_mac { crate::task::scheduler::current_thread_cwd(&mut cwd) } else { 0 };
+    let len = crate::task::scheduler::current_thread_cwd(&mut cwd);
     let cwd = core::str::from_utf8(&cwd[..len]).ok().filter(|dir| dir.starts_with('/')).unwrap_or("/");
+    // Linux programs know only the folders of the user by a name of their own.
+    let linux = if is_mac { None } else { crate::syscall::linux::working_folder(&linux_rootfs, cwd) };
+    let cwd = if is_mac { cwd } else { linux.as_deref().unwrap_or("/") };
     crate::task::scheduler::set_thread_cwd(tid, cwd);
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
@@ -858,13 +865,19 @@ pub(super) fn load_and_run_with_args_x86_64(
     };
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     crate::task::scheduler::set_thread_app_id(tid, &crate::task::app_id::of_loaded(&place));
-    crate::task::scheduler::set_thread_origin(tid, place.into());
+    crate::task::scheduler::set_thread_origin(tid, place.as_str().into());
 
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
     if !is_mac {
         crate::syscall::handlers::capture::linux::started(tid, &load_path, args);
+    }
+    if is_mac {
+        // HOST --argv0 NAME PROGRAM ARGUMENTS, see `mac_program`
+        crate::task::commands::note_words(tid, &place, argv.get(4..).unwrap_or_default());
+    } else {
+        crate::task::commands::note_linux(tid, &load_path, argv.get(1..).unwrap_or_default());
     }
 
     let fmt = if abi.is_i386() { "elf32" } else { "elf64" };
@@ -916,6 +929,15 @@ fn close_current_cloexec_fds() {
         }
         decref_fd_kind(kind);
     }
+}
+
+/// The name of a program is the last part of the path that was called: that of
+/// the link and not of its target, and that of a script and not of its shell.
+/// A path through /proc or /dev/fd says nothing, there the loaded file counts.
+fn program_name(called: &str, loaded: &str) -> alloc::string::String {
+    let unnamed = called.is_empty() || called.starts_with("/proc/") || called.starts_with("/dev/fd/");
+    let path = if unnamed { loaded } else { called };
+    alloc::string::String::from(path.rsplit('/').next().unwrap_or(path))
 }
 
 /// Replace the current Linux ABI process image with an ELF64 Linux binary.
@@ -978,6 +1000,7 @@ pub fn exec_current_linux_process(
     // switching address spaces or every compiler invocation pins its ELF.
     drop(data);
     drop(envp);
+    let name = program_name(if is_mac { "" } else { &execfn }, &load_path);
     drop(execfn);
     // Only the winner may close shared FDs, reset handlers, or retire the
     // old address space. The losing image has never run on another CPU.
@@ -987,7 +1010,7 @@ pub fn exec_current_linux_process(
         return "lxe execve: superseded by concurrent group exit or exec";
     }
 
-    let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
+    let mmap_rand = random_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
     crate::memory::vma::init_process_in(new_pd, mmap_start, low_window(result.brk));
     crate::memory::vma::edit_maps(new_pd, |dest| *dest = maps);
@@ -995,6 +1018,7 @@ pub fn exec_current_linux_process(
 
     crate::syscall::linux::release_robust_list();
     crate::syscall::linux::drop_exec_timers();
+    crate::syscall::linux::personality::after_exec();
     crate::task::scheduler::current_signal_reset_caught_for_exec();
     crate::task::scheduler::set_thread_abi(tid, abi);
     crate::task::scheduler::set_thread_linux_rootfs(tid, linux_rootfs);
@@ -1004,11 +1028,7 @@ pub fn exec_current_linux_process(
     crate::task::scheduler::set_thread_origin(tid, place.into());
     crate::task::scheduler::set_thread_linux_fs_base(tid, 0);
     crate::task::scheduler::set_thread_user_gs_base(tid, 0);
-    let exec_name = load_path
-        .rfind('/')
-        .map(|pos| &load_path[pos + 1..])
-        .unwrap_or(&load_path);
-    crate::task::scheduler::set_thread_name(tid, exec_name);
+    crate::task::scheduler::set_thread_name(tid, &name);
     if !argv.is_empty() {
         crate::task::scheduler::set_thread_args(tid, &command_line(&argv));
     }

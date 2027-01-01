@@ -208,6 +208,8 @@ pub(super) fn make_synthetic_iframe_context(vm: &mut Vm, srcdoc: &str) -> (JsVal
         native_fn("dispatchEvent", frame_dom::dispatch),
     );
 
+    frame_writing::install(vm, &document);
+
     let base = crate::js::window::frame_window_prototype(vm);
     if let (JsValue::Object(window), JsValue::Object(base)) = (&window, base) {
         window.borrow_mut().prototype = Some(base);

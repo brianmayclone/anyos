@@ -76,7 +76,10 @@ impl JsRuntime {
         let escape = matches!(data, EventData::Keyboard { key_code: 27, .. });
         let dismiss = if event_name == "keydown" && escape { dom.active_modal() } else { None };
         let popovers = self.native_api_initialized && element::popover::concerned(dom, &path, event_name, escape);
-        if !popovers && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
+        // Only native edits set the user-input flag used by length constraints.
+        // Script dispatch of an input event does not go through this path.
+        let edited = event_name == "input" && matches!(data, EventData::Input { .. });
+        if !edited && !popovers && listeners.is_empty() && dismiss.is_none() && !matches!(data, EventData::Submit { .. } | EventData::DialogSubmit { .. } | EventData::MoveFocus { .. }) {
             return true;
         }
 
@@ -95,6 +98,7 @@ impl JsRuntime {
         // Set up bridge so DOM-access and event-control native functions work.
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
+            media_viewport: (self.viewport_width, self.viewport_height, self.scale_percent),
             mutations: core::mem::take(&mut self.mutations), pending: Default::default(), base: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
@@ -110,12 +114,12 @@ impl JsRuntime {
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
-            image_sizes: self.image_sizes.clone(),
+            pictures: self.pictures.clone(),
             history: self.history.clone(),
             abort_links: self.abort_links.clone(),
             intersections: self.intersections.clone(),
             observers: self.observers.clone(),
-            canvases: self.canvases.clone(), workers: self.workers.clone(), fonts: self.fonts.clone(),
+            canvases: self.canvases.clone(), workers: self.workers.clone(), locks: self.locks.clone(), fonts: self.fonts.clone(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             popup: self.popup.clone(),
             printing: self.printing.clone(),
@@ -141,6 +145,18 @@ impl JsRuntime {
 
         // Build the event object with full W3C properties.
         let target_el = element::make_element(self.engine.vm(), node_id as i64);
+        if edited {
+            target_el.set_hidden_property("\0userEdited".into(), JsValue::Bool(true));
+        }
+        let (submission, valid) = match data {
+            EventData::Submit { submitter } | EventData::DialogSubmit { submitter } => {
+                let guard = element::form_owner::Submission::begin(&target_el);
+                let valid = guard.is_some()
+                    && element::form_owner::validate(self.engine.vm(), &target_el, *submitter);
+                (guard, valid)
+            }
+            _ => (None, true),
+        };
         let entries = element::live_event_path(self.engine.vm(), &target_el, node_id, true);
         if popovers && !escape {
             element::popover::input(self.engine.vm(), "beside", &target_el);
@@ -173,7 +189,7 @@ impl JsRuntime {
                     box_scroll::reveal(self.engine.vm(), id, "nearest", "nearest", Some(false));
                 }
             }
-        } else if entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
+        } else if valid && entries.iter().skip(1).rev().all(|entry| deliver(entry, 1))
             && deliver(&entries[0], 2) && bubbles
         {
             for entry in entries.iter().skip(1) {
@@ -183,7 +199,8 @@ impl JsRuntime {
             }
         }
         element::clear_event_path(&evt, &entries);
-        let allowed = !evt.get_property("defaultPrevented").to_boolean();
+        drop(submission);
+        let allowed = valid && !evt.get_property("defaultPrevented").to_boolean();
 
         if let EventData::DialogSubmit { submitter } = data {
             if allowed {

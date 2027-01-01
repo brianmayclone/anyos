@@ -10,3 +10,4 @@ mmap_heap = []
 [dependencies]
 libwifi = { path = "../libwifi" }
 libheap = { path = "../libheap" }
+libuserdirs = { path = "../libuserdirs" }

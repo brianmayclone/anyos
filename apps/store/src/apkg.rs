@@ -21,6 +21,9 @@ pub struct PackageInfo {
     pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
     pub mac: Option<crate::mac::Mac>,
+    /// A shortcut published by WXE, independent of the native package index.
+    pub windows: Option<String>,
+    pub product: Option<alloc::boxed::Box<libmsstore::Product>>,
     pub present: bool,
     /// Linux only: the store knows another version than the installed one.
     pub outdated: bool,
@@ -51,6 +54,8 @@ impl PackageInfo {
             android: None,
             linux: Some(app),
             mac: None,
+            windows: None,
+            product: None,
             present,
             outdated: false,
             bundle: None,
@@ -58,13 +63,12 @@ impl PackageInfo {
     }
 }
 
-/// An installed package record.
 impl PackageInfo {
     /// The name people see. Programs of anyOS have one in each language.
     pub fn title(&self) -> &str {
         if self.name == "surf" {
             "Surf"
-        } else if self.linux.is_none() && self.android.is_none() && self.mac.is_none() && self.bundle.is_some() {
+        } else if self.linux.is_none() && self.android.is_none() && self.mac.is_none() && self.windows.is_none() && self.bundle.is_some() {
             anyos_std::i18n::t(&self.name)
         } else {
             &self.name
@@ -88,11 +92,19 @@ impl PackageInfo {
     }
 }
 
-#[derive(Clone)]
-pub struct InstalledEntry {
-    pub name: String,
-    pub version: String,
-    pub pkg_type: String,
+pub use crate::native::InstalledEntry;
+
+impl PackageInfo {
+    pub fn managed<'a>(&self, installed: &'a [InstalledEntry]) -> Option<&'a InstalledEntry> {
+        if self.linux.is_some() || self.windows.is_some() || self.mac.is_some() || self.android.is_some() {
+            return None;
+        }
+        let name = match &self.bundle {
+            Some(path) => crate::native::owner(installed, path)?,
+            None => &self.name,
+        };
+        installed.iter().find(|row| row.name == name && row.name == self.name)
+    }
 }
 
 /// Installation status of a package.
@@ -133,7 +145,7 @@ pub fn load_index() -> Vec<PackageInfo> {
         if pkg["filename"].as_str().is_some_and(|f| f.contains(['/', '\\'])) {
             continue;
         }
-        let version: String = pkg["version"].as_str().unwrap_or("0.0.0").into();
+        let version = crate::native::version(pkg["version"].as_str());
         let description: String = pkg["description"].as_str().unwrap_or("").into();
         let category: String = pkg["category"].as_str().unwrap_or("misc").into();
         let pkg_type: String = pkg["type"].as_str().unwrap_or("bin").into();
@@ -146,6 +158,8 @@ pub fn load_index() -> Vec<PackageInfo> {
             android: None,
             linux: None,
             mac: None,
+            windows: None,
+            product: None,
             present: false,
             outdated: false,
             bundle: None,
@@ -180,12 +194,15 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
     let mut out = Vec::new();
     for (name, pkg_val) in pkgs_obj.iter() {
-        let version: String = pkg_val["version"].as_str().unwrap_or("0.0.0").into();
-        let pkg_type: String = pkg_val["type"].as_str().unwrap_or("bin").into();
+        let version = crate::native::version(pkg_val["version"].as_str());
+        let bundles = parse_string_array(&pkg_val["files"]).iter().filter_map(|file| {
+            let path = file.strip_suffix("/Info.conf")?.trim_start_matches('/');
+            (path.starts_with("Applications/") && path.ends_with(".app")).then(|| format!("/{path}"))
+        }).collect();
         out.push(InstalledEntry {
             name: String::from(name),
             version,
-            pkg_type,
+            bundles,
         });
     }
     out
@@ -195,7 +212,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 
 /// Determine installation status of a package.
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
-    if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
+    if pkg.windows.is_some() || pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() || pkg.bundle.is_some() && pkg.managed(installed).is_none()
     {
         return if pkg.present && (pkg.outdated || pkg.android.as_ref().is_some_and(|app| app.update)) {
             PkgStatus::Updatable
@@ -205,7 +222,7 @@ pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus 
             PkgStatus::Available
         };
     }
-    match installed.iter().find(|i| i.name == pkg.name) {
+    match pkg.managed(installed) {
         None => PkgStatus::Available,
         Some(inst) => {
             if version_less_than(&inst.version, &pkg.version) {
@@ -354,20 +371,38 @@ pub fn format_size(bytes: u64) -> String {
     anyos_std::i18n::size(bytes)
 }
 
-/// Search thousands of package summaries without allocating two Strings per row.
-pub fn matches_search(text: &str, query: &str) -> bool {
-    if query.is_empty() { return true; }
-    if query.is_ascii() {
-        return text.as_bytes().windows(query.len())
-            .any(|candidate| candidate.eq_ignore_ascii_case(query.as_bytes()));
+fn bundle_info(path: &str) -> Option<String> {
+    let conf = format!("{path}/Info.conf");
+    let mut st = [0; 7];
+    if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
+        return None;
     }
-    text.to_lowercase().contains(query.to_lowercase().as_str())
+    fs::read_to_string(&conf).ok()
+}
+
+impl PackageInfo {
+    /// Explicit menu sync can update a launcher without replacing the bundle.
+    /// Catalog products continue to use their installation receipts.
+    pub fn refresh_shortcut_version(&mut self) -> bool {
+        if self.product.is_some() || !self.present {
+            return false;
+        }
+        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return false };
+        let Some(info) = bundle_info(path) else { return false };
+        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return false };
+        if version == self.version {
+            return false;
+        }
+        self.version = version;
+        true
+    }
 }
 
 /// Resolve icon paths late. A user can move bundles into personal subfolders.
 pub fn discover(
     entries: &mut Vec<PackageInfo>,
     bundles: &mut alloc::collections::BTreeMap<String, String>,
+    installed: &[InstalledEntry],
     root: &str,
     depth: usize,
 ) {
@@ -388,18 +423,11 @@ pub fn discover(
         }
         let Some(stem) = file.name.strip_suffix(".app") else {
             if depth < 6 {
-                discover(entries, bundles, &path, depth + 1);
+                discover(entries, bundles, installed, &path, depth + 1);
             }
             continue;
         };
-        let conf = format!("{path}/Info.conf");
-        let mut st = [0; 7];
-        if fs::lstat(&conf, &mut st) != 0 || st[0] != 0 || st[1] > 8192 || st[2] & 1 != 0 {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(&conf) else {
-            continue;
-        };
+        let Some(text) = bundle_info(&path) else { continue };
         let prop = |prefix: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(prefix))
@@ -407,6 +435,7 @@ pub fn discover(
         };
         let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
+            let mut st = [0; 7];
             // Match on the published desktop ID. Display names can collide
             // across packages, languages and native applications.
             if prop("exec=") == Some("Launch")
@@ -424,17 +453,28 @@ pub fn discover(
             crate::mac::installed(entries, id, name, prop("version=").unwrap_or(""), path);
             continue;
         }
+        let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
-        let version = prop("version=").unwrap_or("");
+        let package = crate::native::owner(installed, &path).or_else(|| {
+            crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
+        });
         if let Some(pkg) = entries
             .iter_mut()
-            .find(|e| e.linux.is_none() && e.mac.is_none() && e.name.eq_ignore_ascii_case(name))
+            .find(|e| windows.is_none() && e.windows.is_none() && e.bundle.is_none() && e.linux.is_none() && e.mac.is_none() && Some(e.name.as_str()) == package)
         {
             if !description.is_empty() { pkg.description = description.into(); }
             pkg.bundle = Some(path);
             pkg.present = true;
             continue;
         }
+        let launcher = windows
+            .as_deref()
+            .is_some_and(|id| libopen::launcher::windows_launcher(id, &text));
+        let version = libopen::launcher::launcher_version(
+            launcher,
+            &text,
+            prop("version=").unwrap_or("").into(),
+        );
         let category = prop("category=")
             .unwrap_or("Utilities")
             .to_ascii_lowercase();
@@ -447,7 +487,7 @@ pub fn discover(
         };
         entries.push(PackageInfo {
             name: name.into(),
-            version: version.into(),
+            version,
             category: kind.into(),
             description: description.into(),
             pkg_type: "anyOS".into(),
@@ -458,6 +498,8 @@ pub fn discover(
             android: None,
             linux: None,
             mac: None,
+            windows,
+            product: None,
             present: true,
             outdated: false,
             bundle: Some(path),

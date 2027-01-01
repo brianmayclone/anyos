@@ -12,6 +12,17 @@ API(int) GdipGetDpiX(void *, float *);
 API(int) GdipGetDpiY(void *, float *);
 API(int) GdipCreateSolidFill(uint32_t, void **);
 API(int) GdipFillRectangleI(void *, void *, int, int, int, int);
+API(int) GdipGetDC(void *, uintptr_t *);
+API(int) GdipReleaseDC(void *, uintptr_t);
+API(int) GdipCreateBitmapFromScan0(int, int, int, int, void *, void **);
+API(int) GdipGetImageGraphicsContext(void *, void **);
+API(int) GdipDisposeImage(void *);
+API(uint32_t) SetPixel(uintptr_t, int, int, uint32_t);
+API(uint32_t) SetTextColor(uintptr_t, uint32_t);
+API(uint32_t) GetTextColor(uintptr_t);
+API(uintptr_t) GdipCreateHalftonePalette(void);
+API(uint32_t) GetPaletteEntries(uintptr_t, uint32_t, uint32_t, uint32_t *);
+API(int) DeleteObject(uintptr_t);
 API(uintptr_t) CreateWindowExW(uint32_t, const uint16_t *, const uint16_t *, uint32_t, int, int, int, int,
                                uintptr_t, uintptr_t, uintptr_t, void *);
 API(int) DestroyWindow(uintptr_t);
@@ -28,6 +39,25 @@ static void resolution(void *g, int dpi) {
     CHECK(GdipGetDpiX(g, 0) == 2 && GdipGetDpiX(0, &x) == 2);
 }
 
+// A graphics object lends its DC: of a picture and of a DC of the caller.
+static void lends(uintptr_t dc) {
+    void *g, *image;
+    uintptr_t lent = 0, other = 1;
+    uint32_t pixels[] = {0x40404040, 0x80112233, 0, 0};
+    CHECK(GdipCreateBitmapFromScan0(2, 2, 8, 0x26200a, pixels, &image) == 0);
+    CHECK(GdipGetImageGraphicsContext(image, &g) == 0 && GdipGetDC(g, &lent) == 0 && lent);
+    CHECK(GdipGetDC(g, &other) == 4 && !other && GdipDeleteGraphics(g) == 4);
+    CHECK(SetPixel(lent, 1, 1, 0x123456) == 0x123456 && GdipReleaseDC(g, lent + 1) == 2);
+    CHECK(GdipReleaseDC(g, lent) == 0 && GdipReleaseDC(g, lent) == 2);
+    CHECK(pixels[1] == 0x80112233 && pixels[3] == 0xff563412);
+    CHECK(GdipDeleteGraphics(g) == 0 && GdipDisposeImage(image) == 0);
+
+    SetTextColor(dc, 0x123456);
+    CHECK(GdipCreateFromHDC(dc, &g) == 0 && GdipGetDC(g, &lent) == 0 && lent);
+    SetTextColor(lent, 0xabcdef);
+    CHECK(GdipReleaseDC(g, lent) == 0 && GetTextColor(dc) == 0x123456 && GdipDeleteGraphics(g) == 0);
+}
+
 void mainCRTStartup(void) {
     void *g = 0, *brush = 0;
     // Nothing works before the startup.
@@ -42,6 +72,7 @@ void mainCRTStartup(void) {
     CHECK(GdipCreateFromHDC(dc, &g) == 0 && g);
     resolution(g, dpi);
     CHECK(GdipDeleteGraphics(g) == 0);
+    lends(dc);
     CHECK(GetDeviceCaps(dc, 88) == dpi); // the DC still belongs to the caller
     CHECK(ReleaseDC(0, dc));
 
@@ -67,5 +98,15 @@ void mainCRTStartup(void) {
     }
     CHECK(DestroyWindow(window));
     CHECK(GdipCreateFromHWND(window, &g) != 0 && !g);
+
+    // More often than there is room for palettes: each can be deleted.
+    for (int i = 0; i < 300; ++i) {
+        uint32_t colors[256];
+        uintptr_t palette = GdipCreateHalftonePalette();
+        CHECK(palette && GetPaletteEntries(palette, 0, 256, colors) == 256);
+        int black = 0, white = 0;
+        for (int c = 0; c < 256; ++c) black |= !(colors[c] & 0xffffff), white |= (colors[c] & 0xffffff) == 0xffffff;
+        CHECK(black && white && DeleteObject(palette));
+    }
     ExitProcess(0);
 }

@@ -1,0 +1,8 @@
+Music of Forger
+
+These pieces were made with artificial intelligence (ElevenLabs, Eleven Music).
+They are not covered by the MIT licence of the source code.
+
+You may use and pass them on unchanged as part of Forger. You may not offer
+them separately, for example as a collection of music, as stock music or on
+music services, and you may not use them in other works.

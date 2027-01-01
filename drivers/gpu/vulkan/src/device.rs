@@ -3,7 +3,9 @@
 //! processor.
 
 use alloc::vec::Vec;
+use crate::place;
 use ash::vk;
+use libgpu::adapters;
 
 pub type Result<T> = core::result::Result<T, vk::Result>;
 
@@ -24,6 +26,8 @@ pub struct Card {
     pub compressed: bool,
     /// Depth textures can be blended between their points.
     pub smooth_depth: bool,
+    /// Place of the card on the PCI bus, see `place.rs`.
+    pub place: Option<u16>,
 }
 
 impl Card {
@@ -77,6 +81,11 @@ impl Card {
         if let Ok(name) = about.device_name_as_c_str() {
             libsyscall::serial_println!("[vulkan] {}", name.to_str().unwrap_or("?"));
         }
+        // The program is bound to a card by now.
+        let place = match about.device_type {
+            vk::PhysicalDeviceType::CPU => None,
+            _ => place::find(place::ask(instance, physical), adapters::in_virtual_card(), (0..).map_while(adapters::get)),
+        };
         let depth = instance.get_physical_device_format_properties(physical, vk::Format::D32_SFLOAT);
         Ok(Self {
             queue: device.get_device_queue(family, 0),
@@ -87,7 +96,7 @@ impl Card {
             processor: about.device_type == vk::PhysicalDeviceType::CPU,
             compressed: has.texture_compression_bc != 0,
             smooth_depth: depth.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR),
-            instance: instance.clone(), physical, device, family,
+            place, instance: instance.clone(), physical, device, family,
         })
     }
 

@@ -516,9 +516,11 @@ static void test_tokens(void) {
               : GetLastError() != 1168)
         ExitProcess(206);
     if (!GetTokenInformation(token, 2, &info, sizeof info, &needed) ||
-        d[0] != (uid ? 3u : 4u) + logon || needed != d[0] * 32 + 4 * logon ||
+        d[0] != (uid ? 3u : 4u) + 2 * logon || needed != d[0] * 32 ||
         d[needed / 4 - 6] != 0x101 || d[needed / 4 - 5] != 5u << 24 ||
         d[needed / 4 - 4] != 11 ||
+        // Whoever logs on at the screen is INTERACTIVE, S-1-5-4, as on Windows
+        (logon && (d[needed / 4 - 9] != 0x101 || d[needed / 4 - 8] != 5u << 24 || d[needed / 4 - 7] != 4)) ||
         info.pointers[1] != (uintptr_t)(d + 2 + 4 * d[0]) ||
         info.pointers[2 * d[0] - 1] != (uintptr_t)((uint8_t *)d + needed - 12))
         ExitProcess(206);

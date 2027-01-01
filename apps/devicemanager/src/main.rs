@@ -5,6 +5,7 @@ mod inventory;
 mod sensors;
 mod online;
 mod install;
+mod package;
 mod stayed;
 mod wireless;
 mod graphics;
@@ -14,7 +15,7 @@ use anyos_std::i18n;
 use core::cell::RefCell;
 use inventory::Device;
 use libanyui_client as ui;
-use libdevices::{drivers, icons, model, windows};
+use libdevices::{display, drivers, icons, model, windows};
 use model::{Binding, Class};
 use ui::Widget;
 
@@ -64,13 +65,15 @@ struct Manager {
     copy: ui::IconButton,
     online: ui::IconButton,
     job: Option<online::Job>,
-    searching: bool,
+    /// What the thread of `install` is at
+    searching: Option<&'static str>,
     driver: ui::IconButton,
     eject: ui::IconButton,
     retry: ui::IconButton,
     wireless: ui::IconButton,
     graphics: ui::IconButton,
     graphics_state: graphics::Status,
+    graphics_always: Result<Option<anyos_std::graphics_trial::Always>, i32>,
     report: String,
     summary: ui::Label,
     picture: ui::ImageView,
@@ -163,13 +166,14 @@ impl Manager {
             copy,
             online,
             job: None,
-            searching: false,
+            searching: None,
             driver,
             eject,
             retry,
             wireless,
             graphics,
             graphics_state: Ok(None),
+            graphics_always: Ok(None),
             report: String::new(),
             summary,
             picture,
@@ -251,7 +255,7 @@ impl Manager {
         self.eject.set_visible(false);
         self.retry.set_system_icon("rotate-clockwise", ui::IconType::Outline, tc.text, 19);
         self.driver.set_visible(false);
-        self.driver.set_enabled(self.job.is_none() && !self.searching);
+        self.driver.set_enabled(self.job.is_none() && self.searching.is_none());
         let (mut show_online, mut show_retry) = (false, false);
         self.online
             .set_system_icon("world", ui::IconType::Outline, tc.text, 19);
@@ -259,7 +263,7 @@ impl Manager {
         self.summary.set_text_color(tc.text_secondary);
         let mut fields: Vec<(&str, String)> = Vec::new();
         let mut state = Binding::Detected;
-        let mut class = None;
+        let (mut class, mut radio) = (None, false);
         let mut trial = None;
         match self.nodes.get(self.tree.selected() as usize) {
             Some(Node::Item(idx)) => {
@@ -295,7 +299,7 @@ impl Manager {
                         });
                     }
                 }
-                class = Some(d.class);
+                (class, radio) = (Some(d.class), d.wireless);
                 state = d.binding;
                 self.heading.set_text(&d.name);
                 if let Some(model::Hardware::Pci {
@@ -327,8 +331,14 @@ impl Manager {
                     fields.push((t("Added driver", "Zusatztreiber"), driver.about()));
                 }
                 trial = wireless::choice(self);
-                if let Some((_, mode)) = trial {
-                    fields.push(wireless::describe(self.wireless, mode));
+                if let Some(choice) = trial {
+                    fields.push(wireless::describe(self.wireless, choice));
+                    // A test that did not start cannot become the lasting choice.
+                    let idle = choice.mode == anyos_std::wifi_trial::State::Selected && d.idle.is_some();
+                    self.wireless.set_enabled(choice.lasts() || !idle);
+                    if choice.mode == anyos_std::wifi_trial::State::Selected {
+                        wireless::not_started(d, &mut fields);
+                    }
                 }
                 fields.extend(d.properties.iter().cloned());
             }
@@ -374,6 +384,9 @@ impl Manager {
         if let Some(field) = graphics {
             // Keep the selection visible below the device status or class count.
             fields.insert(1, field);
+            if let Some(field) = package::maker(self) {
+                fields.insert(2, field);
+            }
         }
         let (right, viewport_h) = self.scroll.get_size();
         self.online.set_visible(show_online);
@@ -385,14 +398,14 @@ impl Manager {
         self.caption.set_size(width, 24);
         if let Some(job) = &self.job {
             self.summary.set_text(job.status());
-        } else if self.searching {
-            self.summary.set_text(t("Searching folder…", "Ordner wird durchsucht…"));
+        } else if let Some(text) = self.searching {
+            self.summary.set_text(text);
         }
         self.picture.set_visible(class.is_some());
         if let Some(kind) = class {
             let size = ui::dpi::scale_size(56, ui::theme::get_scale_factor());
-            self.picture
-                .set_pixels(&icons::pixels(kind, state, size), size, size);
+            let drawn = if radio { icons::wireless(state, size) } else { icons::pixels(kind, state, size) };
+            self.picture.set_pixels(&drawn, size, size);
         }
         let count = fields.len() as u32;
         let stride = (viewport_h.saturating_sub(6) / count.max(1)).clamp(24, 52);
@@ -451,6 +464,16 @@ impl Manager {
         });
     }
 
+    /// Select a device in the list.
+    fn show(&mut self, key: &str) {
+        let of = |node: &Node| matches!(node, Node::Item(i) if self.devices[*i].key == key);
+        let Some(at) = self.nodes.iter().position(of) else { return };
+        let group = self.nodes[..at].iter().rposition(|n| matches!(n, Node::Group(_)));
+        self.tree.set_expanded(group.unwrap_or(0) as u32, true);
+        self.tree.set_selected(at as u32);
+        self.update_button();
+        self.details();
+    }
     fn populate(&mut self, refresh: bool) {
         let selected = self
             .nodes
@@ -473,6 +496,7 @@ impl Manager {
             self.sensors.schedule(&self.devices);
             if !self.read_only {
                 self.graphics_state = anyos_std::graphics_trial::status();
+                self.graphics_always = anyos_std::graphics_trial::always();
             }
             self.ensure_rows();
             // The search field filters the tree only.
@@ -541,10 +565,10 @@ impl Manager {
             let node = self.tree.add_child(parent, &name);
             self.nodes.push(Node::Item(i));
             count += 1;
-            if d.binding.problem() {
-                issues += 1;
+            if d.binding.problem() || d.wireless {
+                issues += u32::from(d.binding.problem());
                 self.tree
-                    .set_node_icon(node, &icons::pixels(d.class, d.binding, size), size, size);
+                    .set_node_icon(node, &d.picture(d.binding, size), size, size);
             } else {
                 self.tree.set_node_icon(node, &icon, size, size);
             }
@@ -598,11 +622,10 @@ fn main() {
     }
     i18n::init();
     let mut args = [0u8; anyos_std::process::ARGS_MAX];
+    let line = anyos_std::process::args(&mut args).trim();
     // The setup-only manifest also covers launches without command-line flags.
     let read_only = anyos_std::fs::stat("/install/update.manifest", &mut [0; 7]) == 0
-        || anyos_std::process::args(&mut args)
-            .split_ascii_whitespace()
-            .any(|arg| arg == "--read-only");
+        || line.split_ascii_whitespace().any(|arg| arg == "--read-only");
     let mut m = Manager::new(read_only);
     m.layout();
 
@@ -624,6 +647,10 @@ fn main() {
         let (s, retry) = (state.clone(), state.borrow().retry);
         retry.on_click(move |_| stayed::retry(&s));
         install::connect(&state);
+        let file = line.trim_matches('"');
+        if file.starts_with('/') && file.to_ascii_lowercase().ends_with(".inf") {
+            install::open(&state, file);
+        }
         let s = state.clone();
         eject.on_click(move |_| remove_disk(&s));
     }

@@ -52,13 +52,13 @@ static Hit hit_test(uintptr_t h, List *t, int x, int y) {
     const int left = a.view == VIEW_REPORT ? c.x + column_left(t, 0) : c.x;
     if (!look_up(h, i, 0, &v, buffer) || !(t = list_of(h))) return hit.item = -1, hit;
     if (a.view == VIEW_ICON) {
-        hit.flags = y - c.y < c.height - 2 * t->line ? HIT_ICON : HIT_LABEL;
+        hit.flags = y - c.y < a.label_top ? HIT_ICON : HIT_LABEL;
         return hit;
     }
     const Parts p = parts_of(t, left, v.indent);
     if (x < p.icon && checks(t)) hit.flags = HIT_STATE;
     else if (x < p.label) hit.flags = HIT_ICON;
-    else if (x < p.label + text_width(t->font, v.text, NULL) + 2 * TEXT_MARGIN || t->extended & EX_FULLROW) hit.flags = HIT_LABEL;
+    else if (x < p.label + text_width(control_font(t->scale, t->font), v.text, NULL) + 2 * control_px(t->scale, TEXT_MARGIN) || t->extended & EX_FULLROW) hit.flags = HIT_LABEL;
     else hit.flags = HIT_NOWHERE;
     return hit;
 }
@@ -78,8 +78,9 @@ static int item_rect(uintptr_t h, List *t, int i, int sub, int part, int *r) {
         r[0] += column_left(t, sub), r[2] = r[0] + t->columns[sub].width;
     }
     if (a.view == VIEW_ICON) {
-        if (part == 1) r[3] -= 2 * t->line + 4;
-        if (part == 2) r[1] = r[3] - 2 * t->line - 4;
+        const int split = c.y + (a.label_top < c.height ? a.label_top : c.height);
+        if (part == 1) r[3] = split;
+        if (part == 2) r[1] = split;
         return 1;
     }
     if (sub || !part) return 1;
@@ -208,15 +209,16 @@ static int set_width(uintptr_t h, List *t, uintptr_t at, int width) {
     if (at >= (uintptr_t)t->column_count) return 0;
     if (width < 0) { // LVSCW_AUTOSIZE, LVSCW_AUTOSIZE_USEHEADER
         const int by_title = width == -2;
-        width = widest_text(h, (int)at) + 3 * TEXT_MARGIN;
+        width = widest_text(h, (int)at);
         if (!(t = list_of(h)) || at >= (uintptr_t)t->column_count) return 0;
+        width += 3 * control_px(t->scale, TEXT_MARGIN);
         if (!at) width += small_size(t, NULL) + checks(t);
         if (by_title) {
             u16 title[260];
             HeaderItem ask = {.mask = HDI_TEXT, .text = title, .capacity = 260};
             title[0] = 0;
             SendMessageW(t->header, HDM_GETITEMW, at, (uintptr_t)&ask);
-            const int least = text_width(t->font, title, NULL) + 5 * TEXT_MARGIN;
+            const int least = text_width(control_font(t->scale, t->font), title, NULL) + 5 * control_px(t->scale, TEXT_MARGIN);
             if (width < least) width = least;
         }
     }
@@ -318,7 +320,7 @@ static uintptr_t message(uintptr_t h, List *t, u32 m, uintptr_t w, uintptr_t l) 
     }
     case 0x1011: case 0x1057: {
         u16 *text = copy_text((const void *)l, m == 0x1011);
-        const int width = text_width(t->font, text, NULL);
+        const int width = text_width(control_font(t->scale, t->font), text, NULL);
         release(text);
         return width;
     }
@@ -581,7 +583,7 @@ uintptr_t __stdcall wxe_list_view_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_
     List *t = list_of(h);
     if (m == 1) {
         if (!t && !(t = allocate(sizeof *t))) return UINTPTR_MAX;
-        *t = (List){.view = -1, .focus = -1, .mark = -1, .pressed = -1, .later = -1,
+        *t = (List){.scale = control_scale(h), .view = -1, .focus = -1, .mark = -1, .pressed = -1, .later = -1,
                     .text_color = DEFAULT_COLOR, .back_color = DEFAULT_COLOR, .text_back = DEFAULT_COLOR};
         SetWindowLongPtrW(h, 0, (uintptr_t)t);
         measure(h, t);
@@ -593,6 +595,7 @@ uintptr_t __stdcall wxe_list_view_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_
     case 2: remove_all(h); return 0;
     case 0x82:
         SetWindowLongPtrW(h, 0, 0);
+        dispose_control_font(t->scale);
         for (int i = 0; t->rows && i < t->count; ++i) free_row(t->rows[i]);
         release(t->rows), release(t->states), release(t->columns), release(t);
         return 0;
@@ -627,7 +630,7 @@ uintptr_t __stdcall wxe_list_view_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_
         place_header(h, t);
         refresh(h, t);
         return 0;
-    case 0x31: return t->font;
+    case 0x31: return control_font(t->scale, t->font);
     case 0x7d: place_header(h, t); refresh(h, t); return 0; // WM_STYLECHANGED
     case 0x87: return 0x81; // DLGC_WANTARROWS | DLGC_WANTCHARS
     case 0x100: if (key(h, t, (u32)w)) return 0; break;

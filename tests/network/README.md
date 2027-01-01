@@ -214,10 +214,23 @@ Omit `--wire` to run with restricted networking and skip the host echo.
 Whoever polls the network delivers the frames of all programs. A program that
 is ended in the middle of that must not take the network with it.
 `ended_receiver.py` ends four receiving programs in each round and then asks
-for a file again. It reports how often the receive worker took over.
+for a file again. The parent checks HTTP status 200, the full 64-byte
+pattern and EOF. It retries once after a failed round probe and reports
+the first error with the round number. Codes 1 and 2 mean connect and
+send failure, 3 incomplete headers or missing EOF, 4 wrong status or data,
+5 headers without a body and 6 a short body. The initial check has no retry.
+The final `ENDED nnnnn redo` count must match the individual retry reports.
+Logs from earlier versions lack this total and cannot establish a retry count.
+The test records worker takeovers separately. It cannot establish that each
+child was receiving at the instant it was killed. Both
+tests run on an overlay of `build/common-base/clean`, `--kernel` puts another
+kernel into it.
 
 ```sh
-python3 tests/network/ended_receiver.py --build build --nic e1000 --rounds 500
+cc -std=c11 tests/network/probe_fetch_test.c -o build/probe_fetch_test
+build/probe_fetch_test
+python3 tests/network/test_ended_receiver.py
+python3 tests/network/ended_receiver.py --nic e1000 --rounds 500
 ```
 
 ## Endurance
@@ -228,5 +241,12 @@ byte is compared. Adapters: `virtio-net-pci`, `e1000`, `e1000e`, `igb`,
 `pcnet`, `rtl8139`. No emulator has a RTL8168, so this says nothing about it.
 
 ```sh
-python3 tests/network/soak.py --build build --nic e1000e
+python3 tests/network/soak.py --nic e1000e
+```
+
+Both tests take `--windows FOLDER` to put a Windows driver package in charge of
+the adapter, `virtio-net-pci` or `e1000e`:
+
+```sh
+python3 tests/network/soak.py --nic virtio-net-pci --windows third_party/virtio-win/netkvm
 ```

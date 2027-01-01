@@ -1,0 +1,16 @@
+[package]
+name = "libmsstore"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[features]
+host = ["anyos_std/host", "libhttps/host", "libtls/host"]
+installation = ["dep:libshelllink"]
+
+[dependencies]
+anyos_std = { path = "../stdlib" }
+libhttpwire = { path = "../libhttpwire" }
+libhttps = { path = "../libhttps" }
+libshelllink = { path = "../libshelllink", optional = true }
+libtls = { path = "../libtls" }

@@ -106,6 +106,7 @@ Hr factory_swapchain(Object *f, void *raw, void *desc, void **out) {
 // preserved buffer, the flip models rotate between two and sixteen.
 static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *d,
                        const FullscreenDesc *full, void *output, void **out) {
+    (void)output; // There is one monitor, so a chain is on no other.
     if (!out) return INVALID_CALL;
     *out = NULL;
     Object *device = raw;
@@ -120,7 +121,7 @@ static Hr swap_create1(Object *f, void *raw, uintptr_t window, const SwapDesc1 *
     // window chain has no use for its alpha channel.
     if (window ? d->alpha == ALPHA_PREMULTIPLIED || d->alpha == ALPHA_STRAIGHT
                : !flips || d->scaling || d->alpha == ALPHA_STRAIGHT) return INVALID_CALL;
-    if (d->stereo || d->quality || d->samples != 1 || output ||
+    if (d->stereo || d->quality || d->samples != 1 ||
         !dx_color_format(d->format) || d->format != dx_linear_format(d->format) ||
         (d->flags & ~(flips ? 2u | SWAP_WAITABLE : 2u)) || (d->usage & ~(0x30u | USAGE_BACK_BUFFER)) || (!flips && (!d->buffers || d->buffers > SWAP_BUFFERS))) return UNSUPPORTED;
     SwapDesc old = {d->width,d->height,0,0,d->format,0,0,1,0,d->usage,d->buffers,window,1,d->effect,d->flags};

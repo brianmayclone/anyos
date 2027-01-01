@@ -43,11 +43,11 @@ impl Instance {
         })
     }
 
-    pub fn entries(self) -> Vec<(u32, u16, u16)> {
+    pub fn entries(self) -> Vec<(u32, u16, u16, u16)> {
         let mut entries = Vec::with_capacity(LIMIT);
         for state in PTYS.lock().iter().filter_map(|p| p.dynamic.as_ref()) {
             if state.instance.dev == self.dev && state.masters > 0 {
-                entries.push((state.number, state.uid, state.gid));
+                entries.push((state.number, state.uid, state.gid, state.instance.mode));
             }
         }
         entries
@@ -161,6 +161,7 @@ impl Endpoint {
             rows: 25,
             cols: 80,
             read_buf,
+            arrived: 0,
             line_buf,
             foreground: 0,
             signals: true,
@@ -198,7 +199,7 @@ impl Endpoint {
         })
     }
 
-    pub(crate) fn open(id: u32, uid: u16, gid: u16, access: u8) -> Result<Self, Error> {
+    pub(crate) fn open(id: u32, uid: u16, group: u16, member: bool, access: u8) -> Result<Self, Error> {
         let mut ptys = PTYS.lock();
         let state = ptys
             .iter_mut()
@@ -206,6 +207,11 @@ impl Endpoint {
             .and_then(|p| p.dynamic.as_mut())
             .filter(|s| s.masters != 0)
             .ok_or(Error::Missing)?;
+        // The membership check was made outside PTYS. If the group
+        // changed, neither the group nor the other bits can be trusted.
+        if group != state.gid {
+            return Err(Error::WouldBlock);
+        }
         let wanted = match access {
             0 => 4,
             1 => 2,
@@ -213,7 +219,7 @@ impl Endpoint {
         };
         let shift = if uid == state.uid {
             6
-        } else if gid == state.gid {
+        } else if member {
             3
         } else {
             0
@@ -242,6 +248,22 @@ impl Endpoint {
             state.instance,
             state.number,
         ))
+    }
+
+    /// Recheck the snapshot after permission checks outside PTYS.
+    /// A closed master removes its slave name, even with live slave fds.
+    pub(crate) fn update_slave(id: u32, old: (u16, u16, u16), new: (u16, u16, u16)) -> Option<bool> {
+        let mut ptys = PTYS.lock();
+        let state = ptys.iter_mut().find(|p| p.id == id)?.dynamic.as_mut()?;
+        if state.masters == 0 {
+            return None;
+        }
+        if (state.uid, state.gid, state.instance.mode) != old {
+            return Some(false);
+        }
+        // Each endpoint has a copy of the mount defaults.
+        (state.uid, state.gid, state.instance.mode) = new;
+        Some(true)
     }
 
     pub(crate) fn controlling(sid: u32) -> Option<(u32, u32)> {

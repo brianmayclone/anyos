@@ -99,6 +99,26 @@ The generated DLL calls the application's window procedure and RichEdit
 [stream callbacks](https://learn.microsoft.com/en-us/windows/win32/api/richedit/ns-richedit-editstream)
 in user mode. Only the text bytes cross into the native widget host.
 
+Run `bash tests/compat/test-windows-rtf.sh` for the host parser checks.
+The script generates the same single-byte code page tables used by WXE.
+It checks raw and hex-escaped bytes across nested RTF groups. Multibyte
+code pages remain unsupported for this text projection.
+
+Build `bash tests/compat/build-pe-rtf64.sh rtf64.exe` with LLVM-MinGW and
+run the resulting program with WXE in a disposable guest. Expect exit 0.
+A nonzero exit identifies the failed source line. The probe streams RTF
+in three-byte chunks, checks UTF-16 readback and preservation of old text
+on errors, then destroys the control during a callback. Run the existing
+`build-pe-wizard32.sh` probe alongside it to cover the 32-bit path.
+
+Build the Win64 button probe with
+`bash tests/compat/build-pe-button-size64.sh size64.exe`. Run it under
+WXE and check for process exit 0. A nonzero exit identifies a source line.
+The probe requests the ideal size of a push button and a checkbox before
+and after changing their captions. It checks mnemonic markers, literal
+ampersands, a null output pointer and an unrelated static control.
+It covers single-line text at the default font and scale.
+
 Use disposable files only. A text control supports up to 65,535 UTF-8 bytes.
 WXE blocks Ctrl+S when an edit control rejects a replacement or a RichEdit
 input stream fails. A successful replacement or control destruction clears
@@ -113,6 +133,39 @@ The [WM_CLOSE](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)
 handler in each tested application decides whether to prompt. The host cannot
 guarantee that an arbitrary application checks for unsaved changes. The test
 does not simulate a full disk or a crash during a save.
+
+## Office downloads through the desktop
+
+Repeat this online check on disposable guests with the release build. Use
+the first personal account on a copy of the ISO installation. Record its role.
+Keep root diagnostics separate. Record the OS build,
+browser and account type. Keep the installer and captures outside Git.
+
+1. In Surf and Firefox ESR (LXE), open [Microsoft 365 Apps](https://m365.cloud.microsoft/apps).
+   If Microsoft requires sign-in, record the page and stop that path.
+2. On the [Office Deployment Tool page](https://www.microsoft.com/de-de/download/details.aspx?id=49117),
+   click **Herunterladen**. Save the EXE to the suggested Downloads folder.
+   Record the name, byte count and SHA-256. Compare with the publisher's
+   digest if available, otherwise identify any separate reference download.
+3. Double-click the file in Finder. Capture the first window and cancel.
+   If folder selection appears without the license dialog, cancel without
+   extracting and record the first directory error and license file path.
+   Open the same file from the browser's download list. Check the original
+   path and the child process in the guest log. A license window proves
+   launch only. The deployment tool extracts setup files.
+4. In a separate run use the [Microsoft 365 Access Runtime page](https://support.microsoft.com/de-de/access/download-and-install-microsoft-365-access-runtime).
+   Choose German and record which architecture link you used. Save one
+   installer as `OfficeSetup für Access (1).exe`. Check the actual PE type
+   separately from the selected Office architecture. Repeat both launch
+   paths on fresh overlays so that installations do not overlap.
+5. Check that the installer runs from the user's Downloads folder and
+   opens the corresponding `C:\Users\<name>\Downloads` path. Do not copy
+   it into drive C, preload it or start it from a terminal. Record any
+   permission prompt, failure or sign-in requirement separately.
+6. For an authorized installation, capture the final result and check
+   the installed program before and after a guest restart. For Access
+   Runtime use a trusted, macro-free test database. Record the runtime
+   result separately from installation of the full Office suite.
 
 ## External examples exercised
 
@@ -188,3 +241,52 @@ quoting, ANSI 1252 and UTF-8 conversion, and the Win64 font callback.
 The VM tests exercise Windows syscall bridges such as heap allocation and formatted
 text output. The decimal parser covers ordinary input and does not
 guarantee correct rounding for extreme exponents or long mantissas.
+
+## Installing an MSI over an existing EXE installation (#2419)
+
+Use a fresh guest for each architecture. In Surf, download the official
+7-Zip 26.07 EXE and MSI of the same architecture into Downloads. Open the
+EXE in Finder, install in the default folder and close the installer.
+Shut down and keep this disk as the reference for a disposable overlay.
+Record the hashes of both shortcuts in the 7-Zip Start Menu folder, the
+File Manager, command-line tool, library and EXE uninstaller.
+
+Double-click the MSI in Finder and confirm installation. Require an
+installer success dialog and msiexec exit 0. Open File Manager from the
+app menu, restart anyOS, and open it again. Compare the original files
+and links on the stopped guest with the reference. Check the MSI receipt
+separately so an early return cannot count as success.
+
+Also run the host cases in `windows_msi_engine.rs` for pre-existing files,
+generated shortcuts and rollback. Changed shortcut targets and arguments
+must be tested separately from differences in link encoding. A different
+program version or a switch from x64 to x86 is a separate scenario.
+
+## Per-user COM registration in the two registry views (#2891)
+
+Run the x64 case above in a personal account. Check that the installer
+can plan both shell extensions without writing the machine registration.
+Open the same MSI again and check the result of the second transaction.
+The test for an installed product uses the original selection in its
+receipt. Older receipts have no separate view marker.
+
+Build the registry probes with
+`bash tests/compat/build-pe-user-classes.sh c32.exe c64.exe`.
+Run both in a disposable guest. Each must exit 0 after reading separate
+InprocServer32 values through HKCU and HKCR, checking the shared sibling
+and deleting its own test entries. Run the class receipt tests in
+`windows_msi_engine.rs` and compile `msi_shared_value_host.c` with
+`-fshort-wchar` to check ownership across both views.
+
+### Windows shortcut process permission (Refs #2957)
+
+On a disposable personal account, install a Windows program that creates a
+new application shortcut. Existing bundles contain a copy of the old launcher.
+Open the shortcut, keep Display enabled and turn off System in the permission
+dialog. Check that WXE explains the missing System permission, the launcher
+exits with 1 and no Windows process starts. There must be no second request.
+Repeat from the Store's Open button on a fresh copy. A successful handoff to
+the desktop alone does not count as a successful application start.
+
+With System allowed, open the same program and check that its window appears
+without a permission warning. Close it and check the child and launcher statuses.

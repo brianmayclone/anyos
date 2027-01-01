@@ -1,0 +1,51 @@
+COUNT(A1:A15)	7	A truth value is no number
+VALUE("TRUE")	#VALUE!	A word is no number
+VALUE("31 Dec 2026")	46387	A date with the name of its month
+SUMIF(A1:A15,">0")	1072	A truth value is no number
+COUNTIF(A1:A15,"*")	5	Only texts fit a pattern
+COUNTIF(A1:A15,"<"&A1)	2	A truth value is no number
+VLOOKUP("200",E1:F6,2,FALSE)	#N/A	A text is not equal to a number
+MATCH("*",A1:A15,0)	5	Only texts fit a pattern
+INT(4.35*100)	434	The product as it is stored is just below the whole number
+INT((0.1+0.7)*10)	7	The product as it is stored is just below the whole number
+TEXT(0,"#.##")	"."	The point stays
+TEXT(5,"0.##")	"5."	The point stays
+TEXT(TRUE,"0")	"TRUE"	A truth value is no number
+DATE(26,1,1)	9498	Years below 1900 count from 1900
+YEAR(-1)	#NUM!	No date before 1900
+LARGE(E1:E6,6)	#NUM!	The usual error
+AVERAGE("5",3)	4	Texts that are numbers count as arguments
+OR("TRUE")	TRUE	The word counts as an argument
+LEN(TRUE)	4	Truth values are words
+LEN(1E20)	5	General shows two digits in the exponent
+1E20&""	"1E+20"	General shows two digits in the exponent
+1E21&""	"1E+21"	General shows two digits in the exponent
+100000000000000000000&""	"1E+20"	General shows two digits in the exponent
+SEARCH("","abc")	1	Nothing is found at the start
+NUMBERVALUE("")	0	An empty text is 0
+FIXED(1.005,2)	"1.01"	Rounded like ROUND
+SUM(A13)	0	Truth values in cells do not count
+MATCH(0.1+0.2,C1:C3,0)	#N/A	Compared exactly, as in VLOOKUP
+SUM(C1,C2,-C3)=0	TRUE	A comparison gives a truth value
+INT(19.99*100)	1998	The product as it is stored is just below the whole number
+INT(0.29*100)	28	The product as it is stored is just below the whole number
+COUNTIF(A1:A15,"7")	2	A text that is a number equals this number
+COUNTIF(A1:A15,7)	2	A text that is a number equals this number
+COUNTIF(A15,0.5)	1	A text that is a number equals this number
+COUNTIF(A6,7)	1	A text that is a number equals this number
+HOUR(1.999999)	0	Times are rounded to the second, so that sums of times do not lose one
+HOUR(0.999995)	0	Times are rounded to the second, so that sums of times do not lose one
+MINUTE(0.999995)	0	Times are rounded to the second, so that sums of times do not lose one
+HOUR(0.4999999)	12	Times are rounded to the second, so that sums of times do not lose one
+MINUTE(0.4999999)	0	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.999999,"hh:mm")	"00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.999999,"hh:mm:ss")	"00:00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.999995,"hh:mm")	"00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.4999999,"hh:mm")	"12:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.4999999,"hh:mm:ss")	"12:00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(46387.9999999,"yyyy-mm-dd hh:mm")	"2027-01-01 00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(46387.9999999,"yyyy-mm-dd hh:mm:ss")	"2027-01-01 00:00:00"	Times are rounded to the second, so that sums of times do not lose one
+TEXT(0.5,"# ?/?")	"1/2"	Without spaces to align it
+TEXT(0.25,"# ?/?")	"1/4"	Without spaces to align it
+TEXT(2,"# ?/?")	"2"	Without spaces to align it
+TEXT(0.75,"# ??/??")	"3/4"	Without spaces to align it

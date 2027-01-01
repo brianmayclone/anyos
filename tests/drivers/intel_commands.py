@@ -3,9 +3,12 @@
 with execution lists. A submitted context runs at once, up to the end of its
 ring or a semaphore that is not met. Memory, register and jump commands work,
 the copy engine fills and copies linear pictures with 32 bits per pixel,
-drawing commands are skipped and counted."""
+GuC contexts handle unscaled rectangle copies. Other drawing commands
+are skipped and counted."""
 import collections
 import struct
+
+import intel_rect
 
 # Engine: name, interrupt register and shift
 ENGINES = {0x2000: ("render", 0x44300, 0), 0x22000: ("copy", 0x44300, 16),
@@ -21,6 +24,7 @@ class Fault(Exception):
 
 class Context:
     def __init__(self, engine, descriptor):
+        self.guc = None
         self.descriptor, self.image = descriptor, descriptor & 0xFFFFF000
         self.state = self.image + 4096
         word = [engine.global_dword(self.state + 4 * i) for i in range(0x34)]
@@ -34,14 +38,15 @@ class Engine:
     def __init__(self, device, base):
         self.device, self.base = device, base
         self.name, self.interrupt, self.shift = ENGINES[base]
-        self.port, self.queue, self.write_index = [], [], 5
-        self.read_index = 5
+        self.reset()
         self.done, self.skipped = 0, collections.Counter()
         self.frame, self.frames = None, 0
 
     # Memory
 
     def global_view(self, address, size):
+        if address < 0 or address + size > 1 << 32 or (address & 4095) + size > 4096:
+            raise Fault(f"invalid global range {address:x} size {size}")
         entry = struct.unpack_from("<Q", self.device.table, (8 << 20) + (address >> 12) * 8)[0]
         view = self.device.memory((entry & 0x7FFFFFF000) + (address & 4095), size) if entry & 1 else None
         if view is None:
@@ -50,6 +55,11 @@ class Engine:
 
     def place(self, context, address):
         """Physical address and the bytes that follow it in one piece"""
+        # A single retained translation is enough to expose page reuse
+        # without an invalidate. Key by hardware context, not table address.
+        key = context.descriptor >> 32, address >> 12
+        if self.translation and self.translation[0] == key:
+            return self.translation[1] + (address & 4095), 4096 - (address & 4095)
         table = context.top
         for shift in (39, 30, 21, 12):
             at = self.device.memory((table & 0x7FFFFFF000) + (address >> shift & 511) * 8, 8)
@@ -59,7 +69,9 @@ class Engine:
             if shift == 21 and table & 0x80:
                 break
         inside = address & (1 << shift) - 1
-        return (table & 0x7FFFFFF000 & -(1 << shift)) + inside, (1 << shift) - inside
+        physical = (table & 0x7FFFFFF000 & -(1 << shift)) + inside
+        self.translation = key, physical & ~4095
+        return physical, (1 << shift) - inside
 
     def view(self, context, address, size, everywhere):
         if everywhere:
@@ -94,9 +106,11 @@ class Engine:
     def event(self, status, context):
         """Entry in the ring of context events, behind it its write index"""
         page = self.device.registers.values.get(self.base + 0x80, 0)
-        self.write_index = (self.write_index + 1) % 6
-        self.global_view(page + 0x40 + 8 * self.write_index, 8)[:] = struct.pack(
-            "<II", status, context.descriptor >> 32 if context else 0)
+        self.write_index = 0 if self.write_index >= 5 else self.write_index + 1
+        words = status, context.descriptor >> 32 if context else 0
+        self.global_view(page + 0x40 + 8 * self.write_index, 8)[:] = struct.pack("<II", *words)
+        for i, word in enumerate(words):  # the same as registers
+            self.device.registers.values[self.base + 0x370 + 8 * self.write_index + 4 * i] = word
         self.global_view(page + 0x7C, 4)[:] = struct.pack("<I", self.write_index)
         self.raise_interrupt(SWITCH)
 
@@ -133,15 +147,20 @@ class Engine:
                     return
             except Fault as fault:
                 print(f"{self.name}: {fault}, stopped", flush=True)
+                if context.guc:
+                    context.guc.failed = True
                 self.queue = []
                 return
             self.save(context)
             self.done += 1
             self.queue.pop(0)
-            self.event(COMPLETE | (ELEMENT_SWITCH if self.queue else ACTIVE_IDLE), context)
+            if not context.guc:
+                self.event(COMPLETE | (ELEMENT_SWITCH if self.queue else ACTIVE_IDLE), context)
 
     def reset(self):
-        self.port, self.queue, self.write_index, self.read_index = [], [], 5, 5
+        # All bits of the write index are set after a reset, the first event is entry 0.
+        self.translation = None
+        self.port, self.queue, self.write_index, self.read_index = [], [], 7, 0
 
     # Commands
 
@@ -163,6 +182,8 @@ class Engine:
                 size = 1
             else:
                 size = (first & 0xFF) + 2
+            if context.guc and not context.batch and size * 4 > (context.tail - context.head) % context.size:
+                raise Fault("command crosses the submitted ring tail")
             words = [first] + [fetch(n) for n in range(1, size)]
             if kind == 0 and code == 0x1C and not self.met(context, words):
                 return False
@@ -174,6 +195,20 @@ class Engine:
                 self.memory_interface(context, code, words)
             elif first >> 16 == 0x7A00:
                 self.pipe_control(context, words)
+            elif context.guc and first >> 16 == 0x6101:
+                if len(words) < 6:
+                    raise Fault("short state base command")
+                context.surface = (words[4] & ~4095) | words[5] << 32
+            elif context.guc and first >> 16 == 0x7808:
+                if len(words) < 5:
+                    raise Fault("short vertex command")
+                context.vertex = words[2] | words[3] << 32, words[1] & 4095
+            elif context.guc and first >> 16 == 0x782a:
+                context.binding = words[1] & 0xffe0
+            elif context.guc and first >> 16 == 0x7b00:
+                if not intel_rect.copy(self, context, words):
+                    raise Fault("unsupported rectangle")
+                print(f"GuC copied {words[2] // 3} rectangle(s)", flush=True)
             elif kind == 2 and first & {0x42: 0x306000, 0x50: 0x800, 0x53: 0x8800}.get(first >> 22 & 127, first) == 0:
                 self.blit(context, words)
             else:
@@ -212,6 +247,8 @@ class Engine:
 
     def pipe_control(self, context, words):
         flags, address = words[1], words[2] & ~3 | words[3] << 32
+        if flags & (1 << 18):  # PIPE_CONTROL TLB invalidate
+            self.translation = None
         everywhere = flags >> 24 & 1
         if flags >> 21 & 1:  # index into the context's status page
             address, everywhere = context.image + (address & 0xFFF), 1
@@ -219,6 +256,9 @@ class Engine:
             self.store(context, address, struct.pack("<II", *words[4:6]), everywhere)
         elif flags >> 14 & 3:
             self.store(context, address, struct.pack("<Q", self.device.clock()), everywhere)
+
+        if flags & (1 << 8):
+            self.raise_interrupt(1 << 4)
 
     def memory_interface(self, context, code, words):
         first, registers = words[0], self.device.registers
@@ -237,6 +277,8 @@ class Engine:
         elif code == 0x24:
             self.store(context, words[2] | words[3] << 32, struct.pack("<I", registers.read(words[1] & 0x7FFFFC)), everywhere)
         elif code == 0x26:
+            if first & (1 << 18):  # MI_FLUSH_DW invalidate
+                self.translation = None
             if first >> 14 & 3 == 1:
                 address, everywhere = words[1] & ~7 | words[2] << 32, words[1] >> 2 & 1
                 if first >> 21 & 1:

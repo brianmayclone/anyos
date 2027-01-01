@@ -1,5 +1,6 @@
 //! Task selection is a thread ID plus row kind. A sorted or filtered
 //! DataGrid index alone is never sufficient to identify a process.
+use anyos_std::i18n::decimal;
 use super::{app, render, sample};
 use crate::{format::*, graph::*, icon_cache::Icons, model::Groups, types::*};
 use alloc::{format, string::String, vec::Vec};
@@ -171,13 +172,13 @@ impl Table {
                 self.data.push('\x1f');
                 match j {
                     1 => {
-                        let _ = write!(self.data, "{}.{}%", u.cpu / 10, u.cpu % 10);
+                        let _ = write!(self.data, "{} %", decimal(u.cpu as u64));
                         if u.cpu > 0 {
                             self.colors[col + j] = accent(ResourceView::Cpu);
                         }
                     }
                     2 => {
-                        let _ = write!(self.data, "{}.{}", u.pages / 256, u.pages % 256 * 10 / 256);
+                        self.data.push_str(&decimal(u.pages as u64 * 10 / 256));
                     }
                     3 => {
                         self.data.push_str(state_name(u.state));
@@ -196,7 +197,7 @@ impl Table {
                             6 => u.write,
                             _ => u.network(),
                         };
-                        let _ = write!(self.data, "{}.{}", n / 1024, n % 1024 * 10 / 1024);
+                        self.data.push_str(&decimal(n * 10 / 1024));
                     }
                 }
             }

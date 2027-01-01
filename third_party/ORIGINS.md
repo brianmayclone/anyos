@@ -68,6 +68,12 @@ The image build adds AMD's firmware unchanged from linux-firmware 20250917. The
 `LICENSE.amdgpu` permits copies in binary form together with its text, which lies beside the files
 in `/System/Drivers/firmware/amdgpu`.
 
+An image with `i915.mod` also has `i915/kbl_dmc_ver1_04.bin` from there, commit
+`add225168d0d1ba4c174d5eb15272b53de01ad5a`, for the power saving of Kaby Lake, Coffee Lake and
+Comet Lake ([checksums](../drivers/gpu/intel/linux/firmware.sha256)). `LICENSE.i915` permits copies
+in binary form without changes together with its text. The text and the origin lie beside the file in
+`/System/Drivers/firmware/i915`, the text also in `/System/share/licenses/i915-firmware`.
+
 ## Fonts
 
 The fonts in `sysroot/System/fonts` are unmodified release files under the
@@ -81,6 +87,7 @@ are part of the image.
 | `jetbrains-mono.ttf` | `fonts/ttf/JetBrainsMonoNL-Regular.ttf` of [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) |
 | `NotoColorEmoji.ttf` | [Noto Emoji](https://github.com/googlefonts/noto-emoji) |
 | `dejavu-sans.ttf` | `ttf/DejaVuSans.ttf` of [DejaVu 2.37](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37) |
+| `eb-garamond.ttf` | `ofl/ebgaramond/EBGaramond[wght].ttf` of [Google Fonts](https://github.com/google/fonts/tree/main/ofl/ebgaramond), SIL Open Font License 1.1 |
 
 ## Intel wireless firmware
 
@@ -91,7 +98,7 @@ alongside them. [SHA-256 checksums](../drivers/network/wifi.sha256) cover
 these files and both firmware license texts. The same
 [release manifest](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware/+/refs/tags/20250917/WHENCE)
 lists the AX210 and AX211 platform NVM files under the Intel notice.
-The build also fetches the AX201 QuZ HR microcode from the same release.
+The build also fetches the AX201 and AC 9560 microcode for the QuZ, Qu and SO chipsets from the same release.
 It verifies the [microcode checksum](../drivers/network/iwl_wifi/ucode.sha256)
 and includes the unchanged binary alongside the Intel license.
 The image build downloads both NVM files unchanged and verifies the
@@ -119,8 +126,25 @@ Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
 "anyOS:" in the source: the card address falls back to the card memory, and
 beacons report their signal level. `acpi.c` is left out.
 
-The image build downloads `rtw8922a_fw-1.bin` from the linux-firmware release
-above and verifies its [checksum](../drivers/network/wlan/firmware.sha256).
+The image build downloads `rtw8922a_fw-1.bin`, `rtw8852c_fw-1.bin`,
+`rtw8852a_fw.bin`, `rtw8852bt_fw.bin` and `rtw8851b_fw.bin` from the linux-firmware release
+above and verifies their [checksums](../drivers/network/wlan/firmware.sha256).
+
+## rtw88
+
+`rtw88` holds files of the older Realtek driver from
+[Linux v6.12](https://github.com/torvalds/linux/tree/v6.12/drivers/net/wireless/realtek/rtw88).
+Every file carries `GPL-2.0 OR BSD-3-Clause`. anyOS uses them under the
+[BSD-3-Clause terms](rtw88/LICENSE). Three places are changed and marked with
+"anyOS:" in the source: a received length beyond the buffer drops the frame,
+an unknown PCI bridge counts as one that needs care, and the receive rings have
+256 entries. `debug.c` and `wow.c` are left out, as are the USB and SDIO transport
+implementations and other chips. The shared code includes USB and SDIO headers.
+
+The image build downloads `rtw8723d_fw.bin`, `rtw8821c_fw.bin`,
+`rtw8822b_fw.bin` and `rtw8822c_fw.bin` from the linux-firmware release above and verifies their
+[checksums](../drivers/network/wlan/rtw88.sha256). The terms are in
+`sysroot/System/Drivers/wifi/LICENCE.rtlwifi_firmware.txt`.
 
 ## FFmpeg
 
@@ -240,7 +264,8 @@ native planner through a private stream.
 The x86 kernel builds the include and source directories from
 [uACPI 7.0.0](https://github.com/uACPI/uACPI/tree/686a9a52d9ad72690406d7cada82801377d5e2fa).
 anyOS adds the opt-in `UACPI_FLAG_AML_LOAD_FATAL` in `uacpi.h` and `uacpi.c`
-so input discovery can stop on an incomplete firmware namespace.
+so input discovery can stop on an incomplete firmware namespace, and the
+optional `UACPI_GPE_OBSERVER` in `event.c`, which names the source of an event.
 The [MIT license](uacpi/LICENSE) accompanies the sources.
 
 ## virtio-win

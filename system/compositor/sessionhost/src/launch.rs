@@ -15,6 +15,18 @@ pub struct Asking {
     pub requester: u32,
     path: String,
     args: String,
+    folder: String,
+}
+
+/// Start the program in `folder`, so that its arguments can name files there.
+/// Without one, or if the folder is gone, it starts in the usual place.
+fn spawn_in(folder: &str, path: &str, args: &str) -> u32 {
+    let moved = !folder.is_empty() && anyos_std::fs::chdir(folder) == 0;
+    let tid = process::spawn_piped(path, args, 0);
+    if moved {
+        anyos_std::fs::chdir("/");
+    }
+    tid
 }
 
 /// Ask the next question, one at a time. Returns a start that cannot be asked
@@ -41,7 +53,7 @@ impl Asking {
             return u32::MAX; // User denied
         }
         // Retry — permissions should now be stored
-        let tid = process::spawn_piped(&self.path, &self.args, 0);
+        let tid = spawn_in(&self.folder, &self.path, &self.args);
         anyos_std::println!("[sessionhost/launch] retry spawn returned {}", tid);
         announce(announced, tid, &self.path, &self.args);
         tid
@@ -64,11 +76,12 @@ fn announce(announced: &mut Vec<Published>, tid: u32, path: &str, args: &str) {
 
 /// Launch an app from a shared memory path buffer.
 ///
-/// The SHM contains: "path\x1Fargs" (args optional).
+/// The SHM contains: "path\x1Fargs" (args optional), after "folder\x1F" if
+/// `with_folder` is set.
 /// Returns the spawned TID, or u32::MAX on failure. If the user has to be
 /// asked first, the start is added to `asking` and there is no result yet.
 pub fn launch_app(
-    shm_id: u32, requester: u32, asking: &mut Vec<Asking>, announced: &mut Vec<Published>,
+    shm_id: u32, with_folder: bool, requester: u32, asking: &mut Vec<Asking>, announced: &mut Vec<Published>,
 ) -> Option<u32> {
     if shm_id == 0 {
         anyos_std::println!("[sessionhost/launch] invalid shm_id=0");
@@ -84,7 +97,7 @@ pub fn launch_app(
     anyos_std::println!("[sessionhost/launch] shm mapped addr=0x{:x}", addr);
 
     // The region belongs to the caller, so never read past its size.
-    let size = (ipc::shm_size(shm_id) as usize).min(2 * process::ARGS_MAX);
+    let size = (ipc::shm_size(shm_id) as usize).min(2 * process::ARGS_MAX + anyos_std::fs::PATH_MAX + 1);
     let shm_ptr = addr as *const u8;
     let mut buf: Vec<u8> = (0..size)
         .map(|i| unsafe { shm_ptr.add(i).read_volatile() })
@@ -92,6 +105,11 @@ pub fn launch_app(
         .collect();
     if buf.len() == size {
         buf.clear(); // no closing zero: refused, not cut
+    }
+    let mut folder = String::new();
+    if let Some(end) = buf.iter().position(|&b| b == 0x1F).filter(|_| with_folder) {
+        folder = String::from_utf8_lossy(&buf[..end]).into_owned();
+        buf.drain(..=end);
     }
     let len = buf.len();
 
@@ -133,7 +151,7 @@ pub fn launch_app(
     }
 
     // Try to spawn
-    let tid = process::spawn_piped(path, args, 0);
+    let tid = spawn_in(&folder, path, args);
     anyos_std::println!("[sessionhost/launch] spawn_piped returned {}", tid);
 
     if tid == permissions::PERM_NEEDED {
@@ -154,7 +172,7 @@ pub fn launch_app(
         };
 
         asking.push(Asking {
-            dialog: 0, question: info.into(), requester, path: path.into(), args: args.into(),
+            dialog: 0, question: info.into(), requester, path: path.into(), args: args.into(), folder,
         });
         return None;
     }

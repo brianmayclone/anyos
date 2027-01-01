@@ -167,6 +167,17 @@ typedef struct {
 } MemoryStatus;
 _Static_assert(sizeof(MemoryStatus) == 64, "MEMORYSTATUSEX");
 
+#ifdef _M_IX86
+// Use the loader's actual limit, including images with large DOS stubs.
+static int wxe_large_address(void) {
+    u32 info[12];
+    return wxe_call(0x229, U(info), 0, 0, 0) && !info[5] && info[4] == 0xfffeffff;
+}
+#define ADDRESS_SPACE (wxe_large_address() ? 0x100000000ULL : 0x80000000ULL)
+#else
+#define ADDRESS_SPACE 0x800000000000ULL
+#endif
+
 int WIN(GlobalMemoryStatusEx, 4) GlobalMemoryStatusEx(MemoryStatus *out) {
     if (!out || out->length != sizeof *out) {
         SetLastError(87);
@@ -179,7 +190,7 @@ int WIN(GlobalMemoryStatusEx, 4) GlobalMemoryStatusEx(MemoryStatus *out) {
     }
     // Same bounds as GetSystemInfo. Page accounting is an estimate for
     // virtual space, since it excludes reservations without physical pages.
-    uint64_t space = (sizeof(void *) == 4 ? 0x80000000ULL : 0x800000000000ULL) - 0x20000;
+    uint64_t space = ADDRESS_SPACE - 0x20000;
     uint64_t used = s.used << 10;
     uint64_t available = s.free << 10, total = s.managed << 10;
     *out = (MemoryStatus){sizeof *out, (u32)s.load, total, available, total, available,
@@ -193,10 +204,6 @@ typedef struct {
 } LegacyMemoryStatus;
 _Static_assert(sizeof(LegacyMemoryStatus) == 8 + 6 * sizeof(void *), "MEMORYSTATUS");
 
-#ifdef _M_IX86
-u32 __stdcall GetModuleHandleA(const char *);
-#endif
-
 void WIN(GlobalMemoryStatus, 4) GlobalMemoryStatus(LegacyMemoryStatus *out) {
     if (!out) { SetLastError(87); return; }
     MemoryStatus s = {.length = sizeof s};
@@ -204,12 +211,8 @@ void WIN(GlobalMemoryStatus, 4) GlobalMemoryStatus(LegacyMemoryStatus *out) {
     if (!GlobalMemoryStatusEx(&s)) return;
 #ifdef _M_IX86
     // Older x86 clients treat the physical totals as signed values unless
-    // the executable opted into IMAGE_FILE_LARGE_ADDRESS_AWARE.
-    u32 image = GetModuleHandleA(NULL);
-    u32 pe = DWORD(image + 0x3c);
-    u32 limit = INT32_MAX;
-    if (pe <= 4096 - 24 && DWORD(image + pe) == 0x4550 &&
-        (*(u16 *)PTR(image + pe + 22) & 0x20)) limit = UINT32_MAX;
+    // the executable opted into large addresses.
+    u32 limit = s.space > INT32_MAX ? UINT32_MAX : INT32_MAX;
     if (s.total > limit) s.total = limit;
     if (s.available > limit) s.available = limit;
     if (s.commit_limit > UINT32_MAX) s.commit_limit = UINT32_MAX;

@@ -35,3 +35,13 @@ typedef struct {
 const VideoApi *anyos_video_api(void);
 /* Optional query. Its absence means AV1 is unavailable. */
 int anyos_video_supports_av1(void);
+
+/* Optional /Libraries/Codecs/video_gpu.so, video only. Use the same v1
+ * prefix through close. Each handle is independent and may be used alongside
+ * other handles without a global lock. Only accept complete seekable sources
+ * with the same metadata, keyframe seeks and strictly increasing display PTS
+ * as the regular provider. Decline unsupported streams at open. Return a
+ * negative next status on failure (including device loss), never EOF. No
+ * asynchronous access to source or output memory after a call returns.
+ * The provider owns device recovery and safe retirement of outstanding work. */
+const VideoApi *anyos_video_gpu_api(void);

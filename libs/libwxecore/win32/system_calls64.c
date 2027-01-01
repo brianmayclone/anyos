@@ -29,11 +29,6 @@ EXPORT u32 ExpandEnvironmentStringsA(const char *text, char *out, u32 size) {
     free(wide);
     return bytes;
 }
-EXPORT int FindNLSString(u32 lcid, u32 flags, const u16 *s, int n, const u16 *v, int m, int *found) {
-    u16 name[85];
-    if (!LCIDToLocaleName(lcid, name, 85, 0)) return fail_with(87) - 1;
-    return FindNLSStringEx(name, flags, s, n, v, m, found, NULL, NULL, 0);
-}
 EXPORT int DeleteVolumeMountPointW(const u16 *path) { return fail_with(path ? 4390 : 87); } // not a reparse point
 EXPORT int EncryptFileW(const u16 *path) { return fail_with(path ? 50 : 87); }
 static void __stdcall forget_activity(void *id) { free(id); }
@@ -74,3 +69,11 @@ int fail_with(u32 error) {
 // Only 32-bit programs have a redirection to switch off.
 EXPORT int Wow64DisableWow64FsRedirection(void **old) { return (void)old, fail_with(1); }
 EXPORT int Wow64RevertWow64FsRedirection(void *old) { return (void)old, fail_with(1); }
+
+DISPATCH_IMPORT u32 GetLastError(void);
+EXPORT void *FlsGetValue2(u32 index) {
+    u32 saved = GetLastError();
+    void *value = FlsGetValue(index);
+    SetLastError(saved);
+    return value;
+}

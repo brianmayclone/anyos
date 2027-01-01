@@ -232,6 +232,9 @@ const BAT: &[Layer] = &[
 pub const DRIP: &[Layer] = &[t(Sine, 760.0, 1550.0, 0.06, 0.5), t(Sine, 1250.0, 2100.0, 0.05, 0.16).after(0.05), n(1800.0, 6000.0, 0.012, 0.25)];
 pub const DRIP_ON_STONE: &[Layer] = &[n(1500.0, 7000.0, 0.014, 0.6), t(Sine, 1900.0, 1300.0, 0.02, 0.22)];
 
+/// Something clear and hard is touched.
+pub const CHIME: &[Layer] = &[t(Sine, 523.3, 523.3, 2.4, 0.42), t(Sine, 1444.0, 1444.0, 1.3, 0.14), t(Sine, 2826.0, 2826.0, 0.6, 0.07), t(Sine, 524.9, 524.9, 2.0, 0.16).swell(0.05), n(3500.0, 11000.0, 0.008, 0.25)];
+
 /// A murmur of three syllables without words.
 pub const VILLAGER: &[Layer] = &[
     t(Triangle, 190.0, 225.0, 0.13, 0.5).swell(0.03).within(150.0, 1400.0),

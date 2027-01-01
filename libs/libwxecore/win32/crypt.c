@@ -70,6 +70,7 @@ static int error(u32 code) {
 enum { STORE_ENTRIES = 128 };
 typedef struct {
     u32 refs, message, store, ready, provider, copies;
+    u32 deferred; // stays open until its last context is gone
     u32 count;
     Blob entries[STORE_ENTRIES]; // no data: a deleted one
     uintptr_t key; // of a named store, see cert_named_store.h
@@ -107,7 +108,7 @@ static int publish(Object *obj, uintptr_t *store, uintptr_t *message, u32 provid
         obj->refs = !!message + !!store;
         obj->ready = obj->bytes ? 1 : 0;
         obj->provider = provider;
-        obj->count = obj->copies = 0;
+        obj->count = obj->copies = obj->deferred = 0;
         obj->key = 0;
         objects[i] = obj;
         unlock();
@@ -167,6 +168,17 @@ uintptr_t WIN(CertDuplicateStore, 4) CertDuplicateStore(uintptr_t handle) {
     unlock();
     drop(obj);
     return open ? handle : (uintptr_t)error(INVALID_HANDLE);
+}
+
+// Every context of a deferred store counts as one more open handle.
+static int hold_store(uintptr_t handle) {
+    if (!handle) return 0;
+    lock();
+    Object *obj = objects[handle & (OBJECTS - 1)];
+    int held = obj && obj->store == handle && obj->deferred;
+    if (held) ++obj->copies;
+    unlock();
+    return held;
 }
 
 int WIN(CertCloseStore, 8) CertCloseStore(uintptr_t handle, u32 flags) {
@@ -953,6 +965,9 @@ int WIN(CryptHashPublicKeyInfo, 28)
     return 1;
 }
 
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+void *__stdcall LocalAlloc(u32, size_t);
+void *__stdcall LocalFree(void *);
 #include "cert_query.h"
 #include "cert_name.h"
 #include "cms_verify.h"
@@ -1005,3 +1020,5 @@ int WIN(CryptDecodeObject, 28)
     *size = probe.used;
     return 1;
 }
+
+#include "cert_issuer.h"

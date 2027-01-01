@@ -46,6 +46,8 @@ pub fn begin(s: &mut GameState, cause: Cause) {
     s.deal = None;
     s.sheet = None;
     s.diary = None;
+    s.terminal.open = false;
+    s.tome = None;
 }
 
 /// Whether a key or a click brings the player back by now.

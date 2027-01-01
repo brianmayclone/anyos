@@ -90,10 +90,11 @@ resources.
 | 314 | `detach` | child_tid | 0, count or 0xFFFFFFFF | Detach a child process so it survives parent exit. Only the direct parent may detach. Sets the child's parent_tid to 0, exempting it from cascade-kill on parent termination. Returns 0 on success, 0xFFFFFFFF if child not found or not owned by caller. With child_tid 0 the caller gets the processes that its Linux programs leave behind from now on. Those it already has go on without it if they have a session of their own. The result is the number of the others, which end with the caller |
 | 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | TID or status | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
 | 728 | `spawn_redirected` | path_ptr, terminal_pipe, args_ptr, stdin_pipe, fd << 32 \| pipe | TID or status | Start a child in a terminal. Its output 1 or 2 (`fd`), or both with 3, goes to `pipe` unchanged and is no terminal. Requires both CAP_PROCESS and CAP_PIPE |
-| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF and stdin_pipe 0, the rest is the terminal or the pipes of the caller. Requires both CAP_PROCESS and CAP_PIPE |
+| 735 | `spawn_files` | path_ptr, stdout_pipe, args_ptr, stdin_pipe, (out + 1) \| (err + 1) << 16 \| streams << 32 \| errors_pipe << 33 | TID or status | Start a child whose output 1, 2 or both go to files that the caller has open for writing. They share the position. The child gets no other descriptor of the caller. The rest goes through a terminal over both pipes, or through the pipes as they are with `streams` 1. With `streams` and errors_pipe, errors without a file go to a terminal that writes into this pipe, not to stdout_pipe. That is for a program whose output is the input of another one. With stdout_pipe 0xFFFFFFFF, streams 0 and errors_pipe 0, inherit the remaining standard streams from the caller. In this mode stdin_pipe 0 preserves stdin. Values 1 through 0xFFFF select a readable file descriptor plus one, even when both output slots are zero. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
 | 738 | `local_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on listen only for TCP connections of the same user on this computer. That cannot be taken back, also not by `exec`, `fork` or another user ID. It is no sandbox and restricts nothing else. Listening at any other address of the computer fails with `EACCES` for Linux programs, and listening at all addresses becomes 127.0.0.1 or ::1. A UDP port takes datagrams of the same user on this computer and answers from where the process has sent something before. The answer is 1 if the rule holds for the caller |
+| 750 | `draw_only` | set | 0 or 1 | With `set` 1 the process and everything that it starts from then on have only their memory, the time, and the files and local connections that are already open. They open nothing by name or number, reach no network and start no programs. Refused calls return an error and do not end the process. That cannot be taken back. The permitted calls are in `kernel/src/task/draw_only.rs`. Used by programs that handle pages of others. The answer is 1 if the rule holds for the caller |
 | 739 | `tcp_listen_local` | port, backlog | listener_id or 0xFFFFFFFF | `tcp_listen` for one listener that takes only connections of the same user on this computer. The caller itself stays unrestricted |
 | 731 | `wxe_adopt` | counts_out (3 × u32) | 0 or error | Give files that older Windows installations closed for others to `windows-setup`: `Windows`, `Program Files`, `Program Files (x86)` and `ProgramData` on drive C:. Files with several names, symbolic links and the settings of users stay. Stores the number of changed files, of files with several names and of folders that could not be read. Root only. With 0 instead of the address anyone can ask how far the start of the system is with the libraries of Windows programs, this and the automatic services (0 not begun, 1 busy, 2 finished or its thread has ended), 3 says that the calling thread begins with it and 1 that it is finished (both root only), 2 asks whether Windows code takes the caller for an administrator (1 for root and `windows-setup`). |
 | 734 | `wxe_registry` | call_ptr | Number, or bit 31 with an error of Windows | Reads and changes the registry of Windows programs for native parts of WXE. The structure and operations are in `kernel/src/syscall/windows/hives/mod.rs`, see [Registry](wxe/registry.md). |
@@ -203,6 +204,7 @@ status layout as the adapter descriptor.
 | 97 | `readlink` | path_ptr, buf_ptr, buf_size | bytes_read or error | Copy up to `buf_size` bytes of the symlink target. The kernel adds a NUL only if space remains. The count excludes it. |
 | 98 | `lstat` | path_ptr, buf_ptr | 0 or error | Use the same 28-byte layout as `stat`. Leave the final symlink unresolved. Bit 0 of flags identifies a symlink. |
 | 99 | `rename` | old_path_ptr, new_path_ptr | 0 or error | Rename/move file or directory |
+| 747 | `rename_new` | old_path_ptr, new_path_ptr | 0 or error | Like `rename`, but the new name has to be free (EEXIST), and no link is followed, also none on the way. A link itself can be moved. Only on one exFAT volume, else EXDEV: the caller copies |
 | 109 | `statfs` | path_ptr, unused, buf_ptr | 0 or error | Pass a NUL-terminated path. Output: 24 bytes [total_bytes:u64, used_bytes:u64, free_bytes:u64] LE |
 | 224 | `chmod` | path_ptr, mode (u16) | 0 or error | Change file permission mode (owner or root only) |
 | 225 | `chown` | path_ptr, uid, gid | 0 or error | Change file owner/group (root only) |
@@ -232,7 +234,7 @@ a device. Bit 0 of flags identifies a symlink.
 |---|------|------|--------|-------------|
 | 40 | `net_config` | cmd, buf_ptr | status | Capability `network`. Root only: 1, 6, 8, 11, 13, 14–17, 26, 27; root or the owner of the active desktop session: 2, 3 (a caller without the right gets 0xFFFFFFFF); everything else is open to users within the limits below. cmd: 0=get, 1=set (root), 2=disable (root or desktop user), 3=enable (root or desktop user), 4=query_enabled, 5=query_available, 6=reload_hosts (root), 13=flush_dns_cache (root), 14–17=packet trace on/off/clear/read (root), 22=traceroute probe (12-byte in/out: [ip:4, ttl:u8, proto:u8 0=ICMP echo/1=UDP to 33434–33533/2=TCP SYN to 443/3=TCP SYN to 80, seq:u16, timeout_ms:u32] → [from:4, kind:u8 0=reached/1=ttl expired/2=unreachable, pad:3, rtt_us:u32]; reached = echo reply, "port unreachable" from the target (UDP) or SYN-ACK/RST of the target (TCP; both alike, so it reveals no port state, and the stack resets the half-open attempt); returns 0, 0xFFFFFFFF on timeout/error, 0xFFFFFFFE throttled; the echo identifier or source port (42000–42999) is a random kernel-chosen value per probe, UDP probes also check the random destination port and TCP probes the random initial sequence number quoted back, so answers are only delivered to the probing thread and unsolicited answers are dropped; limits: users 40 probes/s and 4 in flight, root 200/s and 16; never the host itself, loopback, multicast or broadcast), 23=ARP sweep ([start_ip:4, count:u32≤256], returns requests sent; budget of 768 requests per 10 s for users and 3072 for root, a sweep is cut short when it is used up and returns 0 once exhausted), 24=ARP table with ages (256×16 bytes [ip:4, mac:6, pad:2, age_ms:u32], returns count). 25=OS-fingerprint probe (56-byte in/out: [ip:4, port:u16, variant:u8 0..=3, pad, timeout_ms:u32] → one record [ip:4, ttl, ip_flags (bit0 DF, bit1 options truncated), ip_id:u16, window:u16, src_port:u16, ip_len:u16, tcp_flags, opt_len, seq:u32, ack:u32, ms:u32, options:28]; returns 0, or 0xFFFFFFFE throttled / 0xFFFFFFFD target not allowed / 0xFFFFFFFC no answer / 0xFFFFFFFF error; users may probe the local subnet at 8 per second, root any unicast address at 32 per second, nobody broadcast, multicast, loopback or the host itself), 26=passive OS-fingerprint control (1 byte: 0 off and forget, 1 on, 2 query; root only), 27=read and clear passive records (16×56 bytes, returns count; root only). 28=SYN scan of one port (12-byte in: [ip:4, port:u16, pad:2, timeout_ms:u32]; returns 0 open (SYN-ACK), 1 closed (RST), 0xFFFFFFFE throttled, 0xFFFFFFFD target not allowed, 0xFFFFFFFC no answer (filtered), 0xFFFFFFFF error; same target rules as 25, own rate bucket of 200 per second for users and 1000 for root, no connection is established). 22-28 only in the initial namespace. Buffer: 24 bytes [ip:4, mask:4, gw:4, dns:4, mac:6, link:1, pad:1] |
 | 41 | `net_ping` | ip_ptr, seq, timeout_ticks | rtt_ticks or 0xFFFFFFFF | ICMP echo request; returns round-trip time in PIT ticks |
-| 42 | `net_dhcp` | buf_ptr | 0 or error | DHCP discovery and auto-configuration |
+| 42 | `net_dhcp` | buf_ptr | 0 or error | DHCP discovery and auto-configuration. Root only |
 | 43 | `net_dns` | hostname_ptr, result_ptr | 0 or error | DNS name resolution; writes 4-byte IPv4 address to result_ptr |
 | 159 | `net_ping6` | ip6_ptr, seq, timeout_ticks | rtt_ticks or 0xFFFFFFFF | ICMPv6 echo request. ip6_ptr points to 16 bytes |
 | 160 | `net_dns6` | hostname_ptr, result_ptr | 0 or error | Resolve an AAAA record; writes a 16-byte IPv6 address |
@@ -252,7 +254,8 @@ a device. Bit 0 of flags identifies a symlink.
 | 131 | `tcp_shutdown_wr` | socket_id | 0 | Half-close: send FIN, can still receive |
 | 132 | `tcp_listen` | port, backlog | listener_id or 0xFFFFFFFF | Listen for incoming TCP connections on port. Ports below 1024 need root |
 | 133 | `tcp_accept` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept connection. Writes to result_ptr: [socket_id:u32, ip:u8[4], port:u16, pad:u16] |
-| 134 | `tcp_list` | buf_ptr, buf_size | entry_count | List all active TCP connections. Each entry: 16 bytes [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid:u8, recv_buf_len:u16] |
+| 134 | `tcp_list` | buf_ptr, max_entries | entry_count | List all active TCP connections. Each entry: 16 bytes [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid_low:u8, recv_buf_len:u16] |
+| 751 | `tcp_list_ext` | buf_ptr, max_entries, entry_size | entry_count | Same connections and visibility as 134. Each 20-byte record contains the original 16 bytes followed by the full little-endian owner TID (u32). Other entry sizes return u32::MAX without writing. |
 | 136 | `tcp_accept_nowait` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Non-blocking accept. Returns immediately: connection if pending, or 0xFFFFFFFF if none ready. Same result format as `tcp_accept` |
 | 163 | `tcp_connect_v6` | params_ptr | socket_id or 0xFFFFFFFF | Connect over IPv6. Params: 24 bytes [ip6:16, port:u16, pad:u16, timeout:u32] |
 | 165 | `tcp_accept_v6` | listener_id, result_ptr | 0 or 0xFFFFFFFF | Accept an IPv6 connection. Result: 24 bytes [socket_id:u32, ip6:16, port:u16, pad:u16] |
@@ -266,7 +269,7 @@ a device. Bit 0 of flags identifies a symlink.
 | 152 | `udp_sendto` | params_ptr | bytes_sent or error | Send datagram. Params: 20 bytes [dst_ip:4, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32, flags:u32]; flags bit 0 = force broadcast, bit 31 (`UDP_SEND_PTR64`) = 24-byte block with the upper 32 bits of data_ptr at offset 20 |
 | 153 | `udp_recvfrom` | port, buf_ptr, buf_len | total_bytes | Receive datagram. Header: [src_ip:4, src_port:u16, payload_len:u16] + payload |
 | 154 | `udp_set_opt` | port, opt, val | 0 or error | Set socket option. opt: 1=SO_BROADCAST, 2=SO_RCVTIMEO (ms, 0=non-blocking) |
-| 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16] |
+| 155 | `udp_list` | buf_ptr, max_entries | entry_count | List all bound UDP ports. Each entry: 8 bytes [port:u16, owner_tid_low:u16, recv_queue_len:u16, owner_tid_high:u16] |
 | 162 | `udp_sendto_v6` | params_ptr | bytes_sent or error | Send a datagram over IPv6. Params: 28 bytes [dst_ip6:16, dst_port:u16, src_port:u16, data_ptr:u32, data_len:u32] |
 | 164 | `udp_recvfrom_v6` | port, buf_ptr, buf_len | total_bytes | Receive a datagram over IPv6. Header: [src_ip6:16, src_port:u16, payload_len:u16] + payload |
 | 156 | `net_stats` | buf_ptr, buf_size | 0 or error | Get network protocol statistics. Output: 104 bytes [rx/tx packets, bytes, errors (each u64), TCP counters] |
@@ -386,6 +389,14 @@ queue by the time you poll.
 | 706 | `display_get_rotation` | output_id | quarter turns | Read the currently committed output rotation. |
 | 707 | `display_modes` | output_id, buf_ptr, capacity | pairs written | Read 1–64 physical mode pairs of two little-endian u32 values, width then height. Capacity counts pairs. An absent connector returns 0. |
 
+On x86-64 each entry returned by `display_list` occupies 72 bytes. Clients use
+`edid_hash` at offset 40 as the live settings key. Two existing 32-bit words at
+offsets 60 and 64 carry the original EDID hash, low word first. This lets
+`displayd` recognize identical panels while their live keys stay distinct.
+Zero means the information is unavailable, including on older kernels and
+outputs with a synthetic connector key. Disconnected outputs report both
+keys as zero.
+
 ## Audio
 
 | # | Name | Args | Return | Description |
@@ -447,7 +458,7 @@ by a little-endian ticket and UID, and 6 to reply. Failure returns
 |---|------|------|--------|-------------|
 | 30 | `time` | buf_ptr (8 bytes) | 0 or 0xFFFFFFFF | Write UTC as `[year_lo, year_hi, month, day, hour, min, sec, ahead]`. The signed byte `ahead` gives the hardware clock offset from UTC in 15-minute units. A null pointer succeeds without writing. |
 | 31 | `uptime` | — | ticks (u32) | Read the timer tick count. Divide by `tick_hz` to convert ticks to seconds. |
-| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. Command 10 returns 1 for a caller whose direct, live parent is the protected system AI executable with the same UID and 0 otherwise. On x86-64, 11 returns USB media modes, 12 returns [ACPI power sources](../tests/power/README.md), and 13 returns up to 256 default USB interfaces depending on buffer size. Command 21 requires setup mode and system access on x86-64. Bits 0–6 report PS/2 polling, keyboard data, invalid status, discarded AUX, IRQ1 activity, keyboard enabled and AUX enabled. Bit 7 reports a keyboard make byte since the first query. Bits 19–21 report that an I²C touchpad was found, is ready and has moved the pointer, bits 22 and 23 a USB keyboard and a USB pointer, and bit 24 a key or movement from any device since the first query. Command 22 writes the commit the kernel was built from in hexadecimal, followed by `+` and a checksum when its sources were changed, and returns the length, or 0 when it is unknown. Command 20 returns the USB inventory revision without writing a buffer. Compare revisions for equality only. Command 24 counts as activity once: bit 0 of the second argument keeps the display on and bit 1 the computer awake, until the next idle time ends. Commands 11, 13 and 20 require device access. Command 13 returns the record count. Each 32-byte record contains little-endian vendor and product IDs at offsets 0 and 2, address, port, interface number, class, subclass, protocol and controller at 4–10, driver binding at 11 (1 for bound), then the NUL-padded class name at 12. |
+| 32 | `sysinfo` | cmd, buf_ptr, buf_size | varies | 0 writes total/free frames, heap used/total, swap total/free pages and swap areas as u32 words. 1 returns the total thread count and writes as many 80-byte entries as fit. 2 returns the CPU count directly and ignores the buffer. 3 reports CPU load. 4 writes a hardware record. Commands 7 and 8 report NUMA and unmatched PCI types. Command 9 accepts a TID in the first four bytes of a 72-byte buffer and writes its immutable 64-byte application ID, UID at offset 64 and capability mask at offset 68; unknown TIDs return `u32::MAX`. Command 10 returns 1 for a caller whose direct, live parent is the protected system AI executable with the same UID and 0 otherwise. On x86-64, 11 returns USB media modes, 12 returns [ACPI power sources](../tests/power/README.md), and 13 returns up to 256 default USB interfaces depending on buffer size. Command 21 requires setup mode and system access on x86-64. Bits 0–6 report PS/2 polling, keyboard data, invalid status, discarded AUX, IRQ1 activity, keyboard enabled and AUX enabled. Bit 7 reports a keyboard make byte since the first query. Bits 19–21 report that an I²C touchpad was found, is ready and has moved the pointer, bits 22 and 23 a USB keyboard and a USB pointer, and bit 24 a key or movement from any device since the first query. Command 22 writes the commit the kernel was built from in hexadecimal, followed by `+` and a checksum when its sources were changed, and returns the length, or 0 when it is unknown. Command 26 does the same with the version of the kernel. Kernels up to 0.6.8798 do not know it. Command 27 writes [what keeps the processors from resting](#what-keeps-the-processors-from-resting). Command 20 returns the USB inventory revision without writing a buffer. Compare revisions for equality only. Command 24 counts as activity once: bit 0 of the second argument keeps the display on and bit 1 the computer awake, until the next idle time ends. Commands 11, 13 and 20 require device access. Command 13 returns the record count. Each 32-byte record contains little-endian vendor and product IDs at offsets 0 and 2, address, port, interface number, class, subclass, protocol and controller at 4–10, driver binding at 11 (1 for bound), then the NUL-padded class name at 12. |
 | 33 | `dmesg` | buf_ptr, buf_size | bytes_written | Read kernel log ring buffer |
 | 34 | `tick_hz` | — | Hz | Return the number of timer ticks per second, currently 1000 on x86-64 and AArch64. |
 | 35 | `uptime_ms` | — | ms (u32) | Read elapsed time in whole milliseconds. The counter wraps after about 49.7 days. |
@@ -460,6 +471,29 @@ hardware clock reading. It rewrites the clock only when the difference
 exceeds one second. On AArch64, `time` currently returns 1970-01-01
 00:00:00 UTC with zero offset. A successful `set_time` on that platform
 validates the input but leaves the clock unchanged.
+
+### What keeps the processors from resting
+
+`sysinfo(27, buf, size)` on x86-64 returns the length of a record and writes
+it if it fits. It requires the device capability and returns `u32::MAX`
+without it, as the times of keys and threads would tell when somebody types.
+`anyos_std::wakeups` reads it, and `sysinfo --power` compares
+two records for the numbers per second. Reading it does not access the
+hardware. All words are little-endian and have 64 bits. The counters start
+with the computer, and those of the firmware have 32 bits and start again at
+zero.
+
+| Part | Words |
+|------|-------|
+| Head | Version 1, milliseconds since the start, number of firmware sources, of interrupt owners, of threads and of CPUs, words per CPU without the first, MWAIT number of the deeper idle state or 0 |
+| Firmware | Event interrupts, those that nobody claimed, rounds of the thread that serves them, questions to the embedded controller, answers without a number, missing answers, thread ID, then the last eight answers, newest first (milliseconds in the upper 56 bits, number in the lower 8) |
+| Firmware sources | Number in the lower 16 bits (256 power button, 257 sleep button) and kind above (1 method for a level, 2 method for an edge, 3 embedded controller, 4 other, 5 button), then the count |
+| Interrupt owners | Interrupt number, then PCI address in the upper half (bus in bits 40–47, device in 35–39, function in 32–34), vendor in bits 16–31 and device number in 0–15 |
+| Threads | Thread ID in the lower half and its last CPU in the upper half, then how often it ended the rest of a CPU |
+| Each CPU | 1 while it rests with a slow timer, microseconds in HLT and MWAIT C1 to C7, then how often each interrupt ended a rest, and last the ends without a known interrupt |
+
+Interrupt 16 is the timer of the CPU, 20 to 22 are calls between CPUs (memory,
+halt, run the scheduler).
 
 ### CPU power information
 
@@ -596,6 +630,12 @@ the selection, using the same approval as above for `WiFi-Test-bb-ss-f`
 2 for pending, 3 for selected on this boot, or a negative error.
 Selection says nothing about a successful connection.
 
+Operations 3 and 4 switch the driver on and off for every start, with the
+approval `WiFi-Always-bb-ss-f`. Operation 3 returns −16 unless the built-in
+driver runs on this boot and is connected. Operation 5 returns 0 if this was
+never switched on, 1 if it is on, 2 if this start has not proved itself yet
+and 3 if it went off because the driver did not work.
+
 ### One local i915 test boot on x86-64
 
 `devioctl(9, 0x071C, arg)` requires `CAP_DEVICE` and a 12-byte buffer.
@@ -730,9 +770,10 @@ These syscalls require prior `register_compositor()` call (only root, first call
 | 237 | `shm_size` | shm_id | bytes or 0 | Query the capacity of a shared memory region |
 | 238 | `shm_map_transfer` | shm_id, creator_tid, bytes | address or 0 | Map a temporary IPC region if the creator and page-rounded capacity match and the caller has no existing mapping. Unmap once after a successful call. |
 | 233 | `set_identity` | uid | 0 or error | Set uid/gid on calling process. Root only |
-| 234 | `chpasswd` | data_ptr | 0 or error | Change password. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
+| 234 | `chpasswd` | data_ptr | 0 or error | Change password. `u32::MAX - 1`: allowed, but not saved. data_ptr: 3 u64 pointers [username, old_pass, new_pass] |
 | 722 | `directory_profile` | uid, output, capacity | bytes or error | Root only. Read the verified active login profile. A null output and zero capacity query active directory status. |
 | 724 | `configure_directory` | uid, domain, domain_len, data, size | UID, zero, bytes or error | Root and system capability required. Enroll with UID zero or update the same identity with an existing UID. Pass a UTF-8 [directory profile](directory-login.md) up to 4096 bytes. Zero all arguments after a nonzero UID to disable without releasing its home or UID. With null domain and a writable buffer, domain_len zero reads a disabled profile and one reads the NetBIOS domain. With UID zero, null domain and domain_len two, data contains NUL-separated DNS domain, NetBIOS domain, controller, pin and rights suffix without a trailing NUL. The return value is the number of updated profiles or an error. |
+| 749 | `first_account` | data, size | State, UID or error | Size zero returns bit 2 if the caller is an administrator and, for root only, bit 0 if the guided start has to make an account (new installation, no account from 1000) and bit 1 if somebody else than root can manage the computer. With data, only Settings as root may call: `name NUL password NUL full name` makes the first administrator, once. |
 
 ## App Permissions
 
@@ -1066,7 +1107,8 @@ Hardware-assisted virtualization syscalls for creating and managing virtual mach
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
 | 709 | `authorize` | operation, action, ptr | state | Ask an administrator for one fixed action. Use `anyos_std::authorization` |
-| 712 | `lxe_unix` | operation, fd, ptr, len | value or negative Linux error | Local sockets between native programs and Linux programs. Use `LxeStream` in `anyos_std::net` |
+| 712 | `lxe_unix` | operation, fd, ptr, len | value or negative Linux error | Local sockets between native programs and Linux programs. Use `LxeStream` in `anyos_std::net`. Operation 21 sleeps until a connection has something to read or has ended, for at most `len` milliseconds (up to 1000): 1 for both, 0 after the time |
+| 748 | `run_as_admin` | operation, text_ptr, len | state or TID | Start one program of the system as root after a question on the desktop. 1 asks with "PROGRAM\0ARGUMENTS" (1 waiting, 2 allowed, 3 denied, 4 busy, 5 later, 6 sudo names a program that others can change), 2 tells the state, 3 starts it once and returns the TID, 4 withdraws. For a Windows program 5 asks in place of 1 (7: it cannot be started) and 6 tells with 1 whether it needs an administrator. Only from a sign-in at this computer. The caller gets no rights. Use `anyos_std::authorization::run_as_admin` |
 | 714 | `account_rpc` | operation, key, ptr, len | length or 0xFFFFFFFF | Messages between fixed programs of the system for the accounts. Closed to all others |
 
 ## Scoped IPv6 diagnostics
@@ -1083,14 +1125,23 @@ fields of operation 34, then preferred, fixed address, enabled, and the names of
 interface and driver). Operation 38 switches one adapter by its hardware address,
 for root and the desktop user. See [network-adapters.md](network-adapters.md).
 
+`SYS_NET_CONFIG` operations 41 and 42 change only the router or the name server
+(4 bytes), for root only. The address stays and is still renewed. Operation 1
+sets everything by hand and ends the renewal.
+
+`SYS_NET_CONFIG` operation 40 renews the DHCP address of the adapter with the
+given generation (8 bytes, little-endian) if it is time for that, for root only.
+0: nothing to do or renewed, 1: other settings than before, 2: the address ended
+and is removed. It waits up to about a second for the server.
+
 `SYS_NET_CONFIG` operation 39 writes 80 little-endian `u32` about the health of
 the network, open to all because it has no addresses or names. 0 is the version
-of this layout (1), then: frames received, milliseconds since the last one,
+of this layout (2), then: frames received, milliseconds since the last one,
 frames sent, milliseconds since the last one, frames that no adapter took,
 whether somebody delivers right now, frames that wait for it, deliveries taken
 back from ended programs, known neighbours, milliseconds since the router
 answered, milliseconds since the last DHCP lease, failed DHCP attempts.
-`0xFFFFFFFF` means never. From 16 on there are 8 numbers for each adapter in the
-order of operation 37: whether the driver reports any, interrupts, received
-frames nobody fetched, frames waiting to be sent, and three registers of the
-chip. Use `anyos_std::net::health`.
+`0xFFFFFFFF` means never. From 16 on there are 8 numbers for each adapter whose
+driver reports any: 1, interrupts, received frames nobody fetched, frames
+waiting to be sent, three registers of the chip, and the low half of the
+generation from operation 37, which tells the adapter. Use `anyos_std::net::health`.

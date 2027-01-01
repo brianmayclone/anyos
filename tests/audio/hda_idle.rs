@@ -95,7 +95,7 @@ fn main() {
         assert!(audio::read_capture(&mut buffer).is_none());
         assert!(!audio::audio_is_playing());
     }
-    if twice || matches!(mode, "input" | "refuse" | "pause" | "brief" | "numbered" | "gap") {
+    if twice || matches!(mode, "input" | "refuse" | "pause" | "brief" | "numbered" | "gap" | "overtake") {
         assert!(audio::request_capture());
         if twice {
             assert_eq!(audio::read_capture(&mut buffer), Some(0));
@@ -103,6 +103,8 @@ fn main() {
         }
         if matches!(mode, "refuse" | "decline") {
             expect_denial(&mut buffer);
+        } else if mode == "overtake" {
+            capture(&mut buffer, Recording::Overtake);
         } else if mode == "gap" {
             capture(&mut buffer, Recording::Gap);
         } else if mode == "numbered" {
@@ -182,6 +184,7 @@ enum Recording {
     Brief,
     Numbered,
     Gap,
+    Overtake,
     Input,
     Duplex,
     Exit,
@@ -200,6 +203,11 @@ fn capture(buffer: &mut [u8], mode: Recording) {
     let mut gaps = 0;
     let mut first = None;
     for _ in 0..4000 {
+        // Leave part of a first batch unread before the second pause.
+        let overtake = matches!(mode, Recording::Overtake) && frames >= 12000 && !sent;
+        if overtake {
+            process::sleep(190);
+        }
         let n = if brief && frames >= 12000 && !sent {
             let start = anyos_std::sys::uptime_ms();
             process::sleep(100);
@@ -212,10 +220,13 @@ fn capture(buffer: &mut [u8], mode: Recording) {
         } else {
             audio::read_capture(buffer).unwrap()
         };
+        if overtake {
+            assert!(n > 0);
+        }
         assert_eq!(n % 4, 0);
         for frame in buffer[..n].chunks_exact(4) {
             let sample = i16::from_le_bytes([frame[0], frame[1]]);
-            if matches!(mode, Recording::Numbered | Recording::Gap) {
+            if matches!(mode, Recording::Numbered | Recording::Gap | Recording::Overtake) {
                 let high = (sample as i32).abs() - 4096;
                 let low = i16::from_le_bytes([frame[2], frame[3]]) as i32 - 8;
                 let index = high / 16 * 2048 + low / 16;
@@ -241,11 +252,11 @@ fn capture(buffer: &mut [u8], mode: Recording) {
             last = sample;
             frames += 1;
         }
-        if matches!(mode, Recording::Pause | Recording::Gap) && frames >= 12000 && !sent {
+        if overtake || (matches!(mode, Recording::Pause | Recording::Gap) && frames >= 12000 && !sent) {
             let start = anyos_std::sys::uptime_ms();
-            process::sleep(310);
+            process::sleep(if overtake { 230 } else { 310 });
             let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(start);
-            assert!(elapsed > 300);
+            assert!(if overtake { (230..=300).contains(&elapsed) } else { elapsed > 300 });
             assert_eq!(audio::read_capture(buffer), Some(0));
             boundary = Some(frames);
             println!("HDA pause frames={} elapsed={} empty", frames, elapsed);
@@ -266,10 +277,10 @@ fn capture(buffer: &mut [u8], mode: Recording) {
         audio::stop_capture();
     }
     println!("HDA synthetic frames={} edges={}", frames, edges);
-    if matches!(mode, Recording::Numbered | Recording::Gap) {
+    if matches!(mode, Recording::Numbered | Recording::Gap | Recording::Overtake) {
         println!("HDA numbered invalid={} discontinuities={} first={}", malformed, gaps, first.unwrap_or(frames));
         assert!(malformed == 0 && gaps == 0);
-        if matches!(mode, Recording::Gap) {
+        if matches!(mode, Recording::Gap | Recording::Overtake) {
             assert!(missing > 0);
             println!("HDA source gap after={} missing={}", boundary.unwrap(), missing);
         }

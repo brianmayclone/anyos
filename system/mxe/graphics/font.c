@@ -157,6 +157,16 @@ CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef f, CGGlyph g) {
   if (k < 258) { char c = k >= 36 && k <= 61 ? (char)('A' + k - 36) : k >= 68 && k <= 93 ? (char)('a' + k - 68) : 0; return c ? CFStringCreateWithBytes(NULL, (UInt8 *)&c, 1, kCFStringEncodingASCII, false) : k == 3 ? CFSTR("space") : NULL; }
   uint32_t at = p + 34 + 2 * u16(f, p + 32), end = p + size; for (k -= 258; k && at < end; k--) at += u8(f, at) + 1; if (at >= end || at + 1 + u8(f, at) > f->size) return NULL; return CFStringCreateWithBytes(NULL, f->p + at + 1, (CFIndex)u8(f, at), kCFStringEncodingMacRoman, false);
 }
+// The second half of a pair has no glyph of its own.
+void CGFontGetGlyphsForUnichars(CGFontRef f, const UniChar *c, CGGlyph *g, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    uint32_t v = c[i];
+    const bool pair = v >= 0xD800 && v < 0xDC00 && i + 1 < n && c[i + 1] >= 0xDC00 && c[i + 1] < 0xE000;
+    if (pair) v = 0x10000 + ((v - 0xD800) << 10) + (c[i + 1] - 0xDC00u);
+    g[i] = f ? _MXEFontGlyph(f, v) : 0;
+    if (pair) g[++i] = 0;
+  }
+}
 CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef f, CFStringRef n) { if (!f || !n) return 0; for (int g = 1; g < f->glyphs; g++) { CFStringRef s = CGFontCopyGlyphNameForGlyph(f, (CGGlyph)g); bool same = s && CFEqual(s, n); if (s) CFRelease(s); if (same) return (CGGlyph)g; } return 0; }
 CGFontRef CGFontCreateWithPlatformFont(void *p) { return NULL; }
 const CFStringRef kCGFontVariationAxisName = CFSTR("kCGFontVariationAxisName"), kCGFontVariationAxisMinValue = CFSTR("kCGFontVariationAxisMinValue"),

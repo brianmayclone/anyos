@@ -14,8 +14,14 @@ extern u32 __stdcall GetCurrentDirectoryA(u32, char *);
 extern int __stdcall GetFileAttributesExA(const char *, u32, void *);
 extern int __stdcall GetFileAttributesExW(const u16 *, u32, void *);
 extern int __stdcall SetCurrentDirectoryA(const char *);
+extern int __stdcall SetCurrentDirectoryW(const u16 *);
 extern int __stdcall CreateDirectoryA(const char *, const void *);
+extern int __stdcall CreateDirectoryW(const u16 *, const u32 *);
+extern int __stdcall MoveFileA(const char *, const char *);
+extern u32 __stdcall GetFileAttributesA(const char *);
+extern int __stdcall SetFileAttributesA(const char *, u32);
 extern int __stdcall RemoveDirectoryA(const char *);
+extern int __stdcall RemoveDirectoryW(const u16 *);
 extern int vfprintf(void *, const char *, List);
 extern int _vsnwprintf(u16 *, size_t, const u16 *, List);
 extern int __stdio_common_vsprintf(uint64_t, char *, size_t, const char *, void *, List);
@@ -27,6 +33,7 @@ static int failed(int code) {
 }
 static int file_error(void) {
     const u32 e = GetLastError();
+    SYSTEM_ERRNO = e;
     return failed(e == 5 || e == 32 ? 13 : e == 183 || e == 80 ? 17 : e == 145 ? 41 : 2);
 }
 
@@ -134,8 +141,24 @@ CRT char *_getcwd(char *out, int room) {
     return failed(34), NULL;
 }
 CRT int _chdir(const char *path) { return !path ? failed(22) : SetCurrentDirectoryA(path) ? 0 : file_error(); }
+CRT int _wchdir(const u16 *path) { return !path ? failed(22) : SetCurrentDirectoryW(path) ? 0 : file_error(); }
 CRT int _mkdir(const char *path) { return !path ? failed(22) : CreateDirectoryA(path, NULL) ? 0 : file_error(); }
+CRT int _wmkdir(const u16 *path) { return !path ? failed(22) : CreateDirectoryW(path, NULL) ? 0 : file_error(); }
 CRT int _rmdir(const char *path) { return !path ? failed(22) : RemoveDirectoryA(path) ? 0 : file_error(); }
+CRT int _wrmdir(const u16 *path) { return !path ? failed(22) : RemoveDirectoryW(path) ? 0 : file_error(); }
+CRT int rename(const char *from, const char *to) {
+    if (!from || !to) return failed(22);
+    return MoveFileA(from, to) ? 0 : file_error();
+}
+CRT int _chmod(const char *path, int mode) {
+    if (!path) return failed(22);
+    u32 attrs = GetFileAttributesA(path);
+    if (attrs == UINT32_MAX) return file_error();
+    // Only _S_IWRITE controls the read-only attribute. NORMAL stands alone.
+    attrs &= ~0x80u;
+    attrs = mode & 0x80 ? attrs & ~1u : attrs | 1u;
+    return SetFileAttributesA(path, attrs ? attrs : 0x80) ? 0 : file_error();
+}
 
 // struct _stat of msvcrt.dll has 32 bits for the size and for each time.
 typedef struct {
@@ -177,3 +200,29 @@ static int is_program(u32 a, u32 b, u32 c) {
     }
 STAT(_stat, char, GetFileAttributesExA)
 STAT(_wstat, u16, GetFileAttributesExW)
+
+// struct _stati64: only the size has 64 bits, after four bytes without meaning.
+typedef struct {
+    u32 drive;
+    u16 ino, mode;
+    int16_t links, uid, gid, pad;
+    u32 rdev, unused, size[2];
+    int accessed, modified, created, end;
+} StatI64;
+_Static_assert(sizeof(StatI64) == 48 && offsetof(StatI64, size) == 24, "struct _stati64");
+CRT int _stati64(const char *path, StatI64 *out) {
+    u32 data[9];
+    size_t n = 0;
+    if (!path || !out) return failed(22);
+    if (!GetFileAttributesExA(path, 0, data)) return file_error();
+    while (path[n]) ++n;
+    const u32 high = data[7], low_part = data[8];
+    data[7] = data[8] = 0; // the 32-bit record does not hold every size
+    Stat s;
+    const int program = n > 4 && path[n - 4] == '.' && is_program((u8)path[n - 3], (u8)path[n - 2], (u8)path[n - 1]);
+    if (status(data, program, &s)) return -1;
+    const int folder = data[0] & 16;
+    *out = (StatI64){s.drive, s.ino, s.mode, s.links, s.uid, s.gid, 0, s.rdev, 0,
+                     {folder ? 0 : low_part, folder ? 0 : high}, s.accessed, s.modified, s.created, 0};
+    return 0;
+}

@@ -115,24 +115,17 @@ pub fn day_name(wd: u32) -> &'static str {
 pub fn day_number(d: u32) -> String {
     match lang() {
         "de" | "gsw" => format!("{}.", d),
-        _ => format!("{}", d),
+        _ => anyos_std::i18n::day_of_month(d),
     }
 }
 
 /// Day and month, such as "5. Dezember" or "5 décembre"
 pub fn day_month(d: u32, m: u32) -> String {
     match lang() {
-        "fr" | "it" => format!("{} {}", d, month_name(m).to_lowercase()),
+        "es" => format!("{} de {}", d, month_name(m).to_lowercase()),
+        "pl" => format!("{} {}", d, anyos_std::i18n::polish_month(m)),
+        "fr" | "it" => format!("{} {}", day_number(d), month_name(m).to_lowercase()),
         _ => format!("{} {}", day_number(d), month_name(m)),
-    }
-}
-
-/// The first letters of a month. In French, some months need four.
-pub fn month_short(m: u32) -> String {
-    match lang() {
-        "fr" => month_name(m).to_lowercase().chars().take(if matches!(m, 1 | 2 | 6 | 7) { 4 } else { 3 }).collect(),
-        "it" => month_name(m).to_lowercase().chars().take(3).collect(),
-        _ => month_name(m).chars().take(3).collect(),
     }
 }
 
@@ -140,7 +133,8 @@ pub fn month_short(m: u32) -> String {
 pub fn week_prefix() -> &'static str {
     match lang() {
         "de" | "gsw" => "KW ",
-        "fr" | "it" => "S",
+        "fr" | "it" | "es" => "S",
+        "pl" => "T",
         _ => "W",
     }
 }

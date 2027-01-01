@@ -57,6 +57,14 @@ impl Rights {
                 }
                 target.refs = target.refs.checked_add(1).ok_or(ENOMEM)?;
             }
+            // Native terminal slaves carry a PTY id across dup and fork.
+            // Their master owns the lifetime. Tty, by contrast, would
+            // redirect I/O to the receiver's own pipes.
+            FdKind::PtySlave { pty_id } => {
+                if crate::ipc::pty::get_termios(pty_id).is_none() {
+                    return Err(EBADF);
+                }
+            }
             FdKind::UnixPty { end } => {
                 if !end.incref() { return Err(EBADF); }
             }
@@ -187,7 +195,7 @@ pub(super) fn send(
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     match anon_pipe::write_with_info(tx, &data, nonblock, true, info, packet || flags & MSG_NOSIGNAL != 0) {
         anon_pipe::RIGHTS_LIMIT => Err(109), // ETOOMANYREFS
-        anon_pipe::INTERRUPTED => Err(EINTR),
+        anon_pipe::INTERRUPTED => Err(ERESTARTSYS),
         u32::MAX => Err(32),
         0 if !data.is_empty() => Err(EAGAIN),
         anon_pipe::FULL => Err(EAGAIN),
@@ -218,7 +226,7 @@ pub(super) fn receive(
     let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
     let mut data = alloc::vec![0u8; limit];
     let actual = match anon_pipe::read_with_info(rx, &mut data, nonblock, true, &mut meta) {
-        anon_pipe::INTERRUPTED => return Err(EINTR),
+        anon_pipe::INTERRUPTED => return Err(ERESTARTSYS),
         u32::MAX => return Err(EAGAIN),
         n => n as usize,
     };

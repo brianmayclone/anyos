@@ -11,7 +11,8 @@
 
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::syscall::handlers::helpers::{
-    copy_to_user_bytes, copy_user_bytes, is_user_range_accessible, is_valid_user_ptr,
+    compare_user_cstr, copy_to_user_bytes, copy_user_bytes, is_user_range_accessible, is_valid_user_ptr,
+    read_user_array,
 };
 
 /// First address at or above the non-canonical / kernel half (user space is
@@ -34,6 +35,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "copy_user_bytes_rejects_bad",
             run: test_copy_user_bytes,
+        },
+        TestCase {
+            name: "getcwd_needs_room",
+            run: test_getcwd_room,
         },
         TestCase {
             name: "copy_to_user_bytes_rejects_bad",
@@ -80,6 +85,22 @@ fn test_copy_user_bytes(ctx: &mut TestContext) {
         copy_user_bytes(0x4000, 16, 8).is_none(),
         "copy_user_bytes(len>max) -> None",
     );
+    ctx.expect_true(read_user_array::<8>(0).is_none(), "read_user_array(NULL) -> None");
+    ctx.expect_true(read_user_array::<8>(USER_TOP - 4).is_none(), "read_user_array(crossing) -> None");
+    ctx.expect_true(compare_user_cstr(KERNEL_HALF, b"a", 8).is_none(), "compare_user_cstr(kernel) -> None");
+    ctx.expect_true(compare_user_cstr(u64::MAX - 1, b"a", 8).is_none(), "compare_user_cstr(overflow) -> None");
+}
+
+/// No address of a program is mapped here, so enough room ends at the copy.
+fn test_getcwd_room(ctx: &mut TestContext) {
+    use crate::syscall::handlers::{give_folder, sys_getcwd};
+    const RANGE: u32 = -34i32 as u32;
+    let folder = b"/System/bin";
+    ctx.expect_true(give_folder(folder, 0x1000, 1) == RANGE, "one byte is too small");
+    ctx.expect_true(give_folder(folder, 0x1000, 11) == RANGE, "no room for the null byte");
+    ctx.expect_true(give_folder(folder, 0x1000, 12) == u32::MAX, "just enough room");
+    ctx.expect_true(sys_getcwd(0x1000, 1) == RANGE, "every folder needs two bytes");
+    ctx.expect_true(sys_getcwd(0, 12) == u32::MAX, "no buffer");
 }
 
 fn test_copy_to_user_bytes(ctx: &mut TestContext) {

@@ -4,6 +4,7 @@
 use super::{Compositor, Layer, Rect};
 use alloc::vec::Vec;
 use anyos_std::sys::uptime_ms;
+use super::card::Renderer;
 use libgpu::{Device2d, Strip, Vertex};
 
 const MAX_CACHED_PIXELS: usize = 16 * 1024 * 1024;
@@ -27,7 +28,8 @@ struct Texture {
 }
 
 pub(super) struct Scene {
-    pub(super) device: Option<Device2d>,
+    pub(super) discovery: super::card::Discovery,
+    pub(super) device: Option<Renderer>,
     mesh: Option<(u32, Vec<[f32; 4]>)>,
     frame_us: Option<u32>,
     textures: Vec<Texture>,
@@ -43,11 +45,12 @@ pub(super) struct Scene {
 
 impl Scene {
     pub fn new() -> Self {
-        let device = Device2d::open();
+        let device = Device2d::open().map(Renderer::Native);
         if device.is_some() {
             anyos_std::println!("compositor: GPU source-over pixel test passed");
         }
         Self {
+            discovery: Default::default(),
             device,
             mesh: None,
             frame_us: None,
@@ -63,7 +66,15 @@ impl Scene {
         }
     }
 
+    pub(super) fn reset(&mut self, device: Option<Renderer>) {
+        self.device = device;
+        self.textures.clear();
+        self.mesh = None;
+        self.frame_us = None;
+    }
+
     pub(super) fn begin(&mut self) {
+        if let Some(device) = self.device.as_mut() { device.begin(); }
         self.frame_us = None;
     }
 
@@ -441,10 +452,8 @@ impl Compositor {
         {
             anyos_std::println!("compositor: GPU draw failed, reverting to CPU");
             self.glass.revoke(&mut self.layers);
-            scene.device = None;
-            scene.textures.clear();
-            scene.mesh = None;
-            scene.frame_us = None;
+            scene.discovery.draw_failed();
+            scene.reset(None);
             return None;
         }
         let w = area.width as usize;

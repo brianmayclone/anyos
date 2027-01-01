@@ -6,18 +6,22 @@ use alloc::vec::Vec;
 
 /// Return the new position of each original row. No UID lookup is needed.
 pub(super) fn group(messages: &mut Vec<MessageSummary>) -> Vec<usize> {
+    // Keep the sender's date for display. Only the grouping keys use UTC.
+    let dates: Vec<_> = messages.iter().map(|m| crate::mail::rfc2822::sort_key(&m.date)).collect();
     let keys: Vec<_> = messages
         .iter()
-        .map(|m| conversation::Key {
+        .zip(&dates)
+        .map(|(m, date)| conversation::Key {
             message_id: &m.message_id,
             in_reply_to: &m.in_reply_to,
             references: &m.references,
             subject: &m.subject,
-            date: &m.date,
+            date,
         })
         .collect();
     let rows = conversation::group(&keys);
     drop(keys);
+    drop(dates);
     let mut positions = alloc::vec![0; messages.len()];
     let mut slots: Vec<_> = messages.drain(..).map(Some).collect();
     for row in rows {
@@ -41,6 +45,31 @@ mod tests {
         m.date = date.into();
         m.in_reply_to = parent.into();
         m
+    }
+
+    #[test]
+    fn late_reply_moves_its_thread_by_utc_and_keeps_original_dates() {
+        let parent = mail("<a>", "2026-01-02 00:15:00 +0200", "");
+        let other = mail("<b>", "2026-01-01 23:30:00 +0000", "");
+        let reply = mail("<c>", "2026-01-01 19:00:00 -0500", "<a>");
+        let mut rows = vec![parent.clone(), other];
+        assert_eq!(group(&mut rows), [1, 0]);
+        rows.push(reply.clone());
+        assert_eq!(group(&mut rows), [2, 0, 1]);
+        assert_eq!(rows[0].date, parent.date);
+        assert_eq!(rows[1].date, reply.date);
+        assert_eq!(rows[1].thread_depth, 1);
+    }
+
+    #[test]
+    fn same_utc_instant_keeps_parent_visible_in_either_arrival_order() {
+        let parent = mail("<a>", "2026-01-02 00:15:00 +0200", "");
+        let child = mail("<b>", "2026-01-01 22:15:00 +0000", "<a>");
+        for mut rows in [vec![parent.clone(), child.clone()], vec![child, parent]] {
+            group(&mut rows);
+            assert_eq!(rows[0].message_id, "<a>");
+            assert_eq!(rows[1].thread_depth, 1);
+        }
     }
 
     #[test]

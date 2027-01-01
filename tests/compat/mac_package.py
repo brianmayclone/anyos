@@ -18,11 +18,14 @@ def cpio(entries):
     return out
 
 
-def package(target, name, program, shared):
+def package(target, name, program, shared, *, with_identifier=True):
     """An application `name` with its program, and files below
     `/Library/Application Support`: path, mode with the kind, content."""
-    info = plistlib.dumps({"CFBundleIdentifier": f"org.example.{name}", "CFBundleName": name, "CFBundleExecutable": name,
-                           "CFBundleShortVersionString": "1.0", "CFBundlePackageType": "APPL"})
+    properties = {"CFBundleName": name, "CFBundleExecutable": name,
+                  "CFBundleShortVersionString": "1.0", "CFBundlePackageType": "APPL"}
+    if with_identifier:
+        properties["CFBundleIdentifier"] = f"org.example.{name}"
+    info = plistlib.dumps(properties)
     app = f"./Applications/{name}.app"
     folders = [".", "./Applications", app, f"{app}/Contents", f"{app}/Contents/MacOS", "./Library", "./Library/Application Support"]
     entries = [(path, FOLDER | 0o755, b"") for path in folders]

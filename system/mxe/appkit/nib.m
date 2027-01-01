@@ -204,7 +204,7 @@ static char controller_key;
 - (NSWindowController *)windowController { return objc_getAssociatedObject(self, &controller_key); }
 - (void)setWindowController:(NSWindowController *)c { objc_setAssociatedObject(self, &controller_key, c, OBJC_ASSOCIATION_ASSIGN); }
 @end
-@implementation NSWindowController { NSWindow *_window; NSViewController *_content; NSString *_nib; id _owner, _document; BOOL _loaded; }
+@implementation NSWindowController { NSWindow *_window; NSViewController *_content; NSString *_nib; __weak id _owner; id _document; BOOL _loaded; }
 - (id)initWithWindow:(NSWindow *)w { if ((self = [super init])) { _loaded = w != nil; _owner = self; if (w) [self setWindow:w]; } return self; } - (id)init { return [self initWithWindow:nil]; }
 - (id)initWithCoder:(NSCoder *)c {
   if (!(self = [super initWithCoder:c])) return nil;
@@ -216,14 +216,25 @@ static char controller_key;
   return self;
 }
 // The view of the content is loaded only now, as its controller has all outlets.
+// Many programs build the rest of the window once it is loaded, and expect the content by then.
 - (void)_settle {
+  if (_window) [self windowWillLoad];
   if (_content && ![_window contentViewController]) [_window setContentViewController:_content];
   [_content release]; _content = nil;
+  if (_window) [self windowDidLoad];
 }
 - (id)initWithWindowNibName:(NSString *)n owner:(id)o { if ((self = [self initWithWindow:nil])) { _nib = [n copy]; _owner = o; } return self; } - (id)initWithWindowNibName:(NSString *)n { return [self initWithWindowNibName:n owner:self]; }
 - (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [_content release]; [super dealloc]; }
-- (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; } - (BOOL)isWindowLoaded { return _loaded; }
-- (void)windowWillLoad { } - (void)windowDidLoad { } - (void)loadWindow { _loaded = YES; NSNib *n = [[[NSNib alloc] initWithNibNamed:_nib bundle:[NSBundle bundleForClass:[_owner class]]] autorelease]; if (!n) n = [[[NSNib alloc] initWithNibNamed:_nib bundle:nil] autorelease]; [n instantiateWithOwner:_owner topLevelObjects:NULL]; }
-- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; if (w) _loaded = YES; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
+- (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; if (_window) [self synchronizeWindowTitleWithDocumentName]; } - (BOOL)isWindowLoaded { return _loaded; }
+- (void)windowWillLoad { } - (void)windowDidLoad { } - (void)loadWindow {
+  _loaded = YES;
+  // A retained controller can outlive the document that owns its nib.
+  id owner = _owner;
+  if (!owner) return;
+  NSNib *n = [[[NSNib alloc] initWithNibNamed:_nib bundle:[NSBundle bundleForClass:[owner class]]] autorelease];
+  if (!n) n = [[[NSNib alloc] initWithNibNamed:_nib bundle:nil] autorelease];
+  [n instantiateWithOwner:owner topLevelObjects:NULL];
+}
+- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; if (_document) [self synchronizeWindowTitleWithDocumentName]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; if (w) _loaded = YES; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
 - (void)showWindow:(id)s { [[self window] makeKeyAndOrderFront:s]; } - (void)close { [_window close]; }
 @end

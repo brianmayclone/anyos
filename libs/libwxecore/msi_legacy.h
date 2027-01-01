@@ -22,15 +22,6 @@ unsigned API MsiFormatRecordA(unsigned session, unsigned record, char *out, unsi
     return status;
 }
 
-unsigned API MsiRecordDataSize(unsigned record, unsigned field) {
-    unsigned size = 0;
-    if (MsiRecordIsNull(record, field))
-        return 0;
-    if (MsiRecordGetInteger(record, field) != INT32_MIN)
-        return 4;
-    return MsiRecordGetStringW(record, field, NULL, &size) ? 0 : size;
-}
-
 unsigned API MsiGetLanguage(unsigned session) {
     Unit text[12];
     unsigned size = 12, value = 0;
@@ -150,6 +141,16 @@ unsigned API MsiEnumProductsA(unsigned index, char *out) {
     return status;
 }
 
+unsigned API MsiEnumRelatedProductsA(const char *upgrade, unsigned reserved, unsigned index, char *out) {
+    Unit code[39], wide[39];
+    if (!upgrade || !out || MultiByteToWideChar(0, 0, upgrade, -1, code, 39) != 39)
+        return INVALID;
+    unsigned status = MsiEnumRelatedProductsW(code, reserved, index, wide);
+    for (unsigned i = 0; !status && i < 39; ++i)
+        out[i] = (char)wide[i];
+    return status;
+}
+
 int API MsiGetComponentPathA(const char *product, const char *component, char *out, unsigned *size) {
     Unit code[39], id[39], path[261];
     unsigned n = 261;
@@ -163,6 +164,19 @@ int API MsiGetComponentPathA(const char *product, const char *component, char *o
             return status == MORE_DATA ? -3 : STATE_INVALID;
     }
     return state;
+}
+
+int API MsiLocateComponentA(const char *component, char *out, unsigned *size) {
+    Unit id[39], product[39];
+    if (!component || MultiByteToWideChar(0, 0, component, -1, id, 39) != 39 || !guid(id) || (out && !size))
+        return STATE_INVALID;
+    unsigned status = MsiGetProductCodeW(id, product);
+    if (status)
+        return status == UNKNOWN_COMPONENT ? STATE_UNKNOWN : STATE_BAD_CONFIG;
+    char code[39];
+    for (unsigned i = 0; i < 39; ++i)
+        code[i] = (char)product[i];
+    return MsiGetComponentPathA(code, component, out, size);
 }
 
 #pragma clang diagnostic push

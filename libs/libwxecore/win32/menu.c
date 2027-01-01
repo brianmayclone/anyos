@@ -12,7 +12,7 @@ typedef struct Entry {
     uintptr_t checked, unchecked;
     const u16 *text;
     u32 id, type, state, submenu;
-    int allocated;
+    int allocated, shared; // shared: another menu owns the submenu
     uintptr_t data, bitmap;
 } Entry;
 
@@ -28,8 +28,8 @@ typedef struct {
 static Menu menus[256];
 static u32 sequence;
 
-// A menu has at most one owner. Serialize tree mutations as well as item
-// access, with no callbacks or heap operations while holding this lock.
+// A menu has at most one owner, its parent. Further menus can show it as well.
+// Serialize tree mutations as well as item access, with no callbacks or heap operations while holding this lock.
 static u32 tree_lock;
 static void enter_tree(void) {
     while (__atomic_exchange_n(&tree_lock, 1, __ATOMIC_ACQUIRE))
@@ -77,6 +77,21 @@ static void free_entries(Entry *release) {
         release = next;
     }
 }
+static u32 shared_links;
+// The next entry in any menu that shows this submenu without owning it.
+static Entry *sharing_entry(u32 submenu, u32 *owner) {
+    for (u32 i = 0; shared_links && i < 256; ++i)
+        for (Entry *e = menus[i].handle ? menus[i].items : NULL; e; e = e->next)
+            if (e->shared && e->submenu == submenu) {
+                *owner = menus[i].handle;
+                return e;
+            }
+    return NULL;
+}
+static void unshare(Entry *e) {
+    e->shared = 0;
+    --shared_links;
+}
 // The root has already been detached. Walk back along ownership links
 // to destroy arbitrarily nested submenus without growing the PE stack.
 static void destroy_tree(Menu *m, Entry **release) {
@@ -85,9 +100,11 @@ static void destroy_tree(Menu *m, Entry **release) {
         if (e) {
             m->items = e->next;
             queue_release(e, release);
-            if (e->submenu) m = &menus[e->submenu & 255];
+            if (e->shared) unshare(e);
+            else if (e->submenu) m = &menus[e->submenu & 255];
         } else {
-            u32 parent = m->parent;
+            u32 parent = m->parent, owner;
+            for (Entry *other; (other = sharing_entry(m->handle, &owner)); other->submenu = 0) unshare(other);
             m->parent = 0;
             __atomic_store_n(&m->handle, 0, __ATOMIC_RELEASE);
             if (!parent) return;
@@ -95,13 +112,52 @@ static void destroy_tree(Menu *m, Entry **release) {
         }
     }
 }
-int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
+// SEEN holds one mark for each menu. Several paths can lead to the same one.
+static int reaches(const Menu *from, const Menu *to, unsigned char *seen) {
+    if (from == to) return 1;
+    if (seen[from - menus]) return 0;
+    seen[from - menus] = 1;
+    for (const Entry *e = from->items; e; e = e->next)
+        if (e->submenu && reaches(&menus[e->submenu & 255], to, seen)) return 1;
+    return 0;
+}
+// Returns 0 if ID is no menu or would contain itself.
+static int attach(const Menu *m, Entry *e, uintptr_t id) {
+    Menu *child = &menus[id & 255];
+    unsigned char seen[256] = {0};
+    if (!IsMenu(id) || reaches(child, m, seen)) return 0;
+    e->submenu = (u32)id;
+    e->shared = child->parent != 0;
+    if (e->shared) ++shared_links;
+    else child->parent = m->handle;
+    return 1;
+}
+// The entry has left its menu. A submenu that stays goes to the next menu
+// that shows it.
+static void detach(Entry *e, int destroy, Entry **release) {
+    Menu *child = &menus[e->submenu & 255];
+    if (e->shared) unshare(e);
+    else if (e->submenu) {
+        child->parent = 0;
+        if (destroy) destroy_tree(child, release);
+        else {
+            Entry *next = sharing_entry(e->submenu, &child->parent);
+            if (next) unshare(next);
+        }
+    }
+    e->submenu = 0;
+}
+static int destroy_menu(uintptr_t h, int only_root) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
+    if (only_root && m->parent) {
+        leave_tree();
+        return 0;
+    }
     Entry *release = NULL;
     if (m->parent) {
         Entry **p = &menus[m->parent & 255].items;
-        while (*p && (*p)->submenu != h) p = &(*p)->next;
+        while (*p && ((*p)->submenu != h || (*p)->shared)) p = &(*p)->next;
         if (*p) {
             Entry *e = *p;
             *p = e->next;
@@ -114,6 +170,11 @@ int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) {
     free_entries(release);
     return 1;
 }
+
+int WIN(DestroyMenu, 4) DestroyMenu(uintptr_t h) { return destroy_menu(h, 0); }
+#ifndef _M_IX86
+void wxe_discard_root_menu(uintptr_t h) { destroy_menu(h, 1); }
+#endif
 
 void wxe_init_system_menu(uintptr_t menu, u32 style) {
     Menu *m = lock_menu(menu);
@@ -183,46 +244,42 @@ static int put_item(uintptr_t h, u32 before, u32 flags, uintptr_t id, const u16 
     Menu *m = lock_menu(h);
     if (!m) { free(e); return 0; }
     Entry **p = find_item(&m, before, flags & 0x400);
-    h = m->handle;
     if (!*p && (replace || !(flags & 0x400))) {
         leave_tree();
         free(e);
         SetLastError(1456);
         return 0;
     }
+    int same = replace && !(flags & 0x10); // keeps its submenu
     if (flags & 0x10) {
-        Menu *child = &menus[id & 255];
-        int same = replace && (*p)->submenu == id && child->parent == h;
-        int valid = IsMenu(id) && (!child->parent || same);
-        for (u32 ancestor = (u32)h; valid && ancestor; ancestor = menus[ancestor & 255].parent)
-            if (ancestor == id) valid = 0;
-        if (!valid) {
+        same = replace && id && (*p)->submenu == id;
+        if (!same && !attach(m, e, id)) {
             leave_tree();
             free(e);
             SetLastError(1401);
             return 0;
         }
-        child->parent = (u32)h;
-        e->submenu = (u32)id;
     }
     Entry *release = NULL;
     if (replace) {
         Entry *old = *p;
         // Without MF_POPUP the item keeps its submenu. Programs translate the
         // titles in their menu bar this way.
-        if (!(flags & 0x10)) e->submenu = old->submenu;
+        if (same) {
+            e->submenu = old->submenu;
+            e->shared = old->shared;
+        }
         e->checked = old->checked;
         e->unchecked = old->unchecked;
         e->data = old->data;
-        if (old->submenu && old->submenu != e->submenu) {
-            Menu *child = &menus[old->submenu & 255];
-            child->parent = 0;
-            destroy_tree(child, &release);
-        }
         e->next = old->next;
+        *p = e;
+        if (!same) detach(old, 1, &release);
         queue_release(old, &release);
-    } else e->next = *p;
-    *p = e;
+    } else {
+        e->next = *p;
+        *p = e;
+    }
     leave_tree();
     free_entries(release);
     return 1;
@@ -337,11 +394,7 @@ static int remove_item(uintptr_t h, u32 command, u32 flags, int destroy) {
     if (!e) { leave_tree(); SetLastError(1456); return 0; }
     *p = e->next;
     Entry *release = NULL;
-    if (e->submenu) {
-        Menu *child = &menus[e->submenu & 255];
-        child->parent = 0;
-        if (destroy) destroy_tree(child, &release);
-    }
+    detach(e, destroy, &release);
     queue_release(e, &release);
     leave_tree();
     free_entries(release);
@@ -360,6 +413,69 @@ int WIN(GetMenuItemCount, 4) GetMenuItemCount(uintptr_t h) {
     for (Entry *e = m->items; e; e = e->next) ++count;
     leave_tree();
     return count;
+}
+
+int __stdcall IsWindow(uintptr_t);
+uintptr_t __stdcall GetMenu(uintptr_t);
+int __stdcall ClientToScreen(uintptr_t, int *);
+int __stdcall GetSystemMetrics(int);
+DISPATCH_IMPORT uintptr_t __stdcall GetDC(uintptr_t);
+DISPATCH_IMPORT int __stdcall ReleaseDC(uintptr_t, uintptr_t);
+int __stdcall GetTextExtentPoint32W(uintptr_t, const u16 *, int, int *);
+
+// WXE presents menu titles in the desktop bar. Windows clients use the
+// logical bar above the client area to size their own windows.
+int WIN(GetMenuItemRect, 16) GetMenuItemRect(uintptr_t window, uintptr_t menu, u32 index, int *rect) {
+    if (!rect) { SetLastError(87); return 0; }
+    if (!IsWindow(window)) { SetLastError(1400); return 0; }
+    if (!menu || GetMenu(window) != menu) { SetLastError(1401); return 0; }
+    int origin[2] = {0, 0};
+    if (!ClientToScreen(window, origin)) return 0;
+    // Snapshot the visible labels before calling GDI outside the tree lock.
+    u16 titles[1024];
+    u32 used = 0;
+    Menu *m = lock_menu(menu);
+    if (!m) return 0;
+    Entry *item = m->items;
+    for (u32 i = 0; i <= index; ++i, item = item->next) {
+        if (!item) { leave_tree(); SetLastError(1456); return 0; }
+        if ((item->type & 0x800) || !item->text || !*item->text) {
+            if (i == index) { leave_tree(); SetLastError(1456); return 0; }
+            continue;
+        }
+        const u16 *s = item->text;
+        while (*s && *s != '\t') {
+            if (*s == '&' && *++s != '&') continue;
+            if (used == 1024) { leave_tree(); SetLastError(122); return 0; }
+            titles[used++] = *s++;
+        }
+        if (used == 1024) { leave_tree(); SetLastError(122); return 0; }
+        titles[used++] = 0;
+    }
+    leave_tree();
+
+    int height = GetSystemMetrics(15); // SM_CYMENU
+    uintptr_t dc = GetDC(0);
+    if (!dc) return 0;
+    int64_t left = origin[0], right = left;
+    for (u32 start = 0, end = 0; end < used; ++end) {
+        if (titles[end]) continue;
+        int extent[2] = {0, 0};
+        if (end > start && !GetTextExtentPoint32W(dc, titles + start, end - start, extent)) {
+            ReleaseDC(0, dc);
+            return 0;
+        }
+        left = right;
+        right += (int64_t)extent[0] + height / 2;
+        start = end + 1;
+    }
+    ReleaseDC(0, dc);
+    if (height <= 0 || origin[1] < INT32_MIN + height || right > INT32_MAX) return 0;
+    rect[0] = (int)left;
+    rect[1] = origin[1] - height;
+    rect[2] = (int)right;
+    rect[3] = origin[1];
+    return 1;
 }
 
 typedef struct {
@@ -405,7 +521,6 @@ int WIN(DrawMenuBar, 4) DrawMenuBar(uintptr_t h) {
     return InvalidateRect(h, NULL, 0);
 }
 
-#ifdef _M_X64
 // What the menu bar of the desktop shows, in its own format: "MENU", number of
 // menus, then per menu its name, number of items and each item with number,
 // flags and text. Bits 8 to 11 of the flags hold the depth of a submenu.
@@ -460,7 +575,19 @@ static u32 items(Out *o, const Entry *e, u32 depth, u32 n) {
     }
     return n;
 }
-u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
+// An ampersand introduces an access key. A pair prints one ampersand.
+static u32 menu_fold(u32 c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 0xc0 && c <= 0xde && c != 0xd7) ? c + 32 : c;
+}
+static int menu_matches(const u16 *s, u32 key) {
+    for (; *s && *s != 9; ++s) {
+        if (*s != '&') continue;
+        if (!s[1]) break;
+        if (*++s != '&') return menu_fold(*s) == menu_fold(key);
+    }
+    return 0;
+}
+static u32 describe_bar(uintptr_t h, uint8_t *out, u32 room, u32 key, u32 *index) {
     Out o = {out, 0, room};
     u32 count = 0;
     Menu *m = lock_menu(h);
@@ -469,6 +596,8 @@ u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
     number(&o, 0);
     for (const Entry *e = m->items; e && count < 31 && o.at + 1200 < room; e = e->next) {
         if ((e->type & 0x800) || !e->text || !*e->text) continue;
+        if (key && *index == UINT32_MAX && !(e->state & 3) && menu_matches(e->text, key))
+            *index = count;
         label(&o, e->text);
         u32 at = o.at;
         number(&o, 0);
@@ -481,6 +610,42 @@ u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
     put32(&o, 4, count);
     return count ? o.at : 0;
 }
+// Only an unhandled SC_KEYMENU requests activation. The index refers to
+// the transmitted titles, before the desktop inserts its program menu.
+#ifdef _M_X64
+DISPATCH_IMPORT int WxeWindowMenu(uintptr_t, u32, const void *);
+#else
+// PE32 has no idle menu refresh. Replace the old bar on SetMenu, including
+// the case where the application removes the menu after a keyboard request.
+void wxe_set_menu32(uintptr_t hwnd, uintptr_t menu) {
+    uint8_t *data = menu ? malloc(60000) : NULL;
+    if (menu && !data) return;
+    u32 bytes = menu ? describe_bar(menu, data, 60000, 0, NULL) : 0;
+    wxe_call(0x189, hwnd, bytes, U(data), 0);
+    free(data);
+}
+#endif
+void wxe_menu_activate(uintptr_t hwnd, uintptr_t menu, u32 key) {
+    uint8_t *data = malloc(60000);
+    if (!data) return;
+    u32 index = UINT32_MAX;
+    u32 bytes = describe_bar(menu, data + 8, 59992, key, &index);
+    if (bytes && (!key || index != UINT32_MAX)) {
+        Out prefix = {data, 0, 8};
+        number(&prefix, 0x59454b4d); // MKEY
+        number(&prefix, index);
+#ifdef _M_X64
+        WxeWindowMenu(hwnd, bytes + 8, data);
+#else
+        wxe_call(0x189, hwnd, bytes + 8, U(data), 0);
+#endif
+    }
+    free(data);
+}
+#ifdef _M_X64
+u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
+    return describe_bar(h, out, room, 0, NULL);
+}
 // The popup at a position, 0 for a command, -1 after the last one.
 uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
     Menu *m = lock_menu(h);
@@ -490,6 +655,7 @@ uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
     leave_tree();
     return popup;
 }
+#endif
 #include "menu_item64.h"
 int wxe_menu_item(uintptr_t h, u32 index, MenuItem *out) {
     Menu *m = lock_menu(h);
@@ -503,7 +669,7 @@ int wxe_menu_item(uintptr_t h, u32 index, MenuItem *out) {
     return e != NULL;
 }
 // One item of a range gets the round mark, the others lose theirs.
-__declspec(dllexport) int CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u32 check, u32 flags) {
+int WIN(CheckMenuRadioItem, 20) CheckMenuRadioItem(uintptr_t h, u32 first, u32 last, u32 check, u32 flags) {
     Menu *m = lock_menu(h);
     if (!m) return 0;
     int found = 0;
@@ -528,7 +694,6 @@ u32 wxe_menu_count(void) {
         count += __atomic_load_n(&menus[i].handle, __ATOMIC_RELAXED) != 0;
     return count;
 }
-#endif
 #include "menu_info64.h"
 
 // The desktop draws menus in its own colors and scrolls long ones itself.

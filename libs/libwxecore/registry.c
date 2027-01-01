@@ -79,6 +79,8 @@ typedef struct {
     unsigned root, access, view;
     int system, temporary, package;
     unsigned tags; // set and read by the owner of the handle
+    int redirected_class; // implicit Wow6432Node below user Classes
+    int legacy; // query-only view of a pre-redirection PE32 server
     int classes; // opened below HKEY_CLASSES_ROOT
 } Key;
 typedef struct {
@@ -176,7 +178,7 @@ static int lookup(Handle h, Key *out) {
         out->path[0] = 0;
         out->system = out->temporary = out->package = 0;
         out->tags = 0;
-        out->classes = 0;
+        out->redirected_class = out->legacy = out->classes = 0;
         return 0;
     }
     KeySlot *slot = handle_slot(h);
@@ -582,9 +584,10 @@ static int shared_key(Key *key, int create) {
 static int package_key(const Key *key);
 static unsigned full_name(const Key *key, Unit *out);
 
+#include "registry_user_views.h"
 static int users_rights(const Key *, unsigned *);
 static int list_file(const Key *, unsigned, Unit *);
-static int open_direct(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
+static int open_physical(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
     if (!out || ((access & 0x300) == 0x300))
         return INVALID;
     *out = 0;
@@ -594,6 +597,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         return err;
     if (!name)
         name = L"";
+    if (key.legacy) return DENIED;
     // Windows checks the key itself here, never the rights of the given
     // handle, also when an empty name opens the same key again. Machine
     // writes are checked below.
@@ -601,6 +605,8 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         return DENIED;
     if (access & 0x300) {
         // Another view than the parent's names the same place over there.
+        if (*key.path && key.view != (access & 0x300) &&
+            (err = switch_user_class(&key, access & 0x300, create))) return err;
         if (*key.path && key.view != (access & 0x300) && key.root == MACHINE && !shared_place(&key)) {
             key.path[ROOT_UNITS + 9] = access & VIEW_64 ? '6' : '3';
             if (create && !key.path[ROOT_UNITS + 10] && (err = directory(key.path)))
@@ -637,8 +643,8 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
             append(path, &n, '-');
             hex(path, &n, uid, 8);
         }
-        // HKCU is shared between views. Separate software registrations
-        // for the two architectures live under HKLM.
+        // HKCU shares a hive, with redirection below Classes. Separate hives
+        // represent the two machine views.
         if (key.root == MACHINE)
             append(path, &n, key.view == VIEW_64 ? '6' : '3');
         if (create && (err = directory(path)))
@@ -666,6 +672,7 @@ again:
                 name++;
             continue;
         }
+        if ((err = user_class_parent(&key, &n, name, create, at_once))) return err;
         unsigned marker = n + 1;
         const Unit *part = name;
         control_set(&key, &part);
@@ -802,6 +809,9 @@ static unsigned classes_name(Handle h, Unit out[MAX_PATH_UNITS + 64], unsigned *
         if (!*name) return 0;
         if (*name == '\\') --i;
     }
+    // Retrying HKCR in another view needs the logical name. Keep an
+    // explicitly requested Wow6432Node, strip only an implicit one.
+    if (key.redirected_class) name += sizeof L"Wow6432Node" / sizeof(Unit);
     unsigned n = 0;
     while (name[n]) ++n;
     for (unsigned i = 0; i <= n; ++i) out[i] = name[i];
@@ -918,7 +928,9 @@ long API(RegCreateKeyExW, 36)
                     unsigned access, void *security, Handle *out, unsigned *disp) {
     if (reserved)
         return INVALID;
-    if (options > 1 || security || (cls && *cls))
+    // Without a descriptor the attributes only ask for a handle to inherit.
+    // .NET always passes them, with every field zero.
+    if (options > 1 || (security && ((void **)security)[1]) || (cls && *cls))
         return UNSUPPORTED;
     return open_key(key, name, access, options ? VOLATILE : 1, out, disp);
 }
@@ -1281,7 +1293,7 @@ static int query_stored(const Unit *path, unsigned *type, void *data, unsigned *
     return err;
 }
 
-static int query_key(const Key *from, const Unit *name, unsigned *type, void *data, unsigned *bytes) {
+static int query_physical(const Key *from, const Unit *name, unsigned *type, void *data, unsigned *bytes) {
     Key key;
     int err = 0;
     copy(&key, from, sizeof key);
@@ -1349,6 +1361,8 @@ static int query_key(const Key *from, const Unit *name, unsigned *type, void *da
     CloseHandle(file);
     return err;
 }
+
+#include "registry_legacy_classes.h"
 
 // Programs list a key with index 0, 1, 2, ... Keep the directory search of
 // recent enumerations, or a key with n entries costs n passes over it.
@@ -1982,8 +1996,8 @@ long API(RegEnumValueA, 32)
 #include "win32/nt_registry.h"
 #ifndef _M_IX86
 #include "registry_transaction.h"
-#include "win32/nt_object.h"
 #endif
+#include "win32/nt_object.h"
 #ifdef _WIN64
 #undef NtOpenKeyEx
 #undef NtCreateKey

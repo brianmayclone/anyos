@@ -10,6 +10,7 @@ void lx_free(const void *p) { if (p) host_free((void *)p); }
 struct block { u32 size; u32 used; struct block *prev; u8 pad[48]; };
 _Static_assert(sizeof(struct block) == 64, "block header");
 static struct { u8 *base; u64 bus; size_t size; } area;
+static u64 reach = DMA_BIT_MASK(32); /* highest address the adapter can form */
 void wlan_memory(void *p, u64 bus, size_t n)
 {
 	area.base = p; area.bus = bus; area.size = n & ~63ul;
@@ -64,6 +65,11 @@ dma_addr_t lx_dma_map(void *p, size_t n)
 		lx_log(0, "wlan: buffer outside the DMA area\n");
 		return 0;
 	}
+	/* Drivers cut addresses to the width they asked for. */
+	if (area.bus + (b - area.base) + n - 1 > reach) {
+		lx_log(0, "wlan: DMA area out of reach of the adapter\n");
+		return 0;
+	}
 	return area.bus + (b - area.base);
 }
 void *lx_dma_alloc(size_t n, dma_addr_t *bus)
@@ -72,6 +78,10 @@ void *lx_dma_alloc(size_t n, dma_addr_t *bus)
 	if (p) {
 		memset(p, 0, n);
 		*bus = lx_dma_map(p, n);
+		if (!*bus) {
+			dma_give(p);
+			return NULL;
+		}
 	}
 	return p;
 }
@@ -97,6 +107,10 @@ void lx_skb_free(struct sk_buff *s)
 {
 	if (!s)
 		return;
+	/* A driver may purge a pending TX queue without issuing status.
+	 * Only the original packet owns the outstanding host notification. */
+	if (s->cookie)
+		host_sent(s->cookie, false);
 	dma_give(s->head);
 	lx_free(s);
 }
@@ -211,7 +225,10 @@ extern bool lx_probing;
 static void run_due(void);
 unsigned long lx_wait_done(struct completion *c, unsigned long ms)
 {
-	u64 end = host_us() + (u64)ms * 1000;
+	return lx_wait_until(c, host_us() + (u64)ms * 1000);
+}
+unsigned long lx_wait_until(struct completion *c, u64 end)
+{
 	while (!c->done) {
 		u64 now = host_us();
 		if (now >= end)
@@ -219,8 +236,8 @@ unsigned long lx_wait_done(struct completion *c, unsigned long ms)
 		poll_device();
 		if (lx_probing)
 			run_due();
-		if (!c->done)
-			host_pause(100);
+		if (!c->done && (now = host_us()) < end)
+			host_pause(min_t(u64, 100, end - now));
 	}
 	c->done--;
 	return max_t(s64, 1, (s64)(end - host_us()) / 1000);
@@ -285,23 +302,36 @@ static void run_due(void)
 /* ---- PCI and firmware ---- */
 int lx_pci_read(struct pci_dev *p, int o, int n, u32 *v) { return host_config_read(o, n, v); }
 int lx_pci_write(struct pci_dev *p, int o, int n, u32 v) { return host_config_write(o, n, v); }
-int lx_pcie_capability(struct pci_dev *p, int reg, u16 *out)
+static int pcie_capability(void)
 {
 	u32 at = 0, v = 0;
-	*out = 0;
 	if (host_config_read(0x34, 1, &at))
 		return -EIO;
 	for (int i = 0; i < 48 && at >= 0x40; i++) {
 		if (host_config_read(at & 0xfc, 2, &v))
 			return -EIO;
-		if ((v & 0xff) == 0x10) {
-			int r = host_config_read((at & 0xfc) + reg, 2, &v);
-			*out = v;
-			return r;
-		}
+		if ((v & 0xff) == 0x10)
+			return at & 0xfc;
 		at = v >> 8;
 	}
 	return -EINVAL;
+}
+int lx_pcie_capability(struct pci_dev *p, int reg, u16 *out)
+{
+	u32 v = 0;
+	int at = pcie_capability();
+	*out = 0;
+	if (at < 0)
+		return at;
+	int r = host_config_read(at + reg, 2, &v);
+	*out = v;
+	return r;
+}
+int lx_pcie_capability_set(struct pci_dev *p, int reg, u16 bits)
+{
+	u16 v;
+	int r = lx_pcie_capability(p, reg, &v);
+	return r ? r : host_config_write(pcie_capability() + reg, 2, v | bits);
 }
 int lx_pci_ext_capability(struct pci_dev *p, int id)
 {
@@ -336,4 +366,73 @@ void lx_firmware_release(const struct firmware *f)
 		lx_free(f->data);
 	lx_free(f);
 }
-int lx_dma_mask(u64 mask) { return area.bus + area.size - 1 <= mask ? 0 : -EIO; }
+
+/* Probe waits run the same work list as the station worker. The caller
+ * keeps its context alive until completion and owns any returned file. */
+struct firmware_request {
+	struct work_struct work;
+	lx_firmware_callback callback;
+	void *arg;
+	char name[];
+};
+
+static bool closing;
+
+static void load_firmware(struct work_struct *work)
+{
+	struct firmware_request *r = container_of(work, struct firmware_request, work);
+	const struct firmware *file = NULL;
+	if (!closing)
+		lx_firmware(&file, r->name);
+	r->callback(file, r->arg);
+	lx_free(r);
+}
+
+/* Resolve pending requests before the driver frees callback contexts.
+ * A callback can change the work list, so look up the next request afresh.
+ * Refuse resubmission until the entire remove sequence has finished. */
+void lx_firmware_closing(bool stop)
+{
+	closing = stop;
+	while (closing) {
+		struct work_struct *w, *next = NULL;
+		list_for_each_entry(w, &works, entry) {
+			if (w->func == load_firmware) {
+				next = w;
+				break;
+			}
+		}
+		if (!next)
+			break;
+		run_work(next);
+	}
+}
+
+int lx_request_firmware(const char *name, void *arg, lx_firmware_callback callback)
+{
+	if (closing)
+		return -EBUSY;
+	if (!name || !*name || !callback)
+		return -EINVAL;
+	size_t len = strlen(name) + 1;
+	if (len > SIZE_MAX - sizeof(struct firmware_request))
+		return -EINVAL;
+	struct firmware_request *r = lx_alloc(sizeof(*r) + len);
+	if (!r)
+		return -ENOMEM;
+	INIT_WORK(&r->work, load_firmware);
+	r->callback = callback;
+	r->arg = arg;
+	memcpy(r->name, name, len);
+	schedule_work(&r->work);
+	return 0;
+}
+
+int lx_dma_mask(u64 mask)
+{
+	if (area.bus + area.size - 1 > mask)
+		return -EIO;
+	reach = mask;
+	return 0;
+}
+void lx_dma_reset(void) { reach = DMA_BIT_MASK(32); }

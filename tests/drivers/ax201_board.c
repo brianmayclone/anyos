@@ -31,7 +31,7 @@ static unsigned probe(unsigned function, unsigned mode, uint8_t out[QUZ_BOARD_BY
 
 int main(int argc, char **argv)
 {
-    assert(argc == 7 && !quz_parse_wrds(NULL));
+    assert(argc == 8 && !quz_parse_wrds(NULL));
     dsdt_len = load_table(argv[1], dsdt);
     uint8_t data[QUZ_BOARD_BYTES] = {0};
     assert(probe(3, 0, data) == 1); // truncated

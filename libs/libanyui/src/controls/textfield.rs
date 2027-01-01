@@ -11,6 +11,8 @@ pub struct TextField {
     pub(crate) password_mode: bool,
     pub(crate) capture_tab: bool,
     pub(crate) placeholder: Vec<u8>,
+    /// How far a task has come, behind the text.
+    pub(crate) progress: super::field_progress::FieldProgress,
 
     /// Optional prefix icon code (rendered at left edge).
     pub(crate) prefix_icon: Option<u32>,
@@ -42,6 +44,7 @@ impl TextField {
             password_mode: false,
             capture_tab: false,
             placeholder: Vec::new(),
+            progress: Default::default(),
             prefix_icon: None,
             postfix_icon: None,
             prefix_width: 28,
@@ -342,10 +345,21 @@ impl TextField {
     }
 }
 
+/// What of the clipboard fits into a field of one line
+pub(super) fn one_line(clip: &[u8]) -> alloc::string::String {
+    let text = core::str::from_utf8(clip).unwrap_or("");
+    text.chars().filter(|ch| !ch.is_control()).collect()
+}
+
+/// The character of a key press without Ctrl
+pub(super) fn typed(char_code: u32, ctrl: bool) -> Option<char> {
+    char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control())
+}
+
 /// Shown for every character of a password.
 const MASK: &[u8] = "•".as_bytes();
 
-fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
+pub(super) fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos.min(bytes.len());
     while i > 0 && i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
         i -= 1;
@@ -353,7 +367,7 @@ fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
     i
 }
 
-fn next_boundary(bytes: &[u8], pos: usize) -> usize {
+pub(super) fn next_boundary(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos.saturating_add(1).min(bytes.len());
     while i < bytes.len() && bytes[i] & 0xc0 == 0x80 {
         i += 1;
@@ -380,6 +394,10 @@ impl Control for TextField {
     }
     fn kind(&self) -> ControlKind {
         ControlKind::TextField
+    }
+
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        self.progress.advance(now)
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
@@ -420,6 +438,14 @@ impl Control for TextField {
             }
             crate::controls::chrome::draw_surface(surface, x, y, w, h, corner, palette);
         }
+
+        // Inside the edge, so that the field keeps its outline.
+        let edge = crate::theme::scale(1).max(1);
+        let (inner_w, inner_h) = (w.saturating_sub(2 * edge), h.saturating_sub(2 * edge));
+        let radius = if b.style.radius != 0 { crate::theme::scale(b.style.radius) } else { corner };
+        let radius = radius.saturating_sub(edge).min(inner_h / 2);
+        let accent = if b.style.accent != 0 { b.style.accent } else { tc.accent };
+        self.progress.draw(surface, (x + edge as i32, y + edge as i32, inner_w, inner_h), radius, accent);
 
         // Prefix icon placeholder (scaled)
         let icon_sz = crate::theme::scale(12);
@@ -736,7 +762,7 @@ impl Control for TextField {
         }
 
         // Printable character input.
-        if let Some(ch) = char::from_u32(char_code).filter(|ch| !ctrl && !ch.is_control()) {
+        if let Some(ch) = typed(char_code, ctrl) {
             return if self.insert_char(ch) { EventResponse::CHANGED } else { EventResponse::CONSUMED };
         }
 

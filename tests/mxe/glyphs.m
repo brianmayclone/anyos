@@ -22,6 +22,40 @@ static int count(NSBitmapImageRep *r, NSRect a, int channel) {
   return n;
 }
 
+@interface NSTextView (DrawingProbe)
+- (BOOL)_draws;
+@end
+@interface MarkedView : NSTextView
+@end
+@implementation MarkedView
+- (void)drawRect:(NSRect)rect {
+  [super drawRect:rect];
+  [NSColor.greenColor setFill];
+  NSRectFill(NSMakeRect(2, 2, 5, 5));
+}
+@end
+
+static void textView(void) {
+  NSRect frame = NSMakeRect(0, 0, WIDE, HIGH);
+  NSTextView *plain = [[NSTextView alloc] initWithFrame:frame];
+  MarkedView *v = [[MarkedView alloc] initWithFrame:frame];
+  CHECK(![plain _draws] && [v _draws]);
+  v.textContainerInset = NSMakeSize(24, 18);
+  v.drawsBackground = YES;
+  v.backgroundColor = NSColor.blueColor;
+  v.string = @"ABC";
+  [v.textStorage setAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:16],
+                                 NSForegroundColorAttributeName: NSColor.redColor} range:NSMakeRange(0, 3)];
+  NSBitmapImageRep *b = drawn(^{ [v drawRect:frame]; });
+  CHECK(at(b, 190, 70)[2] > 250 && at(b, 190, 70)[3] == 255);
+  CHECK(at(b, 4, 4)[1] > 250 && at(b, 4, 4)[2] < 5);
+  CHECK(count(b, NSMakeRect(24, 18, 60, 24), 0) > 20);
+  CHECK(!count(b, NSMakeRect(0, 0, 24, HIGH), 0) && !count(b, NSMakeRect(0, 0, WIDE, 18), 0));
+  v.drawsBackground = NO;
+  b = drawn(^{ [v drawRect:frame]; });
+  CHECK(!at(b, 190, 70)[3] && count(b, NSMakeRect(24, 18, 60, 24), 0) > 20);
+}
+
 static void lines(void) {
   NSTextStorage *s = [[NSTextStorage alloc] initWithString:@"First line\nSecond\n" attributes:@{NSFontAttributeName: [NSFont fontWithName:@"Helvetica" size:14], NSForegroundColorAttributeName: NSColor.redColor}];
   NSLayoutManager *m = [NSLayoutManager new];
@@ -40,6 +74,14 @@ static void lines(void) {
 
   // From a character to its place and back.
   NSPoint p = [m locationForGlyphAtIndex:6];
+  NSTypesetter *t = m.typesetter;
+  CHECK(t && t == [NSTypesetter sharedSystemTypesetter]);
+  CGFloat descent = [t baselineOffsetInLayoutManager:m glyphIndex:6];
+  CHECK(descent > 0 && fabs(descent + p.y - [m lineFragmentUsedRectForGlyphAtIndex:6 effectiveRange:NULL].size.height) < 0.01);
+  CHECK([t baselineOffsetInLayoutManager:m glyphIndex:0] == descent);
+  CHECK(fabs([t baselineOffsetInLayoutManager:m glyphIndex:12] + [m locationForGlyphAtIndex:12].y - two.size.height) < 0.01);
+  CHECK([t baselineOffsetInLayoutManager:m glyphIndex:m.numberOfGlyphs] == 0);
+  CHECK([t baselineOffsetInLayoutManager:[NSLayoutManager new] glyphIndex:0] == 0);
   CGFloat part = -1;
   CHECK(p.x > 10 && p.y > 5 && p.y < one.size.height);
   CHECK([m glyphIndexForPoint:NSMakePoint(p.x + 1, 5) inTextContainer:c fractionOfDistanceThroughGlyph:&part] == 6 && part > 0 && part < 0.6);
@@ -101,7 +143,6 @@ static void pattern(void) {
 - (NSDictionary *)markedTextAttributes; - (NSRange)markedRange; - (NSUInteger)characterIndexForInsertionAtPoint:(NSPoint)p; - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)p types:(NSArray *)t; - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)p;
 @end
 @interface NSAttributedString (Words) - (NSUInteger)nextWordFromIndex:(NSUInteger)i forward:(BOOL)on; @end
-@interface NSColorList : NSObject - (id)initWithName:(NSString *)n; - (void)setColor:(NSColor *)c forKey:(NSString *)k; - (void)insertColor:(NSColor *)c key:(NSString *)k atIndex:(NSUInteger)i; - (NSColor *)colorWithKey:(NSString *)k; - (NSArray *)allKeys; @end
 static void client(void) {
   NSTextView *v = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 100)]; v.string = @"one two";
   CHECK([v.markedTextAttributes count] && v.markedRange.location == NSNotFound);
@@ -113,6 +154,6 @@ static void client(void) {
 }
 int main(void) {
     client();
-  @autoreleasepool { lines(); transformations(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
+  @autoreleasepool { lines(); textView(); transformations(); pattern(); printf("glyphs: %d checks, %d failures\n", checks, failures); }
   return failures != 0;
 }

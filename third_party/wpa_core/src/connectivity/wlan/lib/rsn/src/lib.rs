@@ -154,8 +154,13 @@ impl Supplicant {
         self.esssa.on_rsna_retransmission_timeout()
     }
 
-    pub fn can_report_michael_mic_failure(&self) -> bool {
-        self.esssa.pairwise_submitted && self.config().mode.cipher() == Cipher::Tkip
+    pub fn can_report_michael_mic_failure(&self, kind: KeyType) -> bool {
+        let mode = self.config().mode;
+        let cipher = match kind {
+            KeyType::Pairwise => mode.cipher(),
+            KeyType::Group => mode.group_cipher(),
+        };
+        self.esssa.pairwise_submitted && cipher == Cipher::Tkip
     }
 
     pub fn on_michael_mic_failure(&mut self, kind: KeyType) -> Result<(), Failure> {

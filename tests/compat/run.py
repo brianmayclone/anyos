@@ -20,8 +20,10 @@ import threading
 
 try:
     from .serial_log import serial_log, stage_log_control
+    from .serial_exit import bound_exit, launcher, launches
 except ImportError:  # not imported as a part of the package
     from serial_log import serial_log, stage_log_control
+    from serial_exit import bound_exit, launcher, launches
 
 HERE = Path(__file__).resolve().parent
 HELD_TIME = 1700000000  # Last change of the file in the test packages.
@@ -91,15 +93,16 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
-    subprocess.run(["cc", "-static", "-O2", HERE / "linux_x11_fullscreen.c", "-lxcb", "-lXau",
-                    "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
+    for name in ("linux_x11_fullscreen", "linux_x11_embed"):
+        subprocess.run(["cc", "-static", "-O2", HERE / f"{name}.c", "-lxcb", "-lXau",
+                        "-lXdmcp", "-o", opt / name], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_spawn_registers", "linux_crash_wait", "linux_crash_writers", "linux_foreground", "linux_terminal_keys", "linux_tty_nonblock", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
-                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_thread_name",
+                "linux_wait_signal", "linux_signal_sleep", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge", "linux_wakeups", "linux_user_folders", "linux_net_wakeups", "linux_proc_counters", "linux_thread_name",
                 "linux_blocking_socket", "linux_connect_closed", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_sendfile", "linux_folder_rights", "linux_odd_names", "linux_path_race", "linux_rename_race", "linux_held_file", "linux_dual_stack", "linux_hard_link",
-                "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
-                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot",
-                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
+                "linux_sysv", "linux_shared_files", "linux_shared_view", "linux_shared_kill", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_restart_io", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_proc_fd_stat", "linux_nameless", "lxe_loopback", "linux_service", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_terminal_input", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_kvm_interrupts", "linux_kvm_memory",
+                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_swap", "linux_fork_order", "linux_fork_snapshot", "linux_fork_dontneed",
+                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_leader", "linux_exit_threads", "linux_many_threads", "linux_vector_state",
                 "linux_table_registers", "linux_fork_storm", "linux_dontfork", "linux_open_limit"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
@@ -107,6 +110,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
                     "-o", opt / "linux_sysv_pie"], check=True)
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", HERE / "linux_program_pages.c",
                     "-o", opt / "linux_program_pages_pie"], check=True)
+    subprocess.run(["cc", "-static", "-no-pie", "-O2", HERE / "linux_large_heap.c",
+                    "-o", opt / "linux_large_heap"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
@@ -275,6 +280,10 @@ class Guest:
             import vm_preview
         vm_preview.start(self)
 
+    def _check_panic(self, data):
+        if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", data):
+            raise GuestLost(f"kernel panic in {self.log}")
+
     def wait(self, pattern, timeout=90):
         deadline = time.monotonic() + timeout
         # A full self-hosting run can generate hundreds of MiB of serial
@@ -288,8 +297,7 @@ class Guest:
                 buf = f.read()
                 match = re.search(pattern, buf)
                 end = match.end() if match else len(buf)
-                if re.search(rb"KERNEL PANIC|END PANIC|panicked at kernel/src/", buf[:end]):
-                    raise GuestLost(f"kernel panic in {self.log}")
+                self._check_panic(buf[:end])
                 if match:
                     start = self.offset
                     self.offset = scan + end
@@ -315,6 +323,9 @@ class Guest:
 
     def enter(self, text):
         self.text(text)
+        if getattr(self, "_submitting", False):
+            # Typing may take seconds. No spawn before Return belongs to it.
+            self._skip_unread()
         self.key("ret")
 
     def text(self, text):
@@ -426,54 +437,107 @@ class Guest:
               f"the program or wxe run did not end with {expected}, see {self.log}")
         return out
 
+    def _skip_unread(self):
+        """Discard stale output without losing a kernel panic."""
+        try:
+            start = self.log.stat().st_size
+        except FileNotFoundError:
+            if self.offset:
+                raise
+            start = 0  # Some serial writers create the file on the first write.
+        if start > self.offset:
+            with self.log.open("rb") as stream:
+                stream.seek(self.offset)
+                self._check_panic(stream.read(start - self.offset))
+            self.offset = start
+
+    def _command_exit(self, command, finished, timeout, repeated=None):
+        """Keep the original serial bytes and consume only through this exit."""
+        line, program = launcher(command)
+        spawn = launches(program)
+        self._skip_unread()
+        self._submitting = True
+        try:
+            self.enter(line)
+        finally:
+            self._submitting = False
+        start = self.offset
+        deadline = time.monotonic() + timeout
+        pattern = finished + b"|" + repeated if repeated else finished
+        out = b""
+        try:
+            while True:
+                block = self.wait(pattern, deadline - time.monotonic())
+                if repeated and re.search(repeated, block):
+                    break
+                out += block
+                result = bound_exit(out, spawn, finished, self.log)
+                if result:
+                    return out, result[0], False, result[2] if line == command else 0
+        except TimeoutError:
+            with self.log.open("rb") as stream:
+                stream.seek(start)
+                data = stream.read()
+            self._check_panic(data)
+            recovered = bound_exit(data, spawn, finished, self.log, recover=True)
+            if recovered is None:
+                raise
+            status, end, begin = recovered
+            self.offset = start + end
+            print("interrupted launcher exit, status", status, flush=True)
+            return data[:end], status, True, begin if line == command else 0
+
+        print("typed again:", command, flush=True)
+        time.sleep(1)
+        return self._command_exit(command, finished, timeout)
+
     def command(self, command, timeout=90, *, expected_status=None):
         print(command, flush=True)
-        self.enter(command)
         finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
         # On a busy host the release of a key can come so late that the guest
         # repeats it. Then there is no such command, or another path than the
         # wanted one is missing.
         name = command.split()[0]
-        windows = command.startswith("wxe run ")
+        windows = command.rsplit("&& ")[-1].startswith("wxe run ")
         repeated = rf"sys_spawn: FAILED path='/System/bin/(?!{re.escape(name)}')".encode() \
             + b"".join(re.escape(char).encode() + b"+" for char in name) + b"'"
-        out = self.wait(finished + b"|" + repeated, timeout)
-        if re.search(repeated, out):
-            print("typed again:", command, flush=True)
-            time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-        status = int(re.search(finished, out)[1])
+        out, status, recovered, begin = self._command_exit(command, finished, timeout, repeated)
         path = command.split()[2] if command.startswith("lxe run /") else None
-        missing = re.search(rb"lxe run: cannot read '([^']*)'", out)
-        if path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
+        missing = re.compile(rb"lxe run: cannot read '([^']*)'").search(out, begin) if path else None
+        if not recovered and path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
             print("typed again:", command, flush=True)
             time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-            status = int(re.search(finished, out)[1])
+            out, status, recovered, begin = self._command_exit(command, finished, timeout)
         # The shell saves what it was given. A longer history than expected
         # proves that a key arrived twice.
         sizes = history_sizes(out, self.done)
         before = sizes[-2] if len(sizes) > 1 else self.history
-        extra = sizes[-1] - before - len(command.encode()) - 1 if sizes and before else 0
-        if status != (expected_status or 0) and extra > 0 and not (windows and b"exited with" in out):
+        extra = sizes[-1] - before - len(launcher(command)[0].encode()) - 1 if sizes and before else 0
+        if (not recovered and status != (expected_status or 0) and extra > 0
+                and not (windows and out.find(b"exited with", begin) >= 0)):
             print(f"typed again ({extra} keys too many):", command, flush=True)
             time.sleep(1)
-            self.enter(command)
-            out = self.wait(finished, timeout)
-            status = int(re.search(finished, out)[1])
+            out, status, recovered, begin = self._command_exit(command, finished, timeout)
             sizes = history_sizes(out, self.done) or sizes
         self.history = sizes[-1] if sizes else 0
+        # A late WXE report or error before the launch is stale as well.
+        if windows and "&& " in command:
+            # A failed cd skips wxe. Never use an old program's status
+            # as the expected result of the shell's status reporter.
+            stage = launches("wxe").search(out)
+            windows = stage is not None
+            if stage:
+                begin = stage.start()
         # A Windows program names its result, and the shell has to get the
         # same one. The caller checks whether it is the right result.
-        ended = re.findall(rb"wxe run: process \d+ exited with (\d+)", out) \
+        ended = re.compile(rb"wxe run: process \d+ exited with (\d+)").findall(out, begin) \
             if windows and expected_status is None else []
         expected_status = int(ended[-1]) if ended else expected_status or 0
         check(status == expected_status,
               f"{command} returned {status}, expected {expected_status}, see {self.log}")
         if status == 0 or ended:
-            check(b"[FATAL]" not in out and b"[ERROR]" not in out, f"{command} failed, see {self.log}")
+            check(out.find(b"[FATAL]", begin) < 0 and out.find(b"[ERROR]", begin) < 0,
+                  f"{command} failed, see {self.log}")
         time.sleep(.65)
         return out
 
@@ -505,7 +569,8 @@ class Guest:
         check(b"exited with status 75" in out, "Linux child status")
 
     def windows(self):
-        out = self.command("wxe run /system/bin/hello.exe")
+        # Programs begin in their own folder, and nobody writes to /System/bin.
+        out = self.command("cd /System/var/wxe/drive_c && wxe run /system/bin/hello.exe")
         marker = re.search(rb"WXE_OK pid=(\d+)", out)
         status = re.search(rb"wxe run: process (\d+) exited with 37", out)
         check(marker and status and int(marker[1]) == int(status[1]), "PE test failed")
@@ -539,10 +604,13 @@ class Guest:
             else:
                 check(b" delay import " not in eh, f"unexpected Win64 import name for {arg}")
         # The last fault is deliberate and must still end the process.
-        for bits, expected in ((64, 139), (32, 0xC0000005)):
+        for bits in (64, 32):
             faults = self.command(f"wxe run /system/bin/faults{bits}.exe")
+            if b"faults passed" not in faults:
+                # A line of the log can stand in the middle of the words.
+                faults = self.command(f"wxe run /system/bin/faults{bits}.exe")
             result = re.search(rb"wxe run: process \d+ exited with (\d+)", faults)
-            check(b"faults passed" in faults and result and int(result[1]) == expected,
+            check(b"faults passed" in faults and result and int(result[1]) == 0xC0000005,
                   f"PE{bits} processor exception or stack overflow test failed")
         for bits in (32, 64):
             # The detailed log goes through the serial port, and the picture of
@@ -560,7 +628,7 @@ class Guest:
         services = self.command("wxe run /System/var/wxe/drive_c/coreclr.exe")
         check(b"coreclr services passed" in services and re.search(rb"wxe run: process \d+ exited with 0\b", services),
               "services of CoreCLR and the .NET SDK failed")
-        late = self.command("cd /System/var/wxe/drive_c && wxe run /System/var/wxe/drive_c/late.exe")
+        late = self.command("wxe run /System/var/wxe/drive_c/late.exe")
         check(b"late library passed" in late and re.search(rb"wxe run: process \d+ exited with 0\b", late),
               "a large library that is loaded page by page failed")
         pe32 = self.command("wxe run /system/bin/i386.exe alpha beta")
@@ -688,6 +756,7 @@ class Guest:
         time.sleep(.75)
         # The exit status says that it passed. Kernel messages can interrupt
         # the text on the serial line.
+        self.passes(b"x11-embed: PASS", "lxe gui /opt/linux_x11_embed", "windows inside those of other connections")
         out = self.command("lxe gui /opt/linux_x11_fullscreen")
         check(b"Crash Report" not in out,
               "closing a full-screen window failed")
@@ -919,11 +988,27 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                         check(b"failed: pthread_create" in out, "ended for another reason")
                 guest.passes(b"linux_wakeups OK", "lxe run /opt/linux_wakeups" + (" few" if args.pressure else ""),
                              "waiting threads wake for every change")
+                folders = "lxe run --user /opt/linux_user_folders root"
+                guest.passes(b"USER FOLDERS PASS", folders + (" --pressure" if args.pressure else ""),
+                             "the folders of the account in the Linux home folder")
+                # The first account gets the number 1000.
+                for command in ("adduser brian", "mkdir -p /Users/brian", "chown 1000 /Users/brian", "chmod 700 /Users/brian"):
+                    guest.command(command)
+                for step in range(1, 5):
+                    guest.passes(b"USER ACCOUNTS PASS",
+                                 f"lxe run {'--user ' if step % 2 else ''}/opt/linux_user_folders accounts {step}",
+                                 "accounts are kept apart in /Users")
+                guest.passes(b"NET WAKEUPS PASS", "lxe run /opt/linux_net_wakeups",
+                             "waiting threads wake for sockets, files and signals")
+                guest.passes(b"PASS", "lxe run /opt/linux_proc_counters", "what system monitors read")
+                if not args.pressure:
+                    guest.passes(b"LARGE HEAP PASS", "lxe run /opt/linux_large_heap", "a large heap in one piece")
                 guest.passes(b"linux_thread_name OK", "lxe run /opt/linux_thread_name", "names of threads")
                 # An environment from before the service made the private folders.
                 if not args.pressure:
                     with guest.step("private home folders"):
-                        guest.command("lxe run /bin/rm -rf /home/lxe-0")
+                        # Linux programs cannot remove the folders of the user in it.
+                        guest.command("rm -rf /System/var/lxe/rootfs/home/lxe-0")
                         guest.command("lxe run /bin/chmod 755 /home")
                         guest.command("lxe run --user /usr/bin/test -O /home/lxe-0")
                     # Other programs ask for write access before they save.
@@ -974,6 +1059,8 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                 if not args.pressure:
                     guest.passes(b"linux_case_names.pl: PASS", "lxe run /usr/bin/perl /opt/linux_case_names.pl",
                                  "directories that differ in letter case")
+                guest.passes(b"linux_exit_leader: PASS", "lxe run --user /opt/linux_exit_leader",
+                             "worker outlives the leader and publishes the group exit status")
                 guest.passes(b"linux_exit_threads: PASS", "lxe run /opt/linux_exit_threads",
                              "wait after the end of a program with threads")
                 guest.passes(b"linux_chown: PASS", "lxe run /opt/linux_chown", "only root gives files away")
@@ -987,9 +1074,14 @@ def _boot(args, disk, reboot, name, log, swap_error_lba, built_image):
                              "a fork while pages come back from the swap file")
                 guest.passes(b"linux_fork_order: PASS", "lxe run /opt/linux_fork_order 4",
                              "all threads see a write to a page copied after a fork")
+                guest.passes(b"linux_fork_dontneed: PASS", "lxe run /opt/linux_fork_dontneed 4",
+                             "a write to a page that another thread gives back")
                 guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4",
                              "the child of a fork sees one moment of all threads")
-                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_nameless", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_kvm_interrupts", "linux_kvm_memory"):
+                if args.pressure:
+                    guest.passes(b"linux_fork_snapshot: PASS", "lxe run /opt/linux_fork_snapshot 4 60",
+                                 "many short copies of a program with little memory left")
+                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_shared_view", "linux_release", "linux_random", "linux_bytes_left", "linux_proc_threads", "linux_heap_end", "linux_proc_signals", "linux_socket_rename", "linux_nice", "linux_proc_command", "linux_proc_kinds", "linux_proc_fd_stat", "linux_nameless", "lxe_loopback", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_kept_file", "linux_shared_folder", "linux_short_waits", "linux_mlock", "linux_dontneed", "linux_unmap_race", "linux_pi_mutex", "linux_futex_wait", "linux_fork_priority", "linux_protection", "linux_sigfault", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate", "linux_main_stack", "linux_program_pages", "linux_program_pages_pie", "linux_write_apart", "linux_write_beside", "linux_append_apart", "linux_pwrite_shared", "linux_reuse_address", "linux_socket_type", "linux_unix_datagram", "linux_kvm_interrupts", "linux_kvm_memory"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.
                     if args.pressure and app in NEEDS_DEBIAN:

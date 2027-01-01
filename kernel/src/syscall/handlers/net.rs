@@ -47,7 +47,7 @@ pub(crate) fn bind_allowed(uid: u16, port: u32) -> bool {
 
 /// `SYS_NET_CONFIG` commands that only root may use.
 pub(crate) fn net_config_needs_root(cmd: u32) -> bool {
-    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36)
+    matches!(cmd, 1 | 6 | 8 | 11 | 13 | 14 | 15 | 16 | 17 | 26 | 27 | 35 | 36 | 40 | 41 | 42)
 }
 
 /// `SYS_NET_CONFIG` commands for root or the active desktop user.
@@ -194,6 +194,18 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
             let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
             let generation = u64::from_le_bytes(raw[..8].try_into().unwrap());
             sys_net_dhcp_inner(buf_ptr, Some(generation))
+        }
+        // Another router (41) or name server (42), the address stays as it is
+        41 | 42 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 4, 4) else { return u32::MAX };
+            let ip = Some(crate::net::types::Ipv4Addr(raw[..4].try_into().unwrap()));
+            if cmd == 41 { crate::net::set_servers(ip, None) } else { crate::net::set_servers(None, ip) }
+            0
+        }
+        // Renew the DHCP address of an adapter if it is time: 0 same, 1 changed, 2 ended
+        40 => {
+            let Some(raw) = copy_user_bytes(buf_ptr, 8, 8) else { return u32::MAX };
+            crate::net::lease::keep(u64::from_le_bytes(raw[..8].try_into().unwrap())) as u32
         }
         1 => {
             if buf_ptr == 0 {
@@ -683,6 +695,10 @@ pub fn sys_net_ping(ip_ptr: u64, seq: u32, timeout: u32) -> u32 {
 ///   4 = REQUEST timed out (no ACK after OFFER)
 ///   u32::MAX = other / unknown error
 pub fn sys_net_dhcp(buf_ptr: u64) -> u32 {
+    // The same as operation 36 of SYS_NET_CONFIG
+    if net_config_needs_root(36) && !caller_is_root() {
+        return DENIED;
+    }
     sys_net_dhcp_inner(buf_ptr, None)
 }
 
@@ -702,7 +718,7 @@ fn sys_net_dhcp_inner(buf_ptr: u64, generation: Option<u64>) -> u32 {
     crate::net::health::leased(answer.is_ok());
     match answer {
         Ok(result) => {
-            if !crate::net::apply_dhcp(&result) { return u32::MAX; }
+            if !crate::net::lease::obtained(&result) { return u32::MAX; }
             if buf_ptr != 0 {
                 let mut out = [0u8; 16];
                 out[0..4].copy_from_slice(&result.ip.0);
@@ -852,6 +868,15 @@ pub fn sys_local_only(set: u32) -> u32 {
     crate::task::scheduler::listens_only_locally() as u32
 }
 
+/// sys_draw_only - With `set` 1 this process and those that it starts make only
+/// the calls in `task::draw_only`, for good. Returns 1 if that is so.
+pub fn sys_draw_only(set: u32) -> u32 {
+    if set == 1 {
+        crate::task::draw_only::enter();
+    }
+    crate::task::draw_only::is_current() as u32
+}
+
 /// sys_tcp_listen - Listen on a TCP port for incoming connections.
 /// arg1=port, arg2=backlog. Returns listener socket_id or u32::MAX on error.
 pub fn sys_tcp_listen(port: u32, backlog: u32) -> u32 {
@@ -941,43 +966,8 @@ pub fn sys_tcp_accept_nowait(listener_id: u32, result_ptr: u64) -> u32 {
     0
 }
 
-/// sys_tcp_list - List all TCP connections.
-/// arg1=buf_ptr, arg2=max_entries. Each entry is 16 bytes:
-///   [local_ip:4, local_port:u16, remote_ip:4, remote_port:u16, state:u8, owner_tid_lo:u8, recv_buf_len:u16]
-/// Returns number of entries written.
-pub fn sys_tcp_list(buf_ptr: u64, max_entries: u32) -> u32 {
-    if buf_ptr == 0 || max_entries == 0 {
-        return 0;
-    }
-    let conns = crate::net::tcp::list_connections();
-    let count = conns.len().min(max_entries as usize);
-    if count == 0 {
-        return 0;
-    }
-    let mut buf = alloc::vec![0u8; count * 16];
-
-    for (i, info) in conns.iter().take(count).enumerate() {
-        let off = i * 16;
-        buf[off..off + 4].copy_from_slice(info.local_ip.as_bytes());
-        let lp = info.local_port.to_be_bytes();
-        buf[off + 4] = lp[0];
-        buf[off + 5] = lp[1];
-        buf[off + 6..off + 10].copy_from_slice(info.remote_ip.as_bytes());
-        let rp = info.remote_port.to_be_bytes();
-        buf[off + 10] = rp[0];
-        buf[off + 11] = rp[1];
-        buf[off + 12] = info.state as u8;
-        buf[off + 13] = (info.owner_tid & 0xFF) as u8;
-        let recv_len = (info.recv_buf_len.min(u16::MAX as usize) as u16).to_le_bytes();
-        buf[off + 14] = recv_len[0];
-        buf[off + 15] = recv_len[1];
-    }
-
-    if !copy_to_user_bytes(buf_ptr, &buf, count * 16) {
-        return 0;
-    }
-    count as u32
-}
+mod tcp_list;
+pub use tcp_list::sys_tcp_list;
 
 /// sys_net_poll - Process pending network packets.
 /// Triggers E1000 RX ring processing and TCP packet dispatch.
@@ -1249,7 +1239,7 @@ pub fn sys_udp_set_opt(port: u32, opt: u32, val: u32) -> u32 {
 
 /// sys_udp_list - List all bound UDP ports.
 /// arg1=buf_ptr, arg2=max_entries. Each entry is 8 bytes:
-///   [port:u16, owner_tid:u16, recv_queue_len:u16, pad:u16]
+///   [port:u16, owner_tid_low:u16, recv_queue_len:u16, owner_tid_high:u16]
 /// Returns number of entries written.
 pub fn sys_udp_list(buf_ptr: u64, max_entries: u32) -> u32 {
     if buf_ptr == 0 || max_entries == 0 {
@@ -1267,14 +1257,15 @@ pub fn sys_udp_list(buf_ptr: u64, max_entries: u32) -> u32 {
         let port_bytes = info.port.to_le_bytes();
         buf[off] = port_bytes[0];
         buf[off + 1] = port_bytes[1];
-        let tid_bytes = (info.owner_tid as u16).to_le_bytes();
+        let tid_bytes = info.owner_tid.to_le_bytes();
         buf[off + 2] = tid_bytes[0];
         buf[off + 3] = tid_bytes[1];
         let qlen_bytes = info.recv_queue_len.to_le_bytes();
         buf[off + 4] = qlen_bytes[0];
         buf[off + 5] = qlen_bytes[1];
-        buf[off + 6] = 0;
-        buf[off + 7] = 0;
+        // Older readers ignore these two former padding bytes.
+        buf[off + 6] = tid_bytes[2];
+        buf[off + 7] = tid_bytes[3];
     }
 
     if !copy_to_user_bytes(buf_ptr, &buf, count * 8) {
@@ -1435,7 +1426,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
     if crate::net::namespace::current().id() != 0 {
         // Read-only capability and scan-count queries report no radio.
         return match cmd {
-            0 | 1 | 3 | 7 | 9 | 10 | 11 | 14 => 0,
+            0 | 1 | 3 | 7 | 9 | 10 | 11 | 14 | 15 => 0,
             _ => u32::MAX,
         };
     }
@@ -1606,7 +1597,10 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         #[cfg(target_arch="x86_64")]
         10 => crate::drivers::network::iwl_wifi::diagnostic(buf_ptr as usize),
         #[cfg(not(target_arch="x86_64"))]
-        10 => 0,
+        10 | 15 => 0,
+        // PCI address of the Intel radio that command 10 describes
+        #[cfg(target_arch="x86_64")]
+        15 => crate::drivers::network::iwl_wifi::location(buf_ptr as usize),
         #[cfg(all(target_arch="x86_64", not(test)))]
         13 => crate::drivers::network::iwl_wifi::scan_boot() as u32,
         // Static AX201 failure reason. No network identifiers or firmware contents.
@@ -1641,8 +1635,13 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             #[cfg(target_arch="x86_64")]
             {
                 use crate::drivers::{pci,usb,network::rtl8188eu};
+                // The host tests leave the radio driver out.
+                #[cfg(not(test))]
+                use crate::drivers::network::wlan::recognized;
+                #[cfg(test)]
+                let recognized = |_: &pci::PciDevice| false;
                 if pci::devices().iter().any(|dev| dev.class_code == 2 && dev.subclass == 0x80 &&
-                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || matches!((dev.vendor_id, dev.device_id), (0x10ec, 0x8922) | (0x10ec, 0xb852))))
+                    (matches!(dev.vendor_id, 0x8086 | 0x168c | 0x17cb) || recognized(dev)))
                     || usb::devices().iter().any(rtl8188eu::detected) {
                     return 1;
                 }

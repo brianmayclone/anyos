@@ -60,7 +60,7 @@ fn main() {
     let args = match args.trim_matches('"') {
         "" => String::new(),
         given => {
-            let mut folder = [0u8; 256];
+            let mut folder = [0u8; 512];
             let length = anyos_std::fs::getcwd(&mut folder) as usize;
             let folder = folder.get(..length).and_then(|f| core::str::from_utf8(f).ok()).unwrap_or("/");
             path::normalize(given, folder.trim_end_matches('\0'))

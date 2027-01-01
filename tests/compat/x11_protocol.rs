@@ -8,6 +8,8 @@ mod background;
 mod crossing;
 #[path = "../../bin/lxegui/src/x11/keyring.rs"]
 mod keyring;
+#[path = "../../bin/lxegui/src/x11/links.rs"]
+mod links;
 // What keyring.rs takes from libkeyring.
 extern crate self as libkeyring;
 #[path = "../../libs/libkeyring/src/records.rs"]
@@ -681,7 +683,7 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4), false);
-    assert_eq!(names[1], 10);
+    assert_eq!(names[1], 11);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
     assert_eq!(&names[110..129], b"\x08XINERAMA\x09XKEYBOARD");
@@ -1417,18 +1419,22 @@ fn glx_window_alias_uses_existing_x11_backing_store() {
     let mut tree = Drawables::default();
     tree.create(&window(0x200001, 1, 640, 480)).unwrap();
     let mut b = req(glx::OPCODE, 31, 24);
-    put32(&mut b, 8, 0x40);
     put32(&mut b, 12, 0x200001);
     put32(&mut b, 16, 0x200002);
-    assert!(gl.handle(1, 0x200000, &b, &mut tree, || false).is_none());
-    assert_eq!(gl.target(0x200002), 0x200001);
+    let mut query = req(glx::OPCODE, 29, 8);
+    put32(&mut query, 4, 0x200002);
     let mut destroy = req(glx::OPCODE, 32, 8);
     put32(&mut destroy, 4, 0x200002);
-    assert!(gl
-        .handle(2, 0x200000, &destroy, &mut tree, || false)
-        .is_none());
-    assert_eq!(gl.target(0x200002), 0x200002);
-    assert_eq!(tree.get(0x200001).unwrap().w, 640);
+    for config in [0x40, 0x42] {
+        put32(&mut b, 8, config);
+        assert!(gl.handle(1, 0x200000, &b, &mut tree, || false).is_none());
+        assert_eq!(gl.target(0x200002), 0x200001);
+        let result = gl.handle(2, 0x200000, &query, &mut tree, || false).unwrap();
+        assert_eq!((id(&result, 32), id(&result, 36)), (0x8013, config));
+        assert!(gl.handle(3, 0x200000, &destroy, &mut tree, || false).is_none());
+        assert_eq!(gl.target(0x200002), 0x200002);
+        assert_eq!(tree.get(0x200001).unwrap().w, 640);
+    }
 }
 
 #[test]
@@ -1594,6 +1600,43 @@ fn close_down_mode_is_local_and_rejects_malformed_changes() {
         let reply = state.handle(43, &req(112, mode, size)).unwrap().unwrap();
         assert_eq!((reply[1], reply[10]), (error, 112));
         assert_eq!(state.close_down, 2);
+    }
+}
+
+#[test]
+fn screen_saver_settings_belong_to_the_display_and_reject_malformed_changes() {
+    let mut state = State::default();
+    let mut peer = State::default();
+    peer.share_atoms(&state);
+    let set = |timeout: i16, interval: i16, blanking, exposures| {
+        let mut b = req(107, 0, 12);
+        put16(&mut b, 4, timeout as u16);
+        put16(&mut b, 6, interval as u16);
+        b[8..10].copy_from_slice(&[blanking, exposures]);
+        b
+    };
+    let get = |s: &mut State| {
+        let out = reply(s, &req(108, 0, 4));
+        assert_eq!(out.len(), 32);
+        (word(&out, 8), word(&out, 10), out[12], out[13])
+    };
+    let default = get(&mut state);
+    // A slide show asks, turns the screen saver off and restores it.
+    assert!(state.handle(42, &set(0, 30, 0, 0)).unwrap().is_none());
+    assert_eq!(get(&mut peer), (0, 30, 0, 0));
+    assert!(peer.handle(42, &set(-1, -1, 2, 2)).unwrap().is_none());
+    assert_eq!(get(&mut state), default);
+    for (b, code, value) in [
+        (set(-2, 0, 0, 0), 2, -2i32 as u32), (set(0, -9, 0, 0), 2, -9i32 as u32), (set(7, 7, 3, 0), 2, 3),
+        (set(7, 7, 0, 4), 2, 4), (req(107, 0, 8), 16, 0), (req(108, 0, 8), 16, 0),
+        (req(115, 2, 4), 2, 2), (req(115, 0, 8), 16, 0),
+    ] {
+        let err = state.handle(43, &b).unwrap().unwrap();
+        assert_eq!((err[0], err[1], word(&err, 2), id(&err, 4), err[10]), (0, code, 43, value, b[0]));
+        assert_eq!(get(&mut state), default);
+    }
+    for mode in [0, 1] {
+        assert!(state.handle(42, &req(115, mode, 4)).unwrap().is_none());
     }
 }
 
@@ -1876,17 +1919,30 @@ fn managed_window_decoration_hints_at_map_time() {
 }
 
 #[test]
-fn glx_argb_config_round_trips_through_context_and_pbuffer() {
+fn glx_rgb_and_argb_configs_keep_their_visual_depth_and_stencil() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let list = gl.handle(1, 0x200000, &req(glx::OPCODE, 21, 8), &mut tree, || false).unwrap();
+    let expected = [
+        (0x40, VISUAL, 24, 8),
+        (0x41, protocol::ARGB_VISUAL, 24, 8),
+        (0x42, VISUAL, 24, 0),
+    ];
+    let stride = 8 * id(&list, 12) as usize;
+    assert_eq!(id(&list, 8) as usize, expected.len());
+    assert_eq!(list.len(), 32 + expected.len() * stride);
+    for (row, (config, visual, depth, stencil)) in list[32..].chunks_exact(stride).zip(expected) {
+        let attr = |key| id(row.chunks_exact(8).find(|p| id(p, 0) == key).unwrap(), 4);
+        assert_eq!((attr(0x8013), attr(0x800b)), (config, visual));
+        assert_eq!((attr(12), attr(13)), (depth, stencil));
+        assert_eq!(attr(0x8010) & 5, 5); // GLX_WINDOW_BIT | GLX_PBUFFER_BIT
+    }
+}
+
+fn glx_round_trip(config: u32, visual: u32, pixmap_depth: u8) {
     let mut gl = glx::Glx::default();
     let mut tree = Drawables::default();
     let mut send = |b: &[u8]| gl.handle(1, 0x200000, b, &mut tree, || false);
-    let list = send(&req(glx::OPCODE, 21, 8)).unwrap();
-    assert_eq!(id(&list, 8), 2);
-    let second = 32 + 8 * id(&list, 12) as usize;
-    assert_eq!(id(&list, 36), VISUAL);
-    assert_eq!(id(&list, second + 4), protocol::ARGB_VISUAL);
-    let config = id(&list, second + 12);
-    assert_ne!(config, id(&list, 44));
     let mut ctx = req(glx::OPCODE, 24, 28);
     put32(&mut ctx, 4, 0x200007);
     put32(&mut ctx, 8, config);
@@ -1896,8 +1952,8 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
     let mut query = req(glx::OPCODE, 25, 8);
     put32(&mut query, 4, 0x200007);
     let result = send(&query).unwrap();
-    assert_eq!(id(&result, 44), protocol::ARGB_VISUAL);
-    assert_eq!(id(&result, 60), config);
+    assert_eq!((id(&result, 40), id(&result, 44)), (0x800b, visual));
+    assert_eq!((id(&result, 56), id(&result, 60)), (0x8013, config));
     let mut pb = req(glx::OPCODE, 27, 36);
     for (i, v) in [config, 0x200001, 2, 0x8041, 8, 0x8040, 4].into_iter().enumerate() {
         put32(&mut pb, 8 + 4 * i, v);
@@ -1905,8 +1961,37 @@ fn glx_argb_config_round_trips_through_context_and_pbuffer() {
     assert!(send(&pb).is_none());
     query[1] = 29;
     put32(&mut query, 4, 0x200001);
-    assert_eq!(id(&send(&query).unwrap(), 36), config);
-    assert_eq!(tree.get(0x200001).unwrap().depth, 32);
+    let result = send(&query).unwrap();
+    assert_eq!((id(&result, 32), id(&result, 36)), (0x8013, config));
+    assert_eq!(tree.get(0x200001).unwrap().depth, pixmap_depth);
+}
+
+#[test]
+fn glx_argb_config_round_trips_through_context_and_pbuffer() {
+    glx_round_trip(0x41, protocol::ARGB_VISUAL, 32);
+}
+
+#[test]
+fn glx_no_stencil_also_accepts_an_indirect_context() {
+    let mut gl = glx::Glx::default();
+    let mut tree = Drawables::default();
+    let mut ctx = req(glx::OPCODE, 24, 28);
+    put32(&mut ctx, 4, 0x200007);
+    put32(&mut ctx, 8, 0x42);
+    put32(&mut ctx, 16, 0x8014);
+    assert!(gl.handle(1, 0x200000, &ctx, &mut tree, || true).is_none());
+    assert_eq!(gl.indirect, Some(0x200007));
+    let mut query = req(glx::OPCODE, 25, 8);
+    put32(&mut query, 4, 0x200007);
+    let result = gl.handle(2, 0x200000, &query, &mut tree, || false).unwrap();
+    assert_eq!((id(&result, 56), id(&result, 60)), (0x8013, 0x42));
+}
+
+#[test]
+fn glx_rgb_configs_with_different_stencil_buffers_keep_their_ids() {
+    // Both color buffers are RGB24 even when there is no stencil attachment.
+    glx_round_trip(0x40, VISUAL, 24);
+    glx_round_trip(0x42, VISUAL, 24);
 }
 
 #[test]
@@ -2285,6 +2370,28 @@ fn a_release_goes_the_way_of_its_press() {
     assert_eq!(press, Some(xi::Route::Core));
     select_pointer(&tree, &mut input, 4, 0b1110000);
     assert_eq!(input.route(&tree, 4, 5, RELEASE, None, press), press);
+}
+
+#[test]
+fn a_hidden_window_does_not_hold_the_pointer() {
+    let (mut tree, mut input) = pointer_windows(&[4], 0);
+    let mut grab = req(xi::OPCODE, 51, 28);
+    put32(&mut grab, 4, 5);
+    put16(&mut grab, 16, 2);
+    grab[18..20].copy_from_slice(&[1, 1]);
+    put16(&mut grab, 22, 1);
+    put32(&mut grab, 24, 0b1110000);
+    assert_eq!(input.request(1, &grab, &tree, (0, 0, 0), 0, 4).unwrap()[8], 0);
+    input.release_hidden(&tree);
+    assert!(input.grabbed());
+    // The window itself or one around it may go.
+    for hidden in [5, 4] {
+        input.request(1, &grab, &tree, (0, 0, 0), 0, 4);
+        tree.get_mut(hidden).unwrap().mapped = false;
+        input.release_hidden(&tree);
+        assert!(!input.grabbed());
+        tree.get_mut(hidden).unwrap().mapped = true;
+    }
 }
 
 #[test]
@@ -3076,7 +3183,7 @@ mod buffers {
             assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
         }
         let names = protocol::query_extension(1, &req(99, 0, 4), true);
-        assert_eq!(names[1], 12);
+        assert_eq!(names[1], 13);
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
@@ -3488,5 +3595,36 @@ fn a_client_below_its_title_bar_stays_where_it_asks_to_be() {
     assert_eq!(place((0, 0)), (0, 53));
 }
 
+#[path = "x11_shape.rs"]
+mod shape;
+
+#[path = "x11_mirror.rs"]
+mod mirror;
+
 #[path = "x11_dashes.rs"]
 mod dashes;
+
+#[test]
+fn links_go_to_the_browser() {
+    let ask = |address: &[u8], yes: bool| {
+        let mut request = vec![links::OPCODE, 0, 0, 0];
+        request.extend((address.len() as u32).to_le_bytes());
+        request.extend(address);
+        request.resize(request.len().next_multiple_of(4), 0);
+        let mut opened = None;
+        let out = links::answer(7, &request, |address| {
+            opened = Some(address.to_string());
+            yes
+        });
+        assert_eq!((out[0], out.len()), (1, 32));
+        (opened, out[1])
+    };
+    assert_eq!(ask(b"https://claude.ai/login?a=1", true), (Some("https://claude.ai/login?a=1".into()), 1));
+    assert_eq!(ask(b"http://a.de", false), (Some("http://a.de".into()), 0));
+    let long = [b"https://a.de/".as_slice(), &[b'x'; 3000]].concat();
+    for bad in [b"file:///etc/passwd".as_slice(), b"claude://login", b"https:a.de", b"https://a.de/ --refresh x", b"https://a.de/\n", b"\xff", b"", &long] {
+        assert_eq!(ask(bad, true), (None, 0));
+    }
+    let short = [links::OPCODE, 0, 3, 0, 9, 0, 0, 0, b'h', 0, 0, 0];
+    assert_eq!(links::answer(7, &short, |_| unreachable!())[0], 0);
+}

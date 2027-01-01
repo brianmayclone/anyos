@@ -2,6 +2,7 @@
 //! /System/bin/sysupdate.
 
 pub mod new_devices;
+mod activity;
 mod protocol;
 mod queue;
 
@@ -11,9 +12,11 @@ use anyos_std::{i18n, i18n::t, process};
 use libanyui_client as ui;
 use queue::{queue, Item, Kind, Queue, State};
 use ui::Widget;
+use activity::{Action, action};
 
 struct Page {
     panel: u32,
+    arrows: Option<(ui::ImageView, ui::Icon, alloc::vec::Vec<u32>, usize)>,
     title: ui::Label,
     description: ui::Label,
     progress: ui::ProgressBar,
@@ -32,7 +35,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.set_color(layout::bg());
     layout::build_page_header(
         &panel,
-        t("System updates"),
+        t("Software Update"),
         &format!("{}  ·  anyOS {}", t("Installed"), env!("ANYOS_VERSION")),
     );
 
@@ -42,12 +45,14 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     status.set_size(480, 58);
     status.set_margin(20, 18, 20, 10);
     card.add(&status);
-    if let Some(icon) = ui::Icon::system("refresh", ui::IconType::Outline, layout::accent(), 36) {
-        let image = icon.into_image_view(36, 36);
+    let arrows = ui::Icon::system("refresh", ui::IconType::Outline, layout::accent(), 72).map(|icon| {
+        let image = ui::ImageView::new(36, 36);
+        image.set_pixels(&icon.pixels, 72, 72);
         image.set_dock(ui::DOCK_LEFT);
         image.set_margin(0, 8, 16, 14);
         status.add(&image);
-    }
+        (image, icon, alloc::vec![0; 72 * 72], 0)
+    });
     let title = ui::Label::new("");
     title.set_dock(ui::DOCK_TOP);
     title.set_size(440, 28);
@@ -81,10 +86,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     install.set_color(layout::accent());
     install.on_click(|_| {
         let Some(q) = queue() else { return };
-        if restart_due(q) {
-            process::reboot();
-        }
-        q.install(None)
+        if !q.busy() { q.install(None) }
     });
     actions.add(&install);
     let check = ui::Button::new(t("Check for Updates"));
@@ -92,7 +94,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     check.set_size(184, 32);
     check.on_click(|_| {
         if let Some(q) = queue() {
-            q.check(true)
+            match action(q.busy(), q.has(State::Restart)) {
+                Action::Busy => (),
+                Action::Restart => process::reboot(),
+                Action::Check => q.check(true),
+            }
         }
     });
     actions.add(&check);
@@ -101,7 +107,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     build_apps(&panel);
     parent.add(&panel);
     let id = panel.id();
-    unsafe { PAGE = Some(Page { panel: id, title, description, progress, check, install, list }) };
+    unsafe { PAGE = Some(Page { panel: id, arrows, title, description, progress, check, install, list }) };
     if queue().is_none() {
         queue::open(refresh);
         if let Some(q) = queue() {
@@ -159,32 +165,42 @@ fn refresh() {
     }
 }
 
-/// The new version is in place and nothing else is left to install. Programs
-/// of the new version may need libraries that the running system does not have.
-fn restart_due(q: &Queue) -> bool {
-    !q.busy() && q.has(State::Restart) && !q.items.iter().any(|i| matches!(i.state, State::Offered | State::Failed))
+/// The same timer also drives the separate driver dialog, which has no Page.
+fn animate() {
+    let Some(page) = (unsafe { (*core::ptr::addr_of_mut!(PAGE)).as_mut() }) else { return };
+    let Some((image, icon, pixels, frame)) = &mut page.arrows else { return };
+    let state = crate::app();
+    if state.pages.get(state.active_idx).map(|entry| entry.panel_id) != Some(page.panel) {
+        return;
+    }
+    if queue().is_some_and(|q| q.busy()) && ui::theme::animations_enabled() {
+        *frame = (*frame + 1) % 16;
+        activity::rotate(&icon.pixels, pixels, 72, *frame, layout::accent());
+        image.set_pixels(pixels, 72, 72);
+    } else if *frame != 0 {
+        *frame = 0;
+        image.set_pixels(&icon.pixels, 72, 72);
+    }
 }
 
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
-    let root = process::getuid() == 0;
     let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
+    let restart = action(q.busy(), q.has(State::Restart)) == Action::Restart;
+    p.check.set_text(t(if restart { "Restart now" } else { "Check for Updates" }));
     p.check.set_enabled(!q.busy());
-    p.check.set_color(if offered > 0 { ui::theme::colors().control_bg } else { layout::accent() });
-    let restart = restart_due(q);
-    if restart {
-        p.check.set_color(ui::theme::colors().control_bg);
-    }
-    p.install.set_text(t(if restart { "Restart" } else { "Install all" }));
-    p.install.set_visible(offered > 0 || restart);
-    p.install.set_enabled((root || restart) && !q.busy());
+    p.check.set_color(if restart || offered == 0 { layout::accent() } else { ui::theme::colors().control_bg });
+    // One main action at a time, the restart comes first.
+    p.install.set_color(if restart { ui::theme::colors().control_bg } else { layout::accent() });
+    p.install.set_visible(offered > 0);
+    p.install.set_enabled(!q.busy());
     p.progress.set_visible(q.progress.is_some());
     p.progress.set_state(q.progress.unwrap_or(0));
 
     let failed = q.error.is_some() && q.items.is_empty() && !q.busy();
     p.title.set_mark(if failed { ui::Mark::Error } else { ui::Mark::None });
-    let (title, note) = summary(q, offered, root);
+    let (title, note) = summary(q, offered);
     p.title.set_text(&title);
     p.description.set_text(&note);
 
@@ -200,7 +216,7 @@ fn render() {
             button.set_dock(ui::DOCK_RIGHT);
             button.set_size(112, 28);
             button.set_margin(8, 14, 0, 14);
-            button.set_enabled(root && !q.checking());
+            button.set_enabled(!q.checking());
             button.on_click(move |_| {
                 if let Some(q) = queue() {
                     q.install(Some(i))
@@ -213,7 +229,7 @@ fn render() {
         row.0.add(&row.1);
     }
 }
-fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
+fn summary(q: &Queue, offered: usize) -> (String, String) {
     let line = |a: &str, b: String| (String::from(a), b);
     if q.checking() {
         return line(
@@ -223,15 +239,17 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
     }
     if q.busy() {
         let title = match q.progress {
-            Some(n) => format!("{}  ·  {}%", t("Installing updates…"), n),
+            Some(n) => format!("{}  ·  {} %", t("Installing updates…"), n),
             None => t("Installing updates…").into(),
         };
+        if q.items.iter().any(new_devices::tests_picture) {
+            return line(t("Testing the graphics driver"), t("If the screen stays dark, turn the computer off and on again.").into());
+        }
         return (title, t("Keep your computer turned on.").into());
     }
     if offered > 0 {
         let note = match &q.error {
             Some(code) => message(code),
-            None if !root => t("Sign in as root to install this update.").into(),
             None => t("Drivers start right away. A new anyOS version needs a restart.").into(),
         };
         return (format!("{}  ·  {}", t("Updates available"), offered), note);
@@ -248,6 +266,20 @@ fn summary(q: &Queue, offered: usize, root: bool) -> (String, String) {
 /// PCI has no class for the radios that sit on USB.
 fn kind(class: [u8; 3]) -> model::Class {
     if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
+}
+/// What a single device is. The names of the classes stand for all of a kind.
+fn one(class: model::Class) -> &'static str {
+    use model::Class::*;
+    t(match class {
+        Graphics => "Graphics card",
+        Network => "Network adapter",
+        Bluetooth => "Bluetooth adapter",
+        Audio => "Audio device",
+        Camera => "Camera",
+        Printer => "Printer",
+        Input => "Input device",
+        _ => return i18n::either(class.label(false), class.label(true)),
+    })
 }
 /// Icon, name and details of an item. The texts come last because they fill
 /// what the caller leaves.
@@ -272,8 +304,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
             format!("{}: {}  ·  {}", t("Files to update"), plan.files, bytes(plan.download)),
         ),
         Kind::Driver(d) => {
-            let class = kind(d.class);
-            let class = i18n::either(class.label(false), class.label(true));
+            let class = one(kind(d.class));
             let details = match (&d.old, &d.new) {
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
@@ -319,6 +350,7 @@ fn state_label(state: State) -> ui::Label {
         State::Searching => ("Downloading…", Mark::None),
         State::Installing => ("Installing…", Mark::None),
         State::Done => ("Installed", Mark::Success),
+        State::Stored => ("Stored, not in use", Mark::None),
         State::Restart => ("Restart required", Mark::Warning),
         State::Nothing => ("No suitable driver", Mark::None),
         State::Stopped => ("Not started", Mark::None),
@@ -345,7 +377,7 @@ fn message(code: &str) -> String {
     }
     String::from(t(match code {
         "network" => "Check your internet connection and try again.",
-        "admin" => "Sign in as root to install this update.",
+        "admin" => "Nothing was installed. An administrator has to agree.",
         "signature" => "The update signature could not be verified.",
         "manifest" => "The release information is invalid.",
         "storage" => "Check free space and write permissions.",

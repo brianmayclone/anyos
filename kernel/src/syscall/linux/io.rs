@@ -394,7 +394,7 @@ fn record_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool, narrow: bool, owner
             return linux_err(EAGAIN);
         }
         if crate::task::scheduler::current_signal_interrupts_io() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         handlers::sys_sleep(2);
     }
@@ -475,7 +475,7 @@ pub(super) fn linux_flock(fd: u32, operation: u64) -> u64 {
             Ok(false) => {}
         }
         if crate::task::scheduler::current_has_pending_signal() {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         handlers::sys_sleep(2);
     }
@@ -1612,14 +1612,16 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
             return (revents, 0, reads);
         }
         crate::fs::fd_table::FdKind::PtySlave { pty_id } => {
-            let mut revents = 0;
-            if (events & POLLIN) != 0 && crate::ipc::pty::readable(pty_id) {
-                revents |= POLLIN;
+            if crate::ipc::pty::slave_terminal(pty_id).is_none() {
+                return (POLLERR | POLLHUP | (events & (POLLIN | POLLOUT)), 0, 0);
             }
-            if (events & POLLOUT) != 0 {
-                revents |= POLLOUT;
+            // Looking for input would take keys before the program chooses its mode.
+            if events & POLLIN == 0 {
+                return (events & POLLOUT, 0, 0);
             }
-            revents
+            let (readable, arrived) = crate::ipc::pty::input_state(pty_id);
+            let input = if readable { events & POLLIN } else { 0 };
+            return (input | events & POLLOUT, arrived, 0);
         }
         crate::fs::fd_table::FdKind::Tty if stream_input().is_some() => {
             let input = stream_input().unwrap_or(0);
@@ -1740,11 +1742,15 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     const FIONREAD: u64 = 0x541B;
     const FIONBIO: u64 = 0x5421;
     const TIOCLINUX: u64 = 0x541C;
+    if matches!(request, TCGETS | TCSETS | TCSETSW | TCSETSF | TCGETS2 | TCSETS2..=TCSETSF2
+        | TIOCGPGRP | TIOCSPGRP | TIOCGWINSZ | TIOCSWINSZ | TIOCLINUX)
+    {
+        if let Err(errno) = require_tty(fd) {
+            return linux_err(errno);
+        }
+    }
     match request {
         TCGETS => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg != 0 {
                 if !handlers::helpers::is_user_range_accessible(arg, 36) {
                     return linux_err(EFAULT);
@@ -1761,9 +1767,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             0
         }
         TCGETS2 => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg != 0 {
                 if !handlers::helpers::is_user_range_accessible(arg, 44) {
                     return linux_err(EFAULT);
@@ -1780,9 +1783,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             0
         }
         TCSETS | TCSETSW | TCSETSF | TCSETS2..=TCSETSF2 => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg != 0 && !handlers::helpers::is_user_range_accessible(arg, if request >= TCSETS2 { 44 } else { 36 }) {
                 return linux_err(EFAULT);
             }
@@ -1801,9 +1801,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
         }
         TIOCGPGRP | TIOCSPGRP if linux_tty_detached() => linux_err(ENOTTY),
         TIOCGPGRP => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 4) {
                 return linux_err(EFAULT);
             }
@@ -1823,9 +1820,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             0
         }
         TIOCSPGRP => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             use crate::task::scheduler;
             let Some(bytes) = handlers::helpers::copy_user_bytes(arg, 4, 4) else {
                 return linux_err(EFAULT);
@@ -1842,9 +1836,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             0
         }
         TIOCGWINSZ => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg != 0 {
                 if !handlers::helpers::is_user_range_accessible(arg, 8) {
                     return linux_err(EFAULT);
@@ -1866,9 +1857,6 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             0
         }
         TIOCSWINSZ => {
-            if !linux_fd_is_tty(fd) {
-                return linux_err(EBADF);
-            }
             if arg != 0 && !handlers::helpers::is_user_range_accessible(arg, 8) {
                 return linux_err(EFAULT);
             }
@@ -1980,9 +1968,6 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
     const TIOCL_GETKMSGREDIRECT: u8 = 17;
     const TIOCL_GETBRACKETEDPASTE: u8 = 18;
 
-    if !linux_fd_is_tty(fd) {
-        return linux_err(ENOTTY);
-    }
     if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, 1) {
         return linux_err(EINVAL);
     }
@@ -2089,12 +2074,24 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 }
 
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
+    // A hangup changes terminal operations, but not the file type.
+    matches!(require_tty(fd), Ok(()) | Err(EIO))
+}
+
+/// A terminal probe on an open pipe must distinguish it from a closed fd.
+fn require_tty(fd: u32) -> Result<(), i32> {
     use crate::fs::fd_table::FdKind;
-    match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
-        Some(FdKind::PtySlave { pty_id }) => crate::ipc::pty::is_terminal(pty_id),
-        Some(FdKind::UnixPty { .. }) => true,
-        Some(FdKind::Tty) => !crate::task::scheduler::current_tty_is_stream(),
-        _ => false,
+    let entry = crate::task::scheduler::current_fd_get(fd).ok_or(EBADF)?;
+    match entry.kind {
+        FdKind::None | FdKind::LinuxPath { .. } => Err(EBADF),
+        FdKind::PtySlave { pty_id } => match crate::ipc::pty::slave_terminal(pty_id) {
+            Some(true) => Ok(()),
+            Some(false) => Err(ENOTTY),
+            None => Err(EIO),
+        },
+        FdKind::UnixPty { .. } => Ok(()),
+        FdKind::Tty if !crate::task::scheduler::current_tty_is_stream() => Ok(()),
+        _ => Err(ENOTTY),
     }
 }
 

@@ -137,6 +137,7 @@ impl Widget for Control {
 }
 
 impl Control {
+    pub fn set_capture_tab(&self, _enabled: bool) -> bool { false }
     pub fn insert_textfield_char(&self, _ch: char) -> bool { false }
     pub fn from_id(id: u32) -> Self {
         Control { id }
@@ -518,6 +519,9 @@ pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 /// Exclude helper surfaces from the Dock without changing their focus or rendering.
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
+/// F10 goes to the program. The menu bar is on Alt+F10 instead. Set by the host
+/// of a window with CMD_SET_TASK_FRAME, since creation passes only 16 bits.
+pub const WIN_FLAG_OWN_F10: u32 = 0x20000;
 
 // ── TextField ────────────────────────────────────────────────────────────────
 
@@ -539,7 +543,6 @@ impl Widget for TextField {
 }
 
 impl TextField {
-    pub fn set_capture_tab(&self, _enabled: bool) -> bool { false }
     pub fn new() -> Self {
         TextField {
             ctrl: Control { id: next_id() },
@@ -602,6 +605,7 @@ impl Widget for Checkbox {
 }
 
 impl Checkbox {
+    pub fn set_pass_enter(&self, _enabled: bool) -> bool { false }
     pub fn new(_label: &str) -> Self {
         Checkbox {
             ctrl: Control { id: next_id() },
@@ -918,6 +922,14 @@ impl ColorWell {
         self.ctrl.get_state()
     }
     pub fn on_color_selected(&self, _f: impl FnMut(&ColorSelectedEvent) + 'static) {}
+    pub fn on_color_chosen(&self, _title: &str, _palette: Palette, _f: impl Fn(u32) + 'static) {}
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Palette {
+    Strong,
+    Light,
+    All,
 }
 
 pub struct ColorSelectedEvent {

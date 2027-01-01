@@ -53,7 +53,7 @@ pub(super) fn transfer(id: u32, parts: &[(u64, u64)], write: bool, nonblock: boo
     if !write {
         let n = anon_pipe::read_with_mode(id, &mut buf, nonblock, true);
         if n == anon_pipe::INTERRUPTED {
-            return linux_err(EINTR);
+            return linux_err(ERESTARTSYS);
         }
         if n == u32::MAX {
             return linux_err(EAGAIN);
@@ -101,7 +101,7 @@ pub(super) fn transfer(id: u32, parts: &[(u64, u64)], write: bool, nonblock: boo
                         return written;
                     }
                     return match n {
-                        anon_pipe::INTERRUPTED => linux_err(EINTR),
+                        anon_pipe::INTERRUPTED => linux_err(ERESTARTSYS),
                         u32::MAX => linux_err(32), // EPIPE
                         0 => linux_err(EAGAIN),
                         _ => n as u64,

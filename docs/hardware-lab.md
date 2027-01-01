@@ -78,6 +78,15 @@ python3 scripts/lab/lab.py run build/lab-i915/start/job.json --on NAME --output 
 | 3 | `buffers` | Can a program map memory, copy it and wait for the card? | `CLIENT PASS`, all contents compared |
 | 4 | `programs` | Does 3D work? | Mesa names the card, and every pixel of a drawn picture is right |
 
+For a particular Intel chip, pass `--i915-chip 9B41` (P15s Gen 1)
+to `graphics.py` or to `direct.py` with `--programs`. Rebuild the Linux
+root first. The GLES client queries the render node of its EGL display,
+requires the lab node `/dev/dri/renderD128` and checks the DRM driver name
+and chipset ID on that node. Require `GLES device: /dev/dri/renderD128 i915 8086:9B41`
+before the Intel renderer and pixel results. The vendor is inferred from
+i915. If EGL cannot report the node, the check fails. The ID identifies
+the chip model, not an individual card or PCI slot.
+
 Every job also says which connectors have a monitor. With one, `picture:` tells
 how many pictures were shown in a second. Without a monitor the display part is
 only started, not tested. `desktop` then copies to a picture that no screen shows.
@@ -162,8 +171,11 @@ These lines in `System/logs/system.log` tell how far it came:
 
 With `--programs build/lab-root` the image also runs `buffers` and `programs` from
 the table above, about a minute after the start. Their results are in
-`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4096 pixels
-wrong` means that the card has drawn correctly. The model draws nothing, so the
+`System/var/lxe/rootfs/graphics-test.log` on the disk. `GLES picture: 0 of 4032 pixels
+wrong, error 0` checks the green triangle and blue background. The 64 pixels
+on the shared diagonal are excluded. Rebuild the lab root with
+`tests/lab/linux_root.py` before using the updated check. Confirm the
+expected hardware renderer and successful device release in the same run. The model draws nothing, so the
 last line is `CLIENT FAIL 1` there: rehearse with `no_monitor.py --programs`, which
 shows these lines. Mesa runs as a Linux program in this test. It shows that the
 driver works, not that programs of anyOS have 3D.

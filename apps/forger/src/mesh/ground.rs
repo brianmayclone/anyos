@@ -16,6 +16,9 @@ const TILE: f32 = 0.0007;
 /// the shape of the face counts, not the direction its light comes from.
 const FROM_X: f32 = 4.0;
 const FROM_Z: f32 = 8.0;
+/// How much shorter a normal is without any sun, and at the tip of a bough, see
+/// `foliage::sway`. The lengths above have to stay apart.
+pub(super) const SHORT: f32 = 0.2;
 
 pub(super) fn leaning(corners: [[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
     let [a, b, c] = corners;
@@ -26,6 +29,93 @@ pub(super) fn leaning(corners: [[f32; 3]; 3], normal: [f32; 3]) -> [f32; 3] {
 /// The same for an upright side of a cell.
 fn upright(face: usize) -> [f32; 3] {
     scale(FACE_NORMALS[face], if face < 4 { FROM_X } else { FROM_Z })
+}
+
+/// What a corner of a face says that shows its own tile wherever it looks. The
+/// shader makes rock of all that is steep, which is right for a cliff and
+/// wrong for the wall of a pit. Its tile lies as on any other block.
+fn plain(out: &mut Vec<f32>, at: [f32; 3], tile: block::Id, light: f32, face: usize) {
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    push_vertex(out, at, ((u0 + u1) * 0.5, (v0 + v1) * 0.5), light, FACE_NORMALS[face], 0.0);
+}
+
+/// How far grass hangs over the edge of a pit.
+const FRINGE: f32 = 0.34;
+
+/// Grass along the upper edge of a wall, which may slope. The points are its
+/// ends from left to right, and no part of it hangs below `floor`.
+fn fringe(out: &mut Vec<f32>, ends: [[f32; 3]; 2], floor: f32, light: f32, face: usize) {
+    let (u0, v0, u1, v1) = textures::block_uv(textures::GRASS_BANK);
+    for (k, up) in [(0, false), (1, true), (0, true), (0, false), (1, false), (1, true)] {
+        let deep = if up { 0.0 } else { FRINGE.min(ends[k][1] - floor).max(0.0) };
+        // It starts right at the edge and hangs down in front of the soil.
+        let [x, y, z] = [0, 1, 2].map(|i| ends[k][i] + FACE_NORMALS[face][i] * deep * 0.035);
+        push_vertex(out, [x, y - deep, z], (-[u0, u1][k], v0 + (v1 - v0) * deep), light, FACE_NORMALS[face], 0.0);
+    }
+}
+
+/// The soil below the grass of a wall, and whether some hangs over it.
+fn soil(tile: block::Id) -> (block::Id, bool) {
+    if tile == textures::GRASS_BANK { (block::DIRT, true) } else { (tile, false) }
+}
+
+/// A corner of a face from above, with its place on the tile and its share of
+/// the other material.
+#[derive(Clone, Copy)]
+struct Point {
+    at: [f32; 3],
+    spot: [f32; 2],
+    light: f32,
+    normal: [f32; 3],
+    share: f32,
+}
+
+impl Point {
+    fn between(a: &Self, b: &Self, k: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        Self {
+            at: [0, 1, 2].map(|i| mix(a.at[i], b.at[i])),
+            spot: [0, 1].map(|i| mix(a.spot[i], b.spot[i])),
+            light: mix(a.light, b.light),
+            normal: [0, 1, 2].map(|i| mix(a.normal[i], b.normal[i])),
+            share: mix(a.share, b.share),
+        }
+    }
+
+    fn push(&self, out: &mut Vec<f32>, tile: block::Id, mark: f32) {
+        let (u0, v0, u1, v1) = textures::block_uv(tile);
+        // Negative values carry their own place on the tile.
+        push_vertex(out, self.at, (-(u0 + (u1 - u0) * self.spot[0]), v0 + (v1 - v0) * self.spot[1]), self.light, self.normal, mark);
+    }
+}
+
+/// A triangle cut where one material has as much of it as the other. Each part
+/// shows only its own, so their border does not follow the cells.
+fn halves(out: &mut Vec<f32>, corners: &[Point; 3], tiles: [block::Id; 2]) {
+    for (tile, side) in tiles.into_iter().zip([-1.0f32, 1.0]) {
+        // How far inside a corner lies. The border itself belongs to nobody.
+        let inside = |p: &Point| (p.share - 0.5) * side;
+        if corners.iter().all(|p| inside(p) <= 0.0001) && !(side < 0.0 && corners.iter().all(|p| inside(p) >= -0.0001)) {
+            continue;
+        }
+        let mut part = [corners[0]; 4];
+        let mut n = 0;
+        for i in 0..3 {
+            let (a, b) = (&corners[i], &corners[(i + 1) % 3]);
+            let (from, to) = (inside(a), inside(b));
+            if from >= 0.0 {
+                part[n] = *a;
+                n += 1;
+            }
+            if from * to < 0.0 {
+                part[n] = Point::between(a, b, from / (from - to));
+                n += 1;
+            }
+        }
+        for i in 1..n.max(1) - 1 {
+            [0, i, i + 1].into_iter().for_each(|k| part[k].push(out, tile, mark(tile, 0.0)));
+        }
+    }
 }
 
 pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
@@ -43,6 +133,12 @@ pub struct Ground {
     slopes: Vec<Option<Slope>>,
     /// Tiles of the columns from above, zero if somebody changed them.
     tiles: Vec<block::Id>,
+    /// Gravel that a volcano threw onto its own basalt.
+    ashes: Vec<bool>,
+    /// Nobody blends two materials, which needs a card for 3D.
+    bare: bool,
+    /// Lost sun of each point, see `sunny`. Empty where nobody asked for it.
+    shade: Vec<f32>,
     /// Cells of old paving level with the land, see `paving`.
     paved: Vec<Option<i32>>,
 }
@@ -73,6 +169,28 @@ pub(super) fn marked(u: f32, mark: f32) -> bool {
     u < 0.0 && mark > MARK * 0.99 && mark < 0.085
 }
 
+/// How much of a column is black: cinders on a volcano are half of basalt, so
+/// they lie on its slopes as ragged fields and not as pale sand.
+pub(super) fn black(tile: block::Id, ashes: bool) -> f32 {
+    if tile == block::BASALT { 1.0 } else if ashes { 0.55 } else { 0.0 }
+}
+
+/// Whether two materials are the rock and the cinders of a volcano.
+pub(super) fn volcanic(a: block::Id, b: block::Id) -> bool {
+    matches!((a, b), (block::BASALT, block::GRAVEL) | (block::GRAVEL, block::BASALT))
+}
+
+/// A column that lies level, drawn as a slope is.
+fn level(cell: i32, ends: [Option<Corner>; 4]) -> Slope {
+    Slope { cell, corners: [cell as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(cell))) }
+}
+
+/// Whether a column of gravel meets cinders, or is some itself. Basalt takes
+/// part in its borders then, even if none lies open there.
+fn cinders(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize) -> bool {
+    tiles[(z + 1) * WIDE + x + 1] == block::GRAVEL && (0..9).any(|i| ashes[(z + i / 3) * WIDE + x + i % 3])
+}
+
 /// The other material that a column of the chunk touches most.
 fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
     let own = tiles[(z + 1) * WIDE + x + 1];
@@ -83,28 +201,34 @@ fn beside(tiles: &[block::Id], x: usize, z: usize) -> Option<block::Id> {
 
 /// Whether more than one other material lies around a column, so that no
 /// single one can take part in all of its borders.
-fn crowded(tiles: &[block::Id], x: usize, z: usize) -> bool {
+fn crowded(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize) -> bool {
     let own = tiles[(z + 1) * WIDE + x + 1];
-    let mut others = (0..9).map(|i| tiles[(z + i / 3) * WIDE + x + i % 3]).filter(|&t| t != 0 && t != own);
+    let around = (0..9).map(|i| tiles[(z + i / 3) * WIDE + x + i % 3]);
+    let mut others = around.chain(cinders(tiles, ashes, x, z).then_some(block::BASALT)).filter(|&t| t != 0 && t != own);
     others.next().is_some_and(|first| others.any(|t| t != first))
 }
 
 /// Share of `other` at a corner of a column. Everybody who meets there and
 /// shows these two materials comes to the same border.
-fn share(tiles: &[block::Id], x: usize, z: usize, corner: usize, other: block::Id) -> f32 {
+fn share(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize, corner: usize, other: block::Id) -> f32 {
     let own = tiles[(z + 1) * WIDE + x + 1];
     if other == own {
         return 0.0;
     }
-    let four = [0, 1, WIDE, WIDE + 1].map(|d| tiles[(z + corner / 2) * WIDE + x + corner % 2 + d]);
-    let count = |id| four.iter().filter(|&&t| t == id).count() as f32;
-    count(other) / (count(own) + count(other))
+    let four = [0, 1, WIDE, WIDE + 1].map(|d| (z + corner / 2) * WIDE + x + corner % 2 + d);
+    let count = |id| four.iter().filter(|&&i| tiles[i] == id).count() as f32;
+    let both = count(own) + count(other);
+    if volcanic(own, other) {
+        let dark = four.iter().map(|&i| black(tiles[i], ashes[i])).sum::<f32>() / both;
+        return if other == block::BASALT { dark } else { 1.0 - dark };
+    }
+    count(other) / both
 }
 
 /// The border of a column towards the one beside it: the material it runs
 /// into, and its share at both ends. The column over there comes to the same
 /// answer. The edge goes from one corner to another.
-fn border(tiles: &[block::Id], x: usize, z: usize, [a, b]: [usize; 2]) -> (block::Id, [f32; 2]) {
+fn border(tiles: &[block::Id], ashes: &[bool], x: usize, z: usize, [a, b]: [usize; 2]) -> (block::Id, [f32; 2]) {
     let own = tiles[(z + 1) * WIDE + x + 1];
     // The four columns that meet at a corner of this one.
     let four = |k: usize| [0, 1, WIDE, WIDE + 1].map(|d| tiles[(z + k / 2) * WIDE + x + k % 2 + d]);
@@ -120,9 +244,10 @@ fn border(tiles: &[block::Id], x: usize, z: usize, [a, b]: [usize; 2]) -> (block
         near
     } else {
         let six = || four(a).into_iter().chain(four(b)).filter(|&t| t != 0 && t != own);
-        six().max_by_key(|&t| (six().filter(|&o| o == t).count(), t)).unwrap_or(own)
+        let rest = if cinders(tiles, ashes, x, z) { block::BASALT } else { own };
+        six().max_by_key(|&t| (six().filter(|&o| o == t).count(), t)).unwrap_or(rest)
     };
-    (other, [a, b].map(|k| share(tiles, x, z, k, other)))
+    (other, [a, b].map(|k| share(tiles, ashes, x, z, k, other)))
 }
 
 /// Sand, and what it turns into where it is steep.
@@ -180,6 +305,26 @@ fn ends(face: usize) -> (usize, usize) {
     }
 }
 
+/// A cactus that somebody built into something is a block. Its sides go on down
+/// to where the slope begins.
+fn socket(world: &World, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope) {
+    if world.get_block(x, y, z) != block::CACTUS || super::cactus::column(world, super::cactus::top(world, [x, y, z])).is_some() {
+        return;
+    }
+    let tile = textures::face_block_id(block::CACTUS, textures::Face::North);
+    for face in 2..6 {
+        let (left, right) = ends(face);
+        let foot = |k: usize| slope.corners[k].min(y as f32);
+        if foot(left).min(foot(right)) > y as f32 - 0.001 {
+            continue;
+        }
+        for (k, up) in [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)] {
+            let high = if up { y as f32 } else { foot(k) };
+            plain(out, [(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+        }
+    }
+}
+
 impl Ground {
     pub fn new(world: &World, cx: i32, cz: i32) -> Self {
         let from = [cx * 16, cz * 16];
@@ -210,16 +355,81 @@ impl Ground {
                 columns[i].cell().or(paved[i]).map_or(0, |y| textures::face_block_id(world.get_block(x, y, z), textures::Face::Top))
             })
             .collect();
+        let ashes: Vec<bool> = (0..WIDE * WIDE)
+            .map(|i| {
+                let (x, z) = (from[0] + (i % WIDE) as i32 - 1, from[1] + (i / WIDE) as i32 - 1);
+                tiles[i] == block::GRAVEL && columns[i].cell().is_some_and(|y| world.get_block(x, y - 1, z) == block::BASALT)
+            })
+            .collect();
         let slopes = (0..256)
             .map(|i| {
                 let (x, z) = (i % 16, i / 16);
                 let own = columns[(z + 1) * WIDE + x + 1].cell()?;
                 let ends = [0, 1, 17, 18].map(|k| corners[z * 17 + x + k].0);
-                let level = || Slope { cell: own, corners: [own as f32 + 1.0; 4], shared: ends.map(|c| c.is_some_and(|c| c.joins(own))) };
-                Slope::new(own, ends).or_else(|| beside(&tiles, x, z).map(|_| level()))
+                Slope::new(own, ends).or_else(|| (cinders(&tiles, &ashes, x, z) || beside(&tiles, x, z).is_some()).then(|| level(own, ends)))
             })
             .collect();
-        Self { from, columns, corners, slopes, tiles, paved }
+        Self { from, columns, corners, slopes, tiles, ashes, bare: false, shade: Vec::new(), paved }
+    }
+
+    /// Without a card for 3D cinders are basalt too. It is darker where none
+    /// lie, with soft borders, and level rock like its slopes.
+    pub fn unblended(mut self, bare: bool) -> Self {
+        self.bare = bare;
+        for i in (0..256).filter(|_| bare) {
+            let at = (i / 16 + 1) * WIDE + i % 16 + 1;
+            if let (None, block::BASALT, Some(cell)) = (&self.slopes[i], self.tiles[at], self.columns[at].cell()) {
+                self.slopes[i] = Some(level(cell, [0, 1, 17, 18].map(|k| self.corners[i / 16 * 17 + i % 16 + k].0)));
+            }
+        }
+        self
+    }
+
+    /// Tell the shader where snow stays longer. Level ground in the shade shows
+    /// its corners like a slope. Without a card for 3D nothing reads it.
+    pub fn shaded(mut self, world: &World) -> Self {
+        if self.bare {
+            return self;
+        }
+        self.shade = super::sunny::shade(world, self.from[0] >> 4, self.from[1] >> 4);
+        (0..17 * 17).filter(|&i| self.shade[i] > 0.0 && self.patched(world, i)).collect::<Vec<_>>().into_iter().for_each(|i| self.shade[i] = 0.0);
+        for i in 0..256 {
+            let ends = [0, 1, 17, 18].map(|k| i / 16 * 17 + i % 16 + k);
+            if self.slopes[i].is_none() && ends.iter().any(|&k| self.shade[k] > 0.0) {
+                self.slopes[i] = self.cell(i % 16, i / 16).map(|cell| level(cell, ends.map(|k| self.corners[k].0)));
+            }
+        }
+        self
+    }
+
+    /// Whether land meets the same material level with it that somebody laid.
+    /// That shows no shade, which would end there like a tile.
+    fn patched(&self, world: &World, point: usize) -> bool {
+        let four = [0, 1, WIDE, WIDE + 1].map(|k| point / 17 * WIDE + point % 17 + k);
+        four.iter().filter(|&&k| self.columns[k] == Column::Cut).any(|&k| {
+            let (x, z) = (self.from[0] + (k % WIDE) as i32 - 1, self.from[1] + (k / WIDE) as i32 - 1);
+            four.iter().any(|&own| {
+                self.columns[own].cell().is_some_and(|y| {
+                    self.tiles[own] == textures::face_block_id(world.get_block(x, y, z), textures::Face::Top) && !block::is_solid(world.get_block(x, y + 1, z))
+                })
+            })
+        })
+    }
+
+    /// Normal of a point, shorter the more it lies in the shade.
+    fn dim(&self, point: usize) -> [f32; 3] {
+        let normal = self.corners[point].1;
+        self.shade.get(point).map_or(normal, |s| scale(normal, 1.0 - SHORT * s))
+    }
+
+    /// The tile of a face from above, and how light it is at each corner.
+    fn shade(&self, cell: MaskCell, x: usize, z: usize) -> (block::Id, [f32; 4]) {
+        let light = FACE_LIGHT[0] * cell.sky();
+        if !self.bare || cell.tex_id != block::BASALT && !self.ashes(x, z) {
+            return (cell.tex_id, [light; 4]);
+        }
+        let ashes = |k: usize| [0, 1, WIDE, WIDE + 1].iter().filter(|&d| self.ashes[(z + k / 2) * WIDE + x + k % 2 + d]).count();
+        (block::BASALT, [0, 1, 2, 3].map(|k| light * (0.6 + ashes(k) as f32 * 0.1)))
     }
 
     /// From afar paving is a block like any other.
@@ -232,15 +442,16 @@ impl Ground {
         self
     }
 
-    /// The ground below trunks, whose foot does not cover it.
+    /// The ground below trunks and cacti, whose foot does not cover it.
     pub fn below_trees(&self, world: &World, out: &mut Vec<f32>) {
         for (i, slope) in self.slopes.iter().enumerate() {
             let Some(slope) = slope else { continue };
             let (x, z) = (self.from[0] + i as i32 % 16, self.from[1] + i as i32 / 16);
-            if world.get_block(x, slope.cell + 1, z) == block::WOOD_LOG {
+            if matches!(world.get_block(x, slope.cell + 1, z), block::WOOD_LOG | block::CACTUS) {
                 let id = world.get_block(x, slope.cell, z);
                 let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, shelter: super::shelter::Shelter::Open, exact: true };
                 self.top(out, x, z, slope, cell);
+                socket(world, out, [x, slope.cell + 1, z], slope);
             }
         }
     }
@@ -265,15 +476,42 @@ impl Ground {
                 if beside != Column::Cut || !world.is_solid(nx, y, nz) || world.is_solid(nx, y + 1, nz) {
                     continue;
                 }
-                let tile = textures::face_block_id(world.get_block(x, y, z), textures::Face::North);
-                let (u0, v0, u1, v1) = textures::block_uv(tile);
-                let point = |k: usize, up: bool| {
+                let (tile, green) = soil(textures::face_block_id(world.get_block(x, y, z), textures::Face::North));
+                if green {
+                    fringe(out, [left, right].map(|k| [(x + k as i32 % 2) as f32, slope.corners[k].max(floor), (z + k as i32 / 2) as f32]), floor, FACE_LIGHT[face], face);
+                }
+                for (k, up) in [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)] {
                     let high = if up { slope.corners[k].max(floor) } else { floor };
-                    ([(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], v1 + (v0 - v1) * (high - floor).min(1.0))
-                };
-                for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
-                    let (at, v) = point(k, up);
-                    push_vertex(out, at, (-u, v), FACE_LIGHT[face], upright(face), mark(tile, 0.0));
+                    plain(out, [(x + k as i32 % 2) as f32, high, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                }
+            }
+        }
+    }
+
+    /// The foot of a wall, where the land beside it sinks below the cells that
+    /// hide it.
+    pub fn feet(&self, world: &World, out: &mut Vec<f32>) {
+        for i in 0..256usize {
+            let (cx, cz) = (i % 16, i / 16);
+            if self.columns[(cz + 1) * WIDE + cx + 1] != Column::Cut {
+                continue;
+            }
+            let (x, z) = (self.from[0] + cx as i32, self.from[1] + cz as i32);
+            for face in 2..6 {
+                let (dx, _, dz) = FACE_DIRS[face];
+                let Some(cell) = self.columns[(cz as i32 + dz + 1) as usize * WIDE + (cx as i32 + dx + 1) as usize].cell() else { continue };
+                let (left, right) = ends(face);
+                let heights = [left, right].map(|k| self.corners[(cz + k / 2) * 17 + cx + k % 2].0.and_then(|c| c.of(cell)).unwrap_or(cell as f32 + 1.0));
+                let mut y = cell;
+                while y > 0 && y as f32 + 1.0 > heights[0].min(heights[1]) + 0.001 {
+                    let id = world.get_block(x, y, z);
+                    if !block::is_transparent(id) && !block::is_transparent(world.get_block(x + dx, y, z + dz)) {
+                        let tile = textures::face_block_id(id, textures::Face::North);
+                        for (k, up) in [(left, 0), (right, 1), (left, 1), (left, 0), (right, 0), (right, 1)] {
+                            plain(out, [(x + k as i32 % 2) as f32, (y + up) as f32, (z + k as i32 / 2) as f32], tile, FACE_LIGHT[face], face);
+                        }
+                    }
+                    y -= 1;
                 }
             }
         }
@@ -287,6 +525,16 @@ impl Ground {
     /// Its material from above.
     pub fn tile(&self, x: usize, z: usize) -> block::Id {
         self.tiles[(z + 1) * WIDE + x + 1]
+    }
+
+    /// Whether it is cinders, see `black`.
+    pub fn ashes(&self, x: usize, z: usize) -> bool {
+        self.ashes[(z + 1) * WIDE + x + 1]
+    }
+
+    /// How many of the four columns around a point are under water.
+    pub fn wet(&self, x: usize, z: usize) -> usize {
+        [0, 1, WIDE, WIDE + 1].into_iter().filter(|k| matches!(self.columns[z * WIDE + x + k], Column::Wet(_))).count()
     }
 
     /// Height of the point at the low end of a column. `None` where the
@@ -331,58 +579,79 @@ impl Ground {
     }
 
     fn top(&self, out: &mut Vec<f32>, x: i32, z: i32, slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let first = ((z - self.from[1]) * 17 + x - self.from[0]) as usize;
-        let light = FACE_LIGHT[0] * cell.sky();
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
-        if crowded(&self.tiles, column, row) {
+        if crowded(&self.tiles, &self.ashes, column, row) {
             return self.fan(out, [x, z], slope, cell);
         }
-        let other = beside(&self.tiles, column, row).unwrap_or(cell.tex_id);
-        let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, column, row, k, other) });
+        let (tile, lights) = self.shade(cell, column, row);
+        let other = beside(&self.tiles, column, row).unwrap_or(if cinders(&self.tiles, &self.ashes, column, row) { block::BASALT } else { cell.tex_id });
+        let shares = [0, 1, 2, 3].map(|k| if other == cell.tex_id { 0.0 } else { share(&self.tiles, &self.ashes, column, row, k, other) });
+        // A single one among others would be lost, it keeps its middle.
+        if self.cuts(tile, other) && shares.iter().all(|s| *s > 0.5) {
+            return self.fan(out, [x, z], slope, cell);
+        }
         let order = if slope.split() { [0, 3, 1, 0, 2, 3] } else { [0, 2, 1, 1, 2, 3] };
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
-        for (i, k) in order.into_iter().enumerate() {
-            let (dx, dz) = (k % 2, k / 2);
-            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
-            let at = place(k);
-            // Negative values carry their own place on the tile.
-            let uv = (-[u0, u1][dx], [v0, v1][dz]);
-            push_vertex(out, at, uv, light, leaning(face, self.corners[first + dx + dz * 17].1), mark(other, shares[k]));
+        for three in order.chunks_exact(3) {
+            let three = [three[0], three[1], three[2]];
+            let face = three.map(place);
+            self.face(out, three.map(|k| Point {
+                at: place(k),
+                spot: [k % 2, k / 2].map(|v| v as f32),
+                light: lights[k],
+                normal: leaning(face, self.dim(first + k % 2 + k / 2 * 17)),
+                share: shares[k],
+            }), tile, other);
         }
+    }
+
+    /// Whether two materials meet in a cut: without a card for 3D the shader
+    /// does not blend them. Volcanoes do it with light, see `shade`.
+    fn cuts(&self, tile: block::Id, other: block::Id) -> bool {
+        self.bare && other != tile && tile != block::BASALT && other != block::BASALT
+    }
+
+    /// One face from above that runs into another material.
+    fn face(&self, out: &mut Vec<f32>, corners: [Point; 3], tile: block::Id, other: block::Id) {
+        if self.cuts(tile, other) && corners.iter().any(|p| p.share > 0.5) {
+            return halves(out, &corners, [tile, other]);
+        }
+        corners.iter().for_each(|p| p.push(out, tile, mark(other, p.share)));
     }
 
     /// The top of a column that touches several materials: a triangle to
     /// every side, each runs into what lies there. They keep to the two
     /// planes of the slope, the middle lies on its fold.
     fn fan(&self, out: &mut Vec<f32>, [x, z]: [i32; 2], slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let (column, row) = ((x - self.from[0]) as usize, (z - self.from[1]) as usize);
-        let light = FACE_LIGHT[0] * cell.sky();
-        let normal = |k: usize| self.corners[(row + k / 2) * 17 + column + k % 2].1;
+        let (tile, lights) = self.shade(cell, column, row);
+        let light = lights.iter().sum::<f32>() * 0.25;
+        let normal = |k: usize| self.dim((row + k / 2) * 17 + column + k % 2);
         let place = |k: usize| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32];
         let fold = if slope.split() { [0, 3] } else { [1, 2] };
         let half = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) * 0.5);
-        let (middle, up) = (half(place(fold[0]), place(fold[1])), normalize(half(normal(fold[0]), normal(fold[1]))));
+        let (middle, up) = (half(place(fold[0]), place(fold[1])), {
+            // The mean of two directions is shorter, and that would be shade.
+            let [a, b] = fold.map(normal);
+            scale(normalize(half(normalize(a), normalize(b))), (length(a) + length(b)) * 0.5)
+        });
         for [a, b] in [[3, 1], [1, 0], [0, 2], [2, 3]] {
-            let (other, shares) = border(&self.tiles, column, row, [a, b]);
+            let (other, shares) = border(&self.tiles, &self.ashes, column, row, [a, b]);
             let face = [middle, place(a), place(b)];
-            push_vertex(out, middle, (-(u0 + u1) * 0.5, (v0 + v1) * 0.5), light, leaning(face, up), mark(other, 0.0));
-            for (k, share) in [(a, shares[0]), (b, shares[1])] {
-                push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, normal(k)), mark(other, share));
-            }
+            let corner = |k: usize, share: f32| Point { at: place(k), spot: [k % 2, k / 2].map(|v| v as f32), light: lights[k], normal: leaning(face, normal(k)), share };
+            let middle = Point { at: middle, spot: [0.5; 2], light, normal: leaning(face, up), share: 0.0 };
+            self.face(out, [middle, corner(a, shares[0]), corner(b, shares[1])], tile, other);
         }
     }
 
     /// A level face of a cave, held below the slope above it.
     fn cut(&self, out: &mut Vec<f32>, [x, y, z]: [i32; 3], slope: &Slope, cell: MaskCell) {
-        let (u0, v0, u1, v1) = textures::block_uv(cell.tex_id);
         let light = FACE_LIGHT[cell.face] * 0.5;
         let place = |k: usize| [(x + k as i32 % 2) as f32, (y as f32).min(slope.corners[k] - 0.03), (z + k as i32 / 2) as f32];
         let order = if cell.face == 0 { [0, 2, 1, 1, 2, 3] } else { [0, 1, 2, 1, 3, 2] };
-        for (i, k) in order.into_iter().enumerate() {
-            let face = [0, 1, 2].map(|n| place(order[i / 3 * 3 + n]));
-            push_vertex(out, place(k), (-[u0, u1][k % 2], [v0, v1][k / 2]), light, leaning(face, FACE_NORMALS[cell.face]), mark(cell.tex_id, 0.0));
+        for k in order {
+            plain(out, place(k), cell.tex_id, light, cell.face);
         }
     }
 
@@ -401,17 +670,30 @@ impl Ground {
             return true;
         }
         let (low, light) = (y as f32, FACE_LIGHT[cell.face] * cell.sky());
-        let wall = Wall::new(world, [x, y, z], cell);
-        let (u0, v0, u1, v1) = textures::block_uv(wall.tile);
         let point = |k: usize, up: bool| {
             // The uppermost cell has its whole slope, others are cut off by it.
             let high = if y == slope.cell && !cave { slope.corners[k] } else { slope.corners[k].min(low + 1.0) };
             let tall = if up { high } else { low.min(high) };
             ([(x + k as i32 % 2) as f32, tall, (z + k as i32 / 2) as f32], (tall - low).clamp(0.0, 1.0))
         };
-        for (k, u, up) in [(left, u0, false), (right, u1, true), (left, u0, true), (left, u0, false), (right, u1, false), (right, u1, true)] {
+        let order = [(left, false), (right, true), (left, true), (left, false), (right, false), (right, true)];
+        // Only where the land falls by itself its soil has slipped off.
+        if cave || matches!(self.columns[beside], Column::Cut | Column::Heap(_)) {
+            let (tile, green) = soil(cell.tex_id);
+            for (k, up) in order {
+                plain(out, point(k, up).0, tile, light, cell.face);
+            }
+            if green && y == slope.cell && !cave {
+                fringe(out, [left, right].map(|k| [(x + k as i32 % 2) as f32, slope.corners[k], (z + k as i32 / 2) as f32]), f32::MIN, light, cell.face);
+            }
+            return true;
+        }
+        let wall = Wall::new(world, [x, y, z], cell);
+        let (u0, v0, u1, v1) = textures::block_uv(wall.tile);
+        for (k, up) in order {
             let (at, tall) = point(k, up);
-            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(wall.other, wall.share(u == u1, tall)));
+            let u = if k == right { u1 } else { u0 };
+            push_vertex(out, at, (-u, v1 + (v0 - v1) * tall), light, upright(cell.face), mark(wall.other, wall.share(k == right, tall)));
         }
         true
     }

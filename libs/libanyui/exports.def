@@ -111,6 +111,15 @@ EXPORTS
     anyui_richtext_find
     anyui_richtext_count
     anyui_richtext_replace
+    anyui_richtext_set_rtf
+    anyui_richtext_get_rtf
+    anyui_richtext_set_lines
+    anyui_richtext_get_lines
+    anyui_richtext_get_selected
+    anyui_richtext_set_font_name
+    anyui_richtext_get_font_name
+    anyui_richtext_insert_table
+    anyui_richtext_pages
 anyui_autocomplete_set_suggestions
 anyui_combobox_set_items
 anyui_combobox_set_placeholder
@@ -362,3 +371,10 @@ anyui_marshal_set_text
     anyui_deferred_tab
     anyui_radiobutton_set_pass_enter
     anyui_datagrid_remap_selection
+    anyui_tabbar_set_busy
+    anyui_textfield_set_progress
+    anyui_tile_grid_set_options
+    anyui_tile_grid_set_picture
+    anyui_tile_grid_full_height
+    anyui_tile_grid_take_move
+    anyui_checkbox_set_pass_enter

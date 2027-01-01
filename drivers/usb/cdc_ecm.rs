@@ -7,6 +7,8 @@
 use super::{ControllerType, SetupPacket, UsbDevice, UsbInterface, UsbSpeed};
 pub(super) mod layout;
 mod ncm;
+mod refresh;
+use refresh::Refresh;
 mod rndis;
 mod vendor;
 use crate::memory::{address::PhysAddr, physical, physmap};
@@ -496,20 +498,28 @@ fn ecm_get_mac() -> [u8; 6] {
 
 /// Only the first ECM function supplies both RX and TX to the network
 /// stack. Do not mix frames from other USB ports into a PCI adapter.
-fn refresh_vendor() {
+/// Let a pending OHCI receive finish before the next PHY control sequence.
+/// The OHCI controller of QEMU has one buffer for all endpoints and writes a
+/// control request over a receive that waits in it. Real ones do not.
+fn refresh_vendor() -> Refresh {
     use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
     let (bus, old, tag) = {
         let mut devs = CDC_ECM_DEVICES.lock();
         let Some(dev) = devs.first_mut() else {
-            return;
+            return Refresh::Later;
         };
         let Some(link) = dev.vendor.as_mut() else {
-            return;
+            return Refresh::Later;
         };
-        if link.checking
-            || (timer_current_ticks().wrapping_sub(link.last) as u64) < timer_frequency_hz() / 2
-        {
-            return;
+        if link.checking {
+            return Refresh::Later;
+        }
+        let decision = refresh::schedule(link.last, timer_current_ticks(), timer_frequency_hz(), || {
+            dev.controller == ControllerType::Ohci
+                && super::ohci::bulk_in_pending(dev.usb_addr, dev.ep_bulk_in)
+        });
+        if decision != Refresh::Now {
+            return decision;
         }
         link.checking = true;
         (link.bus, link.media, dev.rx_bounce_phys)
@@ -529,6 +539,7 @@ fn refresh_vendor() {
         link.last = timer_current_ticks();
         link.checking = false;
     }
+    Refresh::Now
 }
 
 fn send_vendor_queue() {
@@ -593,7 +604,7 @@ pub fn poll_all() -> bool {
     if !in_use() {
         return false;
     }
-    refresh_vendor();
+    let refresh = refresh_vendor();
     send_vendor_queue();
     let mut devs = CDC_ECM_DEVICES.lock();
     if let Some(dev) = devs.first_mut() {
@@ -601,6 +612,13 @@ pub fn poll_all() -> bool {
             .vendor
             .as_ref()
             .is_some_and(|link| !link.pending.is_empty());
+        // Leave the pipe alone until the next link check. Polling it here
+        // could rearm a transfer that finished just after refresh_vendor.
+        match refresh {
+            Refresh::Drain => return true,
+            Refresh::Wait => return pending,
+            Refresh::Later | Refresh::Now => {}
+        }
         // Try to receive up to one frame per poll cycle
         let limit = dev.ncm.as_ref().map_or(4096, |ncm| ncm.input);
         let rx = unsafe { core::slice::from_raw_parts_mut(dma_ptr(dev.rx_bounce_phys), limit) };

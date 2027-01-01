@@ -100,7 +100,8 @@ PRIVATE @interface MXEUndoProxy : NSProxy { @public NSUndoManager *manager; id t
         if (g->name && !outer->name) outer->name = [g->name copy];
     } else {
         _automatic = NO;
-        if ([g->actions count]) {
+        _changed = [g->actions count] != 0;
+        if (_changed) {
             NSMutableArray *to = _state == UNDOING ? _redo : _undo;
             [to addObject:g];
             if (_limit && [to count] > _limit) [to removeObjectsInRange:NSMakeRange(0, [to count] - _limit)];
@@ -108,6 +109,14 @@ PRIVATE @interface MXEUndoProxy : NSProxy { @public NSUndoManager *manager; id t
     }
     [self _post:NSUndoManagerDidCloseUndoGroupNotification];
 }
+// For text views, which let one action grow while typing goes on, and for documents.
+- (BOOL)_endsWith:(id)object {
+    MXEUndoGroup *g = [_open count] ? [_open lastObject] : [_undo lastObject];
+    if (!g || _disabled) return NO;
+    MXEUndoAction *a = [g->actions lastObject];
+    return a && a->object == object;
+}
+- (BOOL)_closedChange { return _changed; }
 - (NSInteger)groupingLevel { return (NSInteger)[_open count]; }
 - (void)disableUndoRegistration { _disabled++; }
 - (void)enableUndoRegistration {

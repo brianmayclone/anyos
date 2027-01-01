@@ -34,19 +34,30 @@ pub mod ipc {
     pub fn gpu_direct_scanout(_: u32) -> bool {
         DIRECT.get()
     }
-    pub fn gpu_register_backbuffer(_: u64, _: u32) -> u32 {
-        1
+    thread_local!(pub static PAGE: std::cell::Cell<Option<u32>> = const {std::cell::Cell::new(None)});
+    thread_local!(pub static BUSY: std::cell::Cell<bool> = const {std::cell::Cell::new(false)});
+    pub fn gpu_register_backbuffer(ptr: u64, _: u32) -> u32 {
+        if ptr == 0 { PAGE.get().map_or(1, |p| p + 3) } else { 1 }
     }
     pub fn gpu_command(commands: &[[u32; 9]]) -> u32 {
         assert_eq!(commands.len(), 1);
-        BLITTER.get().unwrap()(commands[0])
+        let cmd = commands[0];
+        if cmd[0] == 7 {
+            assert_eq!(cmd, [7, 1 - PAGE.get().unwrap(), super::PITCH * 4, super::HEIGHT, 0,0,0,0,1]);
+            if BUSY.get() { return 0; }
+            PAGE.set(Some(cmd[1]));
+            return 1;
+        }
+        BLITTER.get().unwrap()(cmd)
     }
     pub fn gpu_vram_size() -> u32 {
         0
     }
 }
 pub mod display {
+    #[derive(Clone, Copy, Default)]
     pub struct Info {
+        pub mirror: bool,
         pub id: u32,
         pub current_w: u32,
         pub current_h: u32,
@@ -61,12 +72,17 @@ pub mod display {
         pub fn is_connected(&self) -> bool {
             true
         }
+        pub fn is_mirror(&self) -> bool {
+            self.mirror
+        }
     }
+    // What the kernel reports about the second screen.
+    thread_local!(pub static SECOND: std::cell::Cell<Option<Info>> = const {std::cell::Cell::new(None)});
     pub fn list(_: u32) -> Vec<Info> {
-        Vec::new()
+        SECOND.get().map_or(Vec::new(), |second| vec![Info::default(), second])
     }
     pub fn map_fb(_: u32) -> Option<Info> {
-        None
+        SECOND.get().filter(|second| !second.mirror)
     }
     pub fn get_rotation(_: u32) -> u32 {
         0
@@ -80,6 +96,8 @@ pub mod display {
 }
 #[path = "../system/compositor/compositor/src/compositor/mod.rs"]
 mod compositor;
+#[path = "../system/compositor/compositor/src/desktop/snap_zones.rs"]
+mod snap_zones;
 use compositor::{Compositor, Rect};
 const WIDTH: u32 = 131;
 const PITCH: u32 = 141;
@@ -118,6 +136,7 @@ fn paint(
 /// full repaint with the same layers and no cached content.
 fn assert_frame(fb: &[u32], c: &mut Compositor) {
     c.compose();
+    c.finish_scanout();
     let mut full = vec![SENTINEL; (PITCH * HEIGHT) as usize];
     let mut reference = Compositor::new(full.as_mut_ptr(), WIDTH, HEIGHT, PITCH * 4);
     for l in &c.layers {
@@ -179,7 +198,9 @@ fn moving_overlapping_windows_and_drag_across_an_edge() {
             eprintln!("blur={blur}, double={double_buffer}");
             let (fb, mut c) = scene();
             if double_buffer {
-                c.enable_double_buffer();
+                ipc::PAGE.set(Some(0));
+                c.try_enable_gmr();
+                assert!(c.hw_double_buffer);
             }
             let lower = paint(&mut c, -20, 6, 40, 25, 0xff109acf, true, 0);
             let upper = paint(&mut c, 26, 12, 100, 75, 0x70ba2005, true, blur);
@@ -296,6 +317,12 @@ fn windows_keep_a_usable_size() {
 
 #[test]
 fn dock_margins_and_automatic_placement() {
+    // A window of 1400 x 900 points opens at every scaling, also on a small screen.
+    for scale in [100, 125, 150, 200, 300] {
+        assert!(work_area::largest(1280, scale) >= 1400 * scale / 100);
+        assert!(work_area::largest(800, scale) >= 900 * scale / 100);
+    }
+    assert_eq!(work_area::largest(1280, 100), 2560);
     let bottom = work_area::primary(1024, 768, 25, 0, 74);
     let placed = work_area::place(bottom, (62, 32), 900, 728, true);
     assert_eq!(
@@ -370,7 +397,7 @@ fn live_firmware_scanout_preserves_wc_blit_and_skips_empty_notifications() {
     c.flush_cursor_region(&Rect::new(1, 1, 20, 20));
     assert!(c.gpu_cmds.is_empty());
     assert!(!c.vram_dirty);
-    assert!(c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0));
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
     assert!(!c.live_scanout);
     c.damage_all();
     c.compose();
@@ -642,6 +669,39 @@ fn secondary_scanout_follows_changes_the_primary_does_not_show() {
     c.compose();
     c.render_secondary_outputs();
     assert_eq!(display::FLUSHED.get(), sent);
+}
+
+#[test]
+fn secondary_scanout_moves_to_its_new_image_after_mirroring() {
+    let (_fb, mut c) = scene();
+    let mut old = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    c.outputs.push(beside(&mut old, 0));
+    c.damage_all();
+    c.compose();
+    c.render_secondary_outputs();
+    assert_ne!(old[0], SENTINEL);
+
+    // A mirror keeps what it had.
+    let mut second = display::Info { id: 1, mirror: true, ..Default::default() };
+    display::SECOND.set(Some(second));
+    assert!(c.refresh_outputs().is_empty());
+    assert_eq!(c.outputs[1].fb_ptr, old.as_mut_ptr());
+
+    // Then it extends the desktop with another image of another size.
+    let (width, height, pitch) = (WIDTH - 30, HEIGHT - 20, PITCH - 30);
+    let mut new = vec![SENTINEL; (pitch * height) as usize];
+    second = display::Info { id: 1, width, height, pitch: pitch * 4,
+        fb_addr: new.as_mut_ptr() as usize, ..Default::default() };
+    display::SECOND.set(Some(second));
+    old.fill(SENTINEL);
+    assert!(c.refresh_outputs().is_empty());
+    c.render_secondary_outputs();
+    assert!(old.iter().all(|&p| p == SENTINEL), "painted into the old image");
+    for row in new.chunks_exact(pitch as usize) {
+        assert!(row[..width as usize].iter().all(|&p| p != SENTINEL));
+        assert!(row[width as usize..].iter().all(|&p| p == SENTINEL));
+    }
+    display::SECOND.set(None);
 }
 
 #[test]
@@ -971,4 +1031,161 @@ fn hidden_banners_stay_parked_and_dialogs_do_not_count_as_hidden() {
     // A dialog beyond the right edge after the desktop became smaller.
     assert!(!work_area::parked(Rect::new(1500, 900, 564, 300)));
     assert!(!work_area::parked(Rect::new(-20, 40, 564, 300)));
+}
+
+/// A layer that fades is as transparent on the second screen as on the first.
+#[test]
+fn secondary_scanout_draws_fading_layers() {
+    let (_primary, mut c) = scene();
+    let mut fb = vec![SENTINEL; (PITCH * HEIGHT) as usize];
+    c.outputs.push(beside(&mut fb, 0));
+    let id = paint(&mut c, WIDTH as i32 + 10, 10, 40, 30, 0xFFFFFFFF, false, 0);
+    let at = (20 * PITCH + 20) as usize;
+    let mut last = 0;
+    for opacity in [0, 90, 180, 255] {
+        c.set_layer_opacity(id, opacity);
+        c.compose();
+        c.render_secondary_outputs();
+        let red = fb[at] >> 16 & 255;
+        assert!(opacity == 0 || red > last, "{opacity}: {red} after {last}");
+        last = red;
+    }
+    assert_eq!(fb[at] & 0xFFFFFF, 0xFFFFFF);
+}
+
+#[test]
+fn a_layer_goes_directly_below_another_one() {
+    let (_fb, mut c) = scene();
+    let low = paint(&mut c, 10, 10, 30, 30, 0xFF0000FF, false, 0);
+    let high = paint(&mut c, 10, 10, 20, 30, 0xFF00FF00, false, 0);
+    let new = paint(&mut c, 10, 10, 30, 30, 0xFFFF0000, false, 0);
+    c.place_below(new, high);
+    c.compose();
+    let order: Vec<u32> = c.layers.iter().map(|l| l.id).collect();
+    assert_eq!(order[order.len() - 3..], [low, new, high]);
+    c.place_below(low, 9999);
+    assert_eq!(c.layers.last().unwrap().id, low);
+}
+
+#[test]
+fn zones_at_the_edges_of_every_screen() {
+    use snap_zones::{place, zone, Reach, Zone};
+    let reach = Reach { side: 20, top: 6, corner: 56 };
+    let (left, right) = (Rect::new(0, 0, 1600, 900), Rect::new(1600, 0, 1280, 800));
+    let alone = |at| zone(left, core::iter::empty(), at, reach);
+    assert_eq!(alone((0, 400)), Some(Zone::Left));
+    assert_eq!(alone((19, 400)), Some(Zone::Left));
+    assert_eq!(alone((20, 400)), None);
+    assert_eq!(alone((1599, 400)), Some(Zone::Right));
+    assert_eq!(alone((3, 10)), Some(Zone::TopLeft));
+    assert_eq!(alone((1599, 899)), Some(Zone::BottomRight));
+    assert_eq!(alone((800, 0)), Some(Zone::Full));
+    assert_eq!(alone((800, 899)), None);
+    // Between two screens is a way through.
+    let two = |screen, other, at| zone(screen, core::iter::once(other), at, reach);
+    assert_eq!(two(left, right, (1599, 400)), None);
+    assert_eq!(two(right, left, (1600, 400)), None);
+    assert_eq!(two(right, left, (2879, 400)), Some(Zone::Right));
+    // The second screen is lower. Beside it nothing is behind the edge.
+    assert_eq!(two(left, right, (1599, 850)), Some(Zone::BottomRight));
+
+    let area = Rect::new(0, 25, 1601, 801);
+    let parts = [Zone::TopLeft, Zone::TopRight, Zone::BottomLeft, Zone::BottomRight].map(|z| place(area, z));
+    for (i, a) in parts.iter().enumerate() {
+        assert!(area.fully_contains(a));
+        assert!(parts[i + 1..].iter().all(|b| a.intersect(b).is_none()));
+    }
+    assert_eq!(place(area, Zone::Full), area);
+}
+
+#[test]
+fn preview_pane_is_symmetric_and_reaches_its_place() {
+    use snap_zones::{between, paint};
+    let (from, to) = (Rect::new(40, 60, 300, 200), Rect::new(6, 31, 788, 860));
+    assert_eq!(between(from, to, 0.0), from);
+    assert_eq!(between(from, to, 1.0), to);
+    for (w, h) in [(1, 1), (3, 9), (24, 24), (90, 61)] {
+        let mut pixels = vec![SENTINEL; (w * h) as usize];
+        paint(&mut pixels, (w, h), 10, 2, 0x40C8CCD4, 0xA6E4E6EA);
+        assert!(pixels.iter().all(|&p| p != SENTINEL));
+        for y in 0..h {
+            for x in 0..w {
+                let p = |x: u32, y: u32| pixels[(y * w + x) as usize];
+                assert_eq!(p(x, y), p(w - 1 - x, y));
+                assert_eq!(p(x, y), p(x, h - 1 - y));
+            }
+        }
+        if w == 90 {
+            assert_eq!(pixels[0] >> 24, 0);
+            assert_eq!(pixels[(30 * w) as usize], 0xA6E4E6EA);
+            assert_eq!(pixels[(30 * w + 45) as usize], 0x40C8CCD4);
+        }
+    }
+}
+
+#[test]
+fn window_pictures_shrink_without_losing_colour_or_leaving_the_source() {
+    use snap_zones::shrink;
+    let plain = vec![0xFF3C78B4u32; 90 * 61];
+    let ramp: Vec<u32> = (0..90 * 61).map(|i| 0xFF000000 | (i % 90) * 2).collect();
+    for to in [(90, 61), (89, 60), (45, 30), (7, 5), (1, 1), (200, 3)] {
+        let mut out = vec![SENTINEL; (to.0 * to.1) as usize];
+        shrink(&plain, (90, 61), &mut out, to);
+        assert!(out.iter().all(|&p| p == 0xFF3C78B4), "{to:?}");
+        shrink(&ramp, (90, 61), &mut out, to);
+        assert!(out[..to.0 as usize].windows(2).all(|p| p[0] <= p[1]), "{to:?}");
+    }
+    let mut same = vec![0; 90 * 61];
+    shrink(&ramp, (90, 61), &mut same, (90, 61));
+    assert!(same == ramp);
+    // A picture that does not fit its size is left alone.
+    let mut out = [SENTINEL; 4];
+    shrink(&plain[1..], (90, 61), &mut out, (2, 2));
+    assert_eq!(out, [SENTINEL; 4]);
+}
+
+#[test]
+fn scanout_requires_a_confirmed_page() {
+    let (fb, mut c) = scene();
+    ipc::PAGE.set(Some(1));
+    c.try_enable_gmr();
+    assert!(c.hw_double_buffer);
+    assert_eq!(c.current_page, 1);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(0));
+    ipc::BUSY.set(true);
+    paint(&mut c, 5, 6, 8, 9, 0xffaa8833, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(c.current_page, 0);
+    ipc::BUSY.set(false);
+    paint(&mut c, 40, 35, 7, 5, 0xffaabbcc, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(1));
+    ipc::PAGE.set(Some(0));
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
+    assert_eq!(c.current_page, 0);
+    assert!(!c.damage.is_empty());
+    assert_frame(&fb, &mut c);
+    ipc::PAGE.set(None);
+    c.resize_fb(WIDTH, HEIGHT, PITCH * 4, 0);
+    assert!(!c.hw_double_buffer);
+}
+
+#[test]
+fn cursor_is_published_with_the_frame_and_repaired_on_reuse() {
+    let (fb, mut c) = scene();
+    ipc::PAGE.set(Some(0));
+    c.try_enable_gmr();
+    assert!(c.compose());
+    c.back_buffer[0] = 0xffaa7733;
+    c.flush_cursor_region(&Rect::new(0, 0, 1, 1));
+    assert!(fb.iter().all(|&p| p == SENTINEL));
+    c.finish_scanout();
+    assert_eq!(ipc::PAGE.get(), Some(1));
+    assert_eq!(fb[(PITCH * HEIGHT) as usize], 0xffaa7733);
+    c.add_overlay_damage(Rect::new(0, 0, 1, 1));
+    assert_frame(&fb, &mut c);
+    paint(&mut c, 50, 40, 4, 3, 0xffaaaaee, false, 0);
+    assert_frame(&fb, &mut c);
+    assert_eq!(ipc::PAGE.get(), Some(1));
 }

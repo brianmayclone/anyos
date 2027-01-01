@@ -21,7 +21,7 @@ fn main() -> std::io::Result<()> {
     std::fs::write(folder.join(logo::FILE), logo::pack(&logo::both(&textures::generate_atlas())))?;
     // Every material on its own, a few at a time.
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::sync::Mutex::new(vec![[vec![], vec![]]; textures::TILE_COUNT]);
+    let done = std::sync::Mutex::new(vec![[const { Vec::new() }; store::KINDS]; textures::TILE_COUNT]);
     std::thread::scope(|s| {
         for _ in 0..THREADS {
             s.spawn(|| loop {
@@ -34,8 +34,8 @@ fn main() -> std::io::Result<()> {
             });
         }
     });
-    let [colors, slopes, coarse] = store::pack_layers(&done.into_inner().unwrap());
-    for (name, file) in store::LAYERS.into_iter().chain([store::COARSE]).zip([colors, slopes, coarse]) {
+    let files = store::pack_layers(&done.into_inner().unwrap());
+    for (name, file) in store::LAYERS.into_iter().chain([store::COARSE]).zip(files) {
         std::fs::write(folder.join(name), file)?;
     }
     Ok(())

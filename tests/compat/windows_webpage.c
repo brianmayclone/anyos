@@ -113,7 +113,11 @@ static U go(const W *url, const W *title, Variant *post, Variant *headers) {
     SysFreeString(text);
     return hr;
 }
+#ifdef LOCAL_FORWARD
+#define HOST L"http://10.0.2.100:8795"
+#else
 #define HOST L"http://10.0.2.2:8795"
+#endif
 
 void mainCRTStartup(void) {
     static const U class[4] = {0x8856f961, 0x11d0340a, 0xc0006ba9, 0xa205d74f},

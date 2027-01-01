@@ -6,8 +6,8 @@ use crate::kunit::TestContext;
 use crate::task::scheduler;
 use alloc::format;
 
-const OWNER: u16 = 41;
-const CALLER: u16 = 42;
+const OWNER: u16 = 1041;
+const CALLER: u16 = 1042;
 const WRITE: FileFlags = FileFlags { write: true, ..FileFlags::READ_ONLY };
 const CREATE: FileFlags = FileFlags { create: true, ..WRITE };
 
@@ -71,6 +71,8 @@ fn homes() -> Result<bool, FsError> {
         ("half", 0, 0xF00, (OWNER, 0xF00)),
         ("owned", CALLER, 0xFFF, (CALLER, 0xFFF)),
         ("custom", 0, 0xF11, (0, 0xF11)),
+        ("grouped", OWNER, 0xFF0, (OWNER, 0xF00)),
+        ("grouped-other", CALLER, 0xFF0, (CALLER, 0xFF0)),
     ] {
         let path = format!("{MOUNT}/{name}");
         mkdir(&path)?;
@@ -81,6 +83,12 @@ fn homes() -> Result<bool, FsError> {
             let st = lstat(&path)?;
             right &= (st.uid, st.mode) == after;
         }
+    }
+    let new = format!("{MOUNT}/new-account");
+    crate::task::users::make_home(&new, OWNER, OWNER);
+    for path in [&new, &format!("{new}/Documents")] {
+        let st = lstat(path)?;
+        right &= (st.uid, st.gid, st.mode) == (OWNER, OWNER, 0xF00);
     }
     Ok(right)
 }
@@ -213,24 +221,35 @@ fn volumes(tid: u32) -> Result<[bool; 4], FsError> {
 }
 
 /// A folder that everybody shares. What native programs create there without
-/// naming rights can only be changed by its owner.
+/// naming rights can only be changed by its owner. In a folder that others only
+/// pass through it is for its owner alone.
 fn shared_new(tid: u32) -> Result<bool, FsError> {
     let (sticky, plain) = (folder("shared-new", posix::encode(0o1777, true))?, folder("plain", 0xFFF)?);
+    let passage = folder("passage-new", posix::encode(0o711, true))?;
     let mut right = true;
-    for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF)] {
+    for (path, mode) in [(&sticky, 0xF11), (&plain, 0xFFF), (&passage, 0xF00)] {
         scheduler::set_thread_identity(tid, OWNER, OWNER);
         let (new, dir) = (format!("{path}/new"), format!("{path}/dir"));
         close(open(&new, CREATE)?)?;
         mkdir(&dir)?;
+        close(open(&format!("{dir}/inside"), CREATE)?)?;
         mkdir_with_mode(&format!("{path}/named"), Some(0xF33))?;
         right &= lstat(&new)?.mode == mode && lstat(&dir)?.mode == mode && lstat(&format!("{path}/named"))?.mode == 0xF33;
         scheduler::set_thread_identity(tid, CALLER, CALLER);
         let open_to_all = mode == 0xFFF;
-        right &= opens(&new, FileFlags::READ_ONLY).is_ok()
+        right &= mode == 0xF00 || opens(&format!("{dir}/inside"), WRITE).is_ok() == open_to_all;
+        right &= opens(&new, FileFlags::READ_ONLY).is_ok() == (mode != 0xF00)
             && opens(&new, WRITE).is_ok() == open_to_all
             && opens(&format!("{dir}/new"), CREATE).is_ok() == open_to_all
             && rename(&new, &format!("{path}/taken")).is_ok() == open_to_all;
     }
+    // The same for the packages that approved installations unpack
+    use crate::task::users::windows_setup::{GID, UID};
+    scheduler::set_thread_identity(tid, UID, GID);
+    let (dir, inside) = (format!("{sticky}/program"), format!("{sticky}/program/inside"));
+    mkdir(&dir)?;
+    close(open(&inside, CREATE)?)?;
+    right &= lstat(&dir)?.mode == 0xF11 && lstat(&inside)?.mode == 0xF11;
     scheduler::set_thread_identity(tid, 0, 0);
     Ok(right)
 }
@@ -306,7 +325,7 @@ pub(crate) fn test(ctx: &mut TestContext) {
         "a volume in a closed folder for others",
         "only the owner unmounts, the folder keeps its name",
         "where users may mount",
-        "new files in a folder that everybody shares",
+        "new files in a folder that everybody shares or passes through",
         "a folder that all accounts share",
     ];
     match on_test_volume(run) {

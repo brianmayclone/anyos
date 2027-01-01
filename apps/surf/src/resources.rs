@@ -10,6 +10,8 @@
 //! - SVG rasterisation and raster image decoding helpers for worker threads
 
 mod animated;
+mod frames;
+pub(crate) use frames::{claim_frame_source, queue_iframe_snapshots};
 pub(crate) use animated::refresh_animated_drawings;
 
 use alloc::string::String;
@@ -90,22 +92,7 @@ fn materialize_decoded_image_alias(
     let Some(source_src) = source_src else {
         return None;
     };
-    let Some((pixels, width, height)) = tab
-        .webview
-        .images
-        .get_ref(&source_src)
-        .map(|entry| (entry.pixels.clone(), entry.width, entry.height))
-    else {
-        return None;
-    };
-    let needs_layout = if tab.webview.is_ratio_only(&source_src) {
-        tab.webview.add_ratio_only_svg(src, pixels, width, height)
-    } else {
-        tab.webview.add_image_and_get_layout_effect(src, pixels, width, height)
-    };
-    let drawing = tab.webview.drawing(&source_src);
-    tab.webview.set_drawing(src, drawing);
-    Some(needs_layout)
+    tab.webview.share_image(&source_src, src)
 }
 
 fn mark_image_requested(tab_index: usize, request_key: &str, src: &str) -> bool {
@@ -1204,229 +1191,6 @@ pub(crate) fn queue_background_images(
     count
 }
 
-/// Advertising nests frames without end, and each one is a page.
-const MAX_NESTED_FRAMES: usize = 8;
-
-enum IframeSnapshotSource {
-    Url(crate::http::Url),
-    SrcDoc(String),
-}
-
-struct IframeSnapshotCandidate {
-    within: Vec<usize>,
-    node_id: usize,
-    src: String,
-    request_key: String,
-    source: IframeSnapshotSource,
-    width: u32,
-    height: u32,
-    runs_scripts: bool,
-    saves_files: bool,
-}
-
-pub(crate) fn queue_iframe_snapshots(base_url: &crate::http::Url, tab_index: usize) -> usize {
-    let generation = page_generation(tab_index);
-    let mut candidates: Vec<IframeSnapshotCandidate> = Vec::new();
-
-    {
-        let st = crate::state();
-        if tab_index >= st.tabs.len() {
-            return 0;
-        }
-        // Embedded pages can hold frames of their own.
-        let mut places = st.tabs[tab_index].webview.changed_embedded_pages();
-        places.insert(0, Vec::new());
-        let tab = &st.tabs[tab_index];
-        for within in places {
-        let Some(page) = tab.webview.embedded_page(&within) else { continue };
-        let Some(dom) = page.dom() else { continue };
-        let own_url = if within.is_empty() { None } else {
-            let nested = tab.requested_iframe_snapshots.iter().filter(|key| key.starts_with('/')).count();
-            if nested >= MAX_NESTED_FRAMES { break; }
-            match crate::http::parse_url(page.current_url()) {
-                Ok(url) => Some(url),
-                Err(_) => continue,
-            }
-        };
-        let document_base = crate::http::document_base(own_url.as_ref().unwrap_or(base_url), dom);
-        for node_id in 0..dom.nodes.len() {
-            if !matches!(dom.tag(node_id), Some(libwebview::dom::Tag::Iframe)) {
-                continue;
-            }
-
-            // Detached nodes are still in the arena. Wait for insertion before
-            // claiming the request key, otherwise completion can be discarded
-            // before a script appends the iframe's parent.
-            let mut ancestor = node_id;
-            for _ in 0..dom.nodes.len() {
-                let Some(parent) = dom.nodes.get(ancestor).and_then(|n| n.parent) else { break };
-                ancestor = parent;
-                if ancestor == 0 { break; }
-            }
-            if ancestor != 0 {
-                continue;
-            }
-
-            let srcdoc = dom.attr(node_id, "srcdoc").unwrap_or("").trim();
-            let src_attr = dom.attr(node_id, "src").unwrap_or("").trim();
-            let (source, src_label, request_key_suffix) = if !srcdoc.is_empty() {
-                (
-                    IframeSnapshotSource::SrcDoc(String::from(srcdoc)),
-                    String::from("about:srcdoc"),
-                    alloc::format!("srcdoc:{:016x}", fnv1a64(srcdoc)),
-                )
-            } else {
-                if src_attr.is_empty()
-                    || starts_with_ignore_case(src_attr, "about:")
-                    || starts_with_ignore_case(src_attr, "javascript:")
-                {
-                    continue;
-                }
-                let url = crate::http::resolve_url(&document_base, src_attr);
-                let formatted = crate::ui::format_url(&url);
-                (
-                    IframeSnapshotSource::Url(url),
-                    String::from(src_attr),
-                    formatted,
-                )
-            };
-            let request_key = if within.is_empty() {
-                alloc::format!("{}:{}", node_id, request_key_suffix)
-            } else {
-                if !srcdoc.is_empty() {
-                    continue;
-                }
-                alloc::format!("/{:?}{}:{}:{}", within, page.current_url(), node_id, request_key_suffix)
-            };
-            if tab
-                .requested_iframe_snapshots
-                .iter()
-                .any(|existing| existing == &request_key)
-                || candidates
-                    .iter()
-                    .any(|candidate| candidate.request_key == request_key)
-            {
-                continue;
-            }
-
-            let (mut w, mut h) = page
-                .node_bounds(node_id)
-                .map(|(_, _, w, h)| (w, h))
-                .unwrap_or((300, 150));
-            let (style_w, style_h) = iframe_style_dimensions(dom.attr(node_id, "style"));
-            if w <= 300 {
-                if let Some(style_w) = style_w {
-                    w = style_w;
-                }
-            }
-            if h <= 150 {
-                if let Some(style_h) = style_h {
-                    h = style_h;
-                }
-            }
-            if w <= 0 {
-                w = dom
-                    .attr(node_id, "width")
-                    .and_then(parse_pxish_i32)
-                    .unwrap_or(300);
-            }
-            if h <= 0 {
-                h = dom
-                    .attr(node_id, "height")
-                    .and_then(parse_pxish_i32)
-                    .unwrap_or(150);
-            }
-
-            candidates.push(IframeSnapshotCandidate {
-                within: within.clone(),
-                node_id,
-                src: src_label,
-                request_key,
-                source,
-                width: w.max(1).min(1920) as u32,
-                height: h.max(1).min(1200) as u32,
-                runs_scripts: libwebview::sandbox::runs_scripts(dom, node_id),
-                // Advertisements often lie in frames within frames.
-                saves_files: within.is_empty() && libwebview::sandbox::saves_files(dom, node_id),
-            });
-        }
-        }
-    }
-
-    if candidates.is_empty() {
-        return 0;
-    }
-
-    {
-        let st = crate::state();
-        if tab_index >= st.tabs.len() {
-            return 0;
-        }
-        for candidate in &candidates {
-            st.tabs[tab_index]
-                .requested_iframe_snapshots
-                .push(candidate.request_key.clone());
-        }
-    }
-
-    let mut submitted = 0usize;
-    let mut rendered_inline = 0usize;
-    for candidate in candidates {
-        match candidate.source {
-            IframeSnapshotSource::Url(url) => {
-                crate::net_worker::submit(crate::net_worker::FetchRequest::IframeSnapshot {
-                    tab_index,
-                    within: candidate.within,
-                    node_id: candidate.node_id,
-                    src: candidate.src,
-                    url,
-                    width: candidate.width,
-                    height: candidate.height,
-                    runs_scripts: candidate.runs_scripts,
-                    saves_files: candidate.saves_files,
-                    generation,
-                });
-                submitted += 1;
-            }
-            IframeSnapshotSource::SrcDoc(html) => {
-                if add_iframe_snapshot_from_html(
-                    tab_index,
-                    candidate.node_id,
-                    base_url,
-                    html.as_bytes(),
-                    "content-type: text/html; charset=utf-8",
-                    Vec::new(),
-                    Vec::new(),
-                    candidate.width,
-                    candidate.height,
-                    candidate.runs_scripts,
-                    generation,
-                ) {
-                    rendered_inline += 1;
-                }
-            }
-        }
-    }
-
-    if submitted > 0 {
-        crate::surf_log!(
-            "[surf] queued {} iframe snapshot request(s) for tab {}",
-            submitted,
-            tab_index
-        );
-        crate::ensure_net_poll_timer();
-    }
-    if rendered_inline > 0 {
-        crate::surf_log!(
-            "[surf] rendered {} inline iframe snapshot(s) for tab {}",
-            rendered_inline,
-            tab_index
-        );
-        crate::request_image_refresh(tab_index);
-    }
-    submitted + rendered_inline
-}
-
 pub(crate) fn add_iframe_snapshot_from_html(
     tab_index: usize,
     node_id: usize,
@@ -1440,17 +1204,14 @@ pub(crate) fn add_iframe_snapshot_from_html(
     runs_scripts: bool,
     generation: u32,
 ) -> bool {
-    {
-        let st = crate::state();
-        if tab_index >= st.tabs.len()
-            || !st.tabs[tab_index].load_state.generation_matches(generation)
-        {
-            return false;
-        }
-    }
+    let scale_percent = {
+        let tab = crate::state().tabs.get(tab_index);
+        let Some(tab) = tab.filter(|t| t.load_state.generation_matches(generation)) else { return false };
+        tab.webview.scale_percent()
+    };
     let Some((pixels, w, h, _frame)) =
         render_iframe_snapshot_pixels(url, body, headers, stylesheets,
-            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height, runs_scripts)
+            crate::net_worker::FrameScripts {entries:scripts,modules:Vec::new()}, width, height, scale_percent, runs_scripts)
     else {
         return false;
     };
@@ -1495,23 +1256,24 @@ pub(crate) fn render_iframe_snapshot_pixels(
     scripts: crate::net_worker::FrameScripts,
     width: u32,
     height: u32,
+    scale_percent: u32,
     runs_scripts: bool,
 ) -> Option<(Vec<u32>, u32, u32, alloc::boxed::Box<libwebview::WebView>)> {
     let width = width.max(1);
     let height = height.max(1);
     let pixel_count = (width as usize).checked_mul(height as usize)?;
     let html = decode_http_body(body, headers);
-    if html.trim().is_empty() {
-        return None;
-    }
+    // A successful empty frame response replaces its previous document.
+    let html = if html.trim().is_empty() { "<html><body></body></html>" } else { &html };
 
     // Headless: this runs on the network worker thread. A regular WebView
     // would create compositor controls (ScrollView/View/Canvas) from off the
     // UI thread, racing the UI thread's libanyui IPC — the iframe freeze.
     let mut frame = libwebview::WebView::new_child_frame(width, height);
+    frame.resize_scaled(width, height, scale_percent);
     let document_url = crate::ui::format_url(url);
     frame.set_url(&document_url);
-    frame.set_html_dom_only(&html);
+    frame.set_html_dom_only(html);
     if runs_scripts {
         frame.enable_html_clicks(headers);
     }

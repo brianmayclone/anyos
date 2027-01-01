@@ -246,8 +246,20 @@ pub extern "C" fn font_cut(font_id: u32, weight: u32, width: u32) -> u32 {
 
 #[cfg(all(test, feature = "host"))]
 #[no_mangle]
+pub extern "C" fn font_arabic_shaping(ch: u32) -> u32 {
+    matches!(ch, 0x620..=0x65f | 0x200c..=0x200d) as u32
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
 pub extern "C" fn font_join(_font_id: u32, _other: u32) -> u32 {
     1
+}
+
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
+pub extern "C" fn font_system_count() -> u32 {
+    0
 }
 
 #[cfg(all(test, feature = "host"))]
@@ -822,7 +834,7 @@ pub struct WebView {
     /// Pixels can finish decoding while the JS worker owns the document.
     pending_image_updates: Vec<String>,
     detached_video_events: Vec<js::media::VideoUpdate>,
-    detached_image_events: Vec<(String, bool, (u32, u32))>,
+    detached_image_events: Vec<(String, bool, js::images::Picture)>,
     /// The element that was last told that the mouse is over it.
     mouse_over: Option<usize>,
     /// How long the mouse is over no control of the page.
@@ -1235,10 +1247,10 @@ impl WebView {
         sheets.push(self.default_sheet);
         sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
-            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_for(medium, vw, vh))
+            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches_at(medium, vw, vh, self.scale_percent))
         }));
         for (media, sheet) in &self.inline_sheets {
-            if media.matches_for(medium, vw, vh) {
+            if media.matches_at(medium, vw, vh, self.scale_percent) {
                 sheets.push(sheet);
             }
         }
@@ -1266,7 +1278,7 @@ impl WebView {
             let vh = if self.viewport_height > 0 { self.viewport_height as i32 } else { vw };
             let mut known = core::mem::take(&mut self.sheet_cache);
             let sheets = self.ordered_sheets(vw, vh);
-            let prepared = style::PreparedStylesheets::prepare_with(&mut known, &sheets, vw, vh);
+            let prepared = style::PreparedStylesheets::prepare_for(&mut known, &sheets, vw, vh, css::Medium::Screen, self.scale_percent);
             self.sheet_cache = known;
             self.prepared_stylesheets = Some(Arc::new(prepared));
         }
@@ -1632,20 +1644,39 @@ impl WebView {
         self.images.drawing(src)
     }
 
-    pub fn is_ratio_only(&self, src: &str) -> bool {
-        self.images.peek(src).is_some_and(|entry| entry.extent == renderer::Extent::Ratio)
+    /// Use the decoded picture of `from` for `src` as well, with everything
+    /// known about it. Tells whether the layout changes, None without pixels.
+    pub fn share_image(&mut self, from: &str, src: &str) -> Option<bool> {
+        let entry = self.images.peek(from).filter(|entry| entry.has_pixels())?.alias(String::from(src));
+        let own_origin = entry.own_origin;
+        let layout = self.store_decoded_image(src, entry);
+        self.image_finished_from(src, own_origin);
+        Some(layout)
     }
 
     /// Notify script listeners once the host has attempted to decode an image.
     /// Keep completions received during worker execution until DOM reattachment.
+    /// Scripts may show the picture, but not read its pixels.
     pub fn image_finished(&mut self, src: &str) {
+        self.image_finished_from(src, false);
+    }
+
+    /// Like [`Self::image_finished`]. `own_origin` tells that the request and
+    /// all its redirects stayed at the origin of the document. Only then may
+    /// scripts read the picture. The host knows, `src` alone does not tell.
+    pub fn image_finished_from(&mut self, src: &str, own_origin: bool) {
         let ok = self.has_decoded_image(src);
-        let size = self.images.peek(src).filter(|_| ok).map_or((0, 0), |entry| (entry.width, entry.height));
+        self.images.set_own_origin(src, own_origin);
+        let picture = self.images.peek(src).filter(|_| ok).map_or_else(Default::default, |entry| js::images::Picture {
+            size: (entry.width, entry.height),
+            pixels: alloc::sync::Arc::downgrade(&entry.pixels),
+            own_origin: entry.own_origin,
+        });
         if let Some(dom) = self.dom_val.as_ref() {
-            self.js_runtime.image_decoded(src, size);
+            self.js_runtime.image_decoded(src, picture);
             self.js_runtime.notify_images(dom, |url| (url == src).then_some(ok));
         } else if self.layout_root.is_some() {
-            self.detached_image_events.push((String::from(src), ok, size));
+            self.detached_image_events.push((String::from(src), ok, picture));
         }
     }
 
@@ -2206,8 +2237,8 @@ impl WebView {
             changed = true;
         }
         self.js_runtime.video_events.extend(self.detached_video_events.drain(..));
-        for (src, ok, size) in core::mem::take(&mut self.detached_image_events) {
-            self.js_runtime.image_decoded(&src, size);
+        for (src, ok, picture) in core::mem::take(&mut self.detached_image_events) {
+            self.js_runtime.image_decoded(&src, picture);
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
@@ -3835,7 +3866,7 @@ p, dl { margin: 1em 0; }
 ul, ol, menu, dir { margin: 1em 0; padding-left: 40px; }
 menu, dir { display: block; list-style-type: disc; }
 ul ul, ul ol, ol ul, ol ol, dl ul, dl ol { margin: 0; }
-a[href] { color: #0000ee; text-decoration: underline; }
+a[href] { color: light-dark(#0000ee, #9e9eff); text-decoration: underline; }
 pre, code, kbd, samp, tt { font-family: monospace; }
 pre { margin: 1em 0; }
 big { font-size: larger; }

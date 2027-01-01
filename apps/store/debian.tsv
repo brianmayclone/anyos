@@ -298,7 +298,7 @@ dreamchess	DreamChess	games
 drumkv1	drumkv1	audio
 drumstick-tools	drumstick-guiplayer	audio
 dsda-doom	DSDA-Doom	games
-dustracing2d	Dust Racing 2D Level Editor	games
+dustracing2d	Dust Racing 2D	games
 dvbcut	DVBcut	media
 dvdisaster	dvdisaster	system
 dx	OpenDX Data Explorer	education
@@ -784,7 +784,7 @@ kde-config-fcitx	Keyboard layout viewer	utils
 kde-spectacle	Spectacle	utils
 kde-telepathy-contact-list	IM Contacts	network
 kde-telepathy-text-ui	KDE IM Log Viewer	network
-kdeconnect	KDE Connect SMS	network
+kdeconnect	KDE Connect	network
 kdenlive	Kdenlive	media
 kdesvn	kdesvn	dev
 kdevelop	KDevelop	dev

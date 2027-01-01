@@ -26,6 +26,11 @@ use crate::task::scheduler;
 pub static SUITE: TestSuite = TestSuite {
     name: "stability",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "device_list_names_the_module_that_shows_the_desktop",
+            run: crate::drivers::hal::test_card_of_a_module,
+        },
         // The next three use the sector cache, as the running system does. The
         // first one turns it on.
         #[cfg(target_arch = "x86_64")]
@@ -49,8 +54,17 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::drivers::storage::live::place::test,
         },
         TestCase {
+            name: "read_hints_reject_reused_slots",
+            run: crate::fs::vfs::prefetch::test_reuse,
+        },
+        TestCase {
             name: "exfat_several_writers",
             run: crate::fs::vfs::extent_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "windows_relocation_words",
+            run: crate::task::loader::windows::test_relocations,
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
@@ -97,12 +111,45 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::kunit::tests::linux_admin_tests::deleted_account,
         },
         TestCase {
+            name: "accounts_stored_before_they_count",
+            run: crate::kunit::tests::first_account_tests::stored_first,
+        },
+        TestCase {
+            name: "first_account",
+            run: crate::kunit::tests::first_account_tests::first_account,
+        },
+        TestCase {
             name: "vfs_closed_folders",
             run: crate::fs::vfs::enter_test::test,
         },
         TestCase {
+            name: "vfs_places_of_the_system",
+            run: crate::fs::vfs::protected::places_test::test,
+        },
+        TestCase {
             name: "vfs_changes_through_links",
             run: crate::fs::vfs::follow_test::test,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "vfs_moves_of_installations",
+            run: crate::fs::vfs::installed_test::test,
+        },
+        TestCase {
+            name: "vfs_links_in_user_folders",
+            run: crate::fs::vfs::home_links_test::test,
+        },
+        TestCase {
+            name: "vfs_rename_to_free_name",
+            run: crate::fs::vfs::rename_new_test::test,
+        },
+        TestCase {
+            name: "vfs_changes_of_open_files",
+            run: crate::fs::vfs::open_change_test::test,
+        },
+        TestCase {
+            name: "spawn_pipe_worker",
+            run: crate::task::scheduler::outputs_test::pipe_worker,
         },
         TestCase {
             name: "spawn_output_files",
@@ -134,6 +181,22 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "recordings_wait_for_the_device_without_a_lock",
             run: crate::syscall::handlers::capture::test,
+        },
+        TestCase {
+            name: "commands_who_may_start_them",
+            run: crate::task::commands::test::who,
+        },
+        TestCase {
+            name: "commands_have_ordinary_rights",
+            run: crate::task::commands::test::rights,
+        },
+        TestCase {
+            name: "commands_arguments",
+            run: crate::task::commands::test::words,
+        },
+        TestCase {
+            name: "commands_end_with_a_signal",
+            run: crate::task::commands::test::signals,
         },
         TestCase {
             name: "interrupts_enabled",
@@ -194,6 +257,10 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase {
             name: "writer_ends_with_its_last_reader",
             run: test_last_reader,
+        },
+        TestCase {
+            name: "native_programs_sleep_until_a_channel_has_something",
+            run: test_wait_for_channel,
         },
         TestCase {
             name: "desktop_keys_stay_with_compositor",
@@ -476,6 +543,15 @@ fn test_pty_keys(ctx: &mut TestContext) {
     ctx.expect_eq(pty::read_slave(id, &mut line, false), 0, "Ctrl+D ends the input");
     ctx.expect_eq(pty::read_slave(id, &mut line, false), u32::MAX - 10, "only once");
 
+    // A key typed after the last read counts as new, although it was ready before.
+    pipe::write(input, b"x\n");
+    let first = pty::input_state(id);
+    ctx.expect_true(first.0 && pty::input_state(id) == first, "nothing new");
+    pty::read_slave(id, &mut line, false);
+    pipe::write(input, b"y\n");
+    let next = pty::input_state(id);
+    ctx.expect_true(next.0 && next.1 != first.1, "new input");
+
     pty::destroy(id);
     pipe::close(input);
     pipe::close(output);
@@ -595,6 +671,112 @@ fn test_last_reader(ctx: &mut TestContext) {
     }
     ctx.expect_true(!pipe::write_all(input, b"x", false), "nobody reads");
     pipe::close(input);
+}
+
+/// What the threads below wait for, and what became of it.
+static WAITED_FOR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WAITING: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WOKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+extern "C" fn wait_for_channel() {
+    use core::sync::atomic::Ordering;
+    let id = WAITED_FOR.load(Ordering::Acquire);
+    let end = crate::arch::hal::timer_current_ticks().wrapping_add(10_000);
+    WAITING.fetch_add(1, Ordering::Release);
+    if crate::ipc::anon_pipe::wait_readable(id, end) == Some(true) {
+        WOKEN.fetch_add(1, Ordering::Release);
+    }
+    scheduler::exit_current(0);
+}
+
+/// A native program sleeps until a Linux program has written something.
+fn test_wait_for_channel(ctx: &mut TestContext) {
+    use crate::ipc::anon_pipe as pipe;
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::hal::timer_current_ticks;
+    let hz = crate::arch::hal::timer_frequency_hz() as u32;
+    let id = pipe::create_socket(false);
+    let wait = |ticks: u32| pipe::wait_readable(id, now().wrapping_add(ticks));
+    let start = now();
+    let result = pipe::wait_readable(id, start);
+    let elapsed = now().wrapping_sub(start);
+    // Elapsed ticks include preemption and lock contention. This channel
+    // is still private, so all recorded activity belongs to this call.
+    let activity = pipe::read_wait(id);
+    crate::serial_println!("[kunit] channel deadline=0 result={:?} ticks={} activity={:?}", result, elapsed, activity);
+    ctx.expect_eq(result, Some(false), "an expired deadline reports timeout");
+    ctx.expect_eq(activity, Some(pipe::ReadWait::default()), "no registration or sleep on timeout");
+    let start = now();
+    ctx.expect_eq(wait(20), Some(false), "nothing came");
+    ctx.expect_true(now().wrapping_sub(start) >= 20, "slept for the whole time");
+    pipe::write_with_mode(id, b"x", true, false);
+    let start = now();
+    ctx.expect_true(wait(hz) == Some(true) && now().wrapping_sub(start) < hz / 2, "it was there before");
+    let mut byte = [0; 1];
+    pipe::read_with_mode(id, &mut byte, true, false);
+    ctx.expect_eq(pipe::waiting_readers(id), 0, "nobody is left in the list");
+
+    let begin = |count: u32| {
+        WAITED_FOR.store(id, Ordering::Release);
+        WAITING.store(0, Ordering::Release);
+        WOKEN.store(0, Ordering::Release);
+        let tids: Vec<u32> = (0..count).map(|_| scheduler::spawn(wait_for_channel, 100, "kunit/channel")).collect();
+        let start = now();
+        while pipe::waiting_readers(id) < count as usize && now().wrapping_sub(start) < 3 * hz {
+            scheduler::sleep_until(now().wrapping_add(1));
+        }
+        tids
+    };
+    // More threads than the list has room for: the others look by themselves.
+    for count in [1, 3, 70] {
+        let tids = begin(count.min(64));
+        let more: Vec<u32> = (tids.len() as u32..count).map(|_| scheduler::spawn(wait_for_channel, 100, "kunit/channel")).collect();
+        let start = now();
+        while WAITING.load(Ordering::Acquire) < count && now().wrapping_sub(start) < 3 * hz {
+            scheduler::sleep_until(now().wrapping_add(1));
+        }
+        ctx.expect_eq(WOKEN.load(Ordering::Acquire), 0, "all of them sleep");
+        if count == 3 {
+            // One of them wakes for nothing and sleeps again, in a list with
+            // a free place before its own.
+            scheduler::kill_thread(tids[0]);
+            scheduler::waitpid(tids[0]);
+            scheduler::wake_thread(tids[2]);
+            scheduler::sleep_until(now().wrapping_add(hz / 10));
+        }
+        let start = now();
+        pipe::write_with_mode(id, b"x", true, false);
+        tids.into_iter().chain(more).for_each(|tid| { scheduler::waitpid(tid); });
+        ctx.expect_eq(WOKEN.load(Ordering::Acquire), if count == 3 { 2 } else { count }, "one write wakes them all");
+        ctx.expect_eq(pipe::sleepers(), 0, "and leaves no note of them");
+        ctx.expect_true(now().wrapping_sub(start) < 2 * hz, "at once");
+        pipe::read_with_mode(id, &mut byte, true, false);
+    }
+    ctx.expect_eq(pipe::read_wait(id),
+        Some(pipe::ReadWait { attempted: true, queued: true, armed: true }),
+        "the channel recorded a blocking wait");
+    // A program that ends while it waits leaves the others alone.
+    let tids = begin(2);
+    scheduler::kill_thread(tids[0]);
+    scheduler::waitpid(tids[0]);
+    let start = now();
+    while pipe::waiting_readers(id) > 1 && now().wrapping_sub(start) < hz {
+        scheduler::sleep_until(now().wrapping_add(1));
+    }
+    ctx.expect_eq(pipe::waiting_readers(id), 1, "it is no longer in the list");
+    pipe::write_with_mode(id, b"x", true, false);
+    scheduler::waitpid(tids[1]);
+    ctx.expect_eq(WOKEN.load(Ordering::Acquire), 1, "the other one still wakes");
+    pipe::read_with_mode(id, &mut byte, true, false);
+    // The Linux program ends.
+    let tids = begin(2);
+    let start = now();
+    pipe::decref_write(id);
+    tids.into_iter().for_each(|tid| { scheduler::waitpid(tid); });
+    ctx.expect_eq(WOKEN.load(Ordering::Acquire), 2, "the end of the peer wakes too");
+    ctx.expect_true(now().wrapping_sub(start) < 2 * hz, "at once");
+    pipe::decref_read(id);
+    ctx.expect_eq(pipe::wait_readable(id, now().wrapping_add(hz)), Some(true), "a channel that is gone");
 }
 
 static BUSY_LOCK: crate::sync::mutex::Mutex<u32> = crate::sync::mutex::Mutex::new(0);

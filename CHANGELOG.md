@@ -4,18 +4,843 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Network
+
 - **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+
+### Sign-in
+
+- After a visit to the rescue account, the sign-in screen remembers the last personal account on computers with several users. (#3134)
+
+### Displays
+
+- Two displays of the same model keep their own settings when one of them is unplugged and connected again. Display settings that you try out are saved only after "Keep". "Revert", the end of the countdown or a power failure leave the saved settings as they were. (#3122)
+
+### Desktop
+
+- What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
+
+### Graphics drivers
+
+- Mac programs using Metal now release an unsuitable Vulkan device before switching to software rendering. (#2324)
+- Programs that ask specifically for a graphics card can now use their own fallback when the Windows Vulkan driver reports only a single CPU device. General Vulkan requests still work with that driver. (#3105)
+- Direct3D 11 on 64-bit Windows now picks the first registered Vulkan graphics adapter even when a processor comes first in the Vulkan list. Existing devices keep their adapter identity. (#2446)
+- When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
+- Windows drivers for disks and network cards keep their speed while programs compute. Before, a disk could be more than ten times slower then. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away, without a question and without a restart; Device Manager switches it off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
+- Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
+- With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
+- Windows programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
+
+### anyPage
+
+- anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
+- Copy and paste between anyPage, anyCal and other programs that copy with formatting keeps letters, lists, tables and pictures. (#3108)
+- PDF files: page overview, zoom and search, select and copy text. Add text, highlights, underlines, drawings, shapes, pictures, notes and a signature, and move, change or delete them later, with undo. (#3093)
+- PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
+- Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
+- A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
+
+### Colors
+
+- Color fields and the window with colors can be used with the keyboard: Tab, arrow keys, Space and Enter. (#3094)
+
+### Notepad
+
+- Text files from Windows show their umlauts and other special letters, and UTF-16 files can be read. Saving keeps the encoding and the line ends of the file. The status bar names the encoding. (#3094)
+- Notepad no longer opens files that are not text, because saving would damage them. A file that it may not read is no longer shown as an empty text. (#3094)
+
+### anyCal
+
+- anyCal is new: a program for tables, with formulas, several sheets, number formats, sorting, filters, frozen rows and columns, charts and printing. (#3109)
+- It opens XLSX, ODS, CSV and XLS files and saves XLSX, ODS and CSV. What a kind of file cannot hold is named before saving. Macros are kept in XLSM files, but never run. (#3109)
+- A formula that anyCal does not know keeps the result of the file and is marked, instead of showing a wrong number. (#3109)
+- Not in anyCal yet: pivot tables and pictures are not shown, but stay in an XLSX file when you save it. Colors that depend on values are shown, but cannot be created. Old XLS files can be opened, but not saved as XLS. Numbers files cannot be opened. (#3109)
+
+### Printing
+
+- Text in PDF files that are saved from the print dialog can be searched, selected and copied. This holds for text files, mails, tables and websites. Text that a website covers, for example with a black bar, is not in the file. (#3111)
+
+### Kernel
+
+- On exFAT volumes with room for rename records, anyOS finishes interrupted renames at mount so deleting one name cannot damage the other file. (#2445)
+
+- A download that begins right after waking up waits for the network address. Before, it could hang for good. (#2713)
+- After waking up or plugging in a cable, the network address is there sooner if the router or switch needs a moment. (#2713)
+- The kernel's log no longer holds up programs while it goes out to a serial port. Much of it could stop the desktop for almost half a second, in virtual machines above all. (#3169)
+- A program that asks for the current folder with too little room gets an error instead of the beginning of the path, which could name another folder. `pwd`, `tar`, `ftp` and others now have room for the longest folder (#2441).
+
+### New games
+
+- Solitaire: Klondike with one or three cards to draw, only games that can be won if you like, undo without limit, hints and statistics. (#3091)
+- Sudoku: four levels, every puzzle with exactly one solution, notes, and hints that explain the reason. (#3092)
+
+### Event Viewer
+
+- The Event Viewer is new: it sorts the messages of the computer by source, shows crashes in a list of their own and says in plain words what a message means. The original text is one click away. (#3095)
+- New messages appear by themselves. You can pause the list, jump to the newest message, and choose a time, a level or one program. Equal messages in a row become one with their number. (#3095)
+- Copy a crash as a readable report, or export messages as text or JSON. Before the export, a note says that logs can contain personal details. (#3095)
+
+### Terminal
+
+- Linux programs can set the owner, group and permissions of a virtual terminal through its /dev/pts path. (#2433)
+- Terminal now sends interactive here documents through the usual redirects and pipelines. For example, `cat << E | cat > note.txt` saves the lines before the closing `E`. (#3138)
+- A command works in the folder that its prompt shows. With several tabs or panes, or after a restart, it could work in another one. (#3133)
+- In `sleep 5 & echo ready`, Terminal starts the timer in the background and prints `ready` immediately. A final `&` starts the second program in the background too. (#3140)
+- `open https://...` opens the page in the browser that you chose. (#3099)
+
+### Device Manager
+
+- To look for a driver at Microsoft needs no password any more. Only the installation asks for an administrator, so there is one question instead of two. (#3118)
+- Two driver installations at the same time no longer get in each other's way: the second one waits for a moment or says that another one is running. Messages name a full disk, and say when a device may not work until a restart after its driver is removed. (#3118)
+- Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
+
+### Software Update
+
+- An update over the network now also replaces the boot loader, at the next start and in one step. Until now only a new installation or an update from the installation medium did, so corrections to the start of the computer did not arrive. (#3085)
+
+### Settings
+
+- The setup names a single device without a name as one, "Graphics card" and not "Display adapters". The sign-in screen writes dates in French and Italian with a small month and "1er" or "1º". (#3068)
+- The pictures of the light and dark design and the accent colours can be chosen with the keyboard, also in the first setup. The uptime on the overview reads like "2 h 5 min". (#3068)
+- The arrows on the Software Update page have smooth edges while they turn. (#3071)
+- At 200 percent on a small screen, the pages have one scroll bar instead of two next to each other. (#3068)
+
+### Surf
+
+- CSS resolution queries, responsive pictures and JavaScript `matchMedia()` follow desktop scaling while the page is open. (#3193)
+- Embedded live pages now follow desktop scaling when choosing high-resolution images, including after a scale change. (#2763)
+- Text and high-resolution pictures on web pages stay sharp when you enlarge the desktop to 150% or 200%. (#3119)
+- On pages without a doctype, Surf drops the default top margin of the first body block. Margins set by the page still apply. (#2696)
+- Surf checks each email address against a form’s pattern. An empty pattern allows only an empty value. Invalid patterns are ignored. (#3126, #3163)
+- Arabic and Hebrew text within a single run reads from right to left. Copying preserves the original character order. (#2409)
+- Surf joins Arabic letters within words and orders adjacent styled text and links on right-to-left lines while keeping digits in reading order. (#2409)
+- Submitting an incomplete form now focuses the first unhandled invalid field and keeps the page open for corrections. (#3126)
+- Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
+- Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
+- Links without a colour of their own can be read on dark pages. (#2170)
+
+### Android
+
+- Android setup uses a faster XZ decoder when unpacking the system files. (#3159)
+- Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
+- Android apps that ask whether the clock sets itself get an answer. Stratum showed an error after adding an account. (#2218)
+- Android apps with ARM64 code that write new code while they run, and have many threads, spend less time on it: 1.4 instead of 2.4 seconds in a test with 30 threads (#3052).
+
+### Graphics
+
+- GL Demo shows the right shadows with a 3D card, no bright spot in the shadow of the sphere and no fine rings. (#3097)
+
+### Wi-Fi
+
+- Realtek Wi-Fi cards find the memory they need more reliably on computers with more than 4 GB, such as after waking up. (#1898)
+
+### Linux, Mac and Android programs
+
+- Blender 3.6 for Mac can save and reopen a scene in background mode. Its window gets past Metal pipeline creation but still stops when drawing the viewport. (#3191, #3190, #3195)
+- Linux worker threads can keep running when the main thread exits with `SYS_exit` (#3185).
+- Inkscape for Mac no longer crashes when you browse for a file to open from its welcome screen. (#3047)
+- Mac programs can query the character set of an explicit locale with nl_langinfo_l. Blender now gets past this startup check. (#3186)
+- Linux programs that wait for a pipe, a local socket, a FIFO or a file lock go on waiting after a signal if they asked for that (`SA_RESTART`). Before, the call ended with an error. (#2434)
+- In Zotero for Mac, choosing Book or Journal Article from the New Item toolbar menu now creates the entry. (#2985)
+- Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).
+- Linux programs such as `ionice` can query the default I/O priority of a thread (#3170).
+- The name of a UNIX socket stays in its folder until a Linux program removes it, as on Linux. Before, it was gone as soon as the socket was closed, and programs that then removed it reported an error. (#2413)
+- Linux programs now see an empty list when they ask for IPv4 options on a connection without any. Previously LXE returned four zero bytes on x86-64 and an error on i386. (#2433)
+- Linux programs such as Python can move data between two pipes with splice or copy it with tee (#3130).
+- Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).
+- LXE reads package names and architectures while finding the records in the Debian package list, reducing the time to prepare a package lookup (#3127).
+- Copy and paste up to 1 MiB of text between Linux programs and the desktop. Previously, copying more than 64 KiB left the old text on the clipboard. (#2254)
+- Linux programs can open a direct subdirectory beneath a directory they already have open, including after a rename. GNU tar uses this when extracting nested files. (#2435)
+- Mac programs can show a palette of 72 colours and the desktop colour picker together, with room for OK and Cancel (#3049).
+- VLC for macOS shows H.264 films correctly from the start. Before, the picture was grey and distorted for the first seconds (#3115).
+- The menus of VLC for macOS no longer end in an error while a film plays (#3116).
+- Visual Studio Code for macOS no longer loses its graphics process three times at every start. Metal functions can now read a picture with several samples for each pixel while they draw into it (#3052).
+- Visual Studio Code and other Mac programs of several processes no longer fill the memory with pieces that they had given back (#3052).
+- Mac programs that draw with Metal no longer crash when the memory is almost full. They are told that there is none (#3052).
+- Mac programs for Apple Silicon with many threads need less memory. Visual Studio Code took 3.2 instead of 4.1 GB in a test on Linux. (#3052)
+- Mac programs for Apple Silicon that write new code while they run, and have many threads, spend less time on it: 0.35 instead of 0.72 seconds in a test with 30 threads (#3052).
+- Mac keyboard events now use the same keyboard layout as Carbon when programs ask what a key produces with different modifiers (#3021).
+- Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
+- Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
+- `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
+
+### Desktop
+
+- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
+- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
+- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- The print dialog shows the whole state of the printer in every language. (#2183)
+- With two screens, the title of the calculator is no longer cut off. (#2183)
+- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
+- An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
+
+### App Store
+
+- When you return to the Store after removing a Windows shortcut elsewhere, the Store updates the installed list and closes the removed shortcut’s details (#3078).
+- Ctrl+F keeps focus on the current page while search is disabled before acceptance of the Store terms (#3098).
+- Code::Blocks IDE now lists the Debian and Microsoft Store editions together when both are available (#3051).
+- The Store recognizes Windows installers delivered by Microsoft under a matching checksum instead of a file name ending in `.exe` or `.msi` (#3050).
+
+### Windows programs
+
+- Windows programs that list a folder see when a file was created and last used, instead of the year 1601 or no date. (#2628, #2629)
+- A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
+- Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
+- Windows programs that wait for changes in a folder with an event, with a routine or in a thread of their own are told about them. Before, only those with a completion port were. (#3150)
+- Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
+- Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)
+- Windows cleanup scripts can wait for an uninstaller to close and then delete their own batch file. (#3152)
+- Windows buttons that allow multiple lines now wrap long labels, including both “Find All” buttons in Notepad++. (#3145)
+- WXE includes basic file, process, registry and service commands for both 32-bit and 64-bit programs. (#3160)
+- Windows applications can exchange local mailslot messages within the same account and query their named object directory. (#3161)
+- Windows programs can measure the height of their menu bar when sizing a window. On a 1024 × 768 desktop, gVim now opens with 25 rows instead of two. (#3131)
+- Copy up to 1 MiB of text between Windows and anyOS programs in either direction (#2864).
+- VLC for 64-bit Windows no longer cuts off the bottom of letters in menus and settings (#3083).
+- The setup of Everything no longer stands still for a minute, and services that report a combined type are seen as running. (#3141)
+- Visual Studio Code and other programs built on Node no longer stop with a TTY error when they are started from the desktop. (#3156)
+- Large 64-bit programs with many processes need much less memory, because the processes share the pages that they do not change. Visual Studio Code and the browser used 2.4 GB instead of 4.7 GB in a test. (#3157)
+- Installer pages show all choices inside a group box. (#3142)
+- Settings shows the product version of new Windows shortcuts when the program supplies one. Run `wxe apps` to update existing shortcuts. The command also works before the first Windows program starts in a new account. (#3078, #3104)
+- Setups made with Inno Setup, such as those of Git and WinMerge, finish after an administrator has approved them. Before, they stopped with "CallSpawnServer: Unexpected response". (#3155)
+
+- The 64-bit setups of Notepad++, VLC and others suggest and use `C:\Program Files` instead of `C:\Program Files (x86)`. (#3082)
+- A Windows program that asks a window of another program gets its early answer at once instead of waiting until the window has finished its work. (#2815)
+- SumatraPDF shows its page and search fields in the light colours of its toolbar, and its menu button opens the menu. A click into the search field places the cursor there, and Enter in both fields searches or opens the page (#3022).
+- Enter in a text field reaches Windows programs that wait for the typed character instead of the key (#3022).
+- Windows programs can put any window into an empty label, move windows of different parents in one step and show a submenu in several menus (#3022).
+- Windows programs can open web addresses of up to 2083 characters in the browser, 235 before (#2531).
+- More 32-bit programs built with MinGW start, such as MPlayer. (#3101)
+- Programs that import `DwmEnableComposition` by its number start, such as Outcast 1.1 after its start window. (#3059)
+- 32-bit programs can ask for a crash report without being ended. (#3055)
+- A 64-bit Windows program that brings its own `dbghelp.dll` gets that one, and it writes crash reports with names and the list of calls. x64dbg starts with its own. (#3113)
+
+### Devices
+
+- Special keys of LG, Panasonic, Toshiba, Dynabook, Fujitsu and Xiaomi notebooks work, such as display, brightness and muting the microphone, as do separate buttons for the radio. Checked with models of the firmware, not yet on a real notebook (#3074).
+- Touchpads of ELAN that use the protocol of their maker on I2C instead of HID move the pointer, scroll and tap. Firmware names them ELAN0600 and similar. The driver starts by itself for such a touchpad. It has only been checked with an emulated touchpad, not on a real notebook (#3074).
+- The anyOS driver for Intel Wi-Fi cards built into the chipset takes over a card that the firmware of the computer has already used, instead of refusing it. It must still be chosen in the Device Manager. Not yet confirmed on a notebook. (#2555)
+- After a Windows program is removed in Settings, its icon on the desktop goes too, even when the uninstaller deletes the shortcut last. The entries of its other modes leave the open list of apps at once. An icon left behind by an older version disappears when it is opened (#3086).
+- Drivers of Windows give their device the right address for every block of memory. Before, a device could get an address without memory behind it. Tested with network and disk drivers in a virtual machine. (#3105)
+
+### Wired network
+
+- New driver for Aquantia and Marvell AQtion adapters with up to 10 Gbit/s: AQC100, AQC107, AQC108, AQC109, AQC111, AQC112, AQC113, AQC114, AQC115 and AQC116. Checked with a model of the chip, not yet on a real one. (#2713)
+- For trials: with the start parameter `realtek_fw`, adapters with Realtek RTL8168G to RTL8168H, RTL8125, RTL8126 and RTL8127 get the corrections of the maker for their port. Checked with a model of the chips, not yet on a real one. (#2713)
+
+### Forger
+
+- Rain makes grass, earth, sand, wood, brick and cloth darker instead of paler. Metal, clay and ice keep their colour. With a card for 3D, drops stand on window panes. (#2303)
+- With a strong card for 3D, puddles fill the real hollows of the ground, mirror the slopes around them, show the rings of the drops and dry up slowly. Snow has grains and blue shade there. (#2303)
+- The edges of snow are round. (#2303)
+- Heads, wings and tails of animals no longer stick in walls. (#2303)
+- The dial of the radiation counter shows only while the counter is in the hand or measures something. (#2303)
+- Stone, ore, metal, wood and glass crack where the tool meets them. The cracks grow over the block and follow its shape. (#2303)
+- Without a card for 3D, torches, lamps, candles, camp fires and lava light up what is around them. Caves there are no longer almost black. (#2303)
+- What breaks falls into pieces of its own kind: chunks of stone, splinters of wood, lumps of earth, torn leaves and shards of glass, with dust in its colour. (#2303)
+- With a card for 3D, grass bends where somebody walks and stands up again. (#2303)
+- Water gives way: whoever wades pushes a wave ahead, animals leave a wake, and what falls in makes rings that come back from walls. (#2303)
+- With a strong card for 3D, materials have depth: joints and stones lie deep or stand out, throw small shadows, and each shines in its own way. (#2303)
+- Torches have a round stick, a head of cloth and a living flame. (#2303)
+- Ice, gravel, sand, clay and fallen stones in caves are as rounded as the rock around them. (#2303)
+- Below the surface of a lake in a cave it is dark, and no sun plays on the rock any more. (#2303)
+- Lakes in caves have a curved shore instead of square corners. (#2303)
+- Caves have rounded, uneven walls and ceilings of rock instead of cubes. What players dig or build keeps its edges. (#2303)
+- On land that somebody levelled, thawing snow no longer stays in straight strips, and near sea level grass has fewer dark patches. (#2303)
+- Tall trees no longer have a dark band around their trunk. (#2303)
+- At high water, ice ends in a soft edge instead of a zigzag along the old shore. (#2303)
+- Forger: whoever digs into a hillside no longer sees through the rock when standing close to it. The head now keeps its distance from sloping ground too. (#3079)
+- Shallow water ends softly and in curves instead of along a hard, angular line. (#3080)
+- Without a 3D card, gravel, sand, grass and snow meet in smooth lines instead of a zigzag along the blocks. (#3080)
+- The middle of a sunflower stays with its petals in the wind, and its head is closed from behind. (#3081)
+- While you dig, you see your own hands: a pickaxe strikes stone, an axe chops wood, and without a pickaxe you dig with bare hands. The last blow breaks the block, and chips of it fly. (#3084)
+- With a 3D card, the shadows of trees move with their boughs in the wind. (#2303)
+- With a 3D card, distant woods and houses darken the land around them, and snow lasts longer in their shade. (#2303)
+- With a 3D card, the skin of your own hands has warm, natural tones instead of looking pale in the sun. (#2303)
+- Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
+- Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
+- With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
+
+## 0.7.10701 (2026-12-31)
+
+Focus: Stabilize.
+
+### Linux, Mac and Android programs
+
+- A program with several threads no longer ends when one of them writes to memory that another one gives back at that moment, shortly after a fork (#3058).
+- The Store can open Linux programs with colons in their names, such as Code::Blocks IDE (#3056).
+- Linux programs such as Geany that ended at once after an interrupted installation start again. LXE makes up for the missing steps at the next start, without a question (#2951).
+- `lxe init` no longer ends with an error of `passwd` when you set up Linux with your own administrator account (#3001).
+- Linux programs that look at an open file through `/proc/self/fd` or `/dev/stdin` see the file instead of a link (#2852).
+- Linux programs that isolate themselves with Bubblewrap now also start inside tmux and as root (#3000).
+- Bubblewrap can show the whole Linux system read-only and leave single folders writable, as tools do that isolate commands (#3053).
+- Drag files from Finder into Linux programs that accept file drops. Only files in shared folders are offered (#2865).
+- The Store recognizes the updated LibreOffice 26.8.4 download for Apple Silicon and verifies its new size and checksum (#3020).
+- On a computer with little memory, a program that starts many short copies of itself no longer ends with an error. It waits until the memory of the ended copies is free again (#2447).
+- LXE reuses file names and a path buffer when Linux programs read directories, reducing temporary allocations (#2802).
+- DBeaver for macOS no longer ends at random while it starts. Its toolkit SWT adds a value to the menu of the program, which had no room for it, so other memory was overwritten. Every Mac program with SWT could be affected (#3043).
+- Shortcuts such as Ctrl+S, Ctrl+A and Ctrl+C reach Mac programs that use SWT, for example DBeaver. Until now such a program did not get them unless the menu with them was open (#2987).
+- Mac programs can use the existing single-byte output routine for one-byte writes. In host tests, jq 1.8.1 used less CPU time for JSON output on both Intel and ARM64 (#2224).
+- Android apps show text that they bring themselves in a web view, such as the notes of an episode, and its links work. Pictures from the network are still missing in it. The program that draws it cannot open files or connections. Pages from the network and pages with scripts still show the notice (#2901).
+- The Android WebView reports vertical scroll positions and handles scrollTo, scrollBy and clearing a scrolled page (#2483).
+
+### Surf
+
+- Tab moves from field to field in forms on pages without scripts. The first press stayed in the same field, so the next text landed there (#2170).
+- Date and time fields can be typed in one go, such as 31122026, in web pages and in apps such as Calendar. Tab goes through day, month and year and then to the next field, and Shift+Tab goes back (#2170).
+- Date and time fields of a page use its colors instead of those of the system (#2170).
+- A date field that nobody filled in is sent empty and shows dashes instead of zeros, and scripts can read and set dates. A radio button without a value is sent as `on` (#2170).
+- DevTools appear in the language and the light or dark design of the system. They were always in German and mostly dark (#2170).
+- The selected line of a list keeps readable text when the line has a colour of its own (#2170).
+- Adding a bookmark no longer stops Surf until the server of the page has sent its icon (#2170).
+- The window with the bookmarks appears in the language of the system. Escape closes it and its dialogs, and Return confirms a new name (#2170).
+- Address suggestions disappear completely when the last match drops out as you type (#3017).
+- The address bar starts a new progress indicator when another page starts loading while the previous indicator fades (#2792).
+- Scripts can write into an empty frame of a page. A script on samsung.com stopped with an error there.
+- Required dropdowns now show the correct validity after a script or a click changes the selection. When a page removes the selected option, Surf selects the first available option instead of restoring an earlier scripted choice (#2980).
+
+### Desktop
+
+- Windows, Linux, macOS and Android programs are called by these names. LXE Manager and LXE Shell are now Linux Manager and Linux Shell (#3070).
+- In a virtual machine with two displays, the second one no longer stays black when you switch from mirroring to extending, and it follows a new resolution (#2183).
+- Two displays reporting the same monitor ID can keep separate scale and layout settings (#3069).
+- In the installer and in the setup of a new computer, Enter keeps working after a click beside the window (#2813).
+- Programs that draw 3D without a graphics card show highlights and reflections at the right strength. Powers of numbers just below one came out as almost zero (#2677).
+- The app menu tells programs with the same name apart, for example Firefox (Linux) and Firefox (Android) (#3028).
+- Applications started in the Terminal find files of the current folder by their name (#2431).
+- `nvi` fits its window and follows when you resize it. Its status line no longer wraps into the next line (#2856).
+- The shells can remove a part of a variable, as in `${name%.txt}` and `${path##*/}` (#2290).
+- Loops and conditions typed on one line work directly in the Terminal, for example `for f in *.txt; do cp $f old-$f; done` (#2290).
+- The dialogs for opening and saving mark an error with a symbol and readable text instead of red letters (#2813).
+- Settings lists your programs and their categories in your language, and the button that resets the permissions of a program is visible again. German messages now address you the same way everywhere (#2813).
+- **Settings > Display** starts with pictures of the light and dark design, followed by the resolution and scaling. Several displays appear as a picture in which you drag them into place, and a display you plug in shows up by itself. With one display, the page can look for others. Rarely used options are under **Advanced** (#3068).
+- When an update waits for a restart, only **Restart now** stands out in Settings, no longer **Install all** as well (#3071).
+- Settings shows the exact resolution at a scaling of 150 %, such as 1280 × 800 instead of 1279 × 799 (#3068).
+- Pictures and text no longer smear while you scroll in a window that is too large for the screen, for example at a scaling of 200 % (#2813).
+- Programs with a large window, such as anyTrace, also open at a scaling of 200 % on a small screen (#2813).
+- anyMail shows short dates in your language, says when a folder has no messages, and only offers to mark messages as read or unread when that changes something (#2813).
+- The app overview opens over a translucent, blurred background (#3072).
+- In Software Update, the arrows turn while anyOS checks for or installs updates. When a restart is needed, Restart now replaces Check for Updates, even if other updates are still available (#3071).
+- Sentences in the permission dialog and in the mail setup are no longer cut off, and the installer uses one name for the rescue account (#2813).
+- Search fields, combo boxes and fields with suggestions take umlauts, accents and other letters outside of plain ASCII, typed and pasted. They were dropped before (#3075).
+- The installer and Settings offer Spanish and Polish when their translations are installed. Spanish keyboards are available alongside the existing layouts (#3064). Their accent keys join with the next letter, as in á, ü or è. A space gives the accent itself (#2438).
+- Uninstall in Settings opens the uninstaller of a Windows program, instead of removing only its entry from your apps. If anyOS finds no uninstaller that certainly belongs to the program, it says so and offers to remove the entry (#3065).
+- A Windows program that you removed and installed again shows up among your apps again, also for accounts without administrator rights (#3065).
+- On first start, a pencil writes the welcome greeting once in the language chosen during installation. With reduced motion, the complete greeting appears immediately (#3061).
+- You can use anyOS in Polish. File, folder and message counts use Polish plural forms (#3063).
+- In the App Store, Get keeps keyboard focus and responds to clicks even when screenshots finish loading while the mouse button is down (#3027).
+- Windows opened by a hidden app stay hidden. Showing the app leaves previously minimized windows minimized. We rolled back a focus change after some Steam launch dialogs stayed black (#3067).
+- Known limitation when showing a hidden app again — a blocking dialog may stay hidden, and an embedded window may keep keyboard focus in another app (#2941).
+- Shell scripts can restart the computer and switch it off with `reboot` and `shutdown`.
+
+### Files and folders
+
+- In the light design, the knob of a slider and the address field of Finder stand out from their background (#2813).
+- The Videos folder and the line about selected files in Finder are translated completely (#2813).
+- Finder creates folders: with the File menu, with Ctrl+Shift+N or with a right click on the free area. A click there also removes the selection (#2813).
+- A context menu that depends on the clicked place opens with its symbols and in the right size (#2813).
+- The name of a selected folder stays readable in the icon view of Finder (#2813).
+- Finder opens with your own folder instead of the whole disk. Your folder is the first entry of the sidebar, and the disk stays under Drives and on the desktop (#2813).
+- The dialogs for opening and saving, and `cp`, `mv`, `rm` and `mkdir`, work with paths of up to 1023 bytes. The dialogs cut a path after 256 bytes (#2441).
+- On local exFAT drives, replacing a file no longer forces an extra drive flush when both names fit in the same sector (#2888).
+- Finder asks for approval when copying to the shared Applications or Library folder, regardless of capitalization. It reports when the copy was cancelled (#2813).
+- Finder and the desktop keep file permissions when copying between locations on exFAT, subject to stricter destination permissions (#3024).
+- In Finder, Ctrl+A now selects all files in icon view. Dragging a selected row in list view carries the whole selection. Clicking without dragging selects just that row (#2870, #2871).
+
+### Services and web server
+
+- `netstat -tlp` and the service settings now use the full thread number to identify a TCP listener (#3036).
+- `netstat -ulp` now shows the correct UDP owner even when the thread number exceeds 65535 (#2851).
+- The service manager and the web manager ask for the password of an administrator. Changes no longer need the rescue account (#2813).
+- The web server gives up administrator rights before it answers visitors. It publishes only folders that everybody may read (#2813).
+- A new website is no longer hidden behind the default one, so its rewrite rules work. The SSL switch is gone, the web server has no encryption yet (#2813).
+
+### Power
+
+- Restarting or switching off no longer hangs on the last picture while programs still write a lot to a SATA disk. If no disk answers for two minutes, the computer goes off or restarts without the last writes.
+- Programs that draw 3D with the processor wake it less often. In a VM with 8 processors each drawing thread of GL Demo woke up at most 122 instead of up to 723 times per second, at the same frame rate (#2709).
+- Closing 3D output drawn by the processor waits for its drawing threads before their memory is released (#3033).
+
+### Drivers
+
+- Realtek RTL8723DE, RTL8851BE, RTL8852AE and RTL8852BTE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
+- The built-in Intel Wi-Fi driver can be tried on the AC 9560, 9461, 9462 and AX101 of notebooks from Ice Lake on. None of them was tested yet (#2555).
+- The built-in Intel Wi-Fi driver can be tried on the AX201 and AX203 of notebooks with Alder Lake and Raptor Lake. No such adapter was tested yet (#2555).
+- The built-in Intel Wi-Fi driver can be tried on Killer AX1650s and AX1650i adapters. They are built like the AX201. No such adapter was tested yet (#2555).
+- Realtek RTL8821CE, RTL8822BE and RTL8822CE Wi-Fi cards have a built-in driver that you can try for one start in Device Manager. It has only been tested on models, never with a card (#1898).
+- The built-in driver for Realtek Wi-Fi cards takes memory that the card can reach on computers with more than 4 GB (#1898).
+- With two graphics cards that both have 3D, programs draw on the faster one and the desktop stays on the card with the screen. Under **Settings > Display > Advanced** you can choose a card yourself. If a driver of the second card crashes, only that card is out of use until the next start. The graphics chips of Intel, AMD and NVIDIA have no 3D for programs of anyOS yet, so today this concerns virtual machines (#1959).
+- `wifi connect` uses the security mode found by the scan. Networks with conflicting modes need an explicit choice in the Wi-Fi menu. The installer also offers WPA3 when the adapter supports it. (#1909)
+- The network and USB drivers release their locks before checking the cable and controller state, reducing pauses when a virtual machine gets a slow reply (#2936).
+- Wi-Fi joins networks of routers that are set to "WPA+WPA2". anyOS asked for the password again although it was right (#2555).
+- Wi-Fi joins networks that offer WPA2 and WPA3 together. The built-in drivers for Intel and Realtek adapters use WPA3 there, Windows drivers WPA2 (#2555).
+- The built-in drivers for Intel and Realtek adapters can join networks that allow only WPA3 or demand protected management frames. This was checked against a real access point program, not yet with a radio (#2555).
+- With Windows drivers for Wi-Fi, networks that allow only WPA3 can be joined if the driver offers WPA3 itself. No adapter has tested this yet (#2555).
+- The built-in Wi-Fi drivers take over new group keys, which many routers send once an hour, instead of losing the connection (#2555).
+- Wi-Fi passwords may contain umlauts and other characters outside ASCII (#2555).
+- When your Wi-Fi adapter cannot join a network because of its protection, the network menu says what helps, such as WPA2 or WPA2/WPA3 in the router. It also says so when the router may have refused the computer (#1909).
+- FAT reports a write error if a USB drive is unplugged while cached writes are still reaching the drive (#1034).
+- USB keyboards and mice reconnect through nested hubs. A keyboard on a second controller remains usable after the first PCIe USB controller is removed and reinserted (#1927, #2800).
+- PCI hotplug checks assigned addresses before starting a driver and defers setup if the device still has bus mastering enabled (#2838).
+- `sysinfo` distinguishes a failed fan query from an empty fan list. The AMD driver forwards valid GPU edge temperature readings to the sensor inventory (#2709, #2823).
+- Network chips that stopped sending are started again: Realtek with 2.5 to 10 Gbit/s, Intel I210 to I226 and I217 to I219, Atheros and Killer. So far this worked only for Realtek gigabit chips. The rest of the computer goes on meanwhile. Checked with models of the chips, not yet on real ones (#2713).
+- Wired network with Broadcom chips from the BCM5722 to the BCM57795, as in many notebooks and office computers from 2006 to 2014. Checked with a model of the chips, not yet on a real one. Chips with remote management are still missing (#2713).
+- Wired network with Marvell Yukon 2 chips from the 88E8035 to the 88E8075, as on many boards and in many notebooks from 2005 to 2011. Checked with a model of the chips, not yet on a real one (#2713).
+- Realtek RTL8168G, RTL8168H and RTL8111H no longer save power on the cable, when idle or on the link to the computer, as these chips do on Linux. Checked with a model of the chips, not yet on a real one (#2713).
+- Wired network with Atheros AR8131, AR8132, AR8151 and AR8152, as in many computers from 2009 to 2012. Checked with a model of the chips, not yet on a real one (#2713).
+- An Intel I217, I218, I219 or 82579 network adapter no longer keeps the computer from sleeping. The list of devices that can sleep did not know the names of these adapters. One that does not wake at once is started again until it works (#2713).
+- Wired network with NVIDIA nForce chipsets from the MCP51 to the MCP89, as in many computers from 2005 to 2010. Checked with a model of the chips, not yet on a real one (#2713).
+- Wired network with Intel 82566 and 82567, and with the 82562 in chipsets of that time, as in many computers and notebooks from 2006 to 2009. Checked with a model of the chips, not yet on a real one (#2713).
+- Wired network with Intel 82577 and 82578, as in many business notebooks and office computers from 2010. Checked with a model of the chips, not yet on a real one (#2713).
+- Device Manager shows the state of the Intel Management Engine on chipsets from the fourth Core generation on. Until now it did so on two chipsets only. Checked with models, not yet on a real one (#3074).
+
+### Keyboard, touchpads and audio
+
+- Special keys for brightness, volume and the radio switch work on notebooks that report them through Intel's button interfaces, as many of Dell and HP do. Checked with a model of the firmware, not yet on a real notebook (#3074).
+- Special keys that notebooks of Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo report through WMI work, such as muting the microphone. Checked with a model of the firmware, not yet on real notebooks (#3074).
+- After a short touchpad report with the same report ID, the next complete report sets a new starting position so the pointer does not jump.
+- HD Audio checks whether each speaker switched when headphones were plugged in or removed. It skips late codec replies before sending another command. If a reply never arrives, new commands to that codec remain blocked until the audio link resets.
+- HD Audio drops overwritten microphone samples when it detects that recording has overtaken the reader. A full turn of the recording buffer between position checks can still go undetected.
+- Holding Caps Lock, Num Lock or Scroll Lock no longer toggles the setting repeatedly. Windows programs can read the Scroll Lock state (#2658, #2659).
+
+### App Store
+
+- Messages in the Store name Windows, Linux, macOS and Android instead of the internal names WXE, LXE, MXE and AXE (#3070).
+- The Store shows its terms of use the first time you open it. You can read them again in the Store settings and under **Settings > Apps**. Updates and removal of installed programs work without accepting them (#2899).
+- In narrow windows, the Store keeps the result visible after installing or removing an app. Hover over the message to see the full text (#3060).
+- Closing a Linux approval request now leaves a single message in the Store. You can try again immediately (#3057).
+- Choosing Code::Blocks IDE for Linux now requests the program along with its shared files (#3051).
+- Microsoft Store searches skip oversized product listings without reporting a connection failure (#3045).
+- The Store can download classic Windows installers up to 512 MiB. The previous limit was 256 MiB (#3038).
+- The Debian catalog now shows Dust Racing 2D and KDE Connect instead of their level editor and SMS helper (#2322).
+- Use the keyboard to search the Microsoft Store, switch between editions and review an installation (#2899).
+- The Store opens Mousepad when its package also installs a settings tool. App icons can load again when the network returns (#2996, #2997, #2998).
+- For Chrome and Minecraft, the Store asks once for Linux setup and dependencies, then separately for the selected file. File names can contain spaces. LXE checks the package name before installing the local file (#2417, #3003, #3007, #3008).
+
+### Windows programs
+
+- Windows programs belong to the account that installs them. An old game that saves in its own program folder may no longer be able to do so.
+- 32-bit Windows DLLs can release cached C++ type names when they unload without a separately installed Visual C++ runtime. The built-in runtime also copies and releases exception messages (#3040).
+- Windows installers that append a file name to a directory keep the final backslash when normalizing the directory with PathAllocCanonicalize or PathCchCanonicalizeEx (#3044).
+- Windows installers can look up more than 16 kinds of controls in one XML query. The limit remains 32 steps in total (#3042).
+- 32-bit .NET programs can wait for a program that they started (#3034).
+- Windows programs can start another program by its name when they say in which folder it is (#3032).
+- Enter confirms a Windows dialog even when a check box has the focus. Until now it changed the mark (#3011).
+- Windows programs can read file lists copied in Finder when the path to drive C uses a different capitalization (#3026).
+- Git for Windows Setup displays its logo in place of a black square. The 64-bit bitmap reader accepts the RGB masks returned for native 32-bit bitmap sections (#3029).
+- Windows programs can bring a child window in front of its siblings without activating the application. In Git for Windows Setup the project address is now fully visible, though a divider still crosses it (#3029).
+- .NET programs that paint parts of their window themselves no longer stop with an error about GdipCreateHalftonePalette, or in 32 bits about GdipGetDC (#3030).
+- Steam no longer reports at each start on an ordinary account that its registry path is not writable. After an installation, choosing Repair once is enough. Users can change registry keys that an approved installation opens to them, except those that decide about other programs or the system (#2983).
+- The virtual Direct3D 9 adapter for 32-bit Windows games reports driver version 9.18.13.4052 (#3005).
+- Large-address-aware 32-bit Windows programs can use addresses up to the last 64 KiB below 4 GiB. Other 32-bit programs stay below 2 GiB (#3004).
+- 32-bit programs can create controls under a message-only window and move them into a form (#3009).
+- Windows Forms programs can load visual styles using CreateActCtxA (#3006).
+- Finder now starts the 64-bit Windows Installer for MSI packages marked x64 when they need the Windows engine (#7).
+- Win64 console hosts can attach child processes to separate pseudo consoles, resize them and close them even when their pipes are idle or full (#3016).
+- Windows Installer checks the current session when a deferred action tests its own missing property alongside a removal action (#7).
+- Visual Studio Code for Windows opens with 8 GB of memory. You can edit and save text files and search the Extensions view. The integrated terminal and installation of the German language pack failed in testing (#2955).
+- DirectWrite keeps fonts with the same matching score in their original order, including collections with more than 1,024 fonts in one family (#2955).
+- Microsoft's Visual C++ package of 2008 installs and can be removed. Many older games bring it along (#2965).
+- The 64-bit SumatraPDF installer now shows both button labels in full (#2893).
+- More 32-bit programs can reopen standard streams, handle Unicode paths, read environment variables, format numbered arguments and read console keys without echo (#2990, #2991, #2993, #2841).
+- Windows Installer checks property comparisons in launch conditions and accepts validated standard action references from merged modules (#2989, #3012).
+- Windows Installer waits for its worker to close the reply pipe after an installation, removal or error. Windows processes give native helpers already closing files up to 100 ms in total to finish on exit (#2992).
+- With a selection on the command line, the setup of Citrix Workspace 26.3.20 installs its programs, and Workspace opens the page where you enter the address of your company. A double click on the setup still ends with an error, because Citrix requires its own Windows driver for USB devices. Signing in to a server is untested (#2815).
+- An account without administrator rights can install Windows Installer packages that are made for the current user. No password is needed, and other accounts do not see the program (#3054).
+- Setup programs recognise an account that manages the computer. They ask for the password once and then continue with the needed rights (#2815).
+- Windows drivers in a setup are stored and listed as stopped. anyOS never starts them and tells the setup so (#2815).
+- 32-bit Windows programs download files from addresses with encoded characters such as %20 (#2815).
+- Older signatures of Microsoft are accepted again when their time stamp comes from the authority that Microsoft closed in 2025. Its list of withdrawn certificates is still checked (#2815).
+- A Windows program that reads the output of another one gets its exit code as soon as the program has announced its end (#2815).
+- 32-bit Windows programs can show web pages through WebView2 and hold windows of other programs inside their own (#2815).
+- Windows Installer packages can let you choose folders, search the disk and INI files, change INI files, start services and programs, register file types and keep values that belong to other products (#2815).
+- Large 32-bit setup programs, such as the offline installer of WebView2, no longer fail at random for lack of address space (#2815).
+- 32-bit .NET programs show icons and pictures from files. Before, a program with an icon of its own could stop at the start (#2815).
+- 32-bit Windows programs can share timers by name, watch folders for changes and calculate with decimal numbers of OLE Automation (#2815).
+- 32-bit Windows programs learn that no smart card reader is there instead of ending (#2815).
+- 32-bit services of Windows programs that leave their start function early stay running (#2815).
+- Windows programs belong to the group INTERACTIVE, so objects that a setup shares with the person at the desktop open again (#2967).
+
+### anyOS Studio
+
+- The shell in anyOS Studio starts every line at the left again, also for pipelines and error messages (#2849).
+
+### USB
+
+- A printer at a USB 3 controller that takes a rest, for example without paper, goes on where it stopped, for up to 15 minutes. Before, it was given up after a second until it was plugged in again. The job can be cancelled meanwhile. Tested with an imitated printer (#2808).
+- In QEMU, a USB network adapter at a USB 1.1 controller (OHCI) keeps packets that are up to a second late while its link is checked. QEMU overwrote them. Tested with an emulated ASIX AX88772 (#1919).
+
+### Kernel
+
+- A program that ends at the wrong moment no longer leaves others waiting for its message (#2753, #2754, #2755).
+
+### Forger
+
+- Forger runs more smoothly on slow graphics cards, most of all at the lake and in the castle. (#2303)
+- Moonlight on water is a soft path that glitters close by, no longer a row of hard white stripes.
+- Rock on slopes comes through the grass with clear, uneven edges instead of slanted streaks.
+- The ground around a cactus follows the slope without a gap, and a cactus beside a tree is round like all others.
+- The land behind the menu is complete on slow computers too.
+- Gables are smooth walls right up to the roof, seen from both sides.
+- The shore stays dark and wet where the waves have been.
+- Volcanoes are dull black rock instead of shiny patches.
+- Without a 3D card, trees close to you have their leaves again.
+- Boughs and leaves give way to the wind, and a storm tears at them.
+- Boughs that grow past the trunk of another tree are twigs with needles, no longer flat dark plates.
+- With a 3D card, snow melts first where the sun shines and stays longer below trees and beside houses.
+
+## 0.6.10009 (2026-12-30)
+
+Focus: Extend ([how releases follow each other](docs/releases.md)).
+
+### App Store
+
+- Search and categories now group editions of the same app. You can choose a version or use the recommendation based on recorded tests. App pages show screenshots, download estimates, permissions and known limitations (#2898).
+- App Store can search Microsoft Store on request and includes a small local WinGet catalog. Windows editions show the publisher and terms before downloading an installer (#2899).
+- App Store shows the original icons of 7-Zip, Notepad++, SumatraPDF and PowerToys before installation (#2322).
+
+### Files and folders
+
+- Finder checks the open local folder when you return to its window. Newly downloaded files appear without switching folders.
+
+- Desktop, Documents, Downloads, Music, Pictures and Videos are now the same folders in anyOS and in Linux, Windows, Android and macOS programs. A file that Firefox for Linux has downloaded opens in the Finder with a double click, whether it is for Windows, Linux, Android or macOS.
+- The first start after the update moves existing files there by itself. Nothing is overwritten: if a name is taken, both files stay. If something has to stay in an old folder, a notice tells an administrator where it is ([details](docs/user-folders.md)).
+- The files of the administrator are in `/Users/root` and no longer directly on the disk.
+- The folder of an account is only open to that account.
+- Known limit: Notepad++ and some other Windows programs show an empty page for a file whose path has more than 260 characters.
+
+### Your own account
+
+- **Updating from 0.6.9171?** Sign in as `root` to install this update, even if your own account is an administrator. After the restart, sign back in to your own account.
+- The Linux shell shows the name of your account, also in `USER` and for your group. It said `I have no name!` for everybody but the administrator.
+- After a new installation the guide opens before anybody signs in and ends with **Your account**: name, user name, password and a memory aid for it. You sign in with it from then on, and it manages the computer. Wi-Fi, look and time zone from the guide belong to it.
+- **root** is now the rescue account with the password from the installer. It leaves the sign-in screen once another account manages the computer. It stays in the power menu there: **Use rescue account**. Existing installations keep their accounts.
+- Updates, drivers from System Update and `sudo` ask in a window of the system. An administrator agrees with the own password instead of that of root. The window says in one sentence what is about to happen, and **Details** opens the whole command. If data is erased, it says so at once.
+- The default printer, remote access, fixed network addresses and changes in **Disk Utility** also work with the own account. Each change asks once. Before anything is erased, the question names the disk with its model and size. If its number, model or size, or the place of the chosen partition, has changed since then, nothing happens.
+- **Install all** in System Update asks once for everything and names each device.
+- **Forgot password?** below the password field shows the memory aid of the account and leads to the rescue account. There, **Settings > Profile > Other accounts** sets a new password (#2813).
+- The memory aid also appears after a wrong password.
+- Every account changes its own password in **Settings** and with `passwd`. If the new one cannot be saved, the message says so instead of blaming the old password.
+- Changes to the system folders and to **Applications** need the password, also for an administrator. Finder asks when you put an app into **Applications**.
+- If an account without administrator rights needs an approval, the window suggests the account that manages the computer and no longer root (#2352).
+- When an account or a password changes, a copy of the old list of accounts is kept until the new one is saved.
+
+### Programs from other systems
+
+- `aos` runs commands of anyOS from Linux, Windows and macOS programs, for example `aos sysinfo` in the Linux terminal. They run as the signed-in user and never with more rights. The desktop asks first, and Settings > Apps takes an answer back ([details](docs/aos.md)).
+
+### Windows programs
+
+- Messages of Windows programs that belong in the middle of the screen open there. One of Steam was almost completely outside, so nobody could read or answer it (#2984).
+- Windows Installer now checks the installation folder set immediately after costing even when the first DLL runs later (#2976).
+- Older 32-bit Windows programs can read and write the C runtime variables for the startup environment and file modes (#2816).
+- Windows Installer accepts three deferred Continue DLL actions at one position when opposite feature conditions and an empty property leave one action enabled (#7).
+- Windows Installer uses the selected features to choose between deferred DLL actions on a fresh install (#7).
+- Windows Installer accepts two deferred Continue DLL actions at the same position when a removal guard rules one out during installation (#7).
+- Windows Installer supports FirstSequence property assignments and keeps property changes from DLL actions marked Continue before a required call (#7).
+- Windows Installer keeps table order for unconditional Continue DLLs sharing a position between CostFinalize and InstallInitialize (#7).
+- Windows Installer skips late DLL actions that require a previously local feature on a fresh install (#7).
+- Windows Installer verifies repeated machine-wide scope assignments after costing without changing the installation scope (#7).
+- Windows Installer keeps conditional DLL calls after an empty SetODBCFolders step on a fresh install (#7).
+- Windows Installer can distinguish a removal-only DLL from a conditional DLL at the same position on a fresh install (#7).
+- Windows Installer checks conditions on trailing DLL calls after costing using properties set by the preceding DLL (#7).
+- Windows Installer calculates disk space for ADDLOCAL=ALL before calling DLLs in packages with flat feature lists (#2970).
+- Windows Installer can run ValidateProductID between early DLL calls (#7).
+- Windows Installer checks error actions between early DLL calls using the properties set by the preceding DLL (#7).
+- Windows Installer checks launch conditions before the first DLL and preserves the result when later actions change properties (#7).
+- Windows Installer supplies merge-module folder properties to a FirstSequence DLL scheduled at the same position (#7).
+- New Windows shortcuts now explain when the System permission is missing and an app cannot start.
+- The Windows loader accepts 64-bit relocation blocks without an extra padding word (#2950).
+- Windows programs written in Go can open secure connections. The setup of Visual Studio Code from Microsoft Store downloads and installs the editor with an ordinary account. The editor itself does not open yet (#2955).
+- 64-bit Windows programs with Node.js can read the properties of files (#2955).
+
+- 32-bit Windows programs can query the font specified by a dialog template on the dialog and its controls (#48).
+- 32-bit Windows dialogs now use measured font dimensions for layout while preserving the legacy 8-point MS Sans Serif and MS Shell Dlg layouts (#48).
+- Closing a window preserves the font selected in an independent 32-bit Windows screen DC (#2945).
+- 64-bit Windows dialogs can load menu resources. Both Windows runtimes provide GDI+ notification hooks and read per-user shell registry values with machine defaults (#2937, #2944).
+- Windows shortcuts saved directly in the Start Menu now appear in Applications alongside those in Programs (#2298).
+- Windows programs measuring text in the built-in proportional font now get the same line height before and after opening their first window (#309).
+- 64-bit Windows programs can redirect error messages to a file and keep writing after closing the original file handle.
+- 64-bit Windows installers can display plain text from RichEdit RTF streams. Both 32-bit and 64-bit readers support single-byte code pages including Windows-1250 (#2880).
+- Windows programs using synchronous WinINet requests can now decode gzip responses with one or more members and single zlib-wrapped deflate streams (#75).
+- The Visual Studio Code installer now shows readable license text. Some 32-bit Windows installers previously displayed raw RTF when a document included large numeric identifiers.
+- Windows installers can register separate 32-bit and 64-bit COM servers for the same class in a personal account (#2891).
+- Native launchers now receive the original Windows status for unhandled processor exceptions in 64-bit Windows programs (#47).
+- Installing the 7-Zip 26.07 x64 MSI over the same EXE release now keeps existing shortcuts to the same program (#2419).
+- The 32-bit 7-Zip File Manager can show the SHA-256 checksum of a downloaded file (#2858).
+- The Firefox 162.0.2 installer for Windows now finishes its setup wizard from Downloads (#2866). The browser still fails to load XPCOM on first launch (#2889).
+- Windows Installer can replace one older product in a supported MSI upgrade and restore its files and registry values if the upgrade fails (#2832).
+- When an MSI package requests a PE checksum, WXE now checks the file before installing it from an embedded cabinet. A mismatch stops the installation.
+- Windows programs using the WebBrowser control can cancel a navigation error on a local page or open a replacement page without the old error taking over (#2215).
+- 64-bit Visual C++ libraries can allocate, resize and free memory through the C runtime’s `_malloc_base`, `_calloc_base`, `_realloc_base` and `_free_base` functions.
+- 64-bit Windows programs can use the C runtime functions `_splitpath_s` and `_strupr_s` to split file paths and convert ASCII letters to uppercase within the supplied buffer.
+- Windows programs can find the IPv4 loopback interface even without a network card. 64-bit programs can also use `GetModuleBaseNameA` to look up the names of loaded modules.
+- Age of Empires III plays with sound again. It needs parts of DirectShow for its MP3 music that were missing, and ended while it loaded when there was a sound card (#2830).
+- 64-bit games with Direct3D 9 draw on the graphics card. Until now they got a stand-in without shaders, and Star Wars: Empire at War ended with a message that there is no usable card (#2832)
+- 32-bit setup programs that also install a 64-bit library put it into the right folder. OpenAL overwrote its own 32-bit library, so iBomber Defense did not start (#2833)
+- Windows installers can unpack files into a private temporary folder when run from a personal account (#2883).
+- The Windows app installer now tells you when it cannot read an MSIX package signature (#2875).
+- Windows programs that need administrator approval now prompt for it. Approved programs run under a restricted account (#2352, #2882).
+- With an ordinary account, Windows programs can start the services that their installation allows users to start. Steam needs this from its second start on (#2971).
+- Known limit: with an ordinary account, Steam says at each start that its registry path is not writable. The first time, choose **Repair** and enter the password of an administrator. If you choose **Ignore** first, Steam stays at its logo and has to be ended. The message comes back after that. Then choose **Ignore** (#2971, #2983).
+- Setup programs can write more than 256 MB at once. Before, large ones such as Citrix Workspace ended without a message.
+- A Windows program that starts another one hands over the command line unchanged, and a program started by the user sees its path as Windows gives it. Some setup programs depend on that.
+- A setup package may contain an empty archive.
+- 32-bit programs can draw round and polygon shapes through regions. Frames around a region no longer fill the whole area.
+- Windows setup programs can have files deleted or replaced at the next start, for example an uninstaller that cannot delete itself.
+- 64-bit Windows games can check for legacy joysticks and audio recording devices through WinMM. The calls report when no device is connected.
+- 32-bit programs can open task dialogs with progress bars and popup menus. Citrix Workspace setup now displays its prerequisites window.
+- GDI+ can load a PNG when its stream contains more data after the image. This lets the .NET Desktop Runtime installer open its window.
+- 32-bit Windows programs can draw with OpenGL and swap window buffers. The Mesa wglgears demo now shows its moving gears.
+- 32-bit and 64-bit Windows programs can select direct Mesa or Zink with `WXE_OPENGL`.
+- Windows programs that use Vulkan themselves now find the usual `vulkan-1.dll` and with it the graphics drivers of anyOS (#2805).
+- Windows programs receive F10 and Alt key combinations first (#2702). If the program leaves them to Windows, F10 and Alt open the program menu and Alt with a menu letter opens that menu, such as Alt+F for File in Notepad++ (#398). Alt+F10 opens the desktop menu. F10 stepping in the Visual Studio debugger remains unresolved.
+- 32-bit Windows programs can register their own handlers for invalid C runtime arguments, either for the whole program or for a single thread (#2841).
+- 32-bit programs built with LLVM-MinGW can reset the floating-point environment at startup (#2841).
+- 32-bit Windows programs can redirect standard streams, handle signals and use more C runtime functions for file access, memory allocation and time calculations (#2815).
+- Windows programs whose windows overlap get the mouse where it points. In Notepad++ and other programs with the same text field, clicking, dragging, double-clicking and the wheel work in the text, and the right button opens the menu (#1957).
+- A context menu of a Windows program that is longer than the screen can be scrolled and no longer ends behind the Dock (#1957).
+- Programs that draw their text through Direct2D line by line, for example SciTE, no longer stay black (#1957).
+- Context menus and status bars of Windows programs grow with the display scale. Parts of a status bar that do not fit no longer cover each other (#1957).
+- Windows programs see build 19045 (Windows 10 22H2) instead of 19041.
+- 32-bit Windows programs that draw with WPF without a graphics card no longer leave parts of their window white that did not change after the first picture (#2815).
+- The 32-bit runtime of .NET 8 starts. It was tested with the setup of Citrix Workspace, which installs its prerequisites and shows its pages, but cannot install Workspace yet (#2815).
+- 32-bit programs can use network connections with completion ports, find the network adapters and use more functions of the Windows Installer (#2815).
+- Windows programs can reach servers of Microsoft whose certificate comes from “Microsoft Root Certificate Authority 2011”, for example to load WebView2. anyOS adds this authority for Windows programs only. **Settings → Certificates** names it (#2815).
+- Dialogs of Windows programs open when one of their texts is only named by a number (#2815).
+- Setups of Windows programs can register their parts for a new account that has not run such a setup before (#2815).
+- 32-bit setups of Windows programs can see that an installation is still running. The online setup of WebView2 no longer removes itself halfway and installs with a personal account (#2815).
+- Windows games can take keys and mouse as raw input only. Arma 2 starts and its missions can be played with a graphics card.
+- 64-bit programs can ask how much memory the graphics card has and combine Direct3D 11 with Direct3D 12. Games made with Unity 6 can use Direct3D 12.
+- Unity and .NET programs can create folders again when they pass empty security attributes. Universe Sandbox stopped loading there.
+- 32-bit Windows programs find more functions that games import, among them those Serious Sam 3 needs to start, and can draw text on 16-bit Direct3D 9 surfaces.
+- Windows games that ask the graphics card for the monitor get one, with all its resolutions, and can use the full screen.
+
+### Linux programs
+
+- Linux desktop programs can open a local window when Internet access is switched off (#2903).
+- Linux programs can use `openat2` for ordinary files on x86-64 and i386. Unsupported path restrictions still return `ENOSYS` (#2435).
+- You can start a detached `tmux` session and read its output from another client. When a Terminal tab closes, programs that received its terminal descriptor can detect the hangup.
+- Linux programs can tell an open pipe from a closed descriptor when they ask for terminal settings.
+- LXE now rejects unknown `madvise` requests and reports that clearing memory in a child process with `MADV_WIPEONFORK` is unsupported.
+- Linux programs can open downloaded Windows installers and Debian packages with the anyOS installer for each file type. The usual permission prompt for native commands still applies.
+- The App Store can now finish setting up Linux when a personal administrator account installs its first Linux app (#2873).
+- If Linux setup failed before the update and Geany or Inkscape still closes at startup, install another Linux app such as galculator from the App Store once. Then reopen the affected app (#2904).
+- A double click opens a document in the Linux program made for it, for example an ODT file in LibreOffice Writer. anyOS asked for a program before.
+- Dragging a file or a clip inside a Linux program no longer ends the program. This happened in OpenShot, when a film was dragged to the timeline.
+- LaTeX works after its installation. LyX, TeXstudio and other programs can create PDF files with it.
+- The video players Celluloid, SMPlayer and VLC show the film inside their window. Celluloid crashed before, and VLC opened a second window.
+- A running Firefox reliably takes web addresses and files in a new tab. Sometimes it said that it is already running.
+- Linux programs can use `pidfd_open` to watch a process or thread exit while another thread waits for its exit status.
+- Linux programs can ask anyOS to read ahead in exFAT files with `readahead` and `POSIX_FADV_WILLNEED`.
+- Claude Code and other programs still start after hours of work. Once 65536 programs had run since the start of the computer, Claude Code said that its folder does not exist (#2850).
+- After its installation the command `claude` is found at once in the Linux shell, like other programs that put themselves into `~/.local/bin` (#2853).
+- The Linux shell opens at once and installations end sooner when many packages are installed (#2920, #2932, #2961).
+- Linux games and programs such as GNOME 2048 no longer show black stripes at the edge of their picture (#2975).
+- Codex CLI and other programs no longer stop taking keys in the Terminal when you type quickly (#2857).
+- `tmux` works in the Terminal, with several parts of a window next to each other. Programs in them follow when a part changes its size (#2840).
+- **LXE Shell** opens the usual Terminal with a Linux shell, and `lxe shell` stays in the window where you type it (#2844).
+- Lists of running programs show the name `claude` instead of a version number (#2846).
+
+### Android apps
+
+- Wikipedia, AntennaPod and Joplin now stay open when they request an Android WebView. A notice explains that the web content is unavailable (#2901).
+- Android apps installed from Downloads now appear in the app launcher for the user who installed them.
+- Press Ctrl+V to paste desktop text into an Android app. Switching to the app or selecting text no longer forwards the clipboard. You can paste the same text again after the app clears its copy.
+- In Fossify Calendar, clicking an event near the bottom of the month now opens the correct day.
+- What an Android app saves in Pictures, Download, Documents, Movies, Music or DCIM is now in the folders of the user, where every other program finds it. The app can change and delete its own files there. For all others it has to ask, as before.
+- An app that looks at a picture it has just saved no longer makes anyOS ask for all pictures of the user.
+- Songs opened with Fossify Music Player for Android now play once the player has read its library. It closed with an error before.
+- Android editors can save a text that you picked in the file dialog. Some opened it for reading only.
+
+### Forger
+
+- Forger on desktop systems shows update progress and offers a retry when a download fails. (Refs #2836)
+- Forger: water flows. It fills pits, runs from one into the next, and rain gathers in hollows.
+- Forger: oaks and spruces have branches with real leaves and twigs instead of ragged blocks.
+- Forger: the walls of a pit show the soil that is there. Ledges, bridges and the bed of the railway have lost their hard edges, and bushes no longer float beside slopes.
+- Forger: narrow holes in the ground have closed, wide cave mouths stay open. Whatever players have built, planted or dug in old worlds stays as it was.
+- Forger: every world has a still lake with a field of sunflowers and an old castle, also worlds from before. The game keeps a copy of an old world before the first change.
+- Forger in browsers: sound no longer stutters while the picture is slow.
+
+### anyMail
+
+- If the database rejects a header or its metadata, anyMail keeps the previously saved folder index and flags (#2687).
+- The unified inbox and conversations now sort messages from different time zones by when they were sent. Replies sent in the same second as their parent stay nested (#2828).
+- Exchange sync retries a message when the local database rejects it. A rejected folder refresh keeps the previous message bodies and flags (#2824).
+
+### Surf
+
+- A form that posts to a named iframe without src or srcdoc now leaves the main page open, even when the response is empty.
+- Surf can save gzip-encoded downloads larger than the 64 MiB page limit. It accepts up to 256 MiB compressed and 512 MiB unpacked and checks the file before saving it under the chosen name.
+- A double click in Downloads opens the file once and keeps the second click from reaching the page behind the list. A single click still opens the file.
+- Surf offers Mac installer packages for download when the server labels them as Apple installer XML.
+- On pages that preselect a dropdown option, scripts now receive the item you choose, even when two options have the same value.
+- Surf keeps waiting pages such as “Just a moment…” out of start page tiles and preserves pinned sites and custom names.
+- Surf processes large initial sets of CSS variables faster.
+- Surf and the other programs of anyOS reach servers that accept only P-384 or newer methods for the key exchange, for example the download page of VLC (#2881).
+- When a program such as Claude Desktop opens a sign-in with Google in Surf, the bar that offers another browser now appears at once, also on pages in between. The other browser gets the address of the program unchanged, so that the sign-in can find its way back.
+
+### Terminal
+
+- The editor `nvi` no longer loses characters when you type fast or paste.
+- Programs that use the whole window, such as `tmux` and Claude Code, no longer leave letters behind (#2849).
+- A long text arrives complete when you paste it. The program could take no more keys before (#2849).
+- Arrows, corners and other signs of Linux programs no longer appear as empty boxes when a similar sign exists (#2845).
+
+### Wi-Fi
+
+- **Known problem:** on a ThinkPad P15s with Intel AX201, signing in can fail since 0.6.9171 although the password is right. This version does not fix it yet.
+- When connecting to a Wi-Fi network fails, the window asks to check the password only if the router did not accept it. Otherwise it says that there is no connection yet, and the password stays in the field for another try.
+- A new attempt to connect no longer shows the reason of an earlier one.
+- With a Windows Wi-Fi driver, anyOS reports a connection only once it uses the radio, and tries that again while another network adapter is busy.
+
+### Power
+
+- `sysinfo --power` shows what keeps the processors from resting: interrupts by device, events of the firmware by source, and the threads that end idle time most often. It only counts. One line in the log names a firmware event that does not stop.
+- Fixed incorrect offline reports when multiple ACPI power adapters are present and firmware methods cannot run (#2829).
+- Fixed intermittent missing ACPI temperature readings and inconsistent CPU power reports during driver fallback.
+
+### USB
+
+- A USB 3 controller asks a new device up to three times how it is set up, and then the way Windows asks. If a device still does not answer, the log names it. Tested with emulated devices.
+
+### Mac programs
+
+- Mac menus accept a per-menu appearance preference without changing the appearance of other menus (#2985).
+- Mac popup cells now use their active menu for automatic item validation (#2986).
+- Standalone Mac popup cells use their preferred menu edge (#2988).
+- Mac text editors can query the distance from the baseline to the bottom of a text line (#2987).
+- CoreAudio reports denied access when a Mac app asks for the device list without audio permission and no microphone is available (#2979).
+- Mac apps can look up known application bundles by identifier, creator or file name with the older Launch Services interface (#2981).
+- Mac programs can find the current user’s existing home folder through the older Folder Manager interface (#2977).
+- Mac apps with a bundle identifier can install alongside a different app of the same name and keep their “(Mac)” suffix on updates (#2952).
+- Mac apps can now subclass `NSDocument`, track edits and link a document to its windows (#2900).
+- Mac document controllers now accept and report an autosave interval. Automatic file saving remains unsupported (#2908).
+- Mac text views can request a redraw without recalculating the text layout (#2910).
+- Mac editors can query which glyphs overlap a rectangle using existing text layout (#2912).
+- Mac editors can replace shared text storage and layout managers while retaining the text views and their selections (#2913).
+- Mac applications can set the legacy image caching preference on individual images and their copies (#2914).
+- Mac apps can select a single option by row, column or tag in a matrix loaded from an interface file (#2918).
+- Mac preference windows can store the click-and-drag preference and first movable item index for each toolbar. The customization palette remains unavailable (#2921).
+- Mac text editors can supply a glyph generator and attach horizontal or vertical rulers to scroll views (#2905).
+- Carbon maps standard theme fonts to Core Text font roles (#2902).
+- MXE reports menu item margins and separator height to Carbon applications (#2911).
+- MXE respects per-window hiding and restores keyboard focus when showing the app again (#2915).
+- MXE keeps full-screen content limits separate from normal window sizes (#2916).
+- AppKit reports the current drawing view across nested draw calls and focus locks (#2919).
+- MXE lets toolkit applications select and clear the key window (#2922).
+- AppKit uses the existing scalable font for legacy screen font requests (#2923).
+- MXE keeps the main window separate from keyboard focus when hiding and restoring windows (#2926).
+- MXE now measures individual glyph advances in Mac fonts using CoreText (#2927).
+- Mac apps can reuse the regular and bold default system fonts across autorelease pools (#2933).
+- Mac text views update their layout and selection when an app reports changes to its own text storage (#2943).
+- Mac programs can query the top of the main thread’s stack from any thread, including on Apple silicon (#2946).
+- Mac programs can read and write XDR integers, floating-point values, byte sequences and strings in memory and files (#2949).
+- Mac apps can select the drawing font and point size in an explicit or current graphics context (#2947).
+- Mac programs can now open a SystemConfiguration session with options. Network settings in this store remain empty (#2969).
+- MXE preserves menu and menu item subclasses when copying nested menus (#2935).
+- Mac apps can query menu sizes. The calculation includes separators and skips hidden items (#2942).
+- Mac apps using legacy WebKit views can connect their frame load delegates during startup. Embedded pages remain unsupported (#2924).
+- Mac apps using the older file manager API can list the immediate contents of a directory (#2929).
+- AppKit exposes dynamic light and dark colours through the System colour list (#2907).
+- MXE keeps script paths out of document events and delivers opened files to Carbon readers (#2909).
+- Mac package installers now keep directly required frameworks inside each app bundle (#2896).
+- Newly installed Mac apps with Display access now explain when missing System access prevents MXE from starting (#2890).
+- MXE can open Mac apps whose startup script names a Mach-O interpreter inside the same app bundle.
+- R for Mac works with its own window: the console takes input and shows answers, the script editor has colours and line numbers, scripts can be saved and opened again, and plots appear in a window (#2953, #2954). Its help pages stay empty.
+- Mac text views with their own drawing take keys, the mouse, undo and completion, also in long texts (#2953).
+- Mac programs with documents have New, Open, Save, Save As and Revert. They ask before a window with unsaved changes closes and before the program quits (#2954).
+- IDLE for Mac, the editor that comes with Python, starts and works: its shell takes input, and its editor saves and runs programs. Before, Python programs with Tk whose main window is hidden never finished starting (#2942).
+- Turned text in Mac programs has the right distance between its letters, for example at the axis of a plot (#2953).
+- Mac apps for Apple silicon can pass up to four arguments directly in registers for common memory, string and file operations. This reduces argument copying when tools such as jq write JSON.
+
+### Kernel
+
+- The system log stays readable when the first program after a start crashes, and lines after it no longer hold up a processor on computers with a serial port.
+
+## 0.6.9171 (2026-12-29)
+
+Focus: Stabilize and Optimize, with drivers for more notebooks ([how releases follow each other](docs/releases.md)).
+
+### USB
+
+- Printers on USB 3 controllers can print. All data for them was refused before. A program that ends while it prints or shows a camera no longer blocks the device for the next one.
+- A USB device that hangs while it is set up no longer switches off all other devices on the same USB 3 controller. A controller that stops is started again by itself, also while a stick is being read.
+- Keyboards and mice on USB 3 keep working while another device that does not answer is being set up. They could stand still for about two seconds.
+
+### Desktop and apps
+
+- Terminal shows no tab strip while only one tab is open. The button for a new tab is in the title bar.
+- anyMail keeps the filters in the message list and the search options near the search field. Keyboard shortcuts no longer act on messages that a filter hides.
+- anyOS Studio includes the C compiler in the tools it installs for a new anyOS app.
 - Ctrl+Tab and Ctrl+Shift+Tab now switch tabs without moving keyboard focus to another control.
 - In anyMail, zoom and print the message in the active tab or window. Export keeps the original message bytes. Dropping a local file link now handles spaces and literal percent signs separately.
-- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
-- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
-- Linux programs can read the correct symbolic link when package entries differ only in letter case.
 - Sound keeps working for all programs if one of them crashes at the moment it starts to play.
-- The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
 - Symbols in folder lists and other trees now grow with the display scale.
-- System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
 - Settings → Devices now shows the names of controllers and other devices instead of numbers. Devices that need no driver are no longer listed as missing one.
 - Notifications are sharp at display scales above 100 %.
+
+### Surf
+
+- Links in Linux programs open in the browser of the user. Settings → File Types → Web browser offers Surf and installed browsers such as Firefox ESR. An open Firefox shows the page in a new tab.
+- Surf shows how far a page has come behind its address, and a turning ring in tabs that are loading. The address stays readable.
+- The Google sign-in of ChatGPT now reaches the form of Google in Surf. Nothing after that form has been tested.
+- Surf no longer stops when objects of a page would inherit from themselves, which happened on the sign-in page of claude.ai. Google refuses its sign-in script to Surf, so sign in there with Firefox.
+- Surf draws pictures of pages on canvases, and scripts can no longer read pictures of other sites from them.
+- The Event Viewer lists failed requests and uncaught errors of pages in Surf, without addresses, server names or words of the page.
+- Surf writes no page texts or addresses into the system log.
+- Surf restores page history across callback redirects. Reload keeps the full destination when the address bar shows only the site. Failed page requests can be retried from the error view.
+- An empty tab in Surf now shows a search field and tiles of the sites you open most, with a small picture of each page. Tiles can be pinned, moved, renamed, removed and added. The pictures stay on this computer; pages with a password field get none.
+- When Google refuses a sign-in in Surf, a bar above the page offers to open it in another installed browser or to install Firefox from the App Store. The menu has **Open in another browser** for every page. The other browser only gets the address.
+- Surf suggests known pages and searches while you type. For the searches it sends the typed words to the chosen search engine, but no complete addresses, mail addresses or long numbers. A switch in the settings turns this off.
+- Surf no longer closes on temu.com, but the page still stays empty. Scripts on zoom.com and paypal.com that stopped with an error now run.
+
+### Windows programs and games
+
+- Steam shows its picture while it loads. Windows programs that keep drawing after their window grew stay visible.
+- Windows games that hide the pointer, hold it in place and read raw mouse input now receive the full motion.
+- Windows of 32-bit Windows programs get the keyboard when they are activated, and programs can ask for it.
+- 32-bit Windows programs can find the DirectDraw adapter that belongs to a monitor. Arma 2 gets past its crash at startup but stops at DirectInput.
+- Steam no longer stays black on a virtual machine whose graphics card offers Vulkan.
+- Visual Studio 2026 closes without a crash. A program may still draw to a window while it closes, as on Windows, and calls on a window that is gone name the reason (#2671).
+- Visual Studio 2026 stops at a breakpoint in a C# program, continues and ends the program (#2702). Stepping with F10 and the lists of variables and calls do not work yet.
+- Removing one of two Windows programs with 32 and 64 bits keeps a system setting that both installed.
+- Windows programs look up the functions of a DLL in about a third of the time, and get and return memory in about half.
+- Windows dialogs can pass Enter from a radio button to the default button. Relative mouse input respects a smaller cursor clip immediately.
+
+### Linux and macOS programs
+
+- Linux programs use the fonts of anyOS unless the program or the document names another one.
+- LibreOffice Impress starts its slide shows. Escape now reaches Linux programs in full screen, Alt+Enter still leaves it.
+- Linux windows that ask twice to be maximized fill the screen again.
+- Linux programs can use the newer system calls `recvmmsg`, `epoll_pwait2`, `fchmodat2` and `personality`.
+- Linux programs can read the correct symbolic link when package entries differ only in letter case.
+- macOS programs that open a terminal of their own no longer stop with "Not a tty" (#2569). Alacritty and kitty now open a window with a shell (#2224).
+- macOS programs with a dialog that waits for an answer now receive keys and clicks from the start. **calibre 9.21.0 for Mac** finishes its first setup, shows the library and opens a book from it (#2224).
+
+### Network and Wi-Fi
+
+- Intel and virtual network adapters work again after they were pulled out and plugged back in. A slow adapter or a flood of packets no longer holds up the rest of the computer.
+- The address of the computer is renewed in time. Before, the network could stop when it ran out.
+- An Intel 82576 network card no longer stops receiving under load.
+- A Realtek gigabit network chip that has stopped is started again. This has not been seen on a real computer yet.
+- The built-in Wi-Fi driver for Intel AX201 and Realtek RTL8852BE can be used at every start, once a one-time test has connected. If a start fails, the next one uses the previous driver. It has not been fully tested on these adapters.
+- Device Manager explains why a Wi-Fi test did not start, and shows Wi-Fi adapters with their own icon.
+
+### Notebooks, energy and sensors
+
 - Verbose startup reports SATA and PCIe link capabilities and current power settings without enabling new power modes.
 - `sysinfo --sensors` and the Device Manager also show the temperature sensors that the firmware of a computer describes. This has not run on a physical computer yet.
 - The Activity Monitor has a page for sensors with all temperatures and fans that the computer offers.
@@ -23,6 +848,19 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Core i processors of the first generation with two cores can also slow down on battery, if the firmware of the computer states fitting clock rates. This has not run on a physical computer yet.
 - On mains power, short work after a pause gets the full speed at once. Desktop computers without a battery now count as running on mains, so lasting work gets the extra speed there too.
 - A computer goes to sleep faster while programs write many files. Opening the lid or pressing a key while it is still going to sleep wakes it at once.
+
+### Graphics drivers
+
+- Once a one-boot test of the Intel graphics driver shows the desktop, Device Manager can use it at every start (8086:9B41, for example ThinkPad P15s Gen 1). If a start fails, the next one leaves it out. Tried in a virtual machine, not yet on a real device.
+- Device Manager names the open graphics driver when the desktop runs on it, and says whether the Intel driver chosen for one start is active.
+- After a graphics card has stopped copying the desktop, changes of the resolution fill the whole screen again.
+
+### Updates
+
+- The kernel file is 4 MB smaller, which leaves room on the boot volume for further updates.
+- Files of Windows or the firmware on the start partition no longer prevent updates. They stay untouched.
+- anyOS tells you after a start if an update is incomplete, and what to do.
+- System updates now refuse to start when the start partition cannot be used, instead of keeping the old kernel and reporting success.
 
 ## 0.6.8798 (2026-12-29)
 

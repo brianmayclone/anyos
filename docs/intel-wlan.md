@@ -13,6 +13,9 @@ client test below requires explicit selection and physical validation.
 | 8086:2526 AC 9260 | 0x32 | 0x105 | iwlwifi-9260-th-b0-jf-b0-46.ucode | 4 + 4 | 241664 bytes |
 | 8086:2725 AX210 | 0x42 | 0x10d | iwlwifi-ty-a0-gf-a0-77.ucode | 15 + 16 | 720896 bytes |
 | AX211 candidates on 51f0, 51f1, 54f0, 7a70 and 7af0 | 0x37 | 0x10d | iwlwifi-so-a0-gf-a0-77.ucode | 15 + 16 | 749568 bytes |
+| AX201 and AX203 candidates on the same IDs | 0x37 | 0x10a | iwlwifi-so-a0-hr-b0-77.ucode | 15 + 15 | 622592 bytes |
+| AC 9560, 9461 and 9462 candidates on the IDs of the AX201 | 0x33, 0x35, 0x37 | 0x105, 0x108 | iwlwifi-Qu-b0-, Qu-c0-, QuZ-a0- or so-a0-jf-b0-77.ucode | see tests | see tests |
+| AX101 candidates on the same IDs | 0x33, 0x35, 0x37 | 0x10c | the image of the AX201 | see above | see above |
 
 For Comet Lake-LP, PCI ID 02f0 identifies the integrated controller. The
 driver also checks the Intel subsystem, QuZ stepping and HR2 radio before
@@ -40,9 +43,11 @@ Shared CNVi IDs require matching MAC and RF types. The GF4 variant is excluded.
    works as before and repeat `wifi status`.
 
 For each stage, report the anyOS version and only the lines beginning with
-`Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
-present. Leave out SSID and BSSID. A completed first scan does not establish
-a connection. If the test boot stops, report the last visible error without
+`Intel WLAN:`, `Intel AX201`, `Radio startup`, `Initial beacons`, `State:` or `wifi:` if
+present. Leave out SSID and BSSID. A package marked “not verified” may
+mean the device failed its hardware checks before the file was read.
+Use the specific reason on the `Intel WLAN:` line when present.
+A completed first scan does not establish a connection. If the test boot stops, report the last visible error without
 personal details and whether the next normal boot restored Wi-Fi.
 
 The kernel checks the PCI location, revision, device and subsystem again.
@@ -54,6 +59,22 @@ Check the selection again after a storage error. A failed Windows driver alone d
 authorize a test. See [the device call](syscalls.md#one-wi-fi-test-boot-on-x86-64)
 and [the selection model](../tests/drivers/wifi_trial.rs). The model cannot
 verify radio operation, storage durability or an actual reboot.
+
+### Use it at every start
+
+While the built-in driver is connected during such a test, the same button
+offers it for every start. This also applies to the Realtek RTL8852BE and
+RTL8852CE. The kernel notes each attempt on disk before it begins. The attempt
+counts as successful when the radio has run for a minute, or until an orderly
+shutdown before that. Otherwise the next start uses the previous driver until
+somebody switches it on again. A radio that is gone for a minute later on counts
+as a failure, too, and so may a radio switch on the computer. A computer that
+always crashes later than a minute after its start tries the driver again each
+time. Switch it off with `driverctl wifi-always off BUS SLOT FUNCTION`, or start
+with `nodrivers`. The driver has not been fully tested on these adapters.
+
+`driverctl wifi-always status BUS SLOT FUNCTION` shows the present state. The
+model is in [wifi_lasting.rs](../tests/drivers/wifi_lasting.rs).
 
 ### Interrupted boot test (#1898)
 
@@ -151,6 +172,18 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - AX210 and AX211 receive their platform NVM between ALIVE and the first
   command. They use TX_CMD v10, RX_MPDU v5, REDUCE_TX_POWER v6 and
   PER_CHAIN_LIMIT_OFFSET v5.
+- The AX201 and AX203 of Alder and Raptor Lake start like the AX211, but their
+  firmware reports an empty SKU and needs no platform NVM. Any other SKU ends
+  the start. They keep REDUCE_TX_POWER v5 and PER_CHAIN_LIMIT_OFFSET v4,
+  without fields for 6 GHz.
+- The AC 9560, 9461 and 9462 of these chipsets start like the AX201 next to
+  them. Of the commands in use, their images differ only in
+  PER_CHAIN_LIMIT_OFFSET v2 with three regional profiles. The AX101 uses the
+  images of the AX201 with the one chain its NVM reports. For all four the
+  board number and the radio register must name the same radio.
+- Not supported: the AC 9260 and the AC 9560 of Gemini, Coffee and Whiskey Lake,
+  the AC 8260, 8265 and 7265 (older loader and transmit descriptors), and the
+  BE200 (newer ones). Their start is a different sequence.
 - Before AX210 a receive buffer may hold several packets. The driver walks all of them up
   to the end marker.
 - Transmit queues are created with SCD_QUEUE_CONFIG v3, the version listed by
@@ -161,8 +194,9 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 - TLC_MNG_CONFIG hands the legacy rates of the access point to the firmware,
   which selects up to 54 Mbit/s for data. Management and key exchange use
   the lowest basic rate. Up to 32 data frames are in flight.
-- 802.11n and newer rates, aggregation, WPA3 and protected management
-  frames are not implemented.
+- 802.11n and newer rates and aggregation are not implemented.
+- WPA3-Personal and protected management frames were checked against hostapd
+  on the host, not with a card.
 - SESSION_PROTECTION reserves 900 ms on the channel of the access point.
   Authentication starts only after the firmware reports that the window
   is open.
@@ -171,6 +205,10 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
   The link ends after 48 consecutive losses.
 - An associated MAC does not forward beacons. The driver uses the
   missed-beacon notification and disconnects after more than 16 in a row.
+- The firmware of the computer may have used the card before anyOS starts. The
+  driver ends that use, asks the management engine for the card for about two
+  seconds, and clears a request to keep state over a reset unless it is locked.
+  A radio switched off by hardware is still refused.
 - After a cleanly stopped fault the worker reloads the firmware, at most
   three times in quick succession. It never repeats a join on its own.
   Lost ownership, thermal shutdown and unconfirmed DMA stops stay final.

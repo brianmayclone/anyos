@@ -24,6 +24,19 @@ static int matches(unsigned session, const char *name, const char *expected) {
     return !value[size] && !expected[size];
 }
 
+#ifdef WXE_DIRECTORY_KEYS
+static unsigned check(unsigned session) {
+    if (MsiDoActionA(session, "CostInitialize") || MsiDoActionA(session, "FileCost")) return 10;
+    if (MsiDoActionA(session, "CostFinalize")) return 11;
+    if (!matches(session, "Locale@Variant", "C:\\lang@variant\\") ||
+        !matches(session, "Child@Key", "C:\\lang@variant\\messages\\")) return 12;
+    if (MsiSetTargetPathA(session, "Locale@Variant", "D:\\New")) return 13;
+    if (!matches(session, "Child@Key", "D:\\New\\messages\\")) return 14;
+    if (!MsiSetTargetPathA(session, "Locale@Variant", "D:\\..\\Outside")) return 15;
+    if (!matches(session, "Child@Key", "D:\\New\\messages\\")) return 16;
+    return 0;
+}
+#else
 static unsigned target(unsigned session, const char *expected) {
     static const char name[] = "ABBASID_COMMON_MARKET";
     static const unsigned short wide_name[] = L"ABBASID_COMMON_MARKET";
@@ -132,6 +145,8 @@ static unsigned check(unsigned session) {
     if (!matches(session, "CostingComplete", "0")) return 34;
     return 0;
 }
+
+#endif
 
 void mainCRTStartup(void) {
     unsigned session = 0;

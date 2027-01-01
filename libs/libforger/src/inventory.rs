@@ -5,7 +5,7 @@ use crate::block;
 use crate::research::Topic;
 
 pub const HOTBAR_SLOTS: usize = 9;
-pub static MATERIALS: [block::Id; 174] = [
+pub static MATERIALS: [block::Id; 175] = [
     block::GRASS,
     block::DIRT,
     block::STONE,
@@ -138,6 +138,7 @@ pub static MATERIALS: [block::Id; 174] = [
     block::BELLFLOWER,
     block::TULIP,
     block::TANSY,
+    block::SEEDS,
     block::WHEAT,
     block::BREAD,
     block::HIVE,

@@ -8,6 +8,58 @@ jeweiligen Modul zu öffnen. Der erste erfolgreiche Decoder bleibt bis zum
 Schließen der Datei aktiv. Die MPEG- und AVC/HEVC-Decoder liegen
 ausschließlich im austauschbaren Modul `ffmpeg.so`.
 
+## Optionaler Bildpfad und Rückfall (#3124)
+
+Der Video Player öffnet eine Datei über `Decoder::open`. Surf verwendet
+denselben Einstieg oder `Decoder::from_prefix` für Speicherinhalte. Bei
+vollständigen Quellen kann `libvideo` nach dem Öffnen des bisherigen
+Decoders zusätzlich die Funktion `anyos_video_gpu_api` aus dem reservierten
+Systemmodul `/Libraries/Codecs/video_gpu.so` anfragen. Ton, unvollständige
+Präfixe und Quellen unbekannter Länge bleiben beim bisherigen Anbieter.
+Ein späteres Anhängen von Daten schaltet den Anbieter nicht um.
+
+Das Modul muss das Profil und die Karte selbst prüfen und darf nur
+synchron abgeschlossene Bilder mit den gleichen Zeitstempeln liefern.
+Auflösung, Bildrate und Dauer müssen übereinstimmen. Fehlt das Modul,
+lehnt es den Film ab oder weichen die Metadaten ab, bleibt der ursprüngliche
+Decoder aktiv. Bei einem Fehler schließt die Bibliothek den zweiten
+Anbieter für diesen Film. Nach einem Sprung wiederholt sie ihn beim
+ursprünglichen Decoder. Nach bereits ausgegebenen Bildern sucht sie
+den letzten Zeitstempel vom vorherigen Schlüsselbild aus und liefert
+erst das nächste Bild mit größerem Zeitstempel.
+
+Surf und Video Player fragen mit `poll_frame` nach dem nächsten Bild.
+`Pending` verschiebt die Suche auf einen weiteren Aufruf. Währenddessen
+bleibt der sichtbare Puffer erhalten. Erst `Ready(Some(pts))` gibt den
+neuen Puffer zur Anzeige frei. Die Bibliothek prüft nach jedem Bild, ob
+vier Millisekunden vergangen sind. Spätestens nach 16 Bildern gibt sie
+die Kontrolle zurück und rechnet mindestens eine Millisekunde an.
+Einen einzelnen synchronen Aufruf
+kann sie dabei nicht unterbrechen. Nach zehn Sekunden Suchzeit oder bei
+fehlendem Zielzeitstempel erfordert die Fortsetzung einen erfolgreichen
+expliziten Sprung. Zeiten zwischen Aufrufen zählen nicht mit. Das letzte
+Bild kann deshalb länger als zehn Sekunden stehen bleiben, während der
+Ton weiterläuft. Für
+Aufrufer ohne Ereignisschleife bleibt `next_frame` blockierend verfügbar.
+
+Es wird kein GPU-Modul installiert. Die Einzelbild- und Cliptests mit
+`libvideo_gpu` bleiben wegen ihrer Anforderungen an Eingabe und
+Prozessende vom Abspieler getrennt. Es fehlt ein für laufende Filme
+geeigneter Anbieter mit Demux, Referenzbildern und sicherer Behandlung
+ausstehender Aufträge. **Keine Hardwarewiedergabe belegt.**
+
+`tests/graphics/video_fallback.py --base <Basis> --output <Protokollordner>`
+verwendet ein Modell nur im privaten Gast-Overlay. Bei einer älteren
+UI-Schnittstelle der Basis ergänzt `--anyui <Pfad zu libanyui.so>` die zum
+Client passende Bibliothek im Overlay. Der Test vergleicht
+Zeitstempel und Pixelprüfwerte nach dem Wechsel mit dem installierten
+FFmpeg-Modul. Ein AVC-Clip enthält 300 Bilder bei 60 Bildern pro Sekunde
+und nur ein Schlüsselbild. Nach 280 Modellbildern muss FFmpeg die
+restlichen 20 Bilder liefern. Der Test prüft auch den Video Player
+mit AVC und HEVC. Für Surf
+deckt er die Eingabeschnittstelle ab. Die Browseroberfläche und die
+Synchronisation mit Ton sind nicht Teil dieses Tests.
+
 ## Bauen und installieren
 
 Für x86-64 aktiviert [CMake](../cmake/Video.cmake) standardmäßig
@@ -157,3 +209,378 @@ Die erzeugten Testclips prüfen den Browser
 und die Audioausgabe im Gast. Den Stand der öffentlichen YouTube-Seiten
 und der dortigen Medienanfragen dokumentiert
 [Issue #771](https://github.com/brianmayclone/anyos/issues/771).
+
+## Hardwaredecodierung prüfen (#3124)
+
+Eine Hardwarewiedergabe ist noch nicht belegt. Surf und Video Player öffnen
+weiterhin denselben Decoder in `libvideo`. Die Proben installieren keinen
+Codec und ändern weder die Auswahl der Module noch die Medienunterstützung
+im Browser.
+
+Die native Probe verwendet über `libvulkan_client` den Vulkan-Lader von
+anyOS. Für jede integrierte und diskrete GPU prüft sie die Erweiterungen,
+eine zum Codec passende Warteschlange, Profilgrenzen, Referenzbilder und
+ein auslesbares Zielformat. Für H.264 High und HEVC Main prüft sie NV12,
+für HEVC Main10 P010. Ohne Testdateien verwendet die Probe 1920 × 1088.
+Mit `--samples` verwendet sie für jedes IDR-Bild Profil und codierte
+Größe aus dem referenzierten SPS. Sie prüft beide Achsen gegen
+`minCodedExtent` und `maxCodedExtent`, bevor sie das Gerät und eine
+[Vulkan-Videositzung](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoSessionCreateInfoKHR.html)
+anlegt. Die Probe ermittelt die Speicheranforderungen, bevorzugt lokalen
+Gerätespeicher und [bindet die angeforderten Blöcke](https://docs.vulkan.org/refpages/latest/refpages/source/vkBindVideoSessionMemoryKHR.html)
+mit den vom Treiber vergebenen Indizes. Bei einem Fehler räumt sie auch
+teilweise zugewiesenen Speicher auf. Sie zerstört das Parameterobjekt vor der Sitzung,
+danach die Speicherblöcke und zuletzt das Gerät. Der Sitzungsspeicher
+enthält weder den Eingabestrom noch die Referenz- und Ausgabebilder.
+
+Nach der Speicherbindung legt die Probe ein leeres Parameterobjekt für
+[H.264](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH264SessionParametersCreateInfoKHR.html)
+oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265SessionParametersCreateInfoKHR.html)
+an. Es bietet Platz für je einen SPS und PPS sowie bei HEVC für einen VPS.
+`parameters=empty` bedeutet, dass die Probe das Objekt anlegen konnte.
+Im Dateitest aktualisiert die Probe das Objekt vor der Bildzuweisung.
+Nur bei erfolgreicher Einrichtung meldet sie `parameters=avc-sps-pps`
+oder `parameters=hevc-vps-sps-pps`. Scheitert die Erstellung oder
+die Aktualisierung, legt die Probe keine Bilder an. Fehlt der Aufruf zur Freigabe, öffnet sie keine Sitzung.
+
+Die Vulkan-Probe prüft außerdem, ob die Bildgröße und die Zahl der
+Ebenen zulässig sind. Für AVC reserviert sie zusätzlich zu den aktiven
+Referenzbildern aus dem SPS eine Ebene zum Rekonstruieren des nächsten
+Bildes. Für HEVC bestimmt die Puffergrenze der Sequenz die Anzahl
+der Ebenen, mindestens zwei. Ohne Parametersätze prüft sie zwei Ebenen. Jede Ebene kann zugleich das
+Ausgabebild sein, falls der Treiber diese Kombination einschließlich
+Kopieren zum Auslesen unterstützt. Andernfalls prüft die Probe ein
+separates Ausgabebild. Sie reserviert für jedes Bild eigenen Speicher,
+bindet ihn und erstellt die Bildansicht. Die Meldung `images=ready`
+belegt nur die Einrichtung. Die Geräteabfrage selbst dekodiert kein Bild.
+
+Die Eingabeprobe liest die Konfigurationsdaten aus `avcC` und `hvcC`
+nach der Trennung der MP4-Spuren. Sie ermittelt das angegebene Profil
+und die Breite der Längenfelder und hält die originalen SPS- und
+PPS-Einheiten sowie bei HEVC die VPS-Einheiten vor. Sie prüft dabei den
+Aufbau des Konfigurationsblocks und die NAL-Köpfe. Aus dem Anfang eines
+Sequenzparametersatzes liest `Config::sequence` die Kennung, die codierte
+Größe, den sichtbaren Ausschnitt und die Farbtiefe. Sie prüft dabei das
+angegebene Profil und die 4:2:0-Farbunterabtastung. AVC mit Zeilensprung
+wird abgelehnt. Bei HEVC liest die Probe die Puffergrenzen der zeitlichen
+Unterebenen und die Blockgrößen. Breite und Höhe vor dem Beschnitt müssen
+Vielfache der kleinsten Luma-Blockgröße sein.
+
+Die Probe verarbeitet ein bereits aus MP4 entnommenes Paket mit
+NAL-Längenfeldern von einem, zwei oder vier Byte. Sie schreibt die
+Slices mit Annex-B-Startcodes und merkt sich die Position jedes Startcodes
+für [AVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH264PictureInfoKHR.html)
+oder [HEVC](https://docs.vulkan.org/refpages/latest/refpages/source/VkVideoDecodeH265PictureInfoKHR.html).
+Das Paket darf einschließlich Auffüllung höchstens 16 MiB groß sein und
+bis zu 4096 NAL-Einheiten enthalten. Die Probe prüft Längen und NAL-Köpfe.
+Endmarkierungen der Sequenz und des Stroms (AVC 10/11 und HEVC 36/37)
+meldet das Paket getrennt als `end_of_sequence` und `end_of_stream`.
+Sie gelangen nicht in den Slice-Puffer. Markierungen allein liefern kein
+Bild. Ein weiterer Slice nach einer Endmarkierung im selben Paket führt
+zum Abbruch.
+
+`HevcStream::push` verarbeitet die Pakete in Dekodierreihenfolge.
+Nach einem Sprung oder Sequenzende beginnt ein CRA-Bild eine neue Folge.
+Die zugehörigen RASL-Bilder markiert die Bibliothek mit `suppress_rasl`.
+Bei einem CRA innerhalb der laufenden Folge entfällt diese Einschränkung.
+Nach dem Stromende (Typ 37) muss der Aufrufer bei aneinandergereihten
+Dateien vor dem nächsten Anfang selbst `reset` aufrufen. Ändert sich
+die Konfiguration, muss er die Objekte neu erstellen. Der Gasttest
+vergleicht das Auslassen der RASL-Bilder für beide Profile mit den Zeitstempeln
+von `ffprobe`. Bei beiden Profilen enthielt die Probe je 13 Pakete.
+Im durchgehenden Lauf markierte der Gast kein Bild zum Auslassen.
+Nach dem Sprung und nach einem eingefügten Sequenzende markierte er
+jeweils dieselben drei RASL-Bilder. Der Test wertete die Paketköpfe aus.
+
+`HevcOrder` berechnet für Bilder mit einem Slice und einer zeitlichen
+Ebene den vorzeichenbehafteten Picture Order Count aus dem Slice-Kopf.
+Die Bibliothek sortiert die Paketnummern mit der im SPS angegebenen
+Obergrenze für verzögerte Bilder. Beim Springen verwirft `reset` die
+zurückgehaltenen Nummern. Am Dateiende gibt `finish` die restlichen
+Nummern auch ohne Endmarkierung aus. Der Gast vergleicht die Reihenfolge
+mit den von `ffprobe -show_frames` ermittelten Dateipositionen.
+Bei Main und Main10 stimmten jeweils alle 13 Paketnummern im durchgehenden
+Lauf, die fünf ab dem Sprungziel und die zehn bei eingefügtem Sequenzende
+mit der Referenz überein.
+`HevcOrder::plan` liest die im Slice angegebenen kurzfristigen Referenzen.
+Die Zuordnung behält Bilder für spätere Zugriffe und trennt die aktuell
+benötigten Referenzen vor und nach dem Bild in Anzeigereihenfolge.
+Eine fehlende aktive Referenz führt zum Abbruch. Der Gast prüft jede
+benutzte Platznummer gegen die Bildnummer aus FFmpegs `trace_headers`.
+Bei Main und Main10 stimmten die aktiven Referenzen aller 13 Bilder je
+Profil im fortlaufenden Test mit der Referenz überein.
+Das Modell setzt getrennte Ausgabebilder und eine serielle Verarbeitung
+voraus. Bei einem Sprung oder dem Verwerfen früherer Bilder muss der
+Aufrufer die zugehörigen Ausgabepuffer selbst freigeben.
+
+`HevcReferences::with_slots` ordnet jedem aktiven Referenzplatz eine
+Ebene derselben Vulkan-Bildansicht zu. Für die Rekonstruktion bleibt
+eine eigene Ebene frei, auch bei Bildern ohne spätere Referenzfunktion.
+Bei `maxDpbSlots > 0` verlangt
+[`vkCmdDecodeVideoKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdDecodeVideoKHR.html)
+ein gültiges `pSetupReferenceSlot`. `setup == None` bedeutet bei einem
+dekodierten Bild nur, dass der Platz danach frei wird. Übersprungene
+RASL-Bilder erhalten keinen Dekodierauftrag.
+Die Zeiger auf die Bildbeschreibungen und HEVC-Strukturen gelten nur
+während des Rückrufs. Die Hosttests prüfen die Zeigerketten und Ebenen.
+Der Gast verwendet eine simulierte Bildansicht ohne Treiberaufruf.
+`HevcReferences::with_decode_info` baut für ein Bild mit einem Slice die
+Vulkan-Dekodierbeschreibung samt Parametersatznummern, Bildreihenfolge,
+kurzfristigen Referenzen und aufgefüllter Eingabelänge auf. Das Paket
+beginnt bei Pufferposition null. Die Ausgabe braucht ein eigenes Bild.
+`with_coding_scope` erzeugt dazu die passende Beschreibung für
+[`vkCmdBeginVideoCodingKHR`](https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdBeginVideoCodingKHR.html).
+Aktive Referenzen behalten ihre Platznummern. Die Ebene für die
+Rekonstruktion beginnt ohne Zuordnung (Platz −1). Erst der Dekodierauftrag
+legt ihren Zielplatz fest. Der Aufrufer muss die vorangegangene Dekodierung
+abgeschlossen haben und die benötigten Bilder erhalten.
+Der Gast prüft die Beschreibungen vor und nach einem Sprung mit simulierten
+Handles. Er sendet keine Befehle an eine Karte.
+
+`HevcRecorder::record` zeichnet pro Bild die Speicherbarrieren, die
+Statusabfrage, die Dekodierung und die Kopie beider Ausgabeebenen auf.
+Nur das erste Bild setzt die Sitzung zurück. Die Referenzbilder bleiben
+im selben Layout. Der Hosttest prüft die Vulkan-Aufrufe für ein IDR und
+ein Folgebild über eine simulierte Funktionstabelle. Der VGA-Gast prüft
+mit `with_frame` die Barrieren und Referenzen für Main und Main10.
+
+`HevcQueue::execute` reicht jeweils einen Auftrag auf derselben
+Warteschlange ein. Nur nach bestätigtem Abschluss und Dekodierstatus
+`COMPLETE` ruft es die Auswertung der Kopie auf. Jeder Fehler sperrt
+die Bildfolge dauerhaft. Die Frist von zwei Sekunden gilt nur für das
+Warten auf die Fence. Bleibt die Einreichung oder der Abschluss ungewiss,
+meldet `pending()` weiter laufende Arbeit als möglich. Der isolierte
+Testprozess muss dann enden, ohne Fence oder Ressourcen freizugeben.
+
+Die Hosttests simulieren Geräteverlust, Fristablauf und Fehler beim
+Dekodieren und Auslesen. Der Gast prüft beide Profile mit einer lokalen
+Vulkan-Funktionstabelle, einmal mit Erfolgsmeldungen und einmal mit
+Fristablauf beim ersten Auftrag. Der Rückruf im Erfolgsfall vergleicht
+für Main und Main10 jeweils 13 Bilder mit je 18.432 sichtbaren YUV-Werten.
+Beide Bildfolgen stammen aus FFmpeg. Ein Lauf erzeugt planare Referenzen
+in Anzeigereihenfolge, der zweite NV12 oder P010 für die simulierte
+Rückgabe in Dekodierreihenfolge. Die Paketpositionen aus ffprobe
+verbinden beide Reihenfolgen.
+
+`FrameComparison` akzeptiert bis zu 256 Bilder mit genau einem sichtbaren
+Bild pro Paket. Fehlende, zusätzliche oder vertauschte Bilder mit
+abweichenden Werten verhindern einen erfolgreichen Abschluss. Der Test
+prüft die Zuordnung und alle sichtbaren Komponenten.
+
+`HevcComparison` verbindet diesen Vergleich mit dem Vulkan-Ausgabepuffer.
+Vor jedem Auftrag füllt es den Puffer so, dass mindestens der erste
+sichtbare Helligkeitswert vom Sollwert abweicht. Eine ausgebliebene Kopie
+fällt damit auch bei wiederholten Bildern auf. Erst nach bestätigtem
+Abschluss und erfolgreichem Dekodierstatus liest es den Puffer aus.
+Bei nicht kohärentem Speicher schreibt es vor dem Auftrag die Änderungen
+zurück und invalidiert vor dem Lesen den CPU-Cache für die Zuordnung.
+Bleibt der Abschluss ungewiss, bleibt der Puffer bis zum Prozessende
+reserviert. Der Aufrufer muss auch die übrigen Ressourcen erhalten.
+
+Im Gast simuliert eine lokale Vulkan-Funktionstabelle Speicher und Kopie
+mit den FFmpeg-Testbildern. Ein Vergleich mit dem Ausgabepuffer einer
+echten Karte steht aus. Hardwarewiedergabe ist weiterhin nicht belegt.
+
+Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
+verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
+im Konfigurationsblock spielt dabei keine Rolle. Fehlende oder mehrdeutige
+Verweise und wechselnde PPS-Kennungen im selben Bild führen zum Abbruch
+der Probe. Sie prüft nur den Beginn der Slice-Köpfe. Ob die Slices
+zusammen ein vollständiges Bild ergeben, ist damit noch offen.
+Für AVC High mit 8 Bit überträgt `Idr::avc_pps` den ausgewählten PPS in
+eine `StdVideoH264PictureParameterSet`-Struktur. Ohne PPS-Erweiterung
+übernimmt der zweite Chroma-Offset den Wert des ersten. Mehrere
+Slice-Gruppen und eigene Skalierungsmatrizen im PPS unterstützt die Probe
+noch nicht. `Idr::avc_parameters` liest den zugehörigen SPS bis zum
+Abschlussbit einschließlich optionaler VUI-Daten. Unterstützt sind
+die Bildreihenfolgetypen 0 und 2 ohne eigene SPS-Skalierungsmatrizen
+und ohne HRD. Die Probe prüft den Level gegen die Vulkan-Grenze und
+übergibt beide Datensätze mit dem ersten Aufruf von
+`vkUpdateVideoSessionParametersKHR`. Das Modell prüft die Kennungen,
+die fünf Ebenen bei vier Referenzen und den Abbruch bei einem Updatefehler.
+
+Für HEVC Main und Main10 liest `Idr::hevc_parameters` die drei verknüpften
+Parametersätze bis zu ihren Abschlussbits. VPS und SPS müssen Profil,
+Tier und Level gemeinsam haben. Die Probe prüft die Puffergrenzen und den
+Level der Karte und übergibt VPS, SPS und PPS zusammen in einem Update.
+Die Verweise auf Profil, Puffergrenzen und optionale VUI-Daten setzt sie
+erst für die Dauer des Aufrufs. Das Modell prüft beide Farbtiefen und
+die Freigabe nach einem fehlgeschlagenen Update.
+
+Die Übergabe unterstützt eine Bildschicht und eine zeitliche Ebene.
+HRD, Kacheln, Skalierungslisten, PCM, Referenzbildsätze im SPS,
+Halbbildfolgen und Parametersatzerweiterungen lehnt die Probe ab.
+Bei Wellenfrontverarbeitung (WPP) unterstützt der Einzelbildversuch ein
+unabhängiges Slice pro IDR-Bild. Für jede weitere Zeile von Coding Tree
+Blocks muss ein Einstiegspunkt vorliegen. Die Probe prüft die Anzahl,
+die Feldbreite und die Summe der Byteabstände im ursprünglichen NAL
+einschließlich der Schutzbytes gegen Startcode-Verwechslungen. Für die
+letzte Zeile muss mindestens ein Byte übrig bleiben. Die Probe prüft
+keine Entropiedaten. Mehrere WPP-Slices und abhängige Segmente bleiben
+ausgeschlossen.
+Die Probe lehnt eingebettete Parametersätze
+ab, bis die Sitzung entsprechend aktualisiert werden kann.
+
+Der Versuch kopiert synthetische Bytes an Offset null in einen CPU-seitig
+beschreibbaren Vulkan-Eingabepuffer. Die Bereichsgröße berücksichtigt
+die vom Gerät verlangte [Ausrichtung](https://docs.vulkan.org/spec/latest/chapters/videocoding.html).
+Die Probe akzeptiert Werte von 1 bis 4096 Byte, auch 96 Byte. Bei nicht kohärentem Speicher macht
+die Probe die Schreibzugriffe vor dem Aufheben der Abbildung sichtbar.
+Sie reicht keinen dieser Testdatenblöcke zur Decodierung ein.
+
+### HEVC-Clipprüfung für Main und Main10
+
+`videodecode --verify-og8 VENDOR:DEVICE` und
+`videodecode --verify-og10 VENDOR:DEVICE` prüfen jeweils 13 Bilder in
+einer Sitzung. Die gleichen Auswahl- und Prozessregeln wie beim
+Einzelbildtest gelten. Zusätzlich müssen Referenzen und Ausgabe in
+getrennten Bildern liegen. Vor der Geräteauswahl prüft die Probe alle
+Pakete und die Anzeigereihenfolge. Sie verwendet einen Eingabepuffer
+für das größte ausgerichtete Paket. Nach jedem bestätigten Auftrag
+vergleicht sie die Ausgabe, bevor sie den Puffer erneut beschreibt.
+Nur wenn alle 239.616 Komponentenwerte übereinstimmen, meldet sie
+`matched=239616 decoded=13`. Die Fence-Frist gilt je Bild.
+
+`tests/graphics/video_decode.py --package` mit einem neuen Zielordner
+sichert das getestete Programm, die Einzelbilddaten, die Clipdateien
+`.cfg`, `.gop`, `.order` und `.planar` sowie SHA-256-Prüfsummen.
+Die Hardwareprobe liest keine `.planes`-Dateien. Nur die erzeugten,
+vertrauenswürdigen Testclips in einem isolierten Prozess verwenden.
+Der Standard-VGA-Gast prüft die Ablehnung des Softwareadapters. Ein
+positiver Durchlauf auf einem Herstellertreiber steht aus.
+
+### Einzelbildprüfung für AVC High, HEVC Main und Main10
+
+Die Optionen `--verify-avc`, `--verify-hevc` und `--verify-main10` von
+`videodecode` erwarten jeweils `VENDOR:DEVICE`. Die hexadezimalen Kennungen müssen genau eine
+integrierte oder diskrete GPU ergeben. Der Versuch läuft als eigener
+Prozess im privaten Testgast mit den erzeugten Dateien `.cfg`,
+`.nal` und `.yuv` zum jeweiligen Profil (`avc`, `hevc`, `main10`). Nur vertrauenswürdige Testdaten verwenden.
+Der Parser prüft die Slice-Köpfe des ersten progressiven Referenz-IDR
+mit Bildreihenfolge null. HEVC akzeptiert unabhängige I-Segmente
+der IDR-Typen 19 und 20 in aufsteigender Reihenfolge ohne frühere
+Referenzen. Der Parser validiert keine komprimierten Blockdaten.
+
+Die Probe verlangt Vulkan 1.3, Synchronization2 und eine gemeinsame
+Warteschlange für Videodekodierung und Transfer mit Statusabfragen.
+Sie lädt den echten IDR mit der vom Gerät verlangten Ausrichtung,
+setzt die Sitzung zurück und zeichnet einen Dekodierauftrag für Platz
+null auf. Nach dem Wechsel in das Transferlayout kopiert sie beide
+Ebenen in einen eigenen Puffer und synchronisiert den Hostzugriff.
+Die Fence-Frist beträgt zwei Sekunden. Bei Geräteverlust während
+`vkQueueSubmit` gilt der Auftrag für die Ressourcenverwaltung
+[als eingereicht](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html#devsandqueues-lost-device).
+Nur bei einer eindeutigen Speicherablehnung darf die Probe sofort aufräumen. Bleibt der Abschluss unbestätigt,
+endet der Testprozess ohne Freigabe der möglicherweise noch benutzten
+Vulkan-Objekte. Eine solche Sitzung darf nicht weiterverwendet werden.
+Die Frist begrenzt nur das Warten auf die Fence. Ein blockierender
+Treiberaufruf braucht zusätzlich eine äußere Frist.
+
+Nur bei erfolgreicher Statusabfrage und exakter Übereinstimmung aller
+sichtbaren Y-, U- und V-Werte mit der planaren FFmpeg-Referenz meldet
+der Versuch `decoded=1`. Ein solcher Lauf auf Hardware steht aus.
+Der normale Start und `--samples` reichen keine Aufträge ein.
+
+Die Windows-Probe fragt DXGI und Direct3D 11 Video in WXE ab. Sie vergleicht
+den gewählten Adapter mit dem Gerät nach der Erstellung und prüft das
+Decoderprofil, die Ausgabeformate und Konfigurationen für 1920 × 1080.
+`CreateVideoDecoder` allein weist keine decodierten Bilder nach.
+
+### Tests
+
+```sh
+cargo test --offline --manifest-path libs/libvideo_gpu/Cargo.toml
+python3 tests/graphics/video_decode.py --base build/common-base/current --output build/video-decode
+```
+
+Der erste Test verwendet ein Modell der Vulkan-Aufrufe. Der zweite startet
+eine VM mit Standard-VGA und erwartet, dass beide Programme den fehlenden
+Hardwarepfad erkennen. Das Skript erstellt ein privates Overlay für die
+beiden Programme. Es benötigt die [gemeinsame VM-Basis](compat-vms.md),
+Clang, LLD und llvm-dlltool. Für `videodecode --samples` erzeugt der Host
+mit FFmpeg, libx264 und libx265 drei kurze MP4-Dateien. Der Gast prüft die
+von ffprobe bestimmten Konfigurationsblöcke und jeweils das erste
+Schlüsselbild. Für den AVC-PPS vergleicht das Skript die Gastwerte für
+CABAC, 8×8-Transformation, den anfänglichen QP-Offset und beide Chroma-Offsets
+mit der Ausgabe des FFmpeg-Filters `trace_headers` auf dem Host.
+Für den SPS vergleicht es zusätzlich zehn Felder zu Level, Referenzen,
+Bildnummer, Reihenfolge, Beschnitt, Timing und Puffergrenzen.
+Bei HEVC Main und Main10 prüft der Test je elf Felder zu Profil,
+Farbtiefe, Puffergrenzen, Bildreihenfolge, Blockgrößen, Timing,
+Quantisierung und gewichteter Vorhersage.
+Der Gast vergleicht die aufbereiteten IDR-Slices byteweise mit
+den vom Host extrahierten Slices. Dieser Vergleich erfasst die komprimierten
+Daten vor dem Decodieren. Die Testdateien liegen nur im temporären Verzeichnis und
+im privaten Overlay.
+
+Für den Vergleichstest erzeugt FFmpeg auf dem Host das erste Bild separat
+als planare Referenz und als NV12 bzw. P010LE. Das Skript ergänzt die
+Ränder auf die codierte Größe. Der Gast prüft die 17.766 sichtbaren
+Komponentenwerte und verändert Y, U und V einzeln. Er muss jeden Fehler
+in der richtigen Komponente finden. `source=fixture` bezeichnet diese
+Testdaten. Der Einzelbildversuch liest die Datei `.planes` nie.
+Die Standard-VGA-VM prüft außerdem, dass auch bei expliziter Auswahl
+des Softwareadapters kein Auftrag eingereicht wird. Die Ausgaben stehen
+in `native.log`, den fünf `*-negative.log` und `wxe.log` im Ausgabeordner.
+
+Für die Freigabe müssen AVC und HEVC getrennt auf der ausgewählten Karte
+einen Datenstrom verarbeiten. Das Warten auf den GPU-Auftrag muss zeitlich
+begrenzt sein. Bei Zeitüberschreitung darf der Decoder kein Bild als fertig
+melden. Speicher, den die GPU noch verwendet, darf erst nach bestätigtem
+Abschluss oder sicherem Zurücksetzen freigegeben werden. Nach erfolgreichem
+Abschluss müssen die zurückgelesenen Bilder mit der Ausgabe des vorhandenen
+Decoders verglichen werden.
+Auch Zeitstempel, verzögerte Bilder am Dateiende, Springen und Nachladen
+in Surf gehören zum Test. Erst danach soll `libvideo::Decoder` automatisch
+einen geeigneten Hardwarepfad wählen.
+
+Das Vulkan-Modell prüft 23 Fälle mit jeweils drei Profilen.
+Für das Parameterobjekt simuliert es eine fehlende Freigabefunktion,
+einen Speicherfehler und eine Erfolgsmeldung mit ungültigem Null-Handle. Es prüft unter anderem die Bindungsindizes 3 und 11, fehlende
+oder unvereinbare Speicheranforderungen, doppelte Indizes, einen Abbruch
+bei der zweiten Zuweisung und einen fehlgeschlagenen Bindungsaufruf.
+Für die Bilder prüft es gemeinsame und getrennte Ausgabe, zu wenige
+Bildebenen, einen Fehler beim Binden des Bildspeichers und den Abbruch
+beim Erstellen der zweiten Bildansicht. Es kontrolliert die Reihenfolge
+der Freigaben auch auf diesen Fehlerpfaden.
+Für die Eingabe prüft es die Aufbereitung im nicht kohärenten Speicher,
+ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
+Acht Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
+Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
+Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
+Neun Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
+Beschnitt an allen vier Seiten und HEVC-Unterebenen. Fünf weitere Tests
+prüfen die IDR-Verweise, darunter von null verschiedene Kennungen,
+fehlende und doppelte Parametersätze sowie einen 70.000 Byte langen Slice.
+Das Vulkan-Modell prüft zusätzlich für jedes Profil eine Sitzung mit
+128 × 96 statt der sichtbaren 126 × 94 Pixel. Eine zu kleine Breite
+und eine zu große Höhe müssen schon vor der Geräteerstellung scheitern.
+Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
+
+Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
+Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
+Nullauffüllung auf 96 Byte. Beide Endmarkierungen ließen diese Slices
+unverändert. Der Gast lehnte abgeschnittene Pakete ab.
+Für zwei zusätzliche x265-Dateien mit 320 × 256 Pixeln bestätigte
+FFmpeg je einen WPP-Slice mit drei Einstiegspunkten. Der Gast prüfte
+die Kopfzeilen für Main und Main10. Er übergab diese beiden Proben
+an keinen Decoder.
+
+Bei den drei ursprünglichen MP4-Dateien stimmte der erste IDR-Slice jeweils
+byteweise mit der Hostreferenz überein. Die Bilder verwiesen jeweils auf
+PPS 0 und SPS 0, bei HEVC zusätzlich auf VPS 0. Ohne PPS lehnte der Gast
+alle drei Bilder ab. Alle drei Sequenzen codierten
+128 × 96 Pixel mit einem sichtbaren Ausschnitt von 126 × 94 Pixeln ab
+Position (0, 0). Sichtbare Größe und Farbtiefe stimmten mit `ffprobe`
+überein. Die gemessenen Paketgrößen hängen vom Encoder ab.
+
+| Profil | Farbtiefe | IDR mit Startcode | Auf 96 Byte ausgerichteter Bereich |
+| --- | ---: | ---: | ---: |
+| AVC High | 8 Bit | 2193 Byte | 2208 Byte |
+| HEVC Main | 8 Bit | 1719 Byte | 1728 Byte |
+| HEVC Main10 | 10 Bit | 1703 Byte | 1728 Byte |
+
+Der Vulkan-Lader meldete Vulkan 1.4.305 auf dem CPU-Gerät `10005:0001`. DXGI kennzeichnete den einzigen
+Adapter als Software- oder Remoteadapter. Beide Proben lehnten die Geräte
+vor dem Erstellen einer Sitzung ab. Die Vulkan-Version gilt nur für das
+CPU-Gerät. Auf der VM wurde kein Bild decodiert.

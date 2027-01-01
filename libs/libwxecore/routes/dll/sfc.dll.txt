@@ -1,0 +1,2 @@
+SfcIsFileProtected=forward:wxegdi.dll!SfcIsFileProtected
+SfcIsKeyProtected=forward:wxegdi.dll!SfcIsKeyProtected

@@ -97,7 +97,9 @@ static void test_directory_completion(void) {
     unsigned bytes, buf[128];
     op.event = CreateEventExW(NULL, NULL, 3, 0x1f0003);
     if (h == UINTPTR_MAX || !port || !op.event || CreateIoCompletionPort(h, port, test_key, 0) != port ||
-        !ReadDirectoryChangesW(h, buf, sizeof buf, 1, 0x5b, NULL, &op, NULL) ||
+        // Access times and permissions are never reported. libuv asks for them with the rest.
+        ReadDirectoryChangesW(h, buf, sizeof buf, 1, 0x120, NULL, &op, NULL) ||
+        !ReadDirectoryChangesW(h, buf, sizeof buf, 1, 0x17b, NULL, &op, NULL) ||
         op.status != 0x103 || WaitForSingleObject(op.event, 0) != 258 ||
         GetQueuedCompletionStatus(port, &bytes, &key, &address, 0))
         ExitProcess(223);

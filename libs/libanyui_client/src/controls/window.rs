@@ -26,6 +26,9 @@ pub const WIN_FLAG_DESKTOP: u32 = 0x2000;
 pub const WIN_FLAG_NO_FOCUS_ON_CLICK: u32 = 0x4000;
 /// Exclude helper surfaces from the Dock without changing their focus or rendering.
 pub const WIN_FLAG_SKIP_TASKBAR: u32 = 0x8000;
+/// F10 goes to the program. The menu bar is on Alt+F10 instead. Set by the host
+/// of a window with CMD_SET_TASK_FRAME, since creation passes only 16 bits.
+pub const WIN_FLAG_OWN_F10: u32 = 0x20000;
 
 impl Window {
     /// Cached physical origin of the client area after placement or a move. Older runtimes report the frame after a move.

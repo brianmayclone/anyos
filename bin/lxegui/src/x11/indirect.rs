@@ -27,10 +27,28 @@ const GL_INVALID_ENUM: u32 = 0x500;
 const GL_INVALID_VALUE: u32 = 0x501;
 const GL_INVALID_OPERATION: u32 = 0x502;
 
+/// The vendor private request of GLX_MESA_copy_sub_buffer.
+const COPY_SUB_BUFFER: u32 = 5154;
+
+/// The pixels of each row of a rectangle, whose origin is at the lower left, in
+/// an image that starts at the top.
+fn part(x: i32, y: i32, w: i32, h: i32, width: u32, height: u32) -> impl Iterator<Item = core::ops::Range<usize>> {
+    let clip = |at: i32, len: i32, max: u32| {
+        let end = at.saturating_add(len.max(0)).clamp(0, max as i32) as usize;
+        (at.clamp(0, max as i32) as usize).min(end)..end
+    };
+    let (across, up) = (clip(x, w, width), clip(y, h, height));
+    let (width, height) = (width as usize, height as usize);
+    up.map(move |row| {
+        let start = (height - 1 - row) * width;
+        start + across.start..start + across.end
+    })
+}
+
 pub(super) fn handles(op: u8) -> bool {
     matches!(
         op,
-        1 | 5 | 8 | 9 | 11 | 26 | 108..=112 | 114..=117 | 129 | 142
+        1 | 5 | 8 | 9 | 11 | 16 | 26 | 108..=112 | 114..=117 | 129 | 142
     )
 }
 
@@ -297,8 +315,10 @@ impl Renderer {
         if b.len() < 8 {
             return fail(16, 0);
         }
-        if self.drawable == 0 || id(b, 4) != TAG {
-            return fail(164, id(b, 4));
+        // A private request has its code where others have the context.
+        let tag = if op == 16 && b.len() >= 12 { 8 } else { 4 };
+        if self.drawable == 0 || id(b, tag) != TAG {
+            return fail(164, id(b, tag));
         }
         match (op, b.len()) {
             (1, _) => {
@@ -330,6 +350,27 @@ impl Renderer {
                 if s.depth != 32 {
                     for pixel in &mut s.pixels {
                         *pixel |= 0xff00_0000;
+                    }
+                }
+                *dirty = true;
+                None
+            }
+            (16, 32) if id(b, 4) == COPY_SUB_BUFFER => {
+                let xid = glx.target(id(b, 12));
+                let Some(s) = tree.get_mut(xid).ok().filter(|_| xid == self.drawable) else {
+                    return fail(162, xid);
+                };
+                if self.w != s.w as u32 || self.h != s.h as u32 {
+                    return fail(8, xid);
+                }
+                if !self.readback() {
+                    return fail(11, xid);
+                }
+                let [x, y, w, h] = [16, 20, 24, 28].map(|at| id(b, at) as i32);
+                let opaque = if s.depth == 32 { 0 } else { 0xff00_0000 };
+                for row in part(x, y, w, h, self.w, self.h) {
+                    for (to, from) in s.pixels[row.clone()].iter_mut().zip(&self.pixels[row]) {
+                        *to = from | opaque;
                     }
                 }
                 *dirty = true;

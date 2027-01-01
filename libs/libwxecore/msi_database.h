@@ -16,6 +16,7 @@ struct Database {
     int backed;
     unsigned *offsets;
     unsigned size, sector, sectors, codepage, refs;
+    Unit *path; // absolute, of a database that the program opened itself
 };
 static unsigned u16(const Byte *p) { return p[0] | p[1] << 8; }
 static unsigned u32(const Byte *p) { return u16(p) | u16(p + 2) << 16; }
@@ -36,6 +37,7 @@ static void release_db(struct Database *db) {
     discard(db->tables.p);
     discard(db->columns.p);
     discard(db->offsets);
+    discard(db->path);
     if (db->backed)
         CloseHandle(db->file);
     discard(db->fat);
@@ -267,11 +269,21 @@ struct Override;
 struct Column {
     unsigned name, offset, width, text, binary, primary;
 };
+// One comparison of a WHERE clause. `text` or `number` is given with the
+// statement or, for a question mark, with its execution.
+enum { MAX_TERMS = 4 };
+enum Compare { EQUAL, DIFFERENT, LESS, GREATER, AT_MOST, AT_LEAST, EMPTY, FILLED };
+struct Term {
+    unsigned column, compare, given;
+    Unit *text;
+    int number;
+    unsigned bound; // the string pool ID of the text, 0 without one
+};
 struct View {
     unsigned refs, rows, fields, position, executed, table_id, physical;
-    Unit *literal;
+    struct Term terms[MAX_TERMS];
+    unsigned conditions;
     unsigned *order;
-    unsigned filter, bound; // one-based physical column and string pool ID
     // A temporary _Property view owns the rows from its last execution.
     unsigned live;
     struct Override *properties, *next_property;
@@ -354,7 +366,8 @@ static unsigned add_slot(unsigned kind, struct Database *db, struct View *v, uns
 static void free_view(struct View *v) {
     free_overrides(v->properties);
     discard(v->order);
-    discard(v->literal);
+    for (unsigned i = 0; i < MAX_TERMS; ++i)
+        discard(v->terms[i].text);
     discard(v->data.p);
     discard(v);
 }
@@ -416,6 +429,18 @@ unsigned API MsiCloseAllHandles(void) {
 }
 #endif
 
+IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+// Later changes of the working directory must not redirect a source.
+static Unit *absolute_path(const Unit *file) {
+    enum { LONGEST = 32768 };
+    Unit *path = allocate(LONGEST * sizeof(Unit));
+    unsigned n = path ? GetFullPathNameW(file, LONGEST, path, NULL) : 0;
+    if (n && n < LONGEST)
+        return path;
+    discard(path);
+    return NULL;
+}
+
 static unsigned load_storage(const Unit *file, struct Database **out) {
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX)
@@ -446,14 +471,16 @@ static unsigned load_storage(const Unit *file, struct Database **out) {
                 db->backed = 1;
                 db->file = f;
             }
-            *out = db;
-            result = 0;
+            db->path = absolute_path(file);
+            result = db->path ? 0 : NO_MEMORY;
         }
     }
     if (!db->backed)
         CloseHandle(f);
     if (result)
         release_db(db);
+    else
+        *out = db;
     return result;
 }
 
@@ -501,442 +528,7 @@ int API MsiDatabaseIsTablePersistentW(unsigned h, const Unit *name) {
     return finish(table_id(s->db, name) ? 1 : 2);
 }
 
-static void spaces(const Unit **q) {
-    while (**q == ' ' || **q == '\t' || **q == '\r' || **q == '\n')
-        ++*q;
-}
-static int keyword(const Unit **q, const char *word) {
-    spaces(q);
-    while (*word) {
-        if (upper(**q) != *word++)
-            return 0;
-        ++*q;
-    }
-    return **q == ' ' || **q == '\t' || **q == '\r' || **q == '\n';
-}
-static int identifier(const Unit **q, Unit *out) {
-    spaces(q);
-    int quoted = **q == '`';
-    if (quoted)
-        ++*q;
-    unsigned n = 0;
-    for (;;) {
-        Unit c = **q;
-        if (quoted ? !c || c == '`'
-                   : !(c == '_' || (c >= '0' && c <= '9') || (upper(c) >= 'A' && upper(c) <= 'Z')))
-            break;
-        if (n == 63)
-            return 0;
-        out[n++] = c;
-        ++*q;
-    }
-    out[n] = 0;
-    if (quoted && *(*q)++ != '`')
-        return 0;
-    spaces(q);
-    return n != 0;
-}
-
-// _Columns supplies the schema, including the biased integer fields.
-static int open_table(struct Database *db, struct View *v, const Unit *table) {
-    unsigned id = table_id(db, table);
-    if (!id)
-        return 0;
-    unsigned n = db->columns.n / 8, total = 0, width = 0;
-    for (unsigned i = 0; i < n; ++i) {
-        const Byte *row = db->columns.p + i * 2;
-        if (u16(row) != id)
-            continue;
-        unsigned col = u16(row + n * 2) ^ 0x8000;
-        if (!col || col > MAX_FIELDS || v->columns[col - 1].width)
-            return 0;
-        struct Column *c = &v->columns[col - 1];
-        c->name = u16(row + n * 4);
-        unsigned type = u16(row + n * 6) ^ 0x8000;
-        c->text = type & 0x800;
-        c->binary = (type & ~0x1000u) == 0x900;
-        c->primary = type & 0x2000;
-        c->width = c->text ? 2 : type & 255;
-        if (c->width != 2 && c->width != 4)
-            return 0;
-        width += c->width;
-        ++total;
-    }
-    if (!total || !stream(db, table, &v->data) || v->data.n % width)
-        return 0;
-    v->rows = v->data.n / width;
-    v->fields = total;
-    v->table_id = id;
-    v->physical = total;
-    unsigned off = 0;
-    for (unsigned i = 0; i < total; ++i) {
-        if (!v->columns[i].width)
-            return 0;
-        v->columns[i].offset = off;
-        off += v->columns[i].width * v->rows;
-        v->projection[i] = i;
-    }
-    return 1;
-}
-
-struct JoinField {
-    unsigned side, index;
-};
-
-// Resolve a column, with or without its table. A name that both tables have
-// is rejected rather than silently selecting the wrong one.
-static int join_field(struct Database *db, const Unit **q, Unit tables[2][64],
-                      struct View inputs[2], struct JoinField *out) {
-    Unit name[64];
-    unsigned first = 0, last = 1, found = 0;
-    if (!identifier(q, name))
-        return 0;
-    if (**q == '.') {
-        first = last = compare(name, tables[0]) ? 1 : 0;
-        if (first && compare(name, tables[1]))
-            return 0;
-        ++*q;
-        if (!identifier(q, name))
-            return 0;
-    }
-    for (unsigned side = first; side <= last; ++side)
-        for (unsigned i = 0; i < inputs[side].fields; ++i)
-            if (matches(db, inputs[side].columns[i].name, name)) {
-                *out = (struct JoinField){side, i};
-                ++found;
-            }
-    return found == 1;
-}
-
-// A condition or an order may refer to a column that the caller did not
-// project. It then follows the others. Returns the count of fields at failure.
-static unsigned join_column(struct JoinField *columns, unsigned *count, struct JoinField field) {
-    unsigned i = 0;
-    while (i < *count && (columns[i].side != field.side || columns[i].index != field.index))
-        ++i;
-    if (i == *count && *count < MAX_FIELDS)
-        columns[(*count)++] = field;
-    return i;
-}
-
-static unsigned key_at(struct View *v, unsigned index, unsigned row) {
-    const struct Column *col = &v->columns[index];
-    const Byte *p = v->data.p + col->offset + row * col->width;
-    return col->width == 2 ? u16(p) : u32(p);
-}
-
-enum { MAX_ORDER = 8 };
-
-static int follows(struct View *v, const unsigned *cols, unsigned count, unsigned a, unsigned b) {
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned x = key_at(v, cols[i], a), y = key_at(v, cols[i], b);
-        if (x != y)
-            return x > y;
-    }
-    return 0;
-}
-
-// MSI stores signed integers biased by their sign bit, with zero
-// reserved for NULL. Unsigned comparison thus sorts NULL first, then
-// negative and positive sequence numbers. Texts sort by their number in the
-// string pool, not by the alphabet. Keep physical record IDs intact.
-static int order_rows(struct View *v, const unsigned *cols, unsigned count) {
-    if (v->rows > LIMIT)
-        return 0;
-    if (v->rows < 2)
-        return 1;
-    unsigned *rows = allocate(v->rows * sizeof(unsigned));
-    unsigned *tmp = allocate(v->rows * sizeof(unsigned));
-    if (!rows || !tmp) {
-        discard(rows);
-        discard(tmp);
-        return 0;
-    }
-    for (unsigned i = 0; i < v->rows; ++i)
-        rows[i] = i;
-    for (unsigned span = 1; span < v->rows; span *= 2) {
-        for (unsigned start = 0; start < v->rows; start += span * 2) {
-            unsigned mid = start + span, end = mid + span;
-            if (mid > v->rows) mid = v->rows;
-            if (end > v->rows) end = v->rows;
-            unsigned a = start, b = mid;
-            for (unsigned i = start; i < end; ++i) {
-                int left = b == end || (a < mid && !follows(v, cols, count, rows[a], rows[b]));
-                tmp[i] = left ? rows[a++] : rows[b++];
-            }
-        }
-        unsigned *swap = rows;
-        rows = tmp;
-        tmp = swap;
-    }
-    discard(tmp);
-    v->order = rows;
-    return 1;
-}
-
-static int order_table(struct Database *db, struct View *v, const Unit *table, const Unit *q) {
-    unsigned cols[MAX_ORDER], count = 0;
-    if (!keyword(&q, "ORDER") || !keyword(&q, "BY"))
-        return 0;
-    do {
-        Unit name[64];
-        if (count)
-            ++q;
-        if (count == MAX_ORDER || !identifier(&q, name))
-            return 0;
-        if (*q == '.') {
-            ++q;
-            if (compare(name, table) || !identifier(&q, name))
-                return 0;
-        }
-        unsigned col = 0;
-        while (col < v->physical && !matches(db, v->columns[col].name, name))
-            ++col;
-        if (col == v->physical || v->columns[col].binary)
-            return 0;
-        cols[count++] = col;
-    } while (*q == ',');
-    return !*q && order_rows(v, cols, count);
-}
-
-// Materialize the projection in the same column-major layout as a native
-// MSI stream. Limit both the comparison work and the result size in case
-// the query has many duplicate keys. Equal string IDs share the same pool.
-static int join_rows(struct Database *db, struct View *out, struct View input[2],
-                     struct JoinField *columns, const unsigned key[2]) {
-    const struct Column *left = &input[0].columns[key[0]], *right = &input[1].columns[key[1]];
-    if (left->width != right->width || left->text != right->text ||
-        (input[0].rows && input[1].rows > 4 * LIMIT / input[0].rows))
-        return 0;
-    unsigned width = 0;
-    for (unsigned i = 0; i < out->fields; ++i) {
-        out->columns[i] = input[columns[i].side].columns[columns[i].index];
-        width += out->columns[i].width;
-        out->projection[i] = i;
-    }
-    for (unsigned pass = 0; pass < 2; ++pass) {
-        unsigned matched = 0;
-        for (unsigned a = 0; a < input[0].rows; ++a) {
-            unsigned x = key_at(&input[0], key[0], a);
-            if (!x)
-                continue;
-            if (left->text && x >= db->pool.n / 4)
-                return 0;
-            for (unsigned b = 0; b < input[1].rows; ++b) {
-                unsigned y = key_at(&input[1], key[1], b);
-                if (right->text && y >= db->pool.n / 4)
-                    return 0;
-                if (x != y)
-                    continue;
-                if (pass) {
-                    for (unsigned i = 0; i < out->fields; ++i) {
-                        struct View *v = &input[columns[i].side];
-                        struct Column *c = &v->columns[columns[i].index];
-                        unsigned row = columns[i].side ? b : a;
-                        const Byte *src = v->data.p + c->offset + row * c->width;
-                        Byte *dst = out->data.p + out->columns[i].offset + matched * c->width;
-                        for (unsigned j = 0; j < c->width; ++j)
-                            dst[j] = src[j];
-                    }
-                }
-                if (++matched > 16 * LIMIT / width)
-                    return 0;
-            }
-        }
-        if (!pass) {
-            out->rows = matched;
-            out->data.n = matched * width;
-            out->data.p = allocate(out->data.n ? out->data.n : 1);
-            if (!out->data.p)
-                return 0;
-            unsigned offset = 0;
-            for (unsigned i = 0; i < out->fields; ++i) {
-                out->columns[i].offset = offset;
-                offset += matched * out->columns[i].width;
-            }
-        }
-    }
-    return 1;
-}
-
-static int predicate_tail(struct View *v, const Unit *q) {
-    if (*q++ != '=')
-        return 0;
-    spaces(&q);
-    if (*q == '?') {
-        ++q;
-    } else if (*q == '\'') {
-        // The ANSI entry point releases its converted query after OpenView.
-        const Unit *start = ++q;
-        unsigned n = 0;
-        while (*q && *q != '\'') {
-            if (++n > 65535)
-                return 0;
-            ++q;
-        }
-        if (*q++ != '\'')
-            return 0;
-        v->literal = allocate((n + 1) * sizeof(Unit));
-        if (!v->literal)
-            return 0;
-        for (unsigned i = 0; i < n; ++i)
-            v->literal[i] = start[i];
-        v->literal[n] = 0;
-    } else {
-        return 0;
-    }
-    spaces(&q);
-    return !*q;
-}
-
-static int prepare_join(struct Database *db, struct View *out, const Unit *fields,
-                        unsigned count, Unit tables[2][64], const Unit *q) {
-    if (!count || !identifier(&q, tables[1]) || !compare(tables[0], tables[1]) ||
-        !keyword(&q, "WHERE"))
-        return 0;
-    struct View *input = allocate(2 * sizeof(*input));
-    if (!input)
-        return 0;
-    struct JoinField columns[MAX_FIELDS], a, b;
-    int ok = 0;
-    if (!open_table(db, &input[0], tables[0]) || !open_table(db, &input[1], tables[1]))
-        goto done;
-    for (unsigned i = 0; i < count; ++i) {
-        if (i)
-            ++fields;
-        if (!join_field(db, &fields, tables, input, &columns[i]))
-            goto done;
-    }
-    if (!join_field(db, &q, tables, input, &a) || *q++ != '=' ||
-        !join_field(db, &q, tables, input, &b) || a.side == b.side)
-        goto done;
-    unsigned projected = count, order[MAX_ORDER], keys = 0;
-    struct JoinField field;
-    if (upper(*q) == 'A') {
-        if (!keyword(&q, "AND") || !join_field(db, &q, tables, input, &field) ||
-            !input[field.side].columns[field.index].text || !predicate_tail(out, q))
-            goto done;
-        out->filter = join_column(columns, &count, field) + 1;
-        if (out->filter > MAX_FIELDS)
-            goto done;
-    } else if (*q) {
-        if (!keyword(&q, "ORDER") || !keyword(&q, "BY"))
-            goto done;
-        do {
-            if (keys)
-                ++q;
-            if (keys == MAX_ORDER || !join_field(db, &q, tables, input, &field) ||
-                input[field.side].columns[field.index].binary)
-                goto done;
-            order[keys] = join_column(columns, &count, field);
-            if (order[keys++] == MAX_FIELDS)
-                goto done;
-        } while (*q == ',');
-        if (*q)
-            goto done;
-    }
-    unsigned key[2];
-    key[a.side] = a.index;
-    key[b.side] = b.index;
-    out->fields = count;
-    ok = join_rows(db, out, input, columns, key) && (!keys || order_rows(out, order, keys));
-    out->fields = projected;
-done:
-    discard(input[0].data.p);
-    discard(input[1].data.p);
-    discard(input);
-    return ok;
-}
-
-static int prepare(struct Database *db, struct View *v, const Unit *q) {
-    if (!keyword(&q, "SELECT"))
-        return 0;
-    spaces(&q);
-    const Unit *fields = q;
-    unsigned count = 0;
-    Unit name[64], tables[2][64];
-    Unit *table = tables[0];
-    if (*q == '*')
-        ++q;
-    else
-        for (;;) {
-            if (++count > MAX_FIELDS || !identifier(&q, name))
-                return 0;
-            if (*q == '.') {
-                ++q;
-                if (!identifier(&q, name))
-                    return 0;
-            }
-            if (*q != ',')
-                break;
-            ++q;
-        }
-    if (!keyword(&q, "FROM") || !identifier(&q, table))
-        return 0;
-    if (*q == ',')
-        return prepare_join(db, v, fields, count, tables, q + 1);
-    if (!open_table(db, v, table))
-        return 0;
-    unsigned total = v->fields;
-    if (upper(*q) == 'O') {
-        if (!order_table(db, v, table, q))
-            return 0;
-    } else if (*q) {
-        if (!keyword(&q, "WHERE") || !identifier(&q, name))
-            return 0;
-        if (*q == '.') {
-            ++q;
-            if (compare(name, table) || !identifier(&q, name))
-                return 0;
-        }
-        unsigned j = 0;
-        while (j < total && !matches(db, v->columns[j].name, name))
-            ++j;
-        if (j == total || !v->columns[j].text || !predicate_tail(v, q))
-            return 0;
-        v->filter = j + 1;
-    }
-    if (count)
-        v->fields = count;
-    for (unsigned i = 0; i < count; ++i) {
-        if (i)
-            ++fields;
-        if (!identifier(&fields, name))
-            return 0;
-        if (*fields == '.') {
-            ++fields;
-            if (compare(name, table) || !identifier(&fields, name))
-                return 0;
-        }
-        unsigned j = 0;
-        while (j < total && !matches(db, v->columns[j].name, name))
-            ++j;
-        if (j == total)
-            return 0;
-        v->projection[i] = j;
-    }
-    return 1;
-}
-
-// HOLD and FREE keep temporary rows in memory. A session holds them until
-// it ends, so both only verify the table.
-static int prepare_alter(struct Database *db, const Unit *q) {
-    Unit table[64];
-    if (!keyword(&q, "ALTER") || !keyword(&q, "TABLE") || !identifier(&q, table) ||
-        !table_id(db, table))
-        return 0;
-    static const char *const words[] = {"HOLD", "FREE"};
-    for (unsigned i = 0; i < 2; ++i) {
-        const Unit *p = q;
-        const char *word = words[i];
-        while (*word && upper(*p) == *word)
-            ++p, ++word;
-        spaces(&p);
-        if (!*word && !*p)
-            return 1;
-    }
-    return 0;
-}
+#include "msi_query.h"
 
 unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) {
     if (!out || !query)
@@ -970,6 +562,111 @@ unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) 
 }
 static unsigned read_field(struct Slot *, unsigned, struct RecordField *, Unit **);
 
+// The number of a text in the string pool, 0 if no row can have it. Compare
+// bytes in the database code page, including non-ASCII values. A substitution
+// during conversion cannot be a match.
+static unsigned pool_text(struct Database *db, const Unit *text, unsigned *id) {
+    unsigned n = 0;
+    *id = 0;
+    while (text[n])
+        ++n;
+    if (!n)
+        return 0;
+    int used_default = 0;
+    int *used = db->codepage == 65001 ? NULL : &used_default;
+    int bytes = WideCharToMultiByte(db->codepage, 0, text, n, NULL, 0, NULL, used);
+    char *encoded = bytes > 0 ? allocate(bytes) : NULL;
+    if (!encoded)
+        return bytes > 0 ? NO_MEMORY : 1627;
+    if (WideCharToMultiByte(db->codepage, 0, text, n, encoded, bytes, NULL, used) != bytes) {
+        discard(encoded);
+        return 1627;
+    }
+    for (unsigned at = 1; !used_default && !*id && at < db->pool.n / 4; ++at) {
+        unsigned start = db->offsets[at];
+        if (db->offsets[at + 1] - start != (unsigned)bytes)
+            continue;
+        int i = 0;
+        while (i < bytes && db->data.p[start + i] == (Byte)encoded[i])
+            ++i;
+        if (i == bytes)
+            *id = at;
+    }
+    discard(encoded);
+    return 0;
+}
+
+static Unit *copy_text(const Unit *text) {
+    unsigned n = 0;
+    while (text[n])
+        ++n;
+    Unit *copy = allocate((n + 1) * sizeof(Unit));
+    for (unsigned i = 0; copy && i < n; ++i)
+        copy[i] = text[i];
+    return copy;
+}
+
+// Every question mark takes the next field of the record.
+static unsigned bind_terms(struct Slot *s, unsigned params) {
+    struct View *v = s->view;
+    unsigned field = 0;
+    for (unsigned i = 0; i < v->conditions; ++i)
+        field += !v->terms[i].given;
+    struct Slot *record = field ? lookup(params, RECORD) : NULL;
+    if (field && (!record || record->count < field))
+        return INVALID;
+    if (!field && params)
+        return NOT_SUPPORTED;
+    field = 0;
+    for (unsigned i = 0; i < v->conditions; ++i) {
+        struct Term *term = &v->terms[i];
+        const int text = v->live || v->columns[term->column].text;
+        if (!term->given) {
+            Unit *scratch = NULL;
+            struct RecordField value = {NULL, INT32_MIN, 0};
+            unsigned result = read_field(record, ++field, &value, &scratch);
+            // A number is no text, and a text no number.
+            if (!result && (text ? value.number != INT32_MIN : value.text != NULL))
+                result = NOT_SUPPORTED;
+            discard(term->text);
+            term->text = result || !text ? NULL : copy_text(value.text ? value.text : L"");
+            term->number = value.number;
+            discard(scratch);
+            if (result || (text && !term->text))
+                return result ? result : NO_MEMORY;
+        }
+        if (text && !v->live && term->compare <= DIFFERENT) {
+            unsigned result = pool_text(s->db, term->text, &term->bound);
+            if (result)
+                return result;
+        }
+    }
+    return 0;
+}
+
+static int row_fits(struct View *v, unsigned row) {
+    for (unsigned i = 0; i < v->conditions; ++i) {
+        const struct Term *term = &v->terms[i];
+        const struct Column *c = &v->columns[term->column];
+        const unsigned raw = key_at(v, term->column, row);
+        const int a = (int)(raw - (c->width == 2 ? 0x8000u : 0x80000000u)), b = term->number;
+        int fits;
+        switch (term->compare) {
+        case EMPTY: fits = !raw; break;
+        case FILLED: fits = raw != 0; break;
+        case EQUAL: fits = raw && (c->text ? raw == term->bound : a == b); break;
+        case DIFFERENT: fits = c->text ? raw != term->bound : raw && a != b; break;
+        case LESS: fits = raw && a < b; break;
+        case GREATER: fits = raw && a > b; break;
+        case AT_MOST: fits = raw && a <= b; break;
+        default: fits = raw && a >= b;
+        }
+        if (!fits)
+            return 0;
+    }
+    return 1;
+}
+
 unsigned API MsiViewExecute(unsigned h, unsigned params) {
     lock_slots();
     struct Slot *s = lookup(h, VIEW);
@@ -977,65 +674,11 @@ unsigned API MsiViewExecute(unsigned h, unsigned params) {
         return finish(BAD_HANDLE);
     struct View *v = s->view;
     v->executed = 0;
-    if (v->filter) {
-        Unit *scratch = NULL;
-        struct RecordField value = {v->literal, INT32_MIN, 0};
-        unsigned result = 0;
-        if (v->literal) {
-            if (params)
-                return finish(NOT_SUPPORTED);
-        } else {
-            struct Slot *record = lookup(params, RECORD);
-            if (!record || !record->count)
-                return finish(INVALID);
-            result = read_field(record, 1, &value, &scratch);
-            if (!result && value.number != INT32_MIN)
-                result = NOT_SUPPORTED;
-        }
-        v->bound = 0;
-        if (!result && v->live) {
-            result = execute_properties(s, value.text ? value.text : L"");
-        } else if (!result && value.text && *value.text) {
-            // Compare bytes in the database code page, including non-ASCII
-            // values. A substitution during conversion cannot be a match.
-            unsigned n = 0;
-            while (value.text[n])
-                ++n;
-            int used_default = 0;
-            int *used = s->db->codepage == 65001 ? NULL : &used_default;
-            int bytes = WideCharToMultiByte(s->db->codepage, 0, value.text, n, NULL, 0, NULL, used);
-            char *encoded = bytes > 0 ? allocate(bytes) : NULL;
-            if (!encoded)
-                result = bytes > 0 ? NO_MEMORY : 1627;
-            else if (WideCharToMultiByte(s->db->codepage, 0, value.text, n, encoded, bytes,
-                                         NULL, used) != bytes)
-                result = 1627;
-            else if (!used_default) {
-                for (unsigned id = 1; id < s->db->pool.n / 4; ++id) {
-                    unsigned start = s->db->offsets[id];
-                    if (s->db->offsets[id + 1] - start != (unsigned)bytes)
-                        continue;
-                    int i = 0;
-                    while (i < bytes && s->db->data.p[start + i] == (Byte)encoded[i])
-                        ++i;
-                    if (i == bytes) {
-                        v->bound = id;
-                        break;
-                    }
-                }
-            }
-            discard(encoded);
-        }
-        discard(scratch);
-        if (result)
-            return finish(result);
-    } else if (params)
-        return finish(NOT_SUPPORTED);
-    else if (v->live) {
-        unsigned result = execute_properties(s, NULL);
-        if (result)
-            return finish(result);
-    }
+    unsigned result = bind_terms(s, params);
+    if (!result && v->live)
+        result = execute_properties(s, v->conditions ? v->terms[0].text : NULL);
+    if (result)
+        return finish(result);
     s->view->executed = 1;
     s->view->position = 0;
     return finish(0);
@@ -1053,15 +696,14 @@ unsigned API MsiViewFetch(unsigned h, unsigned *out) {
         return finish(1627);
     if (v->live)
         return finish(fetch_property(s, out));
-    if (v->filter) {
-        if (!v->bound)
+    unsigned row = 0;
+    for (;; ++v->position) {
+        if (v->position == v->rows)
             return finish(NO_MORE);
-        while (v->position < v->rows && key_at(v, v->filter - 1, v->position) != v->bound)
-            ++v->position;
+        row = v->order ? v->order[v->position] : v->position;
+        if (row_fits(v, row))
+            break;
     }
-    if (v->position == v->rows)
-        return finish(NO_MORE);
-    unsigned row = v->order ? v->order[v->position] : v->position;
     *out = add_slot(RECORD, s->db, v, row);
     if (*out)
         ++v->position;
@@ -1289,30 +931,39 @@ static unsigned load_object(struct Slot *s, struct Stream *out) {
     return keys && find_stream(s->db, name, out, 0) ? 0 : OPEN_FAILED;
 }
 
-unsigned API MsiRecordReadStream(unsigned h, unsigned field, Byte *out, unsigned *size) {
-    if (!size)
-        return INVALID;
-    lock_slots();
-    struct Slot *s = lookup(h, RECORD);
+// Called with the lock held. The record keeps the data it has loaded.
+static unsigned open_cursor(struct Slot *s, unsigned field, struct Cursor **out) {
     if (!s || !binary_field(s, field))
-        return finish(s ? INVALID : BAD_HANDLE);
+        return s ? INVALID : BAD_HANDLE;
     struct Cursor *cursor = s->streams;
     while (cursor && cursor->field != field)
         cursor = cursor->next;
     if (!cursor) {
         cursor = allocate(sizeof(*cursor));
         if (!cursor)
-            return finish(NO_MEMORY);
+            return NO_MEMORY;
         unsigned status = load_object(s, &cursor->data);
         if (status) {
             discard(cursor->data.p);
             discard(cursor);
-            return finish(status);
+            return status;
         }
         cursor->field = field;
         cursor->next = s->streams;
         s->streams = cursor;
     }
+    *out = cursor;
+    return 0;
+}
+
+unsigned API MsiRecordReadStream(unsigned h, unsigned field, Byte *out, unsigned *size) {
+    if (!size)
+        return INVALID;
+    lock_slots();
+    struct Cursor *cursor;
+    unsigned status = open_cursor(lookup(h, RECORD), field, &cursor);
+    if (status)
+        return finish(status);
     unsigned remaining = cursor->data.n - cursor->pos;
     if (out) {
         if (remaining > *size)

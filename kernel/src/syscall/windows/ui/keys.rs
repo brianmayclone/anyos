@@ -47,6 +47,22 @@ fn scan_code(vk: u32) -> u32 {
         .unwrap_or(0)
 }
 
+pub(super) const ALT: u32 = 0x12;
+const F10: u32 = 0x79;
+/// lParam of a key message while Alt is held
+pub(super) const ALT_HELD: u32 = 1 << 29;
+
+/// WM_SYSKEYDOWN and WM_SYSKEYUP report keys together with Alt, Alt itself and F10,
+/// which leads to the menu. Ctrl with Alt is AltGr, so its keys are ordinary ones.
+/// The flags are those of an accelerator, 8 for Ctrl and 16 for Alt.
+pub(super) fn system(vk: u32, flags: u32) -> bool {
+    vk == F10 || flags & 8 == 0 && context(vk, flags) != 0
+}
+
+pub(super) fn context(vk: u32, flags: u32) -> u32 {
+    if vk == ALT || flags & 16 != 0 { ALT_HELD } else { 0 }
+}
+
 /// Key messages name Shift, Ctrl and Alt without their side. Only the scan
 /// code tells it.
 pub(super) fn pressed(vk: u32) -> (u32, u32) {

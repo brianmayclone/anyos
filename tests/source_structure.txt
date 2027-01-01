@@ -83,13 +83,6 @@ include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/us
 include libs/libwxecore/keyboard_tables.rs -> kernel/src/drivers/input/layout/windows_keys.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libtls/src/crypto/sha256.rs
 include libs/libwxecore/src/msi/mod.rs -> libs/libzip/src/inflate.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ast.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/backend_tgsi.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/ir.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lexer.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/lower.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/compiler/parser.rs
-include system/compositor/compositor/shader.rs -> libs/libgl/src/types.rs
 include system/compositor/login/build.rs -> system/daemons/rdpd/build.rs
 include system/compositor/login/src/directory.rs -> libs/stdlib/src/directory_profile.rs
 include system/compositor/settings/build.rs -> system/daemons/rdpd/build.rs
@@ -126,13 +119,13 @@ size 2000 apps/anybench/src/main.rs
 size 2200 apps/anycode/src/logic/gdb.rs
 size 2000 apps/anycode/src/logic/lsp.rs
 size 1700 apps/anycode/src/ui/events.rs
-size 1700 apps/anymail/src/compose_win.rs
-size 3700 apps/anymail/src/main.rs
+size 1600 apps/anymail/src/compose_win.rs
+size 3400 apps/anymail/src/main.rs
 size 1700 apps/anysonar/src/page_drives.rs
 size 3200 apps/anyzilla/src/main.rs
 size 2000 apps/gldemo/src/main.rs
 size 2300 apps/surf/src/http.rs
-size 2300 apps/surf/src/resources.rs
+size 2000 apps/surf/src/resources.rs
 size 2000 bin/avm/src/vm.rs
 size 1700 bin/avm/src/vm/ide.rs
 size 1600 bin/httpstress/src/main.rs
@@ -147,7 +140,7 @@ size 2000 cmake/UserPrograms.cmake
 size 1700 drivers/gpu/virgl/src/lib.rs
 size 1700 drivers/nt/ndis.rs
 size 2700 drivers/storage/ahci/mod.rs
-size 2100 drivers/usb/xhci.rs
+size 1600 drivers/usb/xhci.rs
 size 1800 kernel/src/arch/x86/virt/svm.rs
 size 2000 kernel/src/arch/x86/virt/vmx.rs
 size 3400 kernel/src/drivers/gpu/virtio_gpu.rs
@@ -161,29 +154,26 @@ size 2000 kernel/src/syscall/handlers/process.rs
 size 1600 kernel/src/syscall/handlers/system.rs
 size 2700 kernel/src/syscall/linux/fs.rs
 size 2200 kernel/src/syscall/linux/io.rs
-size 2000 kernel/src/syscall/linux/mounts.rs
+size 1900 kernel/src/syscall/linux/mounts.rs
 size 2600 kernel/src/syscall/linux/process.rs
 size 2900 kernel/src/syscall/linux/socket.rs
 size 1800 kernel/src/syscall/windows/files.rs
-size 1900 kernel/src/syscall/windows/handles.rs
 size 4100 kernel/src/syscall/windows/mod.rs
 size 1800 kernel/src/task/loader.rs
 size 2600 kernel/src/task/loader/windows.rs
 size 4000 kernel/src/task/scheduler/mod.rs
-size 4500 libs/anyrc/src/codegen/emit.rs
-size 3000 libs/anyrc/src/driver.rs
+size 3700 libs/anyrc/src/codegen/emit.rs
+size 2900 libs/anyrc/src/driver.rs
 size 2900 libs/anyrc/src/macros.rs
-size 4500 libs/anyrc/src/mir_build.rs
-size 4100 libs/anyrc/src/parser.rs
+size 3800 libs/anyrc/src/mir_build.rs
+size 3800 libs/anyrc/src/parser.rs
 size 2200 libs/anyrc/src/resolve.rs
-size 3200 libs/anyrc/src/typeck.rs
+size 3000 libs/anyrc/src/typeck.rs
 size 1600 libs/libanyui/src/control.rs
 size 2500 libs/libanyui/src/controls/data_grid.rs
-size 2000 libs/libanyui/src/controls/rich_text_editor.rs
 size 2700 libs/libanyui/src/controls/text_editor.rs
 size 1600 libs/libanyui/src/dialogs.rs
 size 2500 libs/libanyui_client/src/anyos_rest.rs
-size 1600 libs/libfont/src/font_manager.rs
 size 2100 libs/libgl/src/lib.rs
 size 1800 libs/libgl/src/thread_pool.rs
 size 2500 libs/libimage/src/webp/codec/vp8.rs
@@ -195,12 +185,11 @@ size 4200 libs/libjs/src/vm/mod.rs
 size 2500 libs/libjs/src/vm/native_array.rs
 size 2000 libs/libjs/src/vm/native_object.rs
 size 2700 libs/liblxecore/src/package.rs
-size 1700 libs/libterminal/src/lib.rs
-size 2200 libs/libwebview/src/dom.rs
+size 2100 libs/libwebview/src/dom.rs
 size 1600 libs/libwebview/src/html.rs
 size 2400 libs/libwebview/src/js/element.rs
 size 1800 libs/libwebview/src/js/element/components.rs
-size 3100 libs/libwebview/src/js/mod.rs
+size 3000 libs/libwebview/src/js/mod.rs
 size 1800 libs/libwebview/src/js/selector.rs
 size 3300 libs/libwebview/src/js/window.rs
 size 1800 libs/libwebview/src/layout/block.rs
@@ -211,25 +200,23 @@ size 2000 libs/libwebview/src/renderer/raster.rs
 size 2600 libs/libwebview/src/style/engine/declarations.rs
 size 1700 libs/libwebview/src/style/engine/prepared.rs
 size 2300 libs/libwebview/src/style/engine/resolve.rs
-size 3200 libs/libwxecore/gdi.c
+size 3100 libs/libwxecore/gdi.c
 size 1800 libs/libwxecore/msvcrt.asm
 size 2100 libs/libwxecore/registry.c
 size 1700 libs/libwxecore/src/cli.rs
-size 1700 libs/libwxecore/src/msi/mod.rs
-size 1800 libs/libwxecore/src/msi/sequence.rs
+size 1600 libs/libwxecore/src/msi/mod.rs
 size 1800 libs/libwxecore/src/msi/worker.rs
-size 1600 libs/libwxecore/src/wxedll.rs
-size 1800 libs/libwxecore/win32/gdi.c
+size 1700 libs/libwxecore/win32/gdi.c
 size 2700 libs/libwxecore/win32/messages.c
 size 1600 libs/libwxecore/win32/nls.c
 size 2600 libs/libwxecore/win32/runtime.c
-size 2000 libs/libwxecore/win32/token.c
+size 1900 libs/libwxecore/win32/token.c
 size 2400 libs/libwxecore/win32/xml_dom.c
 size 1600 libs/stdlib/src/sys.rs
 size 1600 scripts/run.sh
 size 2300 system/compositor/compositor/src/desktop/input.rs
 size 1800 system/compositor/dock/src/main.rs
-size 3500 system/compositor/finder/src/main.rs
+size 3400 system/compositor/finder/src/main.rs
 size 2000 system/daemons/confd/src/ipc.rs
 size 1600 system/daemons/vncd/src/rfb.rs
 size 1600 system/utilities/shell/src/main.rs

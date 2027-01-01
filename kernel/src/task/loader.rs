@@ -14,6 +14,9 @@ use crate::memory::user_vmap::{
 use crate::memory::virtual_mem;
 use crate::sync::spinlock::Spinlock;
 
+mod root;
+pub(crate) use root::{load_as_root, load_command};
+use root::Account;
 mod anyos;
 mod elf;
 mod flat;
@@ -25,15 +28,15 @@ mod macos;
 pub(crate) use macos::{spawn_mac, MXE_HOST};
 #[cfg(all(target_arch = "x86_64", feature = "kunit"))]
 pub(crate) use macos::test_mac_program;
-mod windows;
+pub(crate) mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::{
     inspection_image as windows_inspection_image, inspection_layout as windows_inspection_layout, inspection_image_size as windows_inspection_image_size,
 };
 #[cfg(target_arch = "x86_64")]
-pub(crate) use windows::{contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
+pub(crate) use windows::{brought_along, contract_host, contract_library, foreign_library, load_plugin as load_windows_plugin, load_plugin32 as load_windows_plugin32, plugin_dependency32 as windows_plugin_dependency32};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use windows::load_and_run_with_args_x86_64 as load_windows_child;
+pub(crate) use windows::{args::CommandLine, load_and_run_with_args_x86_64 as load_windows_child};
 #[cfg(target_arch = "x86_64")]
 /// A new process would exceed the process limit of a job.
 pub(crate) const JOB_FULL: &str = "wxe: job is full";
@@ -43,6 +46,7 @@ pub(crate) use windows::shared::{forget as forget_image, reclaim as reclaim_imag
 pub(crate) use windows::gaps::test as test_image_gaps;
 pub(crate) use windows::temp as windows_temp;
 pub(crate) use windows::profile_environment as windows_profile_environment;
+pub(crate) use windows::own_profile as windows_own_profile;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::service_environment;
 pub(crate) use windows::split_command_line as split_windows_command_line;
@@ -994,9 +998,9 @@ pub struct SpawnStdio {
     pub stdout_pipe: u32,
     pub stdin_pipe: u32,
     pub pty_id: u32,
-    /// Global numbers of open files for output and errors instead. The creator
+    /// Global numbers of open files for standard descriptors. The creator
     /// holds them until the program is loaded.
-    pub(crate) files: [Option<u32>; 2],
+    pub(crate) files: [Option<u32>; 3],
     /// Without a terminal of its own: one for the errors, see
     /// `pty::create_errors`. 0 sends them where the output goes.
     pub errors_pty: u32,
@@ -1006,24 +1010,30 @@ impl SpawnStdio {
     /// The terminal, pipes and files that the current program has itself. The
     /// second value holds the files, it must live until the program is loaded.
     pub(crate) fn of_caller() -> (Self, Option<crate::task::scheduler::InheritedFiles>) {
-        let held = crate::task::scheduler::InheritedFiles::own_outputs();
+        let held = crate::task::scheduler::InheritedFiles::own_stdio_files();
         let pty_id = crate::task::scheduler::current_thread_pty_id();
         let errors_pty = match crate::task::scheduler::current_fd_get(2).map(|entry| entry.kind) {
             Some(crate::fs::fd_table::FdKind::PtySlave { pty_id: errors }) if pty_id == 0 => errors,
             _ => 0,
         };
-        let stdio = Self {
+        let mut stdio = Self {
             stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
             stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
             pty_id,
             errors_pty,
-            files: held.as_ref().map_or([None; 2], |held| held.output_files()),
+            files: [None; 3],
         };
+        if let Some(files) = &held {
+            stdio.choose_files(files.file_ids());
+        }
         (stdio, held)
     }
 
-    /// Output or errors go to these files, the rest stays as it is.
-    pub(crate) fn choose_files(&mut self, chosen: [Option<u32>; 2]) {
+    /// Replace only the selected streams.
+    pub(crate) fn choose_files(&mut self, chosen: [Option<u32>; 3]) {
+        if chosen[0].is_some() {
+            self.stdin_pipe = 0;
+        }
         for (file, chosen) in self.files.iter_mut().zip(chosen) {
             *file = chosen.or(*file);
         }
@@ -1043,7 +1053,7 @@ impl SpawnStdio {
         stdout_pipe: 0,
         stdin_pipe: 0,
         pty_id: 0,
-        files: [None; 2],
+        files: [None; 3],
         errors_pty: 0,
     };
 }
@@ -1066,8 +1076,8 @@ pub(crate) fn apply_spawn_stdio(tid: u32, stdio: SpawnStdio) {
     if stdio.pty_id != 0 {
         crate::task::scheduler::attach_thread_pty(tid, stdio.pty_id);
     }
-    if stdio.files != [None; 2] || stdio.errors_pty != 0 {
-        crate::task::scheduler::InheritedFiles::with_outputs(stdio.descriptors(), stdio.files).install(tid);
+    if stdio.files != [None; 3] || stdio.errors_pty != 0 {
+        crate::task::scheduler::InheritedFiles::with_files(stdio.descriptors(), stdio.files).install(tid);
     }
 }
 
@@ -1099,10 +1109,9 @@ pub fn load_and_run_with_args_stdio(
 /// The program of a visit, with the account that only the kernel gives.
 #[cfg(feature = "driver-visit")]
 pub(crate) fn load_for_visit(path: &str) -> Result<u32, &'static str> {
-    use crate::task::users::driver_visit::{begins, GID, UID};
-    begins();
+    crate::task::users::driver_visit::begins();
     load_and_run_with_args_abi_stdio(
-        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some((UID, GID)),
+        path, "driver-visit", "driverassist visit", crate::task::abi::AbiPersonality::AnyOs, SpawnStdio::NONE, None, Some(Account::Visit),
     )
 }
 
@@ -1161,8 +1170,7 @@ fn load_and_run_with_args_abi_stdio(
     abi: crate::task::abi::AbiPersonality,
     stdio: SpawnStdio,
     files: Option<crate::task::scheduler::InheritedFiles>,
-    // Runs as this account and not as the one of the creator.
-    account: Option<(u16, u16)>,
+    account: Option<Account>,
 ) -> Result<u32, &'static str> {
     if abi.is_linux() {
         return linux::load_and_run_with_args_stdio(path, name, args, stdio);
@@ -1471,17 +1479,13 @@ fn load_and_run_with_args_abi_stdio(
             if crate::task::permissions::system_bundle(actual_path) { caps } else { crate::task::capabilities::of_user(caps) }
         }
     };
-    let caps = if account.is_some() { crate::task::users::driver_visit::capabilities(caps) } else { caps };
+    let caps = Account::enter(&account, tid, caps);
     crate::task::scheduler::set_thread_capabilities(tid, caps);
     let immutable_app_id = bundle_app_id.unwrap_or_else(|| super::app_id::of(path, None));
     crate::task::scheduler::set_thread_app_id(tid, &immutable_app_id);
     crate::task::scheduler::set_thread_origin(tid, path.into());
     let image = crate::fs::vfs::system_image(load_path);
     crate::task::scheduler::set_system_image(tid, image);
-
-    // Inherit uid/gid from parent thread (processes start with same identity)
-    let (uid, gid) = account.unwrap_or_else(crate::task::scheduler::current_process_identity);
-    crate::task::scheduler::set_thread_identity(tid, uid, gid);
 
     let fmt = if is_elf(&data) { "elf64" } else { "flat" };
     crate::serial_verbose_println!(
@@ -1500,7 +1504,7 @@ fn load_and_run_with_args_abi_stdio(
         files.install(tid);
     }
 
-    inherit_environment(pd_phys);
+    Account::set_variables(&account, pd_phys);
 
     // All setup complete (CR3, pending data, args, CWD, environment, caps). Now make the thread runnable.
     crate::task::scheduler::wake_thread(tid);

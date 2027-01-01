@@ -25,7 +25,7 @@ static mut PATH: String = String::new();
 static mut NEWS: Option<News> = None;
 
 enum News {
-    Checked(Vec<(App, Signature)>, u64, Rest),
+    Checked(Vec<(App, Signature)>, u64, Rest, bool),
     /// The applications as folders.
     Installed(Vec<String>),
     Failed(String),
@@ -43,15 +43,14 @@ fn worker() {
 
 fn work(path: &str) -> Result<Vec<String>, String> {
     let found = install::load(path, &PROGRESS)?;
-    if let Some(message) = install::unsuitable(&found.apps) {
-        return Err(message);
-    }
-    publish(News::Checked(found.apps.clone(), found.size(), found.rest));
-    while STATE.load(Acquire) != BUSY {
-        PROGRESS.check()?;
-        process::sleep(30);
-    }
-    install::install_all(&found, &PROGRESS)
+    install::install_all(found, &PROGRESS, |found, update| {
+        publish(News::Checked(found.apps.clone(), found.size(), found.rest.clone(), update));
+        while STATE.load(Acquire) != BUSY {
+            PROGRESS.check()?;
+            process::sleep(30);
+        }
+        Ok(())
+    })
 }
 
 fn label(v: &ui::View, text: &str, x: i32, y: i32, w: u32, size: u32, color: u32) -> ui::Label {
@@ -149,10 +148,9 @@ fn title(apps: &[(App, Signature)]) -> String {
     }
 }
 
-fn confirm(v: &ui::View, apps: Vec<(App, Signature)>, bytes: u64, rest: Rest) {
+fn confirm(v: &ui::View, apps: Vec<(App, Signature)>, bytes: u64, rest: Rest, update: bool) {
     let c = ui::theme::colors();
     let (app, signature) = &apps[0];
-    let update = install::installed(app);
     page(v, picture(app), &title(&apps), t(if update { "Replace the installed macOS app?" } else { "Install this macOS app?" }));
     let row = |name: &str, value: &str, y| {
         label(v, t(name), 24, y, 100, 13, c.text_secondary);
@@ -286,7 +284,7 @@ pub fn show(path: &str) {
         STATE.store(WAITING, Release);
         BAR.store(0, Relaxed);
         match news {
-            Some(News::Checked(apps, bytes, rest)) => confirm(&v, apps, bytes, rest),
+            Some(News::Checked(apps, bytes, rest, update)) => confirm(&v, apps, bytes, rest, update),
             Some(News::Installed(apps)) => {
                 anyos_std::println!("MXE_IMAGE_SAVED");
                 page(&v, symbol("circle-check", ui::theme::colors().success), t("Installed"), t("You find the app in Applications."));

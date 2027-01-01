@@ -170,7 +170,35 @@ System MCP and verifies that `mail_recent` returns an empty inbox.
 
 The client activates the Contacts app's built-in sample action through
 `ui_invoke`, searches the sample address and reads the resulting contact by
-ID. It creates a local-only mailbox, verifies its visible folder tree,
-seeds three synthetic messages and checks ordering, read and flagged
-states. The host waits for anyMail to confirm opening the original cached
-message independently of the provider's launch acknowledgment.
+ID. It creates a local-only mailbox, checks its folder tree and reads back
+four synthetic messages from the cache. The newest is marked deleted.
+`mail_recent` must skip it before applying limits of one and three.
+Both results must start with the same message (UID 3) and its short
+preview. The three-message result also checks unread and flagged states.
+
+The client passes the ID from the one-message result to `mail_show_message`.
+The host waits for anyMail to confirm opening the cached original independently
+of the provider's acknowledgment. Check the anyMail screenshot for the full
+message about the 14:00 meeting in Raum Nord. The preview alone says
+“Änderung für heute”.
+
+For the optional anyMail mouse test, add `--folder-drops` on a clean
+1024×768 desktop at 100% scale. It drops the second inbox row on empty
+space, then on Sent. It drags the next message past the intervening
+folders to Trash. After closing both mail windows and Contacts, a new
+process checks all six folder indexes and compares each stored message
+with its original bytes. The screenshots record each drop.
+
+On the same desktop, use `--delete-selection` instead to test Delete.
+Ctrl-clicking the only selected row clears the selection. Delete must
+then leave all four messages in place. The test selects rows two through
+four and Ctrl-clicks row four again. Only rows two and three should move
+to Trash. The same readback checks the four originals in their folders.
+
+Use `--unified` on a fresh desktop to create two local accounts with
+the same UID and Message-ID. Check that Copy 1 precedes Copy 0 despite
+the different time zones. Star Copy 1, use J to reach Copy 0 and check
+the warning after Delete. Inspect the two reply captures for the east
+and west sender accounts, matching recipients and quoted bodies. No
+message is sent. A separate process checks both inboxes for unchanged
+original bytes and flags after the windows close.

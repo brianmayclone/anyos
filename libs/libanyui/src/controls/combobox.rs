@@ -4,6 +4,7 @@ use crate::control::{
     KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, MOD_CTRL, MOD_SHIFT,
 };
 use alloc::string::ToString;
+use super::textfield::{floor_boundary, next_boundary, one_line, typed};
 use alloc::vec::Vec;
 
 const NO_SELECTION: u32 = u32::MAX;
@@ -366,16 +367,11 @@ impl Control for ComboBox {
 
         if ctrl && (char_code == b'v' as u32 || char_code == b'V' as u32) {
             if let Some(clip) = crate::compositor::clipboard_get() {
-                let filtered: Vec<u8> = clip
-                    .into_iter()
-                    .filter(|&b| b >= 0x20 && b < 0x7F)
-                    .collect();
+                let filtered = one_line(&clip);
                 if !filtered.is_empty() {
                     self.delete_selection();
                     let pos = self.cursor_pos.min(self.text_base.text.len());
-                    for (i, &b) in filtered.iter().enumerate() {
-                        self.text_base.text.insert(pos + i, b);
-                    }
+                    self.text_base.text.splice(pos..pos, filtered.bytes());
                     self.cursor_pos = pos + filtered.len();
                     self.sel_anchor = self.cursor_pos;
                     self.ensure_cursor_visible();
@@ -389,11 +385,11 @@ impl Control for ComboBox {
             return EventResponse::CONSUMED;
         }
 
-        if char_code >= 0x20 && char_code < 0x7F && !ctrl {
+        if let Some(ch) = typed(char_code, ctrl) {
             self.delete_selection();
             let pos = self.cursor_pos.min(self.text_base.text.len());
-            self.text_base.text.insert(pos, char_code as u8);
-            self.cursor_pos = pos + 1;
+            self.text_base.text.splice(pos..pos, ch.encode_utf8(&mut [0; 4]).bytes());
+            self.cursor_pos = pos + ch.len_utf8();
             self.sel_anchor = self.cursor_pos;
             self.ensure_cursor_visible();
             self.text_base.base.state = NO_SELECTION;
@@ -406,7 +402,7 @@ impl Control for ComboBox {
         match keycode {
             KEY_LEFT => {
                 if self.cursor_pos > 0 {
-                    self.cursor_pos -= 1;
+                    self.cursor_pos = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
                     if !shift {
                         self.sel_anchor = self.cursor_pos;
                     }
@@ -417,7 +413,7 @@ impl Control for ComboBox {
             }
             KEY_RIGHT => {
                 if self.cursor_pos < self.text_base.text.len() {
-                    self.cursor_pos += 1;
+                    self.cursor_pos = next_boundary(&self.text_base.text, self.cursor_pos);
                     if !shift {
                         self.sel_anchor = self.cursor_pos;
                     }
@@ -448,8 +444,9 @@ impl Control for ComboBox {
                 if self.has_selection() {
                     self.delete_selection();
                 } else if self.cursor_pos > 0 {
-                    self.cursor_pos -= 1;
-                    self.text_base.text.remove(self.cursor_pos);
+                    let start = floor_boundary(&self.text_base.text, self.cursor_pos - 1);
+                    self.text_base.text.drain(start..self.cursor_pos);
+                    self.cursor_pos = start;
                     self.sel_anchor = self.cursor_pos;
                 }
                 self.text_base.base.state = NO_SELECTION;
@@ -463,7 +460,7 @@ impl Control for ComboBox {
                 if self.has_selection() {
                     self.delete_selection();
                 } else if self.cursor_pos < self.text_base.text.len() {
-                    self.text_base.text.remove(self.cursor_pos);
+                    self.text_base.text.drain(self.cursor_pos..next_boundary(&self.text_base.text, self.cursor_pos));
                 }
                 self.text_base.base.state = NO_SELECTION;
                 self.open = true;

@@ -50,6 +50,15 @@ impl TreeView {
         (lib().treeview_set_node_icon)(self.ctrl.id, index, pixels.as_ptr(), w, h);
     }
 
+    /// Set a symbol of the system as the icon of a node, drawn for the scale of
+    /// the display. Does nothing if there is no symbol with this name.
+    pub fn set_node_symbol(&self, index: u32, name: &str, color: u32) {
+        let side = 16 * crate::theme::get_scale_factor().max(100) / 100;
+        if let Some(icon) = crate::Icon::system(name, crate::IconType::Outline, color, side) {
+            self.set_node_icon(index, &icon.pixels, icon.width, icon.height);
+        }
+    }
+
     /// Set the icon of a node from an ICO file.
     pub fn set_node_icon_from_file(&self, index: u32, path: &str, size: u32) {
         if let Some(icon) = crate::Icon::load(path, size) {

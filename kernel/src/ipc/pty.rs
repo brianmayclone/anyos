@@ -65,6 +65,8 @@ struct Pty {
     cols: u16,
     read_buf: VecDeque<u8>,
     line_buf: Vec<u8>,
+    /// Changes when something new can be read.
+    arrived: u64,
     /// Foreground process group set by a shell, 0 until then. Terminals
     /// with a Linux master keep it with their session in `dynamic`.
     foreground: u32,
@@ -146,6 +148,7 @@ fn add(input_pipe: u32, output_pipe: u32) -> u32 {
         rows: 25,
         cols: 80,
         read_buf: VecDeque::new(),
+        arrived: 0,
         line_buf: Vec::new(),
         foreground: 0,
         signals: false,
@@ -193,6 +196,25 @@ pub fn is_terminal(id: u32) -> bool {
     !PTYS.lock().iter().any(|pty| pty.id == id && pty.unshown)
 }
 
+/// A terminal whose window belongs to an anyOS program and is still open.
+pub fn has_window(id: u32) -> bool {
+    PTYS.lock().iter().any(|pty| pty.id == id && pty.dynamic.is_none() && !pty.unshown && !pty.closed)
+}
+
+/// A slave descriptor can outlive its native terminal. None means that the
+/// window closed, even if the terminal has since been removed from PTYS.
+/// HIDDEN is a permanent sink and never had a window.
+pub fn slave_terminal(id: u32) -> Option<bool> {
+    if id == HIDDEN {
+        return Some(true);
+    }
+    match PTYS.lock().iter().find(|pty| pty.id == id) {
+        Some(pty) if pty.unshown => Some(false),
+        Some(pty) if !pty.closed => Some(true),
+        _ => None,
+    }
+}
+
 /// Standard descriptors for a program in this terminal.
 pub fn stdio(id: u32) -> [crate::fs::fd_table::FdKind; 3] {
     use crate::fs::fd_table::FdKind;
@@ -220,6 +242,7 @@ pub fn input_closed(pipe: u32) {
     let of = |pty: &Pty| pty.input_pipe == pipe || pty.only_shows() && pty.output_pipe == pipe;
     for pty in PTYS.lock().iter_mut().filter(|pty| pipe != 0 && of(pty)) {
         pty.closed = true;
+        pty.arrived += 1;
     }
 }
 
@@ -237,6 +260,7 @@ pub fn take_unread(input_pipe: u32, buf: &mut [u8]) -> u32 {
     let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else { return 0 };
     let line = core::mem::take(&mut pty.line_buf);
     pty.read_buf.extend(line);
+    pty.arrived += 1;
     pty.copy_ready(buf)
 }
 
@@ -343,6 +367,7 @@ pub fn set_keys(id: u32, tid: u32, on: bool) -> bool {
     pty.pump_master_input();
     if on {
         pty.read_buf.extend(pty.line_buf.drain(..));
+        pty.arrived += 1;
         pty.keys_for = Some(tid);
     } else if pty.keys_for == Some(tid) {
         pty.keys_for = None;
@@ -373,6 +398,7 @@ pub fn set_termios(id: u32, termios: Termios) -> bool {
     if let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) {
         if pty.dynamic.is_some() && termios.lflag & ICANON == 0 {
             pty.read_buf.extend(pty.line_buf.drain(..));
+            pty.arrived += 1;
         }
         if let Some(state) = pty.dynamic.as_mut() {
             state.termios_changed(&pty.termios, &termios);
@@ -402,19 +428,21 @@ pub fn set_winsize(id: u32, rows: u16, cols: u16) -> bool {
     if rows == 0 || cols == 0 {
         return false;
     }
-    let changed = {
+    let (changed, group) = {
         let mut ptys = PTYS.lock();
-        if let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) {
-            let changed = pty.rows != rows || pty.cols != cols;
-            pty.rows = rows;
-            pty.cols = cols;
-            changed
-        } else {
-            return false;
-        }
+        let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else { return false };
+        let changed = pty.rows != rows || pty.cols != cols;
+        pty.rows = rows;
+        pty.cols = cols;
+        (changed, pty.dynamic.as_ref().map(|state| state.foreground().unwrap_or(0)))
     };
-    if changed {
-        let _ = crate::task::scheduler::send_signal_to_pty(id, crate::ipc::signal::SIGWINCH);
+    match group {
+        _ if !changed => {}
+        // Programs in a terminal of tmux belong to it by their session only.
+        Some(group) => crate::task::scheduler::send_terminal_signal(0, group, crate::ipc::signal::SIGWINCH),
+        None => {
+            let _ = crate::task::scheduler::send_signal_to_pty(id, crate::ipc::signal::SIGWINCH);
+        }
     }
     true
 }
@@ -513,8 +541,23 @@ pub fn bytes_available(id: u32) -> u32 {
 
 /// Whether a read returns at once, also because the input has ended.
 pub fn readable(id: u32) -> bool {
-    bytes_available(id) != 0
-        || PTYS.lock().iter().find(|pty| pty.id == id).map_or(true, |pty| pty.eof || pty.closed || pty.only_shows())
+    input_state(id).0
+}
+
+/// The same with a number that changes with everything that arrives. Whoever
+/// waits only for new input would miss a key typed since the last read.
+pub fn input_state(id: u32) -> (bool, u64) {
+    let (state, typed) = {
+        let mut ptys = PTYS.lock();
+        let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else {
+            return (true, 0);
+        };
+        pty.pump_master_input();
+        let ready = !pty.read_buf.is_empty() || pty.eof || pty.closed || pty.only_shows();
+        ((ready, pty.arrived), pty.take_typed())
+    };
+    typed.send();
+    state
 }
 
 pub fn write_slave(id: u32, data: &[u8]) -> u32 {
@@ -569,7 +612,8 @@ impl Pty {
 
     fn lflag(&self) -> u32 {
         let off = if self.keys_for.is_some() { ICANON | ECHO } else { 0 };
-        self.termios.lflag & !off
+        let signals = if self.native_keys() { ISIG } else { 0 };
+        self.termios.lflag & !(off | signals)
     }
 
     fn pump_master_input(&mut self) {
@@ -580,7 +624,9 @@ impl Pty {
                 break;
             }
             for &byte in &tmp[..n as usize] {
+                let before = (self.read_buf.len(), self.eof);
                 self.accept_input_byte(byte);
+                self.arrived += (self.read_buf.len() > before.0 || self.eof != before.1) as u64;
             }
         }
     }
@@ -647,7 +693,7 @@ impl Pty {
             }
             return true;
         }
-        if !self.signals || self.termios.lflag & ISIG == 0 || byte == 0 {
+        if !self.signals || self.lflag() & ISIG == 0 || byte == 0 {
             return false;
         }
         let Some((_, sig)) = [(cc[0], SIGINT), (cc[1], SIGQUIT), (cc[10], SIGTSTP)]
@@ -664,12 +710,16 @@ impl Pty {
         true
     }
 
+    /// A program of anyOS reads single keys, and Ctrl+C is one of them.
+    fn native_keys(&self) -> bool {
+        self.keys_for.is_some_and(|tid| self.windows.iter().all(|(pid, _)| *pid != tid))
+    }
+
     /// Ctrl+C is an event for the Windows programs, unless one of them or
     /// another program reads it as a key.
     fn interrupts_windows(&self) -> bool {
-        let native = self.keys_for.is_some_and(|tid| self.windows.iter().all(|(pid, _)| *pid != tid));
         let linux = self.signals && self.termios.lflag & ISIG == 0;
-        !self.windows.is_empty() && !native && !linux && self.windows.iter().all(|(_, keys)| !keys)
+        !self.windows.is_empty() && !self.native_keys() && !linux && self.windows.iter().all(|(_, keys)| !keys)
     }
 
     fn windows_programs(&self) -> Vec<u32> {

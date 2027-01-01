@@ -1,6 +1,10 @@
 //! Form controls: what the user enters, chooses and resets, and how it gets
 //! into the document.
 use super::*;
+use super::values::{parse_value_to_packed, picked_date};
+
+/// What a date field had before the user changed it. No markup has this name.
+const DEFAULT_DATE: &str = "\0defaultdate";
 
 pub(crate) struct EditorSelection {
     node: usize,
@@ -47,24 +51,6 @@ impl WebView {
         None
     }
 
-    pub(crate) fn select_option_nodes(dom: &dom::Dom, select_node: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let children = dom.get(select_node).children.clone();
-        for cid in children {
-            if dom.tag(cid) == Some(dom::Tag::Option) {
-                out.push(cid);
-            } else if dom.tag(cid) == Some(dom::Tag::Optgroup) {
-                let group_children = dom.get(cid).children.clone();
-                for gcid in group_children {
-                    if dom.tag(gcid) == Some(dom::Tag::Option) {
-                        out.push(gcid);
-                    }
-                }
-            }
-        }
-        out
-    }
-
     /// Keep what the markup said, for resetting the form.
     fn remember_default(dom: &mut dom::Dom, node: usize, name: &str) {
         let default = alloc::format!("data-webview-default-{name}");
@@ -107,6 +93,7 @@ impl WebView {
             let on = dom.attr(chosen, "selected").is_none();
             Self::set_flag(dom, chosen, "selected", on);
         } else {
+            dom.remove_attr(select, dom::SELECT_EMPTY);
             for option in entries.into_iter().flatten() {
                 Self::set_flag(dom, option, "selected", option == chosen);
             }
@@ -426,8 +413,9 @@ impl WebView {
                     ui::Control::from_id(fc.control_id).set_text(default_val.trim());
                 }
                 FormFieldKind::Select => {
+                    dom.remove_attr(fc.node_id, dom::SELECT_EMPTY);
                     if fc.control_id == 0 {
-                        let option_nodes = Self::select_option_nodes(dom, fc.node_id);
+                        let option_nodes = dom.select_option_nodes(fc.node_id);
                         for option_id in option_nodes {
                             if let dom::NodeType::Element { ref mut attrs, .. } =
                                 dom.get_mut(option_id).node_type
@@ -529,9 +517,10 @@ impl WebView {
                     if fc.control_id == 0 {
                         continue;
                     }
-                    // Parse the default value attribute and pack into state.
-                    let default_val = dom.attr(fc.node_id, "value").unwrap_or("");
-                    let packed = parse_value_to_packed(default_val, fc.kind);
+                    let default_val = dom.attr(fc.node_id, DEFAULT_DATE)
+                        .or(dom.attr(fc.node_id, "value")).map_or_else(String::new, String::from);
+                    dom.set_attr(fc.node_id, "value", &default_val);
+                    let packed = parse_value_to_packed(&default_val, fc.kind);
                     ui::Control::from_id(fc.control_id).set_state(packed);
                 }
                 FormFieldKind::Color => {
@@ -602,7 +591,8 @@ impl WebView {
                     self.announce_change(node);
                 }
             }
-            ControlInput::Text if matches!(kind, FormFieldKind::Range | FormFieldKind::Color) => {
+            ControlInput::Text if matches!(kind, FormFieldKind::Range | FormFieldKind::Color | FormFieldKind::Date
+                | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time | FormFieldKind::DatetimeLocal) => {
                 // The widget also reports the release, with the same value.
                 let Some(mut dom) = self.dom_val.take() else { return };
                 let before = dom.attr(node, "value").map(String::from);
@@ -772,6 +762,17 @@ impl WebView {
                         dom.set_attr(fc.node_id, "checked", "checked");
                     } else {
                         dom.remove_attr(fc.node_id, "checked");
+                    }
+                }
+                FormFieldKind::Date | FormFieldKind::Month | FormFieldKind::Week | FormFieldKind::Time
+                | FormFieldKind::DatetimeLocal => {
+                    let document = String::from(dom.attr(fc.node_id, "value").unwrap_or(""));
+                    let value = picked_date(ui::Control::from_id(fc.control_id).get_state(), &document, fc.kind);
+                    if value != document {
+                        if dom.attr(fc.node_id, DEFAULT_DATE).is_none() {
+                            dom.set_attr(fc.node_id, DEFAULT_DATE, &document);
+                        }
+                        self.enter_value(dom, fc.node_id, &value);
                     }
                 }
                 FormFieldKind::Range => {
@@ -981,10 +982,278 @@ impl WebView {
         }
         if selected_idx >= 0 {
             selected_idx
+        } else if dom.attr(select_id, dom::SELECT_EMPTY).is_some() {
+            -1
         } else if first_enabled_idx >= 0 {
             first_enabled_idx
         } else {
             0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::WebView;
+
+    #[test]
+    fn native_choice_replaces_script_selection_even_for_duplicate_values() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select id=route><option value=a>North</option>\
+             <option value=b>East</option><option value=b>West</option></select>",
+        );
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            const items = menu.options;
+            function report(type) {
+                const picked = menu.selectedOptions;
+                console.log(type, menu.value, menu.selectedIndex, picked.length, picked[0].label,
+                    items[0].selected, items[1].selected, items[2].selected);
+            }
+            menu.addEventListener('input', () => report('input'));
+            menu.addEventListener('change', () => report('change'));
+            menu.selectedIndex = 1;
+            report('script');
+        "#.into()]);
+
+        let node = page.find_node_by_id("route").unwrap();
+        for entry in [2, 0] {
+            assert!(page.choose_option(node, entry));
+            page.announce_change(node);
+        }
+        assert_eq!(
+            page.js_console().join("\n"),
+            "script b 1 1 East false true false\n\
+             input b 2 1 West false false true\n\
+             change b 2 1 West false false true\n\
+             input a 0 1 North true false false\n\
+             change a 0 1 North true false false"
+        );
+    }
+
+    #[test]
+    fn removed_native_option_does_not_restore_an_earlier_script_selection() {
+        for preset in ["menu.value = 'b';", "menu.selectedIndex = -1;"] {
+            check_removal(preset);
+        }
+    }
+
+    fn check_removal(preset: &str) {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select id=route><option disabled>Choose</option><option value=a>North</option>\
+             <option value=b>East</option><option value=c>West</option></select>",
+        );
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            PRESET
+            menu.addEventListener('change', () => menu.options[3].remove());
+        "#.replace("PRESET", preset)]);
+        let node = page.find_node_by_id("route").unwrap();
+        assert!(page.choose_option(node, 3));
+        page.announce_change(node);
+        page.execute_js(&[r#"
+            console.log(menu.length, menu.selectedIndex, menu.value, menu.selectedOptions[0].label);
+            menu.selectedIndex = -1;
+            console.log(menu.selectedIndex, menu.selectedOptions.length);
+        "#.into()]);
+        assert_eq!(page.js_console().join("\n"), "3 1 a North\n-1 0");
+    }
+
+    fn assert_required(page: &WebView, node: usize, valid: bool) {
+        let state = crate::dom::validate_form_control(page.dom_val.as_ref().unwrap(), node);
+        assert_eq!(state.value_missing, !valid);
+        assert_eq!(state.is_valid(), valid);
+    }
+
+    #[test]
+    fn required_select_tracks_script_and_native_changes_before_events_finish() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select required id=route><option value=''>Choose</option>\
+             <option value=a>North</option><option value=b>East</option></select></form>",
+        );
+        let node = page.find_node_by_id("route").unwrap();
+        assert_required(&page, node, false);
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route');
+            function report() {
+                const valid = menu.matches(':valid');
+                console.log(menu.selectedIndex, valid, menu.checkValidity());
+                if (menu.closest('form').matches(':invalid') === valid) console.log('form mismatch');
+            }
+            report();
+            menu.value = 'b';
+            report();
+            menu.addEventListener('change', report);
+        "#.into()]);
+        assert_required(&page, node, true);
+        page.execute_js(&["menu.selectedIndex = 0; report();".into()]);
+        assert_required(&page, node, false);
+        page.execute_js(&["menu.selectedIndex = 2; report();".into()]);
+        assert_required(&page, node, true);
+        for entry in [1, 0] {
+            assert!(page.choose_option(node, entry));
+            assert_required(&page, node, entry == 1);
+            page.announce_change(node);
+        }
+        assert_eq!(
+            page.js_console().join("|"),
+            "0 false false|2 true true|0 false false|2 true true|1 true true|0 false false"
+        );
+    }
+
+    #[test]
+    fn required_select_distinguishes_explicit_clear_and_listbox_selection() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<select required id=route><option value=a>North</option></select>\
+             <select required size=2 id=list><option value=''>None</option>\
+             <option value=b>East</option></select>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        let list = page.find_node_by_id("list").unwrap();
+        assert_required(&page, route, true);
+        assert_required(&page, list, false);
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route'), box = document.getElementById('list');
+            function report(s) {
+                console.log(s.selectedIndex, s.matches(':valid'), s.checkValidity());
+            }
+            report(menu);
+            menu.selectedIndex = -1;
+            report(menu);
+            report(box);
+            box.selectedIndex = 1;
+            report(box);
+        "#.into()]);
+        assert_required(&page, route, false);
+        assert_required(&page, list, true);
+        assert_eq!(
+            page.js_console().join("|"),
+            "0 true true|-1 false false|-1 false false|1 true true"
+        );
+    }
+
+    #[test]
+    fn required_select_uses_the_same_fallback_when_hidden_or_cleared() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select required name=edition id=route style='display:none'>\
+             <option disabled value=''>Choose</option><option value=a>North</option>\
+             <option value=''>None</option></select>\
+             <fieldset disabled><select required id=off><option value=''>Choose</option></select></fieldset>\
+             <button id=send>Send</button></form>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        let send = page.find_node_by_id("send").unwrap();
+        assert_required(&page, page.find_node_by_id("off").unwrap(), true);
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(send), [("edition".into(), "a".into())]);
+        page.execute_js(&[r#"
+            const s = document.getElementById('route');
+            s.selectedIndex = 2;
+            console.log(s.checkValidity(), s.matches(':valid'));
+        "#.into()]);
+        assert_required(&page, route, true);
+        assert_eq!(page.js_console().join(""), "true true");
+        assert_eq!(page.collect_form_data_for_node(send), [("edition".into(), "".into())]);
+        page.execute_js(&["s.selectedIndex = -1;".into()]);
+        assert_required(&page, route, false);
+        assert!(page.collect_form_data_for_node(send).is_empty());
+    }
+
+    #[test]
+    fn required_select_can_be_cleared_before_it_is_attached() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js("<main></main>");
+        page.execute_js(&[r#"
+            const s = document.createElement('select');
+            s.setAttribute('required', '');
+            const item = document.createElement('option');
+            item.value = 'a';
+            s.appendChild(item);
+            s.selectedIndex = -1;
+            console.log(s.selectedIndex, s.checkValidity(), s.matches(':invalid'));
+            s.selectedIndex = 0;
+            console.log(s.selectedIndex, s.checkValidity(), s.matches(':valid'));
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "-1 false true|0 true true");
+    }
+
+    #[test]
+    fn required_select_falls_back_when_scripts_supply_options_after_clearing() {
+        for clear in ["menu.value = 'x';", "menu.selectedIndex = -1;"] {
+            for fill in [
+                "menu.innerHTML = '<option value=a>A</option><option value=b>B</option>';",
+                "for (const value of ['a','b']) {
+                    const item = document.createElement('option');
+                    item.value = value;
+                    item.textContent = value;
+                    menu.appendChild(item);
+                }",
+            ] {
+                let mut page = WebView::new_headless(400, 300);
+                page.set_html_no_js("<form><select name=r required id=route></select></form>");
+                let route = page.find_node_by_id("route").unwrap();
+                page.execute_js(&[alloc::format!(
+                    "const menu = document.getElementById('route'); {clear}"
+                )]);
+                assert_required(&page, route, false);
+                page.execute_js(&[alloc::format!(
+                    "{fill} function report() {{
+                        console.log(menu.length, menu.selectedIndex, '[' + menu.value + ']',
+                            menu.checkValidity(), menu.matches(':valid'));
+                    }} report();"
+                )]);
+                page.execute_js(&["report();".into()]);
+                let selected = "2 0 [a] true true";
+                assert_eq!(page.js_console(), &[selected, selected], "{clear} {fill}");
+                assert_required(&page, route, true);
+                assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "a".into())]);
+
+                page.execute_js(&["menu.selectedIndex = -1;".into()]);
+                page.execute_js(&[r#"
+                    menu.options[0].textContent = 'New';
+                    report();
+                    menu.options[1].setAttribute('label', 'Other');
+                    report();
+                "#.into()]);
+                let empty = "2 -1 [] false false";
+                assert_eq!(page.js_console(), &[selected, selected, empty, empty]);
+                assert_required(&page, route, false);
+                assert!(page.collect_form_data_for_node(route).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn required_select_reconsiders_cleared_choice_after_group_insert_and_removal() {
+        let mut page = WebView::new_headless(400, 300);
+        page.set_html_no_js(
+            "<form><select name=r required id=route><optgroup id=group label=Routes>\
+             <option value=b>B</option></optgroup></select></form>",
+        );
+        let route = page.find_node_by_id("route").unwrap();
+        page.execute_js(&[r#"
+            const menu = document.getElementById('route'), group = document.getElementById('group');
+            menu.selectedIndex = -1;
+            const first = document.createElement('option');
+            first.value = 'a';
+            group.insertBefore(first, menu.options[0]);
+            console.log(menu.length, menu.selectedIndex, menu.value);
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "2 0 a");
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "a".into())]);
+        page.execute_js(&[r#"
+            menu.selectedIndex = -1;
+            menu.options[0].remove();
+            console.log(menu.length, menu.selectedIndex, menu.value);
+        "#.into()]);
+        assert_eq!(page.js_console().join("|"), "2 0 a|1 0 b");
+        assert_required(&page, route, true);
+        assert_eq!(page.collect_form_data_for_node(route), [("r".into(), "b".into())]);
     }
 }

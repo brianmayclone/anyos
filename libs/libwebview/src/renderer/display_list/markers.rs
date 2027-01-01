@@ -25,6 +25,9 @@ impl DisplayList {
                 letter_spacing: 0,
                 synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                 text: text.clone(),
+                rtl: bx.text_rtl,
+                logical_dx: bx.text_logical_dx,
+                visual: None,
             });
             return;
         }

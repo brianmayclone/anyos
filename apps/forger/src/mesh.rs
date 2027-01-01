@@ -16,6 +16,22 @@ pub mod distant;
 mod crops;
 #[path = "mesh/apiary.rs"]
 mod apiary;
+#[path = "mesh/castle.rs"]
+mod castle;
+#[path = "mesh/study.rs"]
+pub mod study;
+#[path = "mesh/hall.rs"]
+pub mod hall;
+#[path = "mesh/knight.rs"]
+mod knight;
+#[path = "mesh/vault.rs"]
+mod vault;
+#[path = "mesh/letters.rs"]
+mod letters;
+#[path = "mesh/cove.rs"]
+mod cove;
+#[path = "mesh/sunflower.rs"]
+pub mod sunflower;
 #[path = "mesh/flowers.rs"]
 mod flowers;
 #[path = "mesh/duct.rs"]
@@ -43,14 +59,20 @@ pub mod rigging;
 mod cactus;
 #[path = "mesh/flood.rs"]
 mod flood;
+#[path = "mesh/rain.rs"]
+pub mod rain;
 #[path = "mesh/masonry.rs"]
 mod masonry;
 #[path = "mesh/portal.rs"]
 mod portal;
 #[path = "mesh/tunnel.rs"]
 mod tunnel;
+#[path = "mesh/shingles.rs"]
+pub mod shingles;
 #[path = "mesh/roofs.rs"]
 mod roofs;
+#[path = "mesh/sunny.rs"]
+pub mod sunny;
 #[path = "mesh/ground.rs"]
 pub mod ground;
 #[path = "mesh/cells.rs"]
@@ -59,12 +81,30 @@ mod cells;
 pub mod caves;
 #[path = "mesh/foliage.rs"]
 pub mod foliage;
+#[path = "mesh/turf.rs"]
+pub mod turf;
 #[path = "mesh/vegetation.rs"]
 mod vegetation;
 #[path = "mesh/shelter.rs"]
 pub mod shelter;
 #[path = "mesh/skylight.rs"]
 pub mod skylight;
+#[path = "mesh/viaduct.rs"]
+mod viaduct;
+#[path = "mesh/rubble.rs"]
+mod rubble;
+#[path = "mesh/oak.rs"]
+mod oak;
+#[path = "mesh/spruce.rs"]
+mod spruce;
+#[path = "mesh/rock.rs"]
+mod rock;
+#[path = "mesh/torch.rs"]
+pub mod torch;
+#[path = "mesh/firelight.rs"]
+pub mod firelight;
+#[path = "mesh/damp.rs"]
+pub mod damp;
 #[path = "mesh/sunlight.rs"]
 pub mod sunlight;
 #[path = "mesh/visibility.rs"]
@@ -138,19 +178,24 @@ pub struct ChunkMesh {
 }
 
 pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz), false)
+    chunk_mesh(world, cx, cz, foliage::bare())
+}
+
+/// The same with or without cutout shoots, see `foliage::without_shoots`.
+pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
 /// afar, see `distant`.
-fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) -> ChunkMesh {
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool) -> ChunkMesh {
     let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
     let mut water_vertices = Vec::with_capacity(8 * 1024);
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
-    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far);
+    let mut plants = vegetation::Plants::new(world, cx, cz, ground, far, bare);
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -180,7 +225,16 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         };
     }
 
-    let cells = cells::Cells::new(world, cx, cz, max_y);
+    let mut cells = cells::Cells::new(world, cx, cz, max_y);
+    let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
+    slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
+    let arches = viaduct::find(world, cx, cz, &mut cells);
+    let rock = if far { None } else { rock::Rock::new(world, &cells, cx, cz, max_y) };
+    let fire = if firelight::wanted() && !far { firelight::Firelight::new(world, cx, cz) } else { None };
+    let worn = |x: i32, y: i32, z: i32, cell: MaskCell| {
+        let apart = rock.as_ref().is_some_and(|r| r.bent([x, y, z], cell.face)) || fire.as_ref().is_some_and(|f| f.shines([x, y, z], cell.face));
+        MaskCell { single: cell.single || apart, ..cell }
+    };
     // Cells up to here belong to the ground, which is drawn apart.
     let mut own = [0; CHUNK_X * CHUNK_Z];
     let mut low = 0;
@@ -204,35 +258,9 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[idx] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                if mask_a[idx].is_some_and(|cell| cell.block_id == block::TORCH) {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 0.8, wz as f32 + 0.5]);
-                }
-                let id = cells.get(wx, wy, wz);
-                if id == block::CANDLE || id == block::LANTERN {
-                    torches.push([wx as f32 + 0.5, wy as f32 + if id == block::CANDLE { 0.5 } else { 0.3 }, wz as f32 + 0.5]);
-                }
-                if id == block::LAMP_ON {
-                    torches.push(lamp_glow(world, wx, wy, wz));
-                }
-                if id == block::GLOWCAP && (wx * 3 + wz) % 4 != 0 {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 0.5, wz as f32 + 0.5]);
-                }
-                // The fire of a generator shines out of its door.
-                if id == block::MELT {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.0, wz as f32 + 0.5]);
-                }
-                if id == block::SLAG && !block::is_solid(world.seen(wx, wy + 1, wz)) && (wx + wz) % 2 == 0 {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.1, wz as f32 + 0.5]);
-                }
-                // A lake of it shines from a few places.
-                if id == block::LAVA && wx % 4 == 0 && wz % 4 == 0 && world.seen(wx, wy + 1, wz) == block::AIR {
-                    torches.push([wx as f32 + 0.5, wy as f32 + 1.4, wz as f32 + 0.5]);
-                }
-                if block::fuel(id).is_some_and(|n| n > 0) {
-                    torches.push([wx as f32 + 0.75, wy as f32 + 0.35, wz as f32 + 0.97]);
-                }
-                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 0).then(|| plants.scan(world, wx, wy, wz, 0)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                torches.extend(firelight::flame(world, cells.get(wx, wy, wz), [wx, wy, wz]));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 1).then(|| plants.scan(world, wx, wy, wz, 1)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -305,8 +333,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 2).then(|| plants.scan(world, wx, wy, wz, 2)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 3).then(|| plants.scan(world, wx, wy, wz, 3)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -361,8 +389,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
                 if wy <= own[z * CHUNK_X + x] && far {
                     continue;
                 }
-                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
-                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell));
+                mask_a[idx] = cells.may_show(wx, wy, wz, 4).then(|| plants.scan(world, wx, wy, wz, 4)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
+                mask_b[idx] = cells.may_show(wx, wy, wz, 5).then(|| plants.scan(world, wx, wy, wz, 5)).flatten().map(|cell| shingles::clad(world, &slopes, [wx, wy, wz], cell)).filter(|cell| !ground.take(world, &mut layers[wy as usize / 16], [wx, wy, wz], *cell)).map(|cell| worn(wx, wy, wz, cell));
             }
         }
 
@@ -402,8 +430,27 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         );
     }
 
+    plants.trunks(world, cx, cz);
+    ground.feet(world, &mut plants.trees);
     tunnel::build(world, cx, cz, far, &mut plants.trees);
+    viaduct::build(&arches, far, &mut plants.trees);
     if !far {
+        viaduct::beds(world, cx, cz, &mut plants.trees);
+    }
+    castle::build(world, cx, cz, far, &mut plants.trees);
+    // Only solid branches and leaf clusters enter the opaque ray and
+    // shadow meshes. Distant regions are rasterized exclusively.
+    let mut sprays = plants.sprays;
+    let (mut crowns, mut hulls) = (Vec::new(), Vec::new());
+    let wood = if far { &mut crowns } else { &mut plants.trees };
+    spruce::build(wood, &mut sprays, world, cx, cz, far, bare);
+    oak::build(wood, &mut sprays, world, cx, cz, far, bare);
+    if far {
+        spruce::hulls(&mut hulls, world, cx, cz);
+        oak::hulls(&mut hulls, world, cx, cz);
+    }
+    if !far {
+        shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
         flood::build(world, cx, cz, ground, &mut water_vertices);
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
@@ -412,11 +459,22 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
         for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
             shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
         }
+        if let Some(rock) = &rock {
+            layers.iter_mut().for_each(|part| rock.wear(part));
+            rock.carry(&mut water_vertices);
+        }
+        if let Some(waters) = &plants.waters {
+            layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));
+        }
+    }
+    if let Some(fire) = &fire {
+        layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
     }
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
-            + plants.trees.len()
+            + plants.trees.len() + crowns.len() + hulls.len()
+            + sprays.main.len() + sprays.close.len()
             + plants.detail.len()
             + glass.len()
             + water_vertices.len(),
@@ -426,6 +484,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool) ->
     }
     ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
     ranges.append(&mut vertices, &mut plants.detail, Kind::Grass);
+    ranges.append(&mut vertices, &mut crowns, Kind::Crowns);
+    ranges.append(&mut vertices, &mut hulls, Kind::Hulls);
+    for (part, kind) in [(&mut sprays.main, Kind::Sprays), (&mut sprays.close, Kind::Tips)] {
+        if !part.is_empty() {
+            sunlight::mark(world, cx, cz, part);
+            ranges.append(&mut vertices, part, kind);
+        }
+    }
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
     rims(&mut glass);
@@ -515,7 +581,9 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         return None;
     }
 
-    if id == block::WATER && face != 0 {
+    // A filled excavation keeps its water block while draining. Its surface
+    // follows the stored fraction every frame, even between chunk rebuilds.
+    if id == block::WATER && (face != 0 || world.rain.stored.contains_key(&[wx, wy, wz])) {
         return None;
     }
 
@@ -616,7 +684,7 @@ fn greedy_mask<F>(
             if used[idx] {
                 continue;
             }
-            if cell.single || cell.block_id == block::TORCH || cell.water_depth != [cell.water_depth[0]; 4] {
+            if cell.single || cell.water_depth != [cell.water_depth[0]; 4] {
                 used[idx] = true;
                 emit(x, y, 1, 1, cell);
                 continue;
@@ -653,7 +721,7 @@ fn greedy_mask<F>(
     }
 }
 
-fn push_vertex(
+pub fn push_vertex(
     vertices: &mut Vec<f32>,
     pos: [f32; 3],
     uv: (f32, f32),
@@ -676,7 +744,7 @@ fn push_vertex(
 fn emit_quad(
     vertices: &mut Vec<f32>,
     vertex_count: &mut u32,
-    mut positions: [[f32; 3]; 6],
+    positions: [[f32; 3]; 6],
     cell: MaskCell,
 ) {
     let (u0, mut v0, u1, mut v1) = textures::block_uv(cell.tex_id);
@@ -690,21 +758,7 @@ fn emit_quad(
         let still = if positions[0][1] as i32 == crate::world::SEA_LEVEL + 1 { 0.0 } else { 2.0 };
         uvs = [0, 3, 1, 0, 2, 3].map(|corner| (f32::from(cell.shore >> corner & 1), still));
     }
-    let light = if cell.block_id == block::TORCH {
-        // A slim free-standing lantern. Every face comes from an unmerged
-        // unit quad, so both axes contract around the same cell centre.
-        let origin = [0, 1, 2].map(|axis| {
-            positions.iter().map(|p| p[axis]).fold(f32::MAX, f32::min)
-                - FACE_NORMALS[cell.face][axis].max(0.0)
-        });
-        for p in &mut positions {
-            for axis in [0, 2] {
-                p[axis] = origin[axis] + 0.39 + (p[axis] - origin[axis]) * 0.22;
-            }
-            p[1] = origin[1] + (p[1] - origin[1]) * 0.82;
-        }
-        5.0
-    } else if cell.block_id == block::LAMP_ON {
+    let light = if cell.block_id == block::LAMP_ON {
         2.5
     } else if cell.block_id == block::SLAG {
         2.0

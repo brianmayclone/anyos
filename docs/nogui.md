@@ -178,7 +178,7 @@ TERM=ansi
 
 ### User Environment
 
-After `/System/env`, the user's own `~/.env` is loaded if it exists. For root, `HOME=/`; for other users, `HOME=/Users/<username>`.
+After `/System/env`, the user's own `~/.env` is loaded if it exists. For root, `HOME=/Users/root`; for other users, `HOME=/Users/<username>`.
 
 ```sh
 # /Users/alice/.env

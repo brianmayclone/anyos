@@ -1,0 +1,18 @@
+[package]
+name = "settingsctl"
+version = "0.1.0"
+edition = "2021"
+description = "Changes one setting of the computer. Settings runs it as root after an administrator agreed"
+
+[dependencies]
+anyos_std = { path = "../../libs/stdlib" }
+libconf = { path = "../../libs/libconf" }
+libconf_schema = { path = "../../libs/libconf_schema" }
+librdp_config = { path = "../../libs/librdp_config" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"

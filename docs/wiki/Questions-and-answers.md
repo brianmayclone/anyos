@@ -35,7 +35,8 @@ Their licenses usually do not allow anyOS to pass them on. Settings and
 Install-Preparation fetch them from Microsoft for you.
 
 **Which languages does it speak?**
-English, German, French, Italian and Swiss German. Change it in **Settings → General**.
+English, German, French, Italian, Swiss German, Spanish and Polish.
+Choose your language in **Settings → General**.
 
 **What does the password of root do?**
 It opens the administrator account. Keep it safe.

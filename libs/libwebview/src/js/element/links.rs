@@ -211,6 +211,49 @@ pub(super) fn splice_child(
     }
 }
 
+/// Reconsider a cleared selection only when an option enters or leaves the
+/// list. This runs before script reactions, including for moves and fragments.
+fn options_changed(vm: &mut Vm, parent: &JsValue, child: &JsValue) {
+    let JsValue::String(tag) = parent.get_property("tagName") else { return };
+    let select = match tag.as_str() {
+        "SELECT" => parent.clone(),
+        "OPTGROUP" => {
+            let owner = live_parent(vm, parent);
+            if !matches!(owner.get_property("tagName"), JsValue::String(t) if t.as_str() == "SELECT") {
+                return;
+            }
+            owner
+        }
+        _ => return,
+    };
+    let JsValue::String(kind) = child.get_property("tagName") else { return };
+    let group = tag.as_str() == "SELECT" && kind.as_str() == "OPTGROUP";
+    if !group && kind.as_str() != "OPTION" {
+        return;
+    }
+    let id = extract_node_id(&select);
+    let Some(bridge) = get_bridge(vm) else { return };
+    let empty = crate::dom::SELECT_EMPTY;
+    let cleared = match bridge.resolve_node_id(id) {
+        Some(real) => crate::js::selector::Query::live(bridge, id).pending
+            .attr(bridge.dom(), real, empty).is_some(),
+        None => bridge.get_virtual(id).is_some_and(|node| node.attrs.iter().any(|(k, _)| k == empty)),
+    };
+    if !cleared {
+        return;
+    }
+    if group {
+        ensure_children(vm, child);
+        let JsValue::Array(items) = js_children(child).1 else { return };
+        if !items.borrow().elements.values().any(|item| {
+            matches!(item.get_property("tagName"), JsValue::String(t) if t.as_str() == "OPTION")
+        }) {
+            return;
+        }
+    }
+    mark_empty_select(vm, &[select, JsValue::Bool(false)]);
+}
+
 pub(in crate::js) fn js_remove_child(vm: &mut Vm, parent: &JsValue, child_id: i64, child: &JsValue, moving: bool) {
     if child_id == -9999 {
         return;
@@ -225,6 +268,7 @@ pub(in crate::js) fn js_remove_child(vm: &mut Vm, parent: &JsValue, child_id: i6
     }
     if let Some(index) = child_index(&elements, child_id, child) {
         splice_child(parent, &elements, index, None, true);
+        options_changed(vm, parent, child_value);
     }
 }
 
@@ -312,6 +356,7 @@ pub(in crate::js) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsVa
     }
     let (previous, next) = neighbours(&nodes, index, 0);
     splice_child(parent, &nodes, index, Some(&child), false);
+    if child_is_element { options_changed(vm, parent, &child); }
     crate::js::mutation_observer::inserted(vm, parent, &child, &previous, &next);
     if let JsValue::Object(obj) = &child {
         if obj.borrow().properties.contains_key("__freshScript") {
@@ -338,6 +383,7 @@ pub(super) fn js_replace_children(vm: &mut Vm, parent: &JsValue, new_children: &
     if let JsValue::Array(arr) = &nodes {
         let before: Vec<JsValue> = arr.borrow().elements.values().cloned().collect();
         for child in &before {
+            options_changed(vm, parent, child);
             clear_js_parent_links(child);
         }
         crate::js::mutation_observer::cleared(vm, parent, &before);

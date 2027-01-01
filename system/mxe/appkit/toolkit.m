@@ -1,6 +1,7 @@
 // Methods that toolkits with their own widgets call on AppKit. Input comes
 // from a mouse and a keyboard only, so pens and gestures are at rest.
 #import "view.h"
+#import "keyboard.h"
 #import <objc/runtime.h>
 #define NUMBER(type, get, set, make, first) - (type)get { NSNumber *n = objc_getAssociatedObject(self, @selector(get)); return n ? (type)[n doubleValue] : first; } - (void)set:(type)v { objc_setAssociatedObject(self, @selector(get), [NSNumber make:v], OBJC_ASSOCIATION_RETAIN); }
 
@@ -33,8 +34,14 @@ CURSOR(busyButClickableCursor) CURSOR(_helpCursor) CURSOR(_windowResizeEastWestC
 - (float)pressure { return _type == NSEventTypeLeftMouseDown || _type == NSEventTypeLeftMouseDragged ? 1 : 0; } - (NSInteger)stage { return _type == NSEventTypeLeftMouseDown; } - (NSPoint)tilt { return NSZeroPoint; } - (float)rotation { return 0; } - (float)tangentialPressure { return 0; } - (CGFloat)magnification { return 0; }
 - (NSInteger)absoluteX { return 0; } - (NSInteger)absoluteY { return 0; } - (NSInteger)absoluteZ { return 0; } - (NSUInteger)buttonMask { return 0; } - (NSUInteger)deviceID { return 0; } - (NSUInteger)pointingDeviceID { return 0; } - (NSUInteger)pointingDeviceType { return 0; } - (NSUInteger)vendorPointingDeviceType { return 0; } - (unsigned long long)uniqueID { return 0; } - (NSUInteger)capabilityMask { return 0; } - (BOOL)isEnteringProximity { return NO; }
 - (BOOL)isDirectionInvertedFromDevice { return NO; } - (NSSet *)touchesMatchingPhase:(NSUInteger)p inView:(NSView *)v { return [NSSet set]; } - (NSInteger)eventNumber { return _one; } - (NSTrackingArea *)trackingArea { return _area; } - (NSInteger)trackingNumber { return (NSInteger)_area; } // as addTrackingRect: gives it - (void *)userData { return NULL; }
-// The desktop sends the character with the key, so only its case can be changed afterwards.
-- (NSString *)charactersByApplyingModifiers:(NSEventModifierFlags)f { NSString *t = [self charactersIgnoringModifiers]; return f & (NSEventModifierFlagShift | NSEventModifierFlagCapsLock) ? [t uppercaseString] : [t lowercaseString]; }
+- (NSString *)charactersByApplyingModifiers:(NSEventModifierFlags)f {
+    if (self.type != NSEventTypeKeyDown && self.type != NSEventTypeKeyUp) return nil;
+    unsigned code = self.keyCode;
+    if (code == 48) return f & NSEventModifierFlagShift ? @"\x19" : @"\t";
+    if (code >= 128 || !MXEKeys.layer[0][code]) return self.charactersIgnoringModifiers;
+    UniChar c = layout_character(code, key_table(carbon_modifiers(f)));
+    return c ? [NSString stringWithCharacters:&c length:1] : @"";
+}
 + (NSTimeInterval)keyRepeatDelay { return .5; } + (NSTimeInterval)keyRepeatInterval { return .033; }
 + (NSEvent *)enterExitEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(id)c eventNumber:(NSInteger)n trackingNumber:(NSInteger)k userData:(void *)d { return [self otherEventWithType:t location:p modifierFlags:f timestamp:s windowNumber:w context:c subtype:0 data1:n data2:0]; }
 @end
@@ -55,9 +62,11 @@ NUMBER(NSUInteger, focusRingType, setFocusRingType, numberWithUnsignedInteger, 0
 NUMBER(NSInteger, tabbingMode, setTabbingMode, numberWithInteger, 0) NUMBER(NSInteger, windowTitlebarLayoutDirection, setWindowTitlebarLayoutDirection, numberWithInteger, 0)
 NUMBER(NSUInteger, sharingType, setSharingType, numberWithUnsignedInteger, 1) - (void)setColorSpace:(NSColorSpace *)s {}
 - (void)performWindowDragWithEvent:(NSEvent *)e {} - (CGFloat)contentBorderThicknessForEdge:(NSRectEdge)e { return 0; } - (void)setContentBorderThickness:(CGFloat)t forEdge:(NSRectEdge)e {} - (void)invalidateCursorRectsForView:(NSView *)v {} - (void)setTitleWithRepresentedFilename:(NSString *)f { [self setRepresentedFilename:f]; [self setTitle:[f lastPathComponent]]; }
-+ (NSButton *)standardWindowButton:(NSUInteger)b forStyleMask:(NSWindowStyleMask)m { return nil; }
 NUMBER(BOOL, preventsApplicationTerminationWhenModal, setPreventsApplicationTerminationWhenModal, numberWithBool, YES) NUMBER(BOOL, showsToolbarButton, setShowsToolbarButton, numberWithBool, YES)
 - (NSString *)tabbingIdentifier { return objc_getAssociatedObject(self, @selector(tabbingIdentifier)); } - (void)setTabbingIdentifier:(NSString *)i { objc_setAssociatedObject(self, @selector(tabbingIdentifier), i, OBJC_ASSOCIATION_COPY); }
+// The dock of anyOS shows the title of the window.
+- (NSString *)miniwindowTitle { return objc_getAssociatedObject(self, @selector(miniwindowTitle)) ?: self.title; }
+- (void)setMiniwindowTitle:(NSString *)t { objc_setAssociatedObject(self, @selector(miniwindowTitle), t, OBJC_ASSOCIATION_COPY_NONATOMIC); }
 - (NSImage *)miniwindowImage { return objc_getAssociatedObject(self, @selector(miniwindowImage)); } - (void)setMiniwindowImage:(NSImage *)i { objc_setAssociatedObject(self, @selector(miniwindowImage), i, OBJC_ASSOCIATION_RETAIN); }
 + (CGFloat)minFrameWidthWithTitle:(NSString *)t styleMask:(NSWindowStyleMask)m { return ceil([t sizeWithAttributes:[NSDictionary dictionaryWithObject:[NSFont boldSystemFontOfSize:13] forKey:NSFontAttributeName]].width) + (m & NSWindowStyleMaskTitled ? 120 : 0); }
 @end

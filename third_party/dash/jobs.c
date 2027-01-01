@@ -973,7 +973,7 @@ struct job *vforkexec(union node *n, char **argv, const char *path, int idx)
 	if (!pid) {
 		forkchild(jp, n, FORK_FG);
 		sigclearmask();
-		shellexec(argv, path, idx);
+		shellexec(argv, path, idx, NULL);
 		/* NOTREACHED */
 	}
 

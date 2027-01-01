@@ -21,6 +21,12 @@ pub fn plain(code: u32) -> Option<i32> {
     })
 }
 
+/// Android KEYCODE_V, after translating either the character or control code.
+pub fn paste(code: i32, action: i32, shortcut: bool, front: bool) -> bool {
+    const KEYCODE_V: i32 = 50;
+    front && shortcut && action == 0 && code == KEYCODE_V
+}
+
 /// Android key code of a sign in a shortcut, such as Ctrl and plus to enlarge a page.
 pub fn sign(code: u32) -> Option<i32> {
     Some(match character(code)? {
@@ -40,7 +46,21 @@ pub fn sign(code: u32) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plain, sign};
+    use super::{paste, plain, sign};
+
+    #[test]
+    fn only_a_focused_paste_key_down_requests_desktop_text() {
+        for c in [b'v', b'V', 22] {
+            let code = plain(c.into()).unwrap();
+            assert!(paste(code, 0, true, true));
+            assert!(!paste(code, 1, true, true));
+            assert!(!paste(code, 0, false, true));
+            assert!(!paste(code, 0, true, false));
+        }
+        for c in [b'a', b'c', b'x', b'z'] {
+            assert!(!paste(plain(c.into()).unwrap(), 0, true, true));
+        }
+    }
 
     #[test]
     fn keys_of_characters() {

@@ -64,7 +64,7 @@ fn main() {
                 evt[1]
             );
             if evt[0] == CMD_LAUNCH_APP {
-                // evt[1] = requester sub_id, evt[2] = shm_id with path
+                // evt[1] = requester sub_id, evt[2] = shm_id with path, evt[3] = 1 with a folder
                 let requester_sub = evt[1];
                 let shm_id = evt[2];
                 anyos_std::println!(
@@ -73,7 +73,7 @@ fn main() {
                 );
                 // Nobody has to stand still while the user is being asked.
                 // The final answer follows for those who wait for it.
-                let tid = launch::launch_app(shm_id, requester_sub, &mut asking, &mut announced)
+                let tid = launch::launch_app(shm_id, evt[3] == 1, requester_sub, &mut asking, &mut announced)
                     .unwrap_or(process::LAUNCH_ASKING);
                 reply(chan, requester_sub, tid);
                 // A second request for the same program gets no start of its own.

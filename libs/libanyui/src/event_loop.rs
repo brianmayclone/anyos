@@ -31,7 +31,7 @@ mod mouse;
 mod painting;
 mod pointer;
 mod tooltip;
-mod tree;
+pub(crate) mod tree;
 mod window_events;
 
 use alloc::vec::Vec;
@@ -44,7 +44,7 @@ use crate::event_loop::callbacks::{
 };
 use crate::event_loop::damage::collect_damage;
 use crate::event_loop::drag::finish_drag;
-use crate::event_loop::drawing::{advance_motion, draw_popup, draw_window, lay_out};
+use crate::event_loop::drawing::{advance_motion, draw_popup, draw_window, lay_out, scrolled_lists};
 pub(crate) use focus::accepts_input;
 use crate::event_loop::focus::blink;
 use crate::event_loop::menus::menu_events;
@@ -183,8 +183,8 @@ fn run_frame(resume: &mut bool) -> u32 {
             if tmp[0] == compositor::RESP_FULLSCREEN_EXITED {
                 tmp[0] = compositor::EVT_FULLSCREEN_EXIT;
             }
-            // Let the field's callback choose focus before reading the next key.
-            let boundary = keys::tab_boundary(st, &all_events, &tmp);
+            // Let callbacks choose the focus before reading the next key.
+            let boundary = keys::boundary(st, &all_events, &tmp);
             all_events.push(tmp);
             if boundary {
                 *resume = true;
@@ -245,6 +245,7 @@ fn run_frame(resume: &mut bool) -> u32 {
     }
 
     run_callbacks(pending_cbs);
+    mouse::open_asked_menu(crate::state());
 
     // Resolve each semantic action against the live tree. Its callback may
     // rebuild the controls or open a modal before the next request.
@@ -263,6 +264,17 @@ fn run_frame(resume: &mut bool) -> u32 {
     }
 
     lay_out(st);
+
+    let scrolled = scrolled_lists(st);
+    if !scrolled.is_empty() {
+        run_callbacks(scrolled);
+        let st = crate::state();
+        if st.quit_requested || (st.windows.is_empty() && st.tray_callbacks.is_empty()) {
+            return 0;
+        }
+        lay_out(st);
+    }
+    let st = crate::state();
 
     // Sample all transitions on the same clock. A normal repaint visits only
     // newly dirty controls here. Idle windows pay no control scan.

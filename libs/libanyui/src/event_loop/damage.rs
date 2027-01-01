@@ -84,7 +84,8 @@ pub(crate) fn find_scroll_blit_damage(
 ) -> Option<ScrollBlitDamage> {
     let mut found = None;
     let mut rejected = false;
-    find_scroll_blit_damage_walk(controls, root_id, 0, 0, &mut found, &mut rejected);
+    let all = (i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+    find_scroll_blit_damage_walk(controls, root_id, 0, 0, all, &mut found, &mut rejected);
     if rejected {
         None
     } else {
@@ -97,6 +98,8 @@ fn find_scroll_blit_damage_walk(
     id: ControlId,
     parent_abs_x: i32,
     parent_abs_y: i32,
+    // The part that all parents show: left, top, right, bottom
+    seen: (i32, i32, i32, i32),
     found: &mut Option<ScrollBlitDamage>,
     rejected: &mut bool,
 ) {
@@ -131,6 +134,16 @@ fn find_scroll_blit_damage_walk(
         let dx = sx - rendered_sx;
         let dy = sy - rendered_sy;
         let (view_w, view_h) = sv.viewport_size();
+        if abs_x < seen.0
+            || abs_y < seen.1
+            || abs_x + view_w as i32 > seen.2
+            || abs_y + view_h as i32 > seen.3
+        {
+            // A view inside another one can reach below its edge. The strip
+            // that scrolling exposes would then be painted out of sight.
+            *rejected = true;
+            return;
+        }
         if subtree_has_dirty_in_rect(
             controls,
             id,
@@ -165,8 +178,8 @@ fn find_scroll_blit_damage_walk(
         return;
     }
 
-    if canvas_part(&controls[idx]).is_some() || crate::controls::scroll_view::bar_state(&controls[idx]).1 {
-        // A canvas has news, or another view's scrollbar is fading. The fast path paints only the
+    if changed_part(&controls[idx]).is_some() || crate::controls::scroll_view::bar_state(&controls[idx]).1 {
+        // A part of a control has news, or another view's scrollbar is fading. The fast path paints only the
         // strips of the scrolled view.
         *rejected = true;
         return;
@@ -184,8 +197,20 @@ fn find_scroll_blit_damage_walk(
         ),
         _ => (abs_x, abs_y),
     };
+    let (w, h) = match control::cast_ref::<crate::controls::scroll_view::ScrollView>(
+        &controls[idx], ControlKind::ScrollView,
+    ) {
+        Some(view) => view.viewport_size(),
+        None => (b.w, b.h),
+    };
+    let seen = (
+        seen.0.max(abs_x),
+        seen.1.max(abs_y),
+        seen.2.min(abs_x.saturating_add(w as i32)),
+        seen.3.min(abs_y.saturating_add(h as i32)),
+    );
     for &cid in controls[idx].children() {
-        find_scroll_blit_damage_walk(controls, cid, child_abs_x, child_abs_y, found, rejected);
+        find_scroll_blit_damage_walk(controls, cid, child_abs_x, child_abs_y, seen, found, rejected);
         if *rejected {
             return;
         }
@@ -207,7 +232,7 @@ fn subtree_has_dirty_in_rect(
             let b = controls[child_idx].base();
             let abs_x = parent_abs_x + b.x;
             let abs_y = parent_abs_y + b.y;
-            if (b.dirty || canvas_part(&controls[child_idx]).is_some())
+            if (b.dirty || changed_part(&controls[child_idx]).is_some())
                 && rects_intersect(abs_x, abs_y, b.w, b.h, rect.0, rect.1, rect.2, rect.3) {
                 return true;
             }
@@ -233,23 +258,20 @@ fn subtree_has_dirty_in_rect(
     false
 }
 
-pub(crate) fn scroll_exposed_rects(d: ScrollBlitDamage) -> [Option<(i32, i32, u32, u32)>; 2] {
-    let mut rects = [None, None];
-    if d.dy > 0 {
-        let h = (d.dy as u32).min(d.view_h);
-        rects[0] = Some((d.abs_x, d.abs_y + d.view_h as i32 - h as i32, d.view_w, h));
-    } else if d.dy < 0 {
-        let h = ((-d.dy) as u32).min(d.view_h);
-        rects[0] = Some((d.abs_x, d.abs_y, d.view_w, h));
-    }
-    if d.dx > 0 {
-        let w = (d.dx as u32).min(d.view_w);
-        rects[1] = Some((d.abs_x + d.view_w as i32 - w as i32, d.abs_y, w, d.view_h));
-    } else if d.dx < 0 {
-        let w = ((-d.dx) as u32).min(d.view_w);
-        rects[1] = Some((d.abs_x, d.abs_y, w, d.view_h));
-    }
-    rects
+/// The strips to paint after the picture of a view was moved in a window with
+/// `sw` x `sh` pixels.
+pub(crate) fn scroll_exposed_rects(
+    d: ScrollBlitDamage,
+    sw: u32,
+    sh: u32,
+) -> [Option<(i32, i32, u32, u32)>; 2] {
+    let scale = crate::theme::scale_factor();
+    let (y, h) = crate::dpi::exposed(d.abs_y, d.view_h, sh, d.dy, scale);
+    let (x, w) = crate::dpi::exposed(d.abs_x, d.view_w, sw, d.dx, scale);
+    [
+        (d.dy != 0).then_some((d.abs_x, y, d.view_w, h)),
+        (d.dx != 0).then_some((x, d.abs_y, w, d.view_h)),
+    ]
 }
 
 pub(crate) fn scroll_chrome_rects(
@@ -345,20 +367,6 @@ pub(crate) fn collect_dirty_rects(
         Some(i) => i,
         None => return,
     };
-    if !controls[idx].visible() {
-        // Even when invisible, if the control is dirty its area must be included
-        // in the dirty rect so the background behind it gets repainted.
-        // Without this, hiding a control (e.g. context menu) leaves stale pixels.
-        let b = controls[idx].base();
-        if b.dirty {
-            cw.dirty = true;
-            let abs_x = parent_abs_x + b.x;
-            let abs_y = parent_abs_y + b.y;
-            cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x, abs_y, b.w, b.h));
-        }
-        return;
-    }
-
     let b = controls[idx].base();
     let abs_x = parent_abs_x + b.x;
     let abs_y = parent_abs_y + b.y;
@@ -390,8 +398,14 @@ pub(crate) fn collect_dirty_rects(
         }
     }
 
+    // A control can shrink or move and then hide before the next frame.
+    // Repaint both bounds above, but skip its contents and children.
+    if !controls[idx].visible() {
+        return;
+    }
+
     if !b.dirty {
-        if let Some((x, y, w, h)) = canvas_part(&controls[idx]) {
+        if let Some((x, y, w, h)) = changed_part(&controls[idx]) {
             cw.dirty = true;
             cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x + x, abs_y + y, w, h));
         }
@@ -432,8 +446,12 @@ pub(crate) fn collect_dirty_rects(
     }
 }
 
-/// Part of a canvas that a program changed without touching the rest.
-fn canvas_part(control: &Box<dyn Control>) -> Option<(i32, i32, u32, u32)> {
+/// Part of a control that changed while the rest is up to date: what a program
+/// painted on a canvas, or the rings of busy tabs.
+pub(crate) fn changed_part(control: &Box<dyn Control>) -> Option<(i32, i32, u32, u32)> {
+    if let Some(bar) = control::cast_ref::<crate::controls::tabbar::TabBar>(control, ControlKind::TabBar) {
+        return bar.busy.changed_part();
+    }
     control::cast_ref::<crate::controls::canvas::Canvas>(control, ControlKind::Canvas)?.changed_part()
 }
 

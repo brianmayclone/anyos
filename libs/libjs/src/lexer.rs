@@ -94,6 +94,11 @@ impl<'a> Lexer<'a> {
             RBracket | PlusPlus | MinusMinus | Number(_) | BigInt(_) | String(_)
             | Template(_) | RegExp(_) | Ident(_) | PrivateIdent(_) | Bool(_)
             | Null | Undefined | This | Super => false,
+            // These words are names everywhere except in their own statement,
+            // where no slash follows them.
+            From | As | Async | Let => false,
+            // The word of a loop stands behind a name, a name behind an operator.
+            Of => !Self::starts_regex(before),
             _ => true,
         }
     }
@@ -1125,8 +1130,16 @@ mod regex_context_tests {
     }
 
     #[test]
+    fn a_list_of_a_loop_starts_with_an_expression() {
+        for head in ["const a of", "of of", "const [a] of", "let {a} of", "a.b of"] {
+            let tokens = Lexer::tokenize(&alloc::format!("for({head}/x/g.exec(s));"));
+            assert!(!tokens.iter().any(|t| t.kind == TokenKind::Slash), "{head}");
+        }
+    }
+
+    #[test]
     fn expression_terminators_preserve_division() {
-        for expr in ["{}", "a(1)", "(n)", "obj.if(x)", "true", "this", "function(){}"] {
+        for expr in ["from", "of", "as", "async", "let", "1+of", "{}", "a(1)", "(n)", "obj.if(x)", "true", "this", "function(){}"] {
             let tokens = Lexer::tokenize(&alloc::format!("let answer = {expr} / x / y;"));
             assert_eq!(tokens.iter().filter(|t| t.kind == TokenKind::Slash).count(), 2, "{expr}");
         }

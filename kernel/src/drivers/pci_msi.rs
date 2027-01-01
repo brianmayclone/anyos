@@ -86,6 +86,25 @@ static MSI_HANDLERS: [AtomicU64; MSI_VECTOR_COUNT] = {
     [NULL; MSI_VECTOR_COUNT]
 };
 
+/// The device behind each vector: PCI address, vendor and device number.
+static OWNERS: [AtomicU64; MSI_VECTOR_COUNT] = [const { AtomicU64::new(0) }; MSI_VECTOR_COUNT];
+
+/// Remember for diagnostics who uses a vector.
+pub fn set_owner(vector: u8, dev: &PciDevice) {
+    if let Some(owner) = vector.checked_sub(MSI_VECTOR_BASE).and_then(|i| OWNERS.get(i as usize)) {
+        let address = (dev.bus as u64) << 8 | (dev.device as u64) << 3 | dev.function as u64;
+        owner.store(address << 32 | (dev.vendor_id as u64) << 16 | dev.device_id as u64, Ordering::Release);
+    }
+}
+
+/// Interrupt number (vector minus 32) and device of each vector with a known owner
+pub fn owners() -> alloc::vec::Vec<[u64; 2]> {
+    OWNERS.iter().enumerate()
+        .map(|(i, owner)| [(MSI_VECTOR_BASE as usize - 32 + i) as u64, owner.load(Ordering::Acquire)])
+        .filter(|[_, owner]| *owner != 0)
+        .collect()
+}
+
 /// Allocate a free MSI vector. Returns None if all vectors are exhausted.
 pub fn alloc_vector() -> Option<u8> {
     for i in 0..MSI_VECTOR_COUNT {
@@ -109,8 +128,10 @@ pub fn free_vector(vector: u8) {
     let i = (vector - MSI_VECTOR_BASE) as usize;
     let word = i / 64;
     let bit = i % 64;
-    MSI_ALLOC_BITMAP[word].fetch_and(!(1u64 << bit), Ordering::Release);
     MSI_HANDLERS[i].store(0, Ordering::Release);
+    OWNERS[i].store(0, Ordering::Release);
+    // Last: from then on another device may have it, with a handler of its own.
+    MSI_ALLOC_BITMAP[word].fetch_and(!(1u64 << bit), Ordering::Release);
 }
 
 /// Register an IRQ handler for an MSI vector.
@@ -261,6 +282,7 @@ pub fn find_msix_cap(dev: &PciDevice) -> Option<MsixCapability> {
 pub fn enable_msi(dev: &PciDevice) -> Option<u8> {
     let cap = find_msi_cap(dev)?;
     let vector = alloc_vector()?;
+    set_owner(vector, dev);
     let apic_id = crate::arch::x86::apic::lapic_id();
 
     let addr = msi_address(apic_id);
@@ -401,6 +423,22 @@ pub fn pcie_config_write32(bus: u8, device: u8, function: u8, offset: u16, value
     if base != 0 {
         unsafe { core::ptr::write_volatile((base + off) as *mut u32, value) }
     }
+}
+
+/// One register of the whole 4096 bytes. `None` beyond the first 256 where the
+/// firmware names no place for them.
+pub(crate) fn pcie_config_read(bus: u8, device: u8, function: u8, offset: u16, width: u8) -> Option<u32> {
+    let read = |offset, width| {
+        let mut value = 0;
+        // SAFETY: the value is a variable, and the function checks all numbers.
+        unsafe { anyos_aml_pci_access(bus, device, function, offset, width, false, &mut value) }.then_some(value)
+    };
+    // All bits set is the answer of nobody. Drivers that take it for a list of
+    // abilities follow it forever.
+    if offset >= 256 && read(256, 4)? == u32::MAX {
+        return None;
+    }
+    read(offset, width)
 }
 
 pub fn ecam_available() -> bool {

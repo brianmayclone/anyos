@@ -200,6 +200,9 @@ pub const WM_SHOWWINDOW: u32 = 0x18;
 pub const WS_VISIBLE: u32 = 0x10000000;
 pub const WM_KEYDOWN: u32 = 0x100;
 pub const WM_KEYUP: u32 = 0x101;
+pub const WM_SYSKEYDOWN: u32 = 0x104;
+pub const WM_SYSKEYUP: u32 = 0x105;
+pub const WM_SYSCHAR: u32 = 0x106;
 pub const WM_MOUSEMOVE: u32 = 0x200;
 pub const WM_LBUTTONDOWN: u32 = 0x201;
 pub const WM_LBUTTONUP: u32 = 0x202;
@@ -847,6 +850,27 @@ impl Surface {
     }
 }
 
+/// Whether a window at the origin fills the screen, or is larger by a few points.
+/// Godot adds two, so that Windows does not hand it the screen exclusively. What is
+/// over stays outside, and the program keeps the size it asked for.
+pub fn fills_screen(size: (u32, u32), screen: (u32, u32)) -> bool {
+    const OVER: u32 = 8;
+    let side = |length: u32, whole: u32| whole != 0 && length.checked_sub(whole).is_some_and(|over| over <= OVER);
+    side(size.0, screen.0) && side(size.1, screen.1)
+}
+
+#[test]
+fn a_few_points_more_still_fill_the_screen() {
+    let screen = (1024, 768);
+    for size in [screen, (1024, 770), (1026, 768)] {
+        assert!(fills_screen(size, screen));
+    }
+    for size in [(1024, 767), (1023, 770), (2048, 768), (0, 0)] {
+        assert!(!fills_screen(size, screen));
+    }
+    assert!(!fills_screen((0, 0), (0, 0)));
+}
+
 /// Some games show a monitor-sized WS_POPUP directly without a later
 /// SetWindowPos transition. Exclude tools, overlays, owned popups and
 /// windows requesting a border, dialog frame or system menu.
@@ -859,7 +883,7 @@ pub fn desktop_popup(style: u32, extended: u32, owned: bool, position: u64,
     const WS_SYSMENU: u32 = 0x00080000;
     const WS_EX_NOACTIVATE: u32 = 0x08000000;
     const WS_EX_LAYERED: u32 = 0x80000;
-    !owned && position == 0 && size == screen
+    !owned && position == 0 && fills_screen(size, screen)
         && style & (WS_POPUP | WS_CHILD) == WS_POPUP
         && style & (WS_BORDER | WS_DLGFRAME | WS_SYSMENU) == 0
         && extended & (WS_EX_NOACTIVATE | WS_EX_LAYERED) == 0
@@ -877,6 +901,7 @@ fn desktop_popup_requires_exact_visible_root() {
     for frame in [0x800000, 0x400000, 0x80000] {
         assert!(!check(popup | frame, 0, false, 0, full));
     }
+    assert!(check(popup, 0, false, 0, (1024, 770))); // Godot
     assert!(!check(popup, 0, false, 1, full));
     assert!(!check(popup, 0, false, 0, (1024, 767)));
     assert!(!check(popup, 0x40000, true, 0, full));

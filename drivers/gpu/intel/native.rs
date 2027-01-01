@@ -413,7 +413,10 @@ pub(crate) fn start(params: &str) {
     };
     let wish = trial::wish(params);
     if wish == trial::Wish::Nothing {
-        return refuse("only starts from its entry in the start menu");
+        // The usual start, so nothing for the user to look into.
+        *FALLBACK.lock() = None;
+        crate::serial_println!("Intel {:04x} 2D acceleration: only starts from its entry in the start menu", dev.device_id);
+        return;
     }
     if crate::drivers::module::power::covers((0, 2, 0)) {
         return refuse("another driver has the card");

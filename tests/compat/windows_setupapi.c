@@ -30,6 +30,8 @@ API int SetupGetLineTextA(const Context *, H, const char *, const char *, char *
 API int SetupInstallFromInfSectionA(H, H, const char *, U, H, const char *, U, Callback, void *, H, void *);
 API U SetupDefaultQueueCallbackA(void *, U, H, H);
 API H SetupDiGetClassDevsA(const void *, const char *, H, U);
+API int SetupDiClassGuidsFromNameA(const char *, void *, U, U *);
+API int SetupDiClassGuidsFromNameW(const uint16_t *, void *, U, U *);
 
 #define USER ((H)(intptr_t)(int32_t)0x80000001)
 #define CHECK(code, test) do { if (!(test)) return (code); } while (0)
@@ -139,6 +141,16 @@ static U probe(void) {
     CHECK(37, DeleteFileA(source) && !install(h, "Good") && counts[13] == 1 && contains(target, "second"));
     SetupCloseInfFile(h);
     CHECK(40, SetupDiGetClassDevsA(0, "WXE\\Absent", 0, 4) == UINTPTR_MAX || GetLastError() != 127);
+
+    // Classes of devices: one identifier for a known name, none for another.
+    U id[4] = {0};
+    static const uint16_t net[] = {'N', 'e', 't', 0};
+    CHECK(41, SetupDiClassGuidsFromNameA("display", id, 1, &need) && need == 1 && id[0] == 0x4d36e968 &&
+                  id[1] == 0x11cee325 && id[2] == 0x0008c1bf && id[3] == 0x1803e12b);
+    CHECK(42, SetupDiClassGuidsFromNameW(net, id, 1, &need) && need == 1 && id[0] == 0x4d36e972);
+    CHECK(43, !SetupDiClassGuidsFromNameA("HIDClass", 0, 0, &need) && GetLastError() == 122 && need == 1);
+    CHECK(44, SetupDiClassGuidsFromNameA("WXE Absent", id, 1, &need) && !need);
+    CHECK(45, !SetupDiClassGuidsFromNameA(0, id, 1, &need) && GetLastError() == 87);
     return 0;
 }
 

@@ -7,8 +7,10 @@ edition = "2021"
 libwxeui = { path = "../libwxeui" }
 libanyui_client = { path = "../libanyui_client" }
 anyos_std = { path = "../stdlib" }
+libuserdirs = { path = "../libuserdirs" }
 libconf_schema = { path = "../libconf_schema" }
 libpeinfo = { path = "../libpeinfo" }
+libshelllink = { path = "../libshelllink" }
 libhttps = { path = "../libhttps" }
 libhttp_client = { path = "../libhttp_client" }
 libtls = { path = "../libtls" }
@@ -16,12 +18,14 @@ libzip_client = { path = "../libzip_client" }
 
 [features]
 default = []
+msi-snapshot-trace = []
 host = ["libanyui_client/host", "anyos_std/host", "libconf_schema/host", "libhttp_client/host", "libhttps/host", "libtls/host", "libzip_client/host"]
 
 [lib]
 name = "libwxecore"
 
 [build-dependencies]
+libkeymap = { path = "../libkeymap" }
 # Both lists belong together.
 webpki-roots = "=1.0.12"
 webpki-root-certs = "=1.0.12"

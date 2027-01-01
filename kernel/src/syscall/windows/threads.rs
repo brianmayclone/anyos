@@ -280,7 +280,7 @@ fn publish_plugin(pd: u64, module: ThreadModule, main32: Option<u64>) -> Result<
 /// Neither the page below a stack nor its guard page may be touched. An
 /// unmapped page would not do: demand paging fills it again.
 fn protect_stack(lower: u64, guard: u64) -> bool {
-    [lower - PAGE_SIZE, guard].iter().all(|&page| faults::close_page(page))
+    [lower - PAGE_SIZE, guard].iter().all(|&page| faults::close_new_page(page))
 }
 
 impl Storage {
@@ -579,7 +579,7 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
             Err(code) => return fail(code, 0),
         }
     };
-    let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, native.then_some(inherit));
+    let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, Some(inherit));
     if handle == 0 { fail(8, 0) } else { handle }
 }
 

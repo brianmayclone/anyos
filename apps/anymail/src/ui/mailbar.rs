@@ -21,7 +21,8 @@ impl Mailbar {
         view.set_size(800, 56);
         view.set_color(tc().window_bg);
         let title = ui::Label::new(t("Inbox"));
-        title.set_position(14, 6);
+        // In the middle until there is a number of messages below it
+        title.set_position(14, 16);
         title.set_font(1);
         title.set_font_size(17);
         title.set_text_color(tc().text);
@@ -103,8 +104,9 @@ impl Mailbar {
         };
         self.title.set_text(name);
         self.title.set_tooltip(name);
-        let count = if total == 1 { "1 message" } else { "{} messages" };
-        self.count.set_text(&anyos_std::i18n::tf(count, &[&total]));
+        let count = anyos_std::i18n::count(total as u64, "1 message", "{} messages [few]", "{} messages");
+        self.count.set_text(&count);
+        self.title.set_position(14, 6);
     }
 
     pub fn fit(&mut self) {

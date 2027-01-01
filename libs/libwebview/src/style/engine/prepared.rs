@@ -717,7 +717,7 @@ impl PreparedStylesheets {
         viewport_width: i32,
         viewport_height: i32,
     ) -> Self {
-        Self::prepare_for(cache, stylesheets, viewport_width, viewport_height, crate::css::Medium::Screen)
+        Self::prepare_for(cache, stylesheets, viewport_width, viewport_height, crate::css::Medium::Screen, 100)
     }
 
     pub(crate) fn prepare_for(
@@ -726,6 +726,7 @@ impl PreparedStylesheets {
         viewport_width: i32,
         viewport_height: i32,
         medium: crate::css::Medium,
+        scale_percent: u32,
     ) -> Self {
         let mut global_layer_order: Vec<String> = Vec::new();
         for sheet in stylesheets {
@@ -784,7 +785,7 @@ impl PreparedStylesheets {
         for sheet in stylesheets {
             applies.clear();
             applies.extend(sheet.media_rules.iter()
-                .map(|media| media.query.matches_for(medium, viewport_width, viewport_height)));
+                .map(|media| media.query.matches_at(medium, viewport_width, viewport_height, scale_percent)));
             let first = sheet.rules.first().or_else(|| sheet.media_rules.iter().find_map(|media| media.rules.first()));
             let Some(first) = first else { continue };
             let key = (
@@ -1297,7 +1298,8 @@ fn resolve_pseudo_matches(
                 cascade_layer_key(all_rules[idx].0.layer_index, important, layer_count),
             ), &ps, flags);
             apply_decls(
-                &mut ps, &all_rules[idx].0.declarations, important, basis, Some(base), dom,
+                &mut ps, &all_rules[idx].0.declarations, rule_scopes[idx] == RuleScope::UserAgent,
+                important, basis, Some(base), dom,
                 node_id, vars, custom_props, base.font_size, root_fs, &mut flags, below.get(),
             );
         }
@@ -1352,6 +1354,7 @@ pub(crate) fn pick_scheme(mut text: String, dark: bool) -> String {
 fn apply_decl_with_vars(
     style: &mut ComputedStyle,
     decl: &Declaration,
+    user_agent: bool,
     parent_style: Option<&ComputedStyle>,
     dom: &Dom,
     node_id: usize,
@@ -1378,7 +1381,7 @@ fn apply_decl_with_vars(
         {
             for part in &parts {
                 apply_decl_with_vars(
-                    style, part, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
+                    style, part, user_agent, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
                     below,
                 );
             }
@@ -1405,7 +1408,7 @@ fn apply_decl_with_vars(
         return;
     }
     *set_flags |= decl_set_flag(&decl.property);
-    apply_declaration(style, decl, parent_style, parent_fs, root_fs);
+    apply_from_origin(style, decl, parent_style, parent_fs, root_fs, user_agent);
 }
 
 fn apply_wide_keyword(
@@ -1435,6 +1438,9 @@ fn apply_wide_keyword(
             EARLY_FLAGS
         } else {
             copy_property(style, below, property);
+            if matches!(property, Property::Margin | Property::MarginTop | Property::MarginBlock) {
+                style.ua_margin_top = below.ua_margin_top;
+            }
             !decl_set_flag(property)
         };
         *set_flags = *set_flags & kept | flags & !kept;
@@ -1451,9 +1457,14 @@ fn apply_wide_keyword(
     };
     if *property == Property::All {
         reset_all(style, keyword, parent, &origin);
+        style.ua_margin_top = false;
         let set = if keyword == WideKeyword::Initial { !0 } else { origin_flags | SET_TEXT_DECO };
         *set_flags = *set_flags & EARLY_FLAGS | set & !EARLY_FLAGS;
         return;
+    }
+    // Explicit inheritance takes the length, not the parent's origin.
+    if matches!(property, Property::Margin | Property::MarginTop | Property::MarginBlock) {
+        style.ua_margin_top = false;
     }
     let flag = decl_set_flag(property);
     let inherits = match keyword {
@@ -1486,13 +1497,27 @@ fn apply_custom_props_from_decls(
     important: bool,
     node_cp: &mut Vec<(String, String)>,
 ) {
-    for decl in declarations {
+    let properties = declarations.iter().filter_map(|decl| {
         if decl.important != important {
-            continue;
+            return None;
         }
-        if let Property::CustomProperty(ref name) = decl.property {
-            if let Some(val) = custom_property_value_to_string(&decl.value) {
-                store_custom_prop(node_cp, name, &val);
+        let Property::CustomProperty(name) = &decl.property else { return None };
+        Some((name, &decl.value))
+    });
+    // Inserting a large initial theme one name at a time repeatedly shifts
+    // the same strings. Sort references once, last declaration first among
+    // equal names, and allocate only the winning values.
+    if node_cp.is_empty() && declarations.len() >= SORTED_CUSTOM_PROPERTIES {
+        let mut batch: Vec<_> = properties.rev().collect();
+        batch.sort_by(|a, b| a.0.cmp(b.0));
+        batch.dedup_by(|a, b| a.0 == b.0);
+        node_cp.extend(batch.into_iter().filter_map(|(name, value)| {
+            Some((name.clone(), custom_property_value_to_string(value)?))
+        }));
+    } else {
+        for (name, value) in properties {
+            if let Some(value) = custom_property_value_to_string(value) {
+                store_custom_prop(node_cp, name, &value);
             }
         }
     }
@@ -1525,7 +1550,7 @@ fn coming_font_basis<'a>(
         if decl.important == important && matches!(decl.property, Property::LineHeight | Property::FontDetails) {
             // Its own `lh` refers to the lines of the parent.
             apply_decl_with_vars(
-                &mut trial, decl, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags, None,
+                &mut trial, decl, false, parent_style, dom, node_id, node_cp, ancestors_cp, style.font_size, root_fs, &mut flags, None,
             );
         }
     }
@@ -1551,6 +1576,7 @@ fn coming_font_basis<'a>(
 fn apply_decls(
     style: &mut ComputedStyle,
     declarations: &[Declaration],
+    user_agent: bool,
     important: bool,
     basis: bool,
     parent_style: Option<&ComputedStyle>,
@@ -1571,6 +1597,7 @@ fn apply_decls(
             apply_decl_with_vars(
                 style,
                 decl,
+                user_agent,
                 parent_style,
                 dom,
                 node_id,

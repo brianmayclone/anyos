@@ -1,8 +1,10 @@
 //! Realtek network adapters: RTL8168, RTL8111, RTL810x and RTL8169 with up to
 //! 1 Gbit/s, RTL8125, RTL8126 and RTL8127 with 2.5, 5 and 10 Gbit/s.
+mod corrections;
 mod gigabit;
 mod layout;
 mod multigig;
+mod patch;
 mod registers;
 mod rings;
 #[rustfmt::skip]
@@ -11,15 +13,16 @@ mod tables;
 use super::{
     bus::{self, Bus},
     pcie::{self, Mmio},
+    watch::{Sign, Watch},
 };
 use crate::{
-    drivers::{pci::{self, PciDevice}, pci_msi},
+    drivers::{firmware::File, pci::{self, PciDevice}, pci_msi},
     memory::{address::PhysAddr, virtual_mem},
     net::health::ChipHealth,
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, vec::Vec};
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use rings::{Rings, BUFFER};
 
 pub const GIGABIT_IDS: &[u16] = &[0x8168, 0x8136, 0x8161, 0x8162, 0x8167, 0x8169, 0x2502, 0x2600];
@@ -35,6 +38,8 @@ enum Chip {
 }
 
 struct Device {
+    /// On the PCI bus
+    place: (u8, u8, u8),
     chip: Chip,
     regs: Mmio,
     rings: Rings,
@@ -42,10 +47,63 @@ struct Device {
     irq: u8,
     /// Message instead of the shared line
     message: Option<(PciDevice, u8)>,
+    watch: Watch,
+    /// Without gigabit
+    slow: bool,
+    /// Corrections from the maker
+    patch: Option<patch::Patch>,
 }
 
 impl Device {
+    /// Frames wait in the ring.
+    fn send(&mut self) {
+        match self.chip {
+            Chip::Gigabit(_) => gigabit::Chip::send(&mut self.regs),
+            Chip::Multigig(_) => multigig::Chip::send(&mut self.regs),
+        }
+    }
+
+    fn sign(&self) -> Sign {
+        const WORKS: u8 = registers::TX_ON | registers::RX_ON;
+        match self.regs.read8(registers::COMMAND) {
+            // Pulled out, which others take care of
+            u8::MAX => Sign::Idle,
+            command if command & WORKS != WORKS => Sign::Off,
+            _ if self.regs.read8(registers::LINK) & 2 == 0 => Sign::Idle,
+            _ => self.rings.oldest().map_or(Sign::Idle, Sign::Sending),
+        }
+    }
+
+    fn listen(&mut self) {
+        match self.chip {
+            Chip::Gigabit(_) => gigabit::Chip::listen(&mut self.regs),
+            Chip::Multigig(_) => multigig::Chip::listen(&mut self.regs),
+        }
+    }
+
+    /// Frames in the rings are lost. Events stay unannounced.
+    fn restart(&mut self) -> bus::Result<()> {
+        // Until then the chip may still write into the rings.
+        self.stop()?;
+        self.rings.clear();
+        self.start()
+    }
+
     fn start(&mut self) -> bus::Result<()> {
+        self.start_plain()?;
+        let Some(patch) = &self.patch else { return Ok(()) };
+        // The chip must be ours and awake for this, but quiet.
+        match self.chip {
+            Chip::Gigabit(c) => c.stop(&mut self.regs),
+            Chip::Multigig(c) => c.stop(&mut self.regs),
+        }?;
+        if let Err(why) = corrections::apply(&mut self.regs, patch) {
+            crate::serial_println!("[WARN] Realtek network: {}, going on without them", why);
+            self.patch = None;
+        }
+        self.start_plain()
+    }
+    fn start_plain(&mut self) -> bus::Result<()> {
         let (rx, tx) = self.rings.bases();
         self.mac = match self.chip {
             Chip::Gigabit(c) => c.start(&mut self.regs, rx, tx, BUFFER as u16).map(|(mac, late)| {
@@ -82,6 +140,8 @@ fn allow_line(p: &PciDevice) {
 /// One adapter of each family can be in use.
 struct Slot {
     device: Spinlock<Option<Device>>,
+    /// The device is out of its slot to be started anew.
+    away: AtomicBool,
     /// Registers for the interrupt handler, which must not take the lock.
     armed: AtomicU64,
     interrupts: AtomicU32,
@@ -93,6 +153,7 @@ struct Slot {
 
 static GIGABIT: Slot = Slot {
     device: Spinlock::new(None),
+    away: AtomicBool::new(false),
     armed: AtomicU64::new(0),
     interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
@@ -108,6 +169,7 @@ static GIGABIT: Slot = Slot {
 };
 static MULTIGIG: Slot = Slot {
     device: Spinlock::new(None),
+    away: AtomicBool::new(false),
     armed: AtomicU64::new(0),
     interrupts: AtomicU32::new(0),
     mapped: Spinlock::new(None),
@@ -130,8 +192,14 @@ fn registers(bars: &[u32; 6]) -> Option<u64> {
     pcie::window(bars, 2).or_else(|| pcie::window(bars, 1))
 }
 
+fn in_use(slot: &Slot) -> bool {
+    // Both under the lock, or the end of a restart falls between them.
+    let device = slot.device.lock();
+    device.is_some() || slot.away.load(Ordering::Acquire)
+}
+
 fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
-    if slot.device.lock().is_some() {
+    if in_use(slot) {
         return Err("another adapter of this family is in use");
     }
     let physical = registers(&p.bars).ok_or("no memory window")?;
@@ -159,7 +227,8 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
         (Chip::Gigabit(gigabit::Chip::identify(version)), layout::GIGABIT, GIGABIT_NAME)
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
-    let mut device = Device { chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None };
+    let place = (p.bus, p.device, p.function);
+    let mut device = Device { place, chip, regs, rings, mac: [0; 6], irq: p.interrupt_line, message: None, watch: Watch::default(), slow: p.device_id == 0x8136, patch: None };
     if matches!(chip, Chip::Gigabit(c) if c.messages) {
         device.message = use_messages(slot, p);
     }
@@ -176,8 +245,9 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     }
     let irq = device.irq;
     let message = device.message.as_ref().map(|(_, vector)| *vector);
-    *slot.device.lock() = Some(device);
     slot.armed.store(base, Ordering::Release);
+    device.listen();
+    *slot.device.lock() = Some(device);
     if message.is_some() {
         // What came up before now was not acknowledged, and nothing else would
         // be announced until it is. `net::worker` fetches the frames.
@@ -199,6 +269,63 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     Ok(())
 }
 
+/// Once the files can be read: start the adapters anew with the corrections of
+/// the maker. Only on request (`realtek_fw`), as no device was tried with them.
+pub(crate) fn correct(params: &str) {
+    if !params.split_ascii_whitespace().any(|token| token == "realtek_fw") {
+        return;
+    }
+    for slot in [&GIGABIT, &MULTIGIG] {
+        let known = slot.device.lock().as_ref().map(|d| (d.regs.read32(registers::TX_CONFIG), d.slow));
+        let Some(name) = known.and_then(|(version, slow)| corrections::file(version, slow)) else { continue };
+        let path = alloc::format!("/System/Drivers/ethernet/{}", name);
+        let file = File::open(&path).and_then(|f| f.contents(64 * 1024));
+        let Some(patch) = file.and_then(|file| patch::Patch::read(&file)) else {
+            crate::serial_println!("[WARN] {}: {} is missing or damaged", slot.name, name);
+            continue;
+        };
+        if let Some(d) = slot.device.lock().as_mut() {
+            d.patch = Some(patch);
+        }
+        let started = start_anew(slot);
+        let kept = slot.device.lock().as_mut().is_some_and(|d| match started {
+            true => d.patch.is_some(),
+            false => {
+                d.patch = None;
+                false
+            }
+        });
+        if kept {
+            crate::serial_println!("[OK] {}: {} applied", slot.name, name);
+            continue;
+        }
+        // It worked without them before.
+        let works = started || start_anew(slot);
+        crate::serial_println!("[WARN] {}: {} not applied, the adapter {}", slot.name, name, if works { "works without it" } else { "does not start" });
+    }
+}
+
+/// False if there is no adapter or it does not start.
+fn start_anew(slot: &Slot) -> bool {
+    slot.away.store(true, Ordering::Release);
+    let taken = slot.device.lock().take();
+    let mut works = false;
+    if let Some(mut d) = taken {
+        // The handler of the interrupt uses the registers without the lock.
+        let base = slot.armed.swap(0, Ordering::SeqCst);
+        let result = d.restart();
+        slot.armed.store(base, Ordering::SeqCst);
+        works = result.is_ok();
+        if works {
+            d.listen();
+        }
+        crate::serial_println!("[WARN] {}: started anew: {:?}", slot.name, result);
+        *slot.device.lock() = Some(d);
+    }
+    slot.away.store(false, Ordering::Release);
+    works
+}
+
 struct Handle(&'static Slot);
 
 impl super::NetworkDriver for Handle {
@@ -211,15 +338,17 @@ impl super::NetworkDriver for Handle {
         if !d.rings.transmit(data) {
             return false;
         }
-        match d.chip {
-            Chip::Gigabit(_) => gigabit::Chip::send(&mut d.regs),
-            Chip::Multigig(_) => multigig::Chip::send(&mut d.regs),
-        }
+        d.send();
         true
     }
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>) {
         if let Some(d) = self.0.device.lock().as_mut() {
             d.rings.poll(out);
+            // A chip that just finished may miss the request for the next
+            // frame, and then waits for one more that never comes.
+            if d.rings.unsent() {
+                d.send();
+            }
         }
     }
     fn get_mac(&self) -> [u8; 6] {
@@ -238,6 +367,23 @@ impl super::NetworkDriver for Handle {
         };
         let registers = [state, allowed, d.regs.read8(registers::COMMAND).into()];
         Some(ChipHealth { interrupts: self.0.interrupts.load(Ordering::Relaxed), unread, unsent, registers })
+    }
+    fn tend(&mut self, now: u32) -> bool {
+        let mut device = self.0.device.lock();
+        let Some(d) = device.as_mut() else { return false };
+        let sign = d.sign();
+        let due = d.watch.look(sign, now);
+        if due {
+            let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+            crate::serial_println!("[WARN] {}: the chip {}", self.0.name, why);
+        }
+        due
+    }
+    fn restart(&mut self) {
+        start_anew(self.0);
+    }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        self.0.device.lock().as_ref().map(|d| d.place)
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = self.0.device.lock().take() else { return false };

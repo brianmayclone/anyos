@@ -38,6 +38,7 @@ fn unused(mbr: &[u8], image: u32, disk: u64) -> Option<(u32, u32)> {
 
 /// Use the part of the stick behind the image, `image` sectors long.
 pub(crate) fn prepare_stick(dev: &BlockDevice, image: u32) -> Option<Vec<Extent>> {
+    let disk = Attachment::capture(dev.disk_id);
     let mut mbr = [0; 512];
     if !dev.read_sector(0, &mut mbr) {
         return None;
@@ -50,10 +51,10 @@ pub(crate) fn prepare_stick(dev: &BlockDevice, image: u32) -> Option<Vec<Extent>
     entry[8..12].copy_from_slice(&lba.to_le_bytes());
     entry[12..].copy_from_slice(&count.to_le_bytes());
     // The partition appears only when its content is valid.
-    let done = disk_write(dev.disk_id, lba, &header)
-        && crate::drivers::storage::flush_disk_now(dev.disk_id)
-        && disk_write(dev.disk_id, 0, &mbr)
-        && crate::drivers::storage::flush_disk_now(dev.disk_id);
+    let done = disk_write(disk, lba, &header)
+        && disk.flush()
+        && disk_write(disk, 0, &mbr)
+        && disk.flush();
     done.then(|| vec![Extent { lba, blocks: count / SECTORS }])
 }
 

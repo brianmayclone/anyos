@@ -204,9 +204,10 @@ def exercise(args, folder):
         guest.check("fdisk resize sda1 4m --apply", b"VOLUME ERROR NTFS cannot be shrunk", "too-small")
         assert digest(disk) == original_hash
         guest.enter("fdisk -l")
-        row = guest.wait(rb"sda1\s+2048\s+196608[^\r\n]*NTFS[^\r\n]*#(\d+)")
+        row = guest.wait(rb"sda  [^\r\n]*  Disk  ([^\r\n]*)  #\d+[\s\S]*?sda1\s+2048\s+196608[^\r\n]*NTFS[^\r\n]*#(\d+)")
         time.sleep(1)  # until the shell reads keys again
-        identity = f"{int(row[1])}-0-0-{START}-{ORIGINAL}"
+        model = re.sub(r"[^A-Za-z0-9.]", "_", row[1].decode())
+        identity = f"{int(row[2])}-0-0-{START}-{ORIGINAL}-{model}"
         guest.check(f"fdisk resize sda1 48m --expect {identity}",
                     b"VOLUME PLAN Resize sda1", "preview")
         assert digest(disk) == original_hash

@@ -10,11 +10,11 @@ use crate::weather::Weather;
 use super::shaders::*;
 use super::program::{compile_program, texture, tiles};
 use super::water::{Atmosphere, SurfaceMap, Water};
-use super::{FOV, Renderer, air, bubbles, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
+use super::{FOV, Renderer, air, bubbles, chunks, fall, far, fireworks, gpu_shaders, lamps, layers, phases, post, shade, shore, skies, smoke, spray, tint, traced};
 
 /// Values only the terrain shader for graphics cards has.
-pub(super) const RICH: [&str; 10] =
-    ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind", "uMeadow", "uFoliage", "uGround"];
+pub(super) const RICH: [&str; 11] =
+    ["uEye", "uSunLight", "uSkyLight", "uBounce", "uGlow", "uFog", "uWind", "uMeadow", "uFoliage", "uGround", "uGale"];
 
 impl Renderer {
     pub fn init(atlas: &crate::textures::Atlas, reader: Reader) -> Self {
@@ -26,6 +26,10 @@ impl Renderer {
         let layered = post.is_some() && reader.pictures == Pictures::Layers;
         if post.is_some() {
             let [vs, fs] = if layered { gpu_shaders::layered() } else { [gpu_shaders::VS_TERRAIN, gpu_shaders::FS_TERRAIN].map(String::from) };
+            let fs = if cfg!(target_os = "none") { fs } else { gpu_shaders::furnished(&fs) };
+            // Without a real card the many looks into the relief take too long.
+            let strong = layered && !cfg!(target_os = "none") && !gl::has_extension("FORGER_drawn_by_processor");
+            let fs = if strong { super::material::rich(&fs).unwrap_or(fs) } else { fs };
             if traced::available() {
                 if let Some(fs) = traced::shader(&fs) {
                     block_program = compile_program(&vs, &fs);
@@ -52,7 +56,7 @@ impl Renderer {
             String::from(FS_SKY)
         };
         let sky_program = compile_program(VS_SKY, &sky_source);
-        let shadow_program = compile_program(VS_SHADOW, FS_SHADOW);
+        let shadow_program = compile_program(if rich { gpu_shaders::VS_SHADOW } else { VS_SHADOW }, FS_SHADOW);
 
         let water = [Water::new(FS_WATER, rich, traces), Water::new(FS_REFLECT, rich, traces)];
         let glass = Water::of(compile_program(VS_GLASS, if rich { FS_GLASS_REFRACT } else { FS_GLASS }));
@@ -71,11 +75,12 @@ impl Renderer {
         let atlas_tex = texture(atlas_w, atlas_h, &atlas.color, gl::GL_LINEAR);
         let mut terrain_tex = atlas_tex;
         let normal_tex;
+        let mut stuff_tex = 0;
         if rich {
             let [w, h] = crate::textures::store::COARSE_SIZE;
-            let mut pair = [0; 2];
-            reader.coarse(crate::splash::rest, |i, pixels| pair[i] = if layered { layers::coarse(i, pixels) } else { tiles(w, h, pixels, 3) });
-            [terrain_tex, normal_tex] = pair;
+            let mut all = [0; crate::textures::store::KINDS];
+            reader.coarse(crate::splash::rest, |i, pixels| all[i] = if layered { layers::coarse(i, pixels) } else { tiles(w, h, pixels, 3) });
+            [terrain_tex, normal_tex, stuff_tex] = all;
         } else {
             normal_tex = texture(atlas_w, atlas_h, &atlas.normals, gl::GL_LINEAR);
         }
@@ -114,6 +119,7 @@ impl Renderer {
         let a_translucency = gl::get_attrib_location(block_program, "aTranslucency");
         let u_shadow_pass_light_mvp = gl::get_uniform_location(shadow_program, "uLightMVP");
         let a_shadow_position = gl::get_attrib_location(shadow_program, "aPosition");
+        let shadow_boughs = rich.then(|| chunks::Boughs::of(shadow_program));
 
         let sky = Atmosphere::new(sky_program);
         let u_cam_fwd = gl::get_uniform_location(sky_program, "uCamFwd");
@@ -143,10 +149,14 @@ impl Renderer {
             a_light
         );
 
+        let branches = if rich { super::foliage::Branches::new(&atlas.sprays) } else { None };
+        crate::mesh::foliage::without_shoots(branches.is_none());
+        crate::mesh::firelight::want(!rich);
         Renderer {
             raytrace_enabled: false,
             traced: traced::Traced::new(traces),
             smoothing: crate::settings::Smoothing::Fast,
+            strain: None,
             focus: Default::default(),
             blur: 0.0,
             reader: rich.then_some(reader),
@@ -165,7 +175,9 @@ impl Renderer {
             horizon: 0.0,
             phases: phases::Phases::default(),
             lamps: lamps::Lamps::new(block_program, rich),
-            foliage: Default::default(),
+            foliage: super::foliage::Foliage::new(super::foliage::LEAVES),
+            field: super::field::Field::default(),
+            turf: super::foliage::Foliage::new(super::foliage::TURF),
             mirror: None,
             leaves: true,
             bare: false,
@@ -176,7 +188,10 @@ impl Renderer {
             painted: atlas.color.clone(),
             dyed: (-1, -1),
             terrain_tex,
+            branches,
+            basin: (gl::get_uniform_location(block_program, "uBasin") >= 0).then(super::basin::Basin::default),
             normal_tex,
+            stuff_tex,
             sky_vbo,
             u_mvp,
             u_fog_color,
@@ -202,8 +217,10 @@ impl Renderer {
             a_translucency,
             u_shadow_pass_light_mvp,
             a_shadow_position,
+            shadow_boughs,
             sky,
             water,
+            pools: Default::default(),
             glass,
             clouds,
             surface: SurfaceMap {
@@ -224,7 +241,18 @@ impl Renderer {
             pitch: 0.0,
             fog_distance: 32.0,
             under: false,
+            above: [crate::world::SEA_LEVEL as f32 + 1.0, 1.0],
+            dived: 0,
+            waves: super::waves::Waves::new(),
+            waves_changed: true,
+            treads: Default::default(),
+            trodden: Default::default(),
+            sheet: super::sheet::Sheet::new(if rich { super::waves::FINE } else { 2 }),
+            sheet_vbo: 0,
+            cover: None,
             molten: false,
+            falls: false,
+            veil: 0.0,
             rise: 0.0,
             sea: Default::default(),
             mask: false,
@@ -244,6 +272,8 @@ impl Renderer {
             bright: 1.0,
             tint,
             movers: Default::default(),
+            past: Default::default(),
+            past_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
             movers_vbo: { let mut id = [0u32; 1]; gl::gen_buffers(1, &mut id); id[0] },
         }
     }
@@ -259,6 +289,8 @@ impl Renderer {
         self.chunk_vbos = old.chunk_vbos;
         self.surface.chunks = old.surface.chunks;
         self.foliage = old.foliage;
+        self.turf = old.turf;
+        self.field = old.field;
         self.leaves = old.leaves;
         self.bare = old.bare;
         self.movers = old.movers;
@@ -273,6 +305,7 @@ impl Renderer {
         self.set_reflections(old.raytrace_enabled);
         self.set_rays(old.traced.on);
         self.smoothing = old.smoothing;
+        self.strain = old.strain;
         self.blur = old.blur;
         self.phases.on = old.phases.on;
     }

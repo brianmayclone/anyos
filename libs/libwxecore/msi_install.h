@@ -3,7 +3,6 @@
 // code. Never pass a path, an executable or a native command line to it.
 #ifdef _M_IX86
 extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
-#define WxePipe(fds, flags) wxe_call(0x2a3, (uintptr_t)(fds), flags, 0, 0)
 #define WxeMsiStart(in, out) wxe_call(0x303, in, out, 0, 0)
 #else
 IMPORT unsigned WxeMsiStart(unsigned, unsigned);
@@ -52,56 +51,9 @@ static int locate_path(unsigned fd, const Unit *path, int mode) {
            send_bytes(fd, (const Byte *)expanded, reply[2]);
 }
 
-// Several products may publish the same value, and one of them may have been
-// there before. Count the further claims, so that only the last removal
-// deletes the value. A later product replaces different content. The mark
-// stays, so that the last owner can remove a value that it did not write.
-enum { SHARED_KEEP, SHARED_DELETE, SHARED_FAILED };
-#define SHARED_MIXED 0x80000000u
-static int shared_value(uintptr_t root, unsigned view, const Unit *path, const Unit *name, int step,
-                        int differs) {
-    unsigned hash[2] = {0x811c9dc5, 0x1b873593};
-    const Unit *parts[2] = {path, name};
-    for (unsigned p = 0; p < 2; ++p)
-        for (const Unit *s = parts[p];; ++s) {
-            unsigned c = upper(*s);
-            hash[0] = (hash[0] ^ c) * 0x01000193;
-            hash[1] = (hash[1] + c) * 0x85ebca6b ^ hash[0] >> 7;
-            if (!*s)
-                break;
-        }
-    Unit id[17];
-    for (unsigned i = 0; i < 16; ++i)
-        id[i] = L"0123456789ABCDEF"[hash[i / 8] >> (28 - 4 * (i & 7)) & 15];
-    id[16] = 0;
-    static const Unit list[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\WxeSharedValues";
-    uintptr_t key;
-    unsigned type = 0, count = 0, size = sizeof count, access = 3 | view;
-    if (step > 0 ? RegCreateKeyExW(root, list, 0, NULL, 0, access, NULL, &key, NULL)
-                 : RegOpenKeyExW(root, list, 0, access, &key))
-        return step > 0 || differs ? SHARED_FAILED : SHARED_DELETE;
-    if (RegQueryValueExW(key, id, NULL, &type, &count, &size) || type != 4 || size != sizeof count)
-        count = 0;
-    int result = SHARED_KEEP;
-    if (step > 0) {
-        count = (count + 1) | (differs ? SHARED_MIXED : 0);
-    } else if (count & ~SHARED_MIXED) {
-        --count;
-    } else {
-        result = differs && !count ? SHARED_FAILED : SHARED_DELETE;
-        if (!count) {
-            RegCloseKey(key);
-            return result;
-        }
-        count = 0;
-    }
-    if (count ? RegSetValueExW(key, id, 0, 4, &count, sizeof count) : RegDeleteValueW(key, id))
-        result = SHARED_FAILED;
-    RegCloseKey(key);
-    return result;
-}
-
+#include "msi_shared_value.h"
 #include "msi_list_value.h"
+#include "msi_clear.h"
 
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
@@ -206,7 +158,7 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
 // Operation 10 (8 plus client-side action support) sends package and property bytes
 // but only on demand. A worker that cannot open its private scratch (or
 // predates this protocol) can reject the header without a blocked writer.
-enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_CONDITION, MSI_BLOCK = 65536 };
+enum { MSI_PULL = 0x52564737u, MSI_RANGE, MSI_SELFREG, MSI_READONLY, MSI_LOCATION, MSI_SIGNATURE, MSI_STOP, MSI_CONDITION, MSI_START, MSI_CLEAR, MSI_BLOCK = 65536 };
 IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
 #include "msi_signature.h"
 
@@ -305,6 +257,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
     unsigned status = 1601;
     unsigned live = 0;
     struct ActionSource source = {data, size, stream ? file : NULL, NULL};
+    struct Clearing clearing = {0};
     while (ok) {
         if (!read_bytes(out[0], &status, sizeof status)) {
             ok = 0;
@@ -328,8 +281,14 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
             ok = action == 1 && location && location_request(in[1], location);
             continue;
         }
-        if (status == MSI_STOP) {
-            ok = action == 2 && stop_request(out[0], in[1]);
+        if (status == MSI_STOP || status == MSI_START) {
+            // A failed installation stops what it has started.
+            ok = (action == 1 || (action == 2 && status == MSI_STOP)) &&
+                 service_request(out[0], in[1], status == MSI_START);
+            continue;
+        }
+        if (status == MSI_CLEAR) {
+            ok = action == 1 && clear_request(out[0], in[1], &clearing);
             continue;
         }
         if (status == MSI_SIGNATURE) {
@@ -386,6 +345,15 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
         }
         status = 1601;
     }
+    // Errors and completed installs/removals have no response payload.
+    // Let it close its sole pipe writer before msiexec can tear it down.
+    // Preserve the reported MSI status even if the pipe has already closed.
+    if (ok && (status || action == 1 || action == 2)) {
+        Byte unused;
+        unsigned count = 0;
+        ReadFile(out[0], &unused, 1, &count, NULL);
+    }
+    clear_done(&clearing, status != 0);
     if (status == 1639)
         OutputDebugStringA("[wxe-msi] worker rejected property list\n");
     if (!status && session) {
@@ -571,24 +539,31 @@ int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
 
 #ifdef _M_X64
 // The transaction worker looks for a per-product receipt in each immediate
-// child of Program Files (x86). Only skip it after a complete negative scan.
+// child of Program Files (x86), and of a folder in the profile for the products
+// that only this account has. Only skip it after a complete negative scan.
 // A candidate still requires the worker's package and receipt validation.
-static int missing_local_package(const Unit *product) {
-    static const Unit root[] = L"C:\\Program Files (x86)\\";
+static int missing_below(const Unit *product, const Unit *root) {
     struct {
         unsigned attributes, created[2], accessed[2], written[2], high, low, reserved[2];
         Unit name[260], alternate[14];
     } item;
-    uintptr_t search = FindFirstFileW(L"C:\\Program Files (x86)\\*", &item);
-    if (search == UINTPTR_MAX) return 0;
+    enum { NAME = 260, SUFFIX = 46 };
+    Unit path[NAME + NAME + SUFFIX];
+    unsigned length = unit_count(root);
+    if (length >= NAME) return 0;
+    appv_copy(path, root, length * sizeof(Unit));
+    appv_copy(path + length, L"*", sizeof L"*");
+    uintptr_t search = FindFirstFileW(path, &item);
+    if (search == UINTPTR_MAX) {
+        unsigned error = GetLastError();
+        return error == 2 || error == 3; // nothing was ever installed there
+    }
     int missing = 0;
-    Unit path[350];
-    appv_copy(path, root, sizeof root);
     for (unsigned entries = 0; entries < 256; ++entries) {
         int dot = item.name[0] == '.' && (!item.name[1] ||
                   (item.name[1] == '.' && !item.name[2]));
         if ((item.attributes & 16) && !dot) {
-            unsigned i = 0, pos = sizeof(root) / 2 - 1;
+            unsigned i = 0, pos = length;
             for (; i < 260 && item.name[i]; ++i) {
                 if (item.name[i] == '\\' || item.name[i] == '/') goto done;
                 path[pos++] = item.name[i];
@@ -611,6 +586,12 @@ static int missing_local_package(const Unit *product) {
 done:
     FindClose(search);
     return missing;
+}
+static int missing_local_package(const Unit *product) {
+    static const Unit own[] = L"C:\\Users\\Default\\AppData\\Local\\Microsoft\\Installer\\";
+    Unit path[260];
+    const Unit *root = own_path(own, path);
+    return missing_below(product, L"C:\\Program Files (x86)\\") && root && missing_below(product, root);
 }
 #endif
 

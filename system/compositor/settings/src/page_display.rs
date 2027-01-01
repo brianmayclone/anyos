@@ -1,10 +1,9 @@
-//! Settings page: Display — theme, GPU info, resolution picker, and wallpaper.
+//! Settings page: Display.
 //!
-//! Combines theme selection (dark/light mode, accent color style), display
-//! information (GPU driver, acceleration status, current resolution), an
-//! interactive resolution picker (dropdown), and a wallpaper browser that
-//! scans `/media/wallpapers/` and shows thumbnails.
+//! What people change often comes first: the design as pictures, the displays
+//! and the wallpaper. Everything else is folded away under "Advanced".
 
+use crate::keep_focus::{self, Choice};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -14,10 +13,13 @@ use anyos_std::i18n;
 use anyos_std::ipc;
 use anyos_std::process;
 use anyos_std::ui::window;
+use core::sync::atomic::AtomicBool;
 use libanyui_client as ui;
 use ui::Widget;
 
 use crate::layout;
+
+mod graphics_card;
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -42,11 +44,13 @@ struct AccentStyle {
 /// Active wallpaper loading timer — kill this before destroying the page.
 pub(crate) static mut WP_TIMER: u32 = 0;
 pub(crate) static mut GLASSY_TIMER: u32 = 0;
+static ADVANCED: AtomicBool = AtomicBool::new(false);
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
 /// Build the Display settings panel. Returns the panel View ID.
 pub fn build(parent: &ui::ScrollView) -> u32 {
+    keep_focus::forget();
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
     panel.set_auto_size(true);
@@ -56,23 +60,11 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     layout::build_page_header(
         &panel,
         i18n::t("Display"),
-        i18n::t("Monitors, theme, resolution and wallpaper"),
+        "",
     );
 
-    // ── Multi-monitor section (mode, drag-arrange, per-output detail) ──
+    build_look_card(&panel);
     crate::page_display_multimon::build(&panel);
-
-    layout::section_title(&panel, i18n::t("Appearance"));
-    // ── Theme Appearance card ─────────────────────────────────────────────
-    build_theme_card(&panel);
-
-    // ── Font Smoothing card ──────────────────────────────────────────────
-    build_font_smoothing_card(&panel);
-
-    // (Display scale is now a per-output DropDown inside the
-    // multi-monitor section; the standalone DPI card was removed
-    // because displayd mirrors the primary output's scale_percent
-    // into UISYS_SCALE on every layout commit.)
 
     // ── Wallpaper card (async loading) ──────────────────────────────────
     let wp_card = layout::build_auto_card(&panel);
@@ -239,8 +231,12 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         }
     }
 
-    layout::section_title(&panel, i18n::t("Graphics"));
-    let info = layout::build_auto_card(&panel);
+    let advanced = layout::build_fold(&panel, i18n::t("Advanced"), &ADVANCED);
+    crate::page_display_multimon::build_orientation(&advanced);
+    build_effects_card(&advanced);
+
+    layout::section_title(&advanced, i18n::t("Graphics"));
+    let info = layout::build_auto_card(&advanced);
     layout::build_info_row(&info, i18n::t("GPU Driver"), &window::gpu_name(), true);
     for (label, available) in [
         ("2D Acceleration", window::gpu_has_accel()),
@@ -254,6 +250,18 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         };
         layout::build_info_row(&info, i18n::t(label), value, false);
     }
+    for card in libdevices::at_work::all() {
+        let mut name = card.name;
+        if !card.version.is_empty() {
+            name = format!("{}   ·   {}", name, card.version);
+        }
+        layout::build_separator(&info);
+        layout::build_info_row(&info, i18n::t("Manufacturer driver"), &name, false);
+        layout::build_separator(&info);
+        let done = if card.done == 0 { i18n::t("None yet").into() } else { format!("{}", card.done) };
+        layout::build_info_row(&info, i18n::t("Finished 3D work"), &done, false);
+    }
+    graphics_card::build(&info);
 
     parent.add(&panel);
     panel.id()
@@ -277,27 +285,30 @@ fn glassy_selection(available: bool) -> u32 {
     if !available && mode == 2 { 1 } else { mode }
 }
 
-/// Build the theme card with Dark/Light DropDown and accent color swatches.
-fn build_theme_card(panel: &ui::View) {
+/// The design as two pictures, and the accent colour below them.
+fn build_look_card(panel: &ui::View) {
+    const WIDE: u32 = 176;
     let card = layout::build_auto_card(panel);
+    // In a narrow window the second picture continues below the first.
+    let row = ui::FlowPanel::new();
+    row.set_dock(ui::DOCK_TOP);
+    row.set_margin(20, 5, 20, 4);
+    let size = (WIDE + 28, crate::look::height(WIDE) + 64);
+    row.set_size(552, size.1);
+    for light in [true, false] {
+        let place = ui::View::new();
+        place.set_size(size.0, size.1);
+        crate::look::picture(&place, (6, 14), WIDE, layout::card_bg(), light, |light| ui::set_theme(light));
+        row.add(&place);
+    }
+    card.add(&row);
+    build_accent_row(&card);
+}
 
-    // ── Theme mode DropDown (Dark / Light) ──────────────────────────
-    let theme_row = layout::build_setting_row(&card, i18n::t("Theme"), true);
-
-    let theme_items = format!("{}|{}", i18n::t("Dark"), i18n::t("Light"));
-    let theme_dd = ui::DropDown::new(&theme_items);
-    theme_dd.set_dock(ui::DOCK_FILL);
-    theme_dd.set_margin(196, 8, 0, 8);
-    theme_dd.set_size(280, 28);
-    theme_dd.set_selected_index(ui::get_theme()); // 0=dark, 1=light
-
-    theme_dd.on_selection_changed(move |e| {
-        ui::set_theme(e.index == 1);
-    });
-    theme_row.add(&theme_dd);
-
-    layout::build_separator(&card);
-    let motion_row = layout::build_setting_row(&card, i18n::t("Animations"), false);
+/// Movement, glass and the edges of letters.
+fn build_effects_card(panel: &ui::View) {
+    let card = layout::build_auto_card(panel);
+    let motion_row = layout::build_setting_row(&card, i18n::t("Animations"), true);
     let motion = ui::DropDown::new(&format!("{}|{}|{}", i18n::t("Automatic"), i18n::t("Off"), i18n::t("On")));
     motion.set_dock(ui::DOCK_FILL);
     motion.set_margin(196, 8, 0, 8);
@@ -352,6 +363,10 @@ fn build_theme_card(panel: &ui::View) {
         slider.set_enabled(ready && glass.selected_index() != 1);
     });
     let timer = ui::set_timer(250, move || {
+        // A display was plugged in or out: this page is gone afterwards.
+        if crate::page_display_multimon::follow() {
+            return;
+        }
         let ready = ui::theme::glassy_available();
         if ready != available {
             available = ready;
@@ -394,7 +409,7 @@ fn build_theme_card(panel: &ui::View) {
     ] {
         let label = ui::Label::new(i18n::t(key));
         label.set_dock(dock);
-        label.set_size(56, 20);
+        label.set_size(150, 20);
         label.set_font_size(12);
         label.set_text_color(layout::text_dim());
         label.set_text_align(align);
@@ -405,14 +420,17 @@ fn build_theme_card(panel: &ui::View) {
     blur_row.add(&slider);
 
     layout::build_separator(&card);
+    build_font_smoothing_row(&card);
+}
 
-    // ── Accent color style swatches ─────────────────────────────────
+fn build_accent_row(card: &ui::Card) {
     let styles = scan_accent_styles();
     if styles.is_empty() {
         return;
     }
+    layout::build_separator(card);
 
-    let style_row = layout::build_setting_row(&card, i18n::t("Accent"), false);
+    let style_row = layout::build_setting_row(card, i18n::t("Accent"), false);
 
     // Read current style preference to highlight the active swatch
     let current_style = read_current_style_name();
@@ -421,8 +439,8 @@ fn build_theme_card(panel: &ui::View) {
     // In a narrow window the colours continue on a second line.
     style_row.set_auto_size(true);
     flow.set_dock(ui::DOCK_TOP);
-    flow.set_margin(196, 4, 0, 4);
-    flow.set_size(340, 36);
+    flow.set_margin(192, 4, 0, 4);
+    flow.set_size(344, 36);
 
     let is_light = ui::theme::is_light();
 
@@ -442,15 +460,18 @@ fn build_theme_card(panel: &ui::View) {
             view.set_color(color);
             view
         };
-        let swatch = disc(28, 0, if style.name == current_style { layout::text() } else { 0 });
-        swatch.set_margin(0, 2, 8, 2);
+        let swatch = disc(36, 0, 0);
         if style.name == current_style {
-            swatch.add(&disc(24, 2, ui::theme::colors().card_bg));
+            swatch.add(&disc(28, 4, layout::text()));
+            swatch.add(&disc(24, 6, ui::theme::colors().card_bg));
         }
-        swatch.add(&disc(20, 4, swatch_color));
-        let hit = ui::Label::new("");
-        hit.set_size(28, 28);
+        swatch.add(&disc(20, 8, swatch_color));
+        // A button, so the keyboard reaches it. Its frame is outside of the ring.
+        let hit = ui::IconButton::new("");
+        hit.set_flat_style(true);
+        hit.set_size(36, 36);
         swatch.add(&hit);
+        keep_focus::add(Choice::Accent, hit.id(), style.name == current_style);
 
         // Capture values for closure
         let da = style.dark_accent;
@@ -488,13 +509,10 @@ fn build_theme_card(panel: &ui::View) {
     card.add(&pad);
 }
 
-// ── Font Smoothing card ──────────────────────────────────────────────────────
+// ── Font smoothing ───────────────────────────────────────────────────────────
 
-/// Build the font smoothing card with a DropDown (None / Greyscale / Subpixel).
-fn build_font_smoothing_card(panel: &ui::View) {
-    let card = layout::build_auto_card(panel);
-
-    let row = layout::build_setting_row(&card, i18n::t("Font Smoothing"), false);
+fn build_font_smoothing_row(card: &ui::Card) {
+    let row = layout::build_setting_row(card, i18n::t("Font Smoothing"), false);
 
     let smoothing_items = format!(
         "{}|{}|{}",

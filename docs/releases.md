@@ -11,14 +11,12 @@ three releases make a cycle:
 
 After Optimize the next cycle begins with Extend.
 
-## One combined release after 0.6.8798
+## The combined release after 0.6.8798
 
-The next Stable release combines **Stabilize and Optimize**, including
-drivers. Fix crashes, hangs and data loss first, then programs that install
-but fail to run. Measure speed against 0.6.8798 using the
-[performance comparison plan](performance.md). Keep a fallback for fast
-paths and preserve data safety. Both sets of completion criteria below
-apply. The following cycle starts with **Extend**.
+Version 0.6.9171 combined **Stabilize and Optimize**, including drivers. Both
+sets of completion criteria below applied, with speed measured by the
+[performance comparison plan](performance.md). The next cycle starts with
+**Extend**.
 
 ## Stable and Testing
 
@@ -84,8 +82,13 @@ focus in the first line, for example "Focus: Stabilize".
 | 0.5.7570 (2026-12-28) | Stabilize |
 | 0.6.7867 (2026-12-28) | Optimize |
 | 0.6.8798 (2026-12-29) | Extend |
-| Next Stable | Stabilize and Optimize |
-| Following Stable | Extend |
+| 0.6.9171 (2026-12-29) | Stabilize and Optimize |
+| 0.6.10009 (2026-12-30) | Extend |
+| 0.7.10701 (2026-12-31) | Stabilize |
+| Next Stable | Optimize |
+
+Test results that name 0.6.9436 come from an internal build of the same day. It was not
+published, 0.6.10009 replaced it.
 
 The pattern was decided after 0.5.6640, so the first cycle does not start with
 Extend.

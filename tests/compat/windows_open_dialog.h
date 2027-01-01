@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Build with build-pe-placement.sh output.exe --open. Stage "original text"
-// in /Desktop/zzx.txt and "second file" in /Desktop/zza.txt. Cancel the first
+// in /Users/root/Desktop/zzx.txt and "second file" in /Users/root/Desktop/zza.txt. Cancel the first
 // dialog. In the next one choose the file type "Text", then open zzx.txt. In
 // the last one, which begins with "Text", open both files.
 typedef uint16_t W;
@@ -93,7 +93,7 @@ static void check_several(OpenDialog **d, H owner) {
         if ((*two[i])->name(two[i], 0x80058000, &names[i]) || !names[i]) ExitProcess(35);
         U which = 0;
         for (U k = 0; k < 2; ++k) {
-            const W *path = k ? L"/Desktop/zzx.txt" : L"/Desktop/zza.txt";
+            const W *path = k ? L"C:\\Users\\root\\Desktop\\zzx.txt" : L"C:\\Users\\root\\Desktop\\zza.txt";
             U j = 0;
             while (path[j] && path[j] == names[i][j]) ++j;
             if (!path[j] && !names[i][j]) which = 1u << k;
@@ -171,8 +171,8 @@ static void check_open(H owner) {
     // GetResult must survive reuse and release of the dialog, just like GetResults.
     W *original;
     if ((*direct)->name(direct, 0x80058000, &original) || !original) ExitProcess(42);
-    for (U i = 0; i < sizeof L"/Desktop/zzx.txt" / sizeof(W); ++i)
-        if (original[i] != L"/Desktop/zzx.txt"[i]) ExitProcess(43);
+    for (U i = 0; i < sizeof L"C:\\Users\\root\\Desktop\\zzx.txt" / sizeof(W); ++i)
+        if (original[i] != L"C:\\Users\\root\\Desktop\\zzx.txt"[i]) ExitProcess(43);
     CoTaskMemFree(original);
     ItemStream **first = 0;
     if ((*direct)->bind(direct, 0, stream_handler, stream_iid, (void **)&first) || !first)
@@ -194,8 +194,8 @@ static void check_open(H owner) {
     W *dir;
     if ((*parent)->name(parent, 0x80058000, &dir)) ExitProcess(17);
     (*parent)->release(parent);
-    for (U i = 0; i < sizeof L"/Desktop"/2; ++i)
-        if (dir[i] != L"/Desktop"[i]) ExitProcess(18);
+    for (U i = 0; i < sizeof L"C:\\Users\\root\\Desktop"/2; ++i)
+        if (dir[i] != L"C:\\Users\\root\\Desktop"[i]) ExitProcess(18);
     CoTaskMemFree(dir);
     H f = CreateFileW(path, 0x80000000, 1, 0, 3, 0, 0);
     CoTaskMemFree(path);

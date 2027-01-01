@@ -156,7 +156,7 @@ impl EssSa {
                 // Keep the very first entry for comparison with retransmitted M3.
                 let key = InstallKey::new(
                     KeyType::Group,
-                    self.ptksa.config().mode.cipher(),
+                    self.ptksa.config().mode.group_cipher(),
                     gtk.key_id(),
                     gtk.key_rsc(),
                     gtk.identity.tk(),

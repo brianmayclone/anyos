@@ -15,6 +15,7 @@ API U STD MapVirtualKeyExW(U, U, P);
 API U STD MapVirtualKeyExA(U, U, P);
 API short STD VkKeyScanExW(W, P);
 API P STD GetKeyboardLayout(U);
+API int STD ToUnicodeEx(U, U, const unsigned char *, W *, int, U, P);
 API int STD GetKeyNameTextW(int, W *, int);
 API U STD GetLastError(void);
 API void STD SetLastError(U);
@@ -30,9 +31,10 @@ API P STD DispatchMessageW(const Message *);
 API __declspec(noreturn) void STD ExitProcess(U);
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
 enum { TO_SCAN, TO_KEY, TO_CHARACTER, TO_KEY_SIDE, TO_SCAN_PREFIX };
-enum { US = 0x04090409, GERMAN = 0x04070407, SWISS = 0x08070807, FRENCH = 0x040c040c, POLISH = 0x04150415 };
+enum { US = 0x04090409, GERMAN = 0x04070407, SWISS = 0x08070807, FRENCH = 0x040c040c, POLISH = 0x04150415, SPANISH = 0x040a040a };
 
 static const struct { U layout, scan, key, character; } keys[] = {
+    {SPANISH, 0x27, 0xc0, 0xf1}, {SPANISH, 0x2b, 0xbf, 0xe7}, {SPANISH, 0x0d, 0xdd, 0xa1},
     {US, 0x15, 'Y', 'Y'}, {US, 0x2c, 'Z', 'Z'}, {US, 0x0c, 0xbd, '-'}, {US, 0x1a, 0xdb, '['}, {US, 0x27, 0xba, ';'},
     {US, 0x35, 0xbf, '/'}, {US, 0x29, 0xc0, '`'}, {POLISH, 0x15, 'Y', 'Y'}, {POLISH, 0x35, 0xbf, '/'},
     {GERMAN, 0x15, 'Z', 'Z'}, {GERMAN, 0x2c, 'Y', 'Y'}, {GERMAN, 0x0c, 0xdb, 0xdf}, {GERMAN, 0x1a, 0xba, 0xfc},
@@ -88,6 +90,15 @@ static void pressed(void) {
     ExitProcess(__LINE__);
 }
 void mainCRTStartup(void) {
+    static unsigned char state[256];
+    W ch[2];
+    state[0x14] = 1;
+    for (U shift = 0; shift <= 1; ++shift) {
+        state[0x10] = (unsigned char)(shift << 7);
+        CHECK(ToUnicodeEx(0xc0, 0x27, state, ch, 2, 0, SPANISH) == 1 && ch[0] == (shift ? 0xf1 : 0xd1));
+        CHECK(ToUnicodeEx(0xbf, 0x2b, state, ch, 2, 0, SPANISH) == 1 && ch[0] == (shift ? 0xe7 : 0xc7));
+        CHECK(ToUnicodeEx(0xdd, 0x0d, state, ch, 2, 0, SPANISH) == 1 && ch[0] == (shift ? 0xbf : 0xa1));
+    }
     const W *line = GetCommandLineW();
     U length = 0;
     for (U i = 0; i < sizeof keys / sizeof *keys; ++i) {

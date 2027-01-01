@@ -107,7 +107,7 @@ impl ApIes {
     }
 }
 
-/// The selected pairwise and group data cipher. Both must be the same.
+/// A data cipher. Only [`Mode::Wpa2TkipGroup`] uses another one for the group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cipher {
     /// CCMP with a 128-bit temporal key.
@@ -152,6 +152,9 @@ pub enum Mode {
     Wpa2(Cipher),
     /// Legacy WPA with a separate group key exchange.
     Wpa1(Cipher),
+    /// WPA2-PSK with CCMP-128 for the station's own traffic and TKIP for
+    /// group traffic, as APs send it that also admit WPA stations.
+    Wpa2TkipGroup,
     /// WPA2-PSK, CCMP-128 and mandatory protected management frames.
     #[cfg(feature = "pmf")]
     Wpa2Pmf,
@@ -169,17 +172,27 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Return the negotiated cipher shared by pairwise and group keys.
+    /// Return the negotiated pairwise cipher.
     #[must_use]
     pub const fn cipher(self) -> Cipher {
         match self {
             Self::Wpa1(c) | Self::Wpa2(c) => c,
+            Self::Wpa2TkipGroup => Cipher::Ccmp128,
             #[cfg(feature = "pmf")]
             Self::Wpa2Pmf | Self::Wpa2PmfSha256 => Cipher::Ccmp128,
             #[cfg(feature = "wpa3")]
             Self::Wpa3(_) => Cipher::Ccmp128,
             #[cfg(feature = "owe")]
             Self::Owe => Cipher::Ccmp128,
+        }
+    }
+
+    /// Return the negotiated cipher of group traffic.
+    #[must_use]
+    pub const fn group_cipher(self) -> Cipher {
+        match self {
+            Self::Wpa2TkipGroup => Cipher::Tkip,
+            _ => self.cipher(),
         }
     }
 
@@ -191,7 +204,7 @@ impl Mode {
     /// BIP-CMAC-128 replay protection for group-addressed management frames.
     #[must_use]
     pub const fn requires_pmf(self) -> bool {
-        !matches!(self, Self::Wpa1(_) | Self::Wpa2(_))
+        !matches!(self, Self::Wpa1(_) | Self::Wpa2(_) | Self::Wpa2TkipGroup)
     }
 
     pub(crate) fn selected_cipher(self) -> cipher::Cipher {
@@ -201,6 +214,13 @@ impl Mode {
         match self.cipher() {
             Cipher::Ccmp128 => cipher::CIPHER_CCMP_128,
             Cipher::Tkip => cipher::CIPHER_TKIP,
+        }
+    }
+
+    pub(crate) fn selected_group_cipher(self) -> cipher::Cipher {
+        match self {
+            Self::Wpa2TkipGroup => cipher::CIPHER_TKIP,
+            _ => self.selected_cipher(),
         }
     }
 
@@ -223,9 +243,10 @@ impl Mode {
 
     const fn rsne(self) -> [u8; 22] {
         let c = self.cipher().suite();
+        let g = self.group_cipher().suite();
         let akm = self.selected_akm().suite_type;
         let [lo, hi] = self.rsn_capabilities().0.to_le_bytes();
-        [RSN, 20, 1, 0, 0, 15, 172, c, 1, 0, 0, 15, 172, c, 1, 0, 0, 15, 172, akm, lo, hi]
+        [RSN, 20, 1, 0, 0, 15, 172, g, 1, 0, 0, 15, 172, c, 1, 0, 0, 15, 172, akm, lo, hi]
     }
 
     /// Base station WPA IE or RSNE alone, without any PMKID or RSN extension.
@@ -245,6 +266,7 @@ impl Mode {
         match self {
             Self::Wpa2(Cipher::Ccmp128) => &RSN_CCMP,
             Self::Wpa2(Cipher::Tkip) => &RSN_TKIP,
+            Self::Wpa2TkipGroup => &const { Mode::Wpa2TkipGroup.rsne() },
             Self::Wpa1(Cipher::Ccmp128) => &WPA_CCMP,
             Self::Wpa1(Cipher::Tkip) => &WPA_TKIP,
             #[cfg(feature = "pmf")]
@@ -330,8 +352,8 @@ pub enum ConfigError {
     /// The RSNXE is malformed or was supplied for WPA1.
     #[error("invalid RSN extension element")]
     InvalidRsnxe,
-    /// A passphrase must contain 8–63 printable ASCII bytes.
-    #[error("passphrase must contain 8–63 printable ASCII bytes")]
+    /// A passphrase must contain 8–63 bytes of printable UTF-8.
+    #[error("passphrase must contain 8–63 bytes of printable UTF-8")]
     InvalidPassphrase,
     /// The SSID is outside 1–32 bytes or differs from the PMK's binding.
     #[error("invalid SSID length or PMK binding")]

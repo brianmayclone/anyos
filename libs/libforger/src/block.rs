@@ -128,7 +128,7 @@ pub fn is_sapling(id: Id) -> bool {
 /// Something that grows on the ground and that nobody bumps into.
 #[inline]
 pub fn is_plant(id: Id) -> bool {
-    is_sapling(id) || is_flower(id) || wheat(id).is_some()
+    is_sapling(id) || is_flower(id) || id == SPROUT || wheat(id).is_some()
 }
 
 /// Concrete as it is poured, and hard. See `lab/concrete.rs`.
@@ -265,6 +265,21 @@ pub const CASCADE: Id = LIMESTONE + 13;
 pub const PAINTING: Id = LIMESTONE + 14;
 pub const MOTIFS: Id = 4;
 const CAVES_END: Id = PAINTING + MOTIFS;
+
+/// What stands at the still lake, see `land/cove.rs`. Nobody can take it.
+/// The first cell of a thing draws all of it.
+pub const BENCH: Id = CAVES_END;
+pub const OLD_TREE: Id = CAVES_END + 2;
+/// Two rods in their forks.
+pub const RODS: Id = CAVES_END + 4;
+pub const REEDS: Id = CAVES_END + 5;
+const COVE_END: Id = CAVES_END + 6;
+/// A sunflower that grows, and the seeds of one.
+pub const SPROUT: Id = CAVES_END + 6;
+pub const SEEDS: Id = CAVES_END + 7;
+/// What stands in the castle above it and is no block of its own, see `land/castle.rs`.
+pub const CASTLE: Id = CAVES_END + 8;
+const CASTLE_END: Id = CASTLE + 1;
 
 /// What hangs from a ceiling and comes down with it.
 #[inline]
@@ -408,7 +423,7 @@ pub const BREAD: Id = GOODS + 19;
 pub const CEMENT: Id = GOODS + 20;
 const GOODS_END: Id = CEMENT + 1;
 /// Length of a list with a place for every material.
-pub const KINDS: usize = CAVES_END as usize;
+pub const KINDS: usize = CASTLE_END as usize;
 /// The first ones have a tile of their own in the atlas.
 pub const PAINTED: Id = 40;
 
@@ -537,6 +552,13 @@ pub fn name(id: Id) -> &'static str {
         FERN => return "Fern",
         CASCADE => return "Waterfall",
         PAINTING..CAVES_END => return "Cave painting",
+        BENCH..OLD_TREE => return "Bench",
+        OLD_TREE..RODS => return "Old tree",
+        RODS => return "Fishing rod",
+        REEDS => return "Reeds",
+        SPROUT => return "Young sunflower",
+        SEEDS => return "Sunflower seeds",
+        CASTLE..CASTLE_END => return "Old castle",
         id if is_flower(id) => return FLOWER_NAMES[(id - FLOWERS) as usize],
         id if dye(id).is_some() => return DYE_NAMES[(id - DYES) as usize],
         id if dyed(id).is_some() => return WOOL_NAMES[(id - WOOLS) as usize],
@@ -640,7 +662,7 @@ pub fn nibbled(id: Id) -> Id {
 
 /// Things to carry that never stand in the world.
 pub fn is_carried(id: Id) -> bool {
-    matches!(id, PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | BUCKET | BUCKET_FULL | GOODS..GOODS_END | CHITIN..=ARMOUR | DYES..DYES_END | HONEY | WAX | NET..=GLOWWORM)
+    matches!(id, SEEDS | PICKAXE | ROPE | EGG | MILK | ROD | FISH | GRILLED | COUNTER | FUEL_ROD | DROPS | SUIT | BUCKET | BUCKET_FULL | GOODS..GOODS_END | CHITIN..=ARMOUR | DYES..DYES_END | HONEY | WAX | NET..=GLOWWORM)
 }
 
 /// Size of an empty skin.
@@ -662,7 +684,7 @@ pub fn is_barrier(id: Id) -> bool {
 /// Whether something is left of a cell that is broken. Things of several
 /// cells count once.
 pub fn yields(id: Id) -> bool {
-    !matches!(id, DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | NEST..NESTS_END | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
+    !matches!(id, BENCH..COVE_END | CASTLE..CASTLE_END | DRIPSTONE..CAVES_END | CHEST..CHESTS_END | MELT | JOURNAL | SLAG | GANTRY | SHAFT | SHAFT_ON | NEST..NESTS_END | BALES..BALES_END | CAMPS..=ASHES) && !set(id).is_some_and(|s| s.second)
 }
 
 /// Things with a shape of their own when they lie around, no small blocks.
@@ -674,7 +696,7 @@ pub fn is_thing(id: Id) -> bool {
 /// Things with a shape of their own that stand in a room.
 #[inline]
 pub fn is_furniture(id: Id) -> bool {
-    matches!(item(id), LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL | HIVE | NEST | CANDLE | LANTERN)
+    matches!(item(id), CASTLE | LADDER..=HAY | CAMPFIRE | LAB | CHEST | WATER_WHEEL | LIFT | BELT | SAIL | DESK..=STATION_ON | HEART..=CONSOLE | RAM..=TAP | STAKE | JOURNAL | BOILER | GANTRY | SUBSTATION | SHED..=SHED_HUGE | DRIPSTONE | CRYSTAL | HIVE | NEST | CANDLE | LANTERN | BENCH..RODS)
 }
 
 /// Not a full cube.
@@ -765,6 +787,7 @@ pub fn item(id: Id) -> Id {
         HEART_ON => HEART,
         POLE_ON | SHAFT | SHAFT_ON => POLE,
         FIELD | WET_FIELD => DIRT,
+        SPROUT => SEEDS,
         YOUNG_OAK => SAPLING,
         YOUNG_PINE => PINE_SAPLING,
         id if wheat(id).is_some() => WHEAT,
@@ -789,14 +812,14 @@ pub fn known(id: Id) -> bool {
         || is_plant(id)
         || LATER.contains(&id)
         || is_machine(id)
-        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..CAVES_END | WOOLS..NESTS_END | CANDLE | LANTERN | LAVA..=OBSIDIAN)
+        || matches!(id, PIPE | TORCH_OUT | STAKE | JOURNAL | SANDBAG | BOILER | BOILER_ON | GANTRY..=SUBSTATION_ON | SHED..=SHED_HUGE | LIMESTONE..=SPROUT | CASTLE..CASTLE_END | WOOLS..NESTS_END | CANDLE | LANTERN | LAVA..=OBSIDIAN)
         || matches!(id, CABLE_ON..=CHARGE_LIT | PADDOCKS..BALES_END | GATES..GATES_END | DOORS..=SHAFT_ON | CAMPS..=ASHES | CHEST..CHESTS_END | SAIL..SAILS_END | DESK..=STATION_ON | HEART..=CONSOLE)
 }
 
 /// Small things on the ground that nobody bumps into.
 #[inline]
 pub fn is_slim(id: Id) -> bool {
-    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN)
+    matches!(item(id), TORCH | CABLE | SWITCH | RAIL | GATE_AND..=GATE_NOT | SAPLING | PINE_SAPLING | WHEAT | STAKE | SHED..=SHED_HUGE | GLOWCAP | STALACTITE..=ICICLE | BONES..=CASCADE | FLOWERS..FLOWERS_END | CANDLE | LANTERN | RODS | REEDS | SEEDS)
 }
 
 #[inline]
@@ -909,6 +932,9 @@ pub fn is_transparent(id: Id) -> bool {
     matches!(id, AIR | WATER | LEAVES | NEEDLES) || is_glass(id) || is_shaped(id)
 }
 
+/// Cells that the light of a fire gets across in pictures without a card for 3D.
+pub const FIRELIGHT: i32 = 9;
+
 #[inline]
 pub fn is_light_source(id: Id) -> bool {
     matches!(id, TORCH | LAMP_ON | MELT | GLOWCAP | CANDLE | LANTERN | LAVA | BOILER_ON | CAMPS..ASHES)
@@ -925,13 +951,13 @@ pub fn translucency(id: Id) -> f32 {
 }
 
 pub fn is_collectible(id: Id) -> bool {
-    ((id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP | FLOWERS..=HIVE | HONEY..=LANTERN | BASALT | OBSIDIAN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
+    (id == SEEDS || (id as usize) < BLOCK_COUNT || (GOODS..GOODS_END).contains(&id) || LATER.contains(&id) || matches!(id, WATER_WHEEL | LIFT | BELT | SAIL | LAYER..=TAP | STAKE | SUIT | SANDBAG | BUCKET | BUCKET_FULL | BOILER | GANTRY | SUBSTATION | EXPRESS..=ARMOUR | LIMESTONE..=GLOWCAP | FLOWERS..=HIVE | HONEY..=LANTERN | BASALT | OBSIDIAN) || TECH.contains(&id) && !matches!(id, CORE_ON | MELT | STATION_ON | HEART_ON)) && !matches!(id, AIR | WATER | BEDROCK)
 }
 
 #[inline]
 pub fn is_breakable(id: Id) -> bool {
     // A closed chest is opened first.
-    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN)
+    known(id) && !matches!(id, AIR | WATER | LAVA | BEDROCK | MELT | JOURNAL | CASCADE | CHEST..CHESTS_OPEN | BENCH..COVE_END | CASTLE..CASTLE_END)
 }
 
 #[inline]
@@ -943,9 +969,9 @@ pub fn material_kind(id: Id) -> MaterialKind {
         CHARGE => MaterialKind::Dirt,
         BEDROCK => MaterialKind::Unbreakable,
         WATER | LAVA => MaterialKind::Liquid,
-        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE | MOSS | GLOWCAP | FERN | FLOWERS..WOOLS_END => MaterialKind::Plant,
+        LEAVES | NEEDLES | CACTUS | SNOW | HAY | WOOL | SAIL | ROPE | SAPLING | PINE_SAPLING | WHEAT | SHED..=SHED_HUGE | MOSS | GLOWCAP | FERN | SPROUT | SEEDS | FLOWERS..WOOLS_END => MaterialKind::Plant,
         DIRT | GRASS | SAND | GRAVEL | CLAY | CONCRETE_WET | SANDBAG | GUANO => MaterialKind::Dirt,
-        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL | HIVE | NEST => MaterialKind::Wood,
+        WOOD_PLANKS | WOOD_LOG | WORKBENCH | HELM | WHEEL | RAIL | LADDER..=SHELF | CHEST | CAMPFIRE | LAB | POLE | FENCE | PADDOCK | WATER_WHEEL | DESK | STAKE | JOURNAL | HIVE | NEST | BENCH..RODS => MaterialKind::Wood,
         LOCO | COACH | HOPPER | LAYER..=PIPE | EXPRESS | SALOON | GANTRY | SUBSTATION | GENERATOR | BOILER | LIFT | BELT | PICKAXE | CORE | PUMP..=STATION | HEART..=CONSOLE | IRON_ORE | GOLD_ORE | DIAMOND_ORE | COAL_ORE => MaterialKind::Metal,
         TORCH | CANDLE | LANTERN | GLASS | RED_GLASS..=AMBER_GLASS | STALACTITE..=ICICLE | CRYSTAL | BONES => MaterialKind::Fragile,
         STONE | COBBLESTONE | BRICK => MaterialKind::Stone,
@@ -1042,6 +1068,8 @@ pub fn block_color(id: Id, is_top: bool, is_bottom: bool) -> (f32, f32, f32) {
         WAX | CANDLE => (0.94, 0.84, 0.56),
         NET => (0.88, 0.88, 0.84),
         SWARM => (0.42, 0.30, 0.12),
+        SEEDS => (0.24, 0.22, 0.20),
+        SPROUT => (0.30, 0.52, 0.16),
         LANTERN => (0.70, 0.92, 0.36),
         SUIT => (0.86, 0.70, 0.24),
         JOURNAL => (0.52, 0.38, 0.24),

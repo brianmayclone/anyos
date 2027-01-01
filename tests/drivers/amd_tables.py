@@ -44,19 +44,28 @@ def total(data):
 
 def discovery(names):
     """The table at the end of the card's memory"""
-    parts = b""
+    found = []
     for part, (ident, version) in PARTS.items():
         bases = names.bases[part]
         while bases[-1] == 0:
             bases = bases[:-1]
-        parts += struct.pack("<HBBBBBB", ident, 0, len(bases), *version, 0) + struct.pack(f"<{len(bases)}I", *bases)
+        found.append((ident, 0, version, bases))
+    return parts_list(found, (4, 5, 0, 4, 16, 1024, 32, 32, 1792, 1024, 512, 32, 16, 32, 64, 1, 2, 4, 4))
+
+
+def parts_list(found, shaders):
+    """`found`: hardware ID, number among those with the same one, version, register bases.
+    `shaders`: the values that describe the 3D part, 19, 22 or 30 by the version of their table"""
+    minor = {19: 0, 22: 1, 30: 2}[len(shaders)]
+    parts = b"".join(struct.pack("<HBBBBBB", ident, number, len(bases), *version, 0) + struct.pack(f"<{len(bases)}I", *bases)
+                     for ident, number, version, bases in found)
     table = bytearray(struct.pack("<IHHIH", 0x53445049, 1, 0, 0, 1) + bytes(66))
     start = 12 + 48 + 20  # behind the header with its six tables
     struct.pack_into("<HH", table, 14, 0, start + len(table))
-    table += struct.pack("<HH", 0, len(PARTS)) + parts
+    table += struct.pack("<HH", 0, len(found)) + parts
     struct.pack_into("<H", table, 6, len(table))
-    engine = struct.pack("<IHHI", 0x4347, 1, 0, 12 + 19 * 4) + struct.pack(
-        "<19I", 4, 5, 0, 4, 16, 1024, 32, 32, 1792, 1024, 512, 32, 16, 32, 64, 1, 2, 4, 4)
+    engine = struct.pack("<IHHI", 0x4347, 1, minor, 12 + len(shaders) * 4) + struct.pack(
+        f"<{len(shaders)}I", *shaders)
     body = bytearray(start - 12) + table + engine
     struct.pack_into("<HHHH", body, 0, start, total(table), len(table), 0)
     struct.pack_into("<HHHH", body, 8, start + len(table), total(engine), len(engine), 0)

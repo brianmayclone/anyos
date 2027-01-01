@@ -151,18 +151,19 @@ fn icon(root: &str, name: &str) -> Option<Vec<u8>> {
         .or_else(|| read(&format!("/usr/share/pixmaps/{stem}.svg")))
 }
 
-fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
+fn publish(config: &LxeConfig, id: &str, app: &Entry, endings: &Endings) -> bool {
     let mut name = app.name.clone();
     while name.len() > 80 {
         name.pop();
     }
-    let mut path = format!("{APPLICATIONS}/{name}.app");
+    let stem = entry::bundle_stem(&name);
+    let mut path = format!("{APPLICATIONS}/{stem}.app");
     // Reserve a new path even if a native application has the same name.
     for n in 2..=100 {
         if !path_exists_no_follow(&path) {
             break;
         }
-        path = format!("{APPLICATIONS}/{name} ({n}).app");
+        path = format!("{APPLICATIONS}/{stem} ({n}).app");
     }
     if path_exists_no_follow(&path) {
         return false;
@@ -171,7 +172,9 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     if path_exists_no_follow(&stage) || fs::mkdir(&stage) != 0 {
         return false;
     }
-    let info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
+    let mut info = format!("id=org.lxe.{id}\nname={name}\nexec=Launch\nversion=1.0\ncapabilities=filesystem,network,display,dll,event,thread,pipe,shm,process,audio\nlxe_desktop={id}\n");
+    let opens = addresses::line(app, endings);
+    info.push_str(&opens);
     let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
         && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
     if ready {
@@ -181,6 +184,9 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
         }
         if !path_exists_no_follow(&path) && fs::rename(&stage, &path) == 0 {
             println!("lxe: installed {}", path);
+            if !opens.is_empty() {
+                libopen::registry::refresh(&path);
+            }
             return true;
         }
     }
@@ -191,38 +197,45 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     false
 }
 
+pub(crate) mod addresses;
+mod documents;
+mod file_types;
+use file_types::Endings;
+
 /// Applications made from desktop entries, as pairs of entry and bundle path.
-fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
+/// False if something could not be read, so that one may be missing.
+fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) -> bool {
     if depth > 12 || dir.len() > 220 {
-        return;
+        return true;
     }
     let Ok(items) = fs::read_dir(dir) else {
-        return;
+        return false;
     };
+    let mut complete = true;
     for item in items {
         if !item.is_dir() || item.is_symlink || item.name.starts_with('.') {
             continue;
         }
         let path = format!("{dir}/{}", item.name);
         if !item.name.ends_with(".app") {
-            existing(&path, depth + 1, found);
+            complete &= existing(&path, depth + 1, found);
             continue;
         }
         let info = format!("{path}/Info.conf");
-        if info.len() > 255 || !(1..=16384).contains(&file_size(&info)) {
+        if info.len() > 255 || !(1..=32768).contains(&file_size(&info)) {
             continue;
         }
-        if let Ok(text) = fs::read_to_string(&info) {
-            if let Some(id) = text
-                .lines()
-                .find_map(|line| line.strip_prefix("lxe_desktop="))
-            {
-                if entry::valid_id(id) {
-                    found.push((id.into(), path));
-                }
+        let Ok(text) = fs::read_to_string(&info) else {
+            complete = false;
+            continue;
+        };
+        if let Some(id) = text.lines().find_map(|line| line.strip_prefix("lxe_desktop=")) {
+            if entry::valid_id(id) {
+                found.push((id.into(), path));
             }
         }
     }
+    complete
 }
 
 /// The bundle of a desktop entry, wherever it was moved to.
@@ -243,6 +256,7 @@ pub(crate) fn unpublish(config: &LxeConfig, id: &str) -> bool {
         if fs::unlink(path) != 0 {
             return false;
         }
+        libopen::registry::refresh(path);
     }
     let registry = format!("{}/desktop-apps", config.db);
     let previous = fs::read_to_string(&registry).unwrap_or_default();
@@ -258,6 +272,7 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     let Ok(items) = fs::read_dir(&source) else {
         return !path_exists_no_follow(&source);
     };
+    addresses::add_to_older(config);
     let registry = format!("{}/desktop-apps", config.db);
     let previous = fs::read_to_string(&registry).unwrap_or_default();
     let mut ids: Vec<String> = previous
@@ -278,13 +293,16 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     }
     let mut present = Vec::new();
     existing(APPLICATIONS, 0, &mut present);
+    // Reading all types takes a while, and mostly nothing is missing.
+    let mut endings = None;
     let mut ok = true;
     for id in names {
         if !present.iter().any(|(name, _)| *name == id) {
             let Some(app) = lookup(config, &id) else {
                 continue;
             };
-            if !publish(config, &id, &app) {
+            let endings = endings.get_or_insert_with(|| addresses::endings(config));
+            if !publish(config, &id, &app, endings) {
                 println!("lxe: cannot create application for {}", id);
                 ok = false;
                 continue;

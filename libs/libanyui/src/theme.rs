@@ -624,6 +624,21 @@ pub fn refresh_scale_cache() {
     }
 }
 
+/// Runs `f` in another scale, for pages that are not shown on the screen.
+pub(crate) fn with_scale<R>(percent: u32, f: impl FnOnce() -> R) -> R {
+    let shown = scale_factor();
+    #[cfg(test)]
+    TEST_SCALE.set(percent);
+    #[cfg(not(test))]
+    unsafe { CACHED_SCALE = percent };
+    let result = f();
+    #[cfg(test)]
+    TEST_SCALE.set(shown);
+    #[cfg(not(test))]
+    unsafe { CACHED_SCALE = shown };
+    result
+}
+
 /// Current DPI scale factor as percentage (100 = 1x, 200 = 2x, etc.).
 #[inline(always)]
 pub fn scale_factor() -> u32 {

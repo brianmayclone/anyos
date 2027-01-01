@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 declare -A names=(
     [kernel32]='WaitForSingleObject@8 GetExitCodeProcess@8 CloseHandle@4 GetModuleFileNameW@12
         GetCommandLineW@0 CreateFileW@28 WriteFile@20 DeleteFileW@4 GetLastError@0 ExitProcess@4
-        CreateDirectoryW@8 RemoveDirectoryW@4'
+        CreateDirectoryW@8 RemoveDirectoryW@4 CopyFileW@12 DuplicateHandle@28'
     [shell32]='ShellExecuteExW@4 ShellExecuteExA@4 ShellExecuteW@24 SHParseDisplayName@20'
     [ole32]='CoInitializeEx@8'
     [advapi32]='RegCreateKeyExW@36 RegSetValueExW@24 RegCloseKey@4 RegDeleteTreeW@8 OpenProcessToken@12

@@ -122,12 +122,13 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         // Drivers know the 32-bit layout of their own requests.
         48 => return linux_old_signal(a, b),
+        136 => LINUX_SYS_PERSONALITY,
         54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,
             0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x5450..=0x5452 | 0x802c542a | 0x402c542b..=0x402c542d
                 | 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933
-                | 0x80045430 | 0x40045431 | 0x80045439 | 0x5441 // Unix98 PTY controls
+                | 0x5420 | 0x80045430 | 0x40045431 | 0x80045438 | 0x80045439 | 0x5441 // Unix98 PTY controls
         ) =>
         {
             LINUX_SYS_IOCTL
@@ -182,6 +183,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         158 => LINUX_SYS_SCHED_YIELD,
         159 => LINUX_SYS_SCHED_GET_PRIORITY_MAX,
         160 => LINUX_SYS_SCHED_GET_PRIORITY_MIN,
+        161 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
         162 => return linux_clock_nanosleep(0, 0, a, b, true),
         168 => LINUX_SYS_POLL,
         172 => LINUX_SYS_PRCTL,
@@ -233,15 +235,24 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         200 => LINUX_SYS_GETGID,
         201 => LINUX_SYS_GETEUID,
         202 => LINUX_SYS_GETEGID,
+        212 => LINUX_SYS_CHOWN, // chown32, including -1 to preserve an ID
         217 => LINUX_SYS_PIVOT_ROOT,
         218 => LINUX_SYS_MINCORE, // Mesa checks pointers with it
         219 => LINUX_SYS_MADVISE,
         220 => LINUX_SYS_GETDENTS64,
         224 => LINUX_SYS_GETTID,
+        225 => {
+            args = [a, b | (c << 32), d, 0, 0, 0];
+            LINUX_SYS_READAHEAD
+        }
         240 => return linux_futex(a, b, c, d, e, f, true),
         241 => LINUX_SYS_SCHED_SETAFFINITY,
         242 => LINUX_SYS_SCHED_GETAFFINITY,
         243 => return set_thread_area(a),
+        250 => {
+            args = [a, b | (c << 32), d, e, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         252 => LINUX_SYS_EXIT_GROUP,
         254 => LINUX_SYS_EPOLL_CREATE,
         255 => LINUX_SYS_EPOLL_CTL,
@@ -260,9 +271,14 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         269 => return linux_fstatfs(a as u32, c),
         270 => LINUX_SYS_TGKILL,
         271 => LINUX_SYS_UTIMES,
+        272 => {
+            args = [a, b | (c << 32), d | (e << 32), f, 0, 0];
+            LINUX_SYS_FADVISE64
+        }
         nr @ 277..=282 => return mqueue::syscall(nr as u64 - 37, a, b, c, d, e, true),
         nr @ 418..=419 => return mqueue::syscall(nr as u64 - 176, a, b, c, d, e, false),
         284 => LINUX_SYS_WAITID,
+        290 => LINUX_SYS_IOPRIO_GET,
         295 => LINUX_SYS_OPENAT,
         296 => LINUX_SYS_MKDIRAT,
         297 => LINUX_SYS_MKNODAT,
@@ -283,6 +299,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         }
         311 => LINUX_SYS_SET_ROBUST_LIST,
         312 => LINUX_SYS_GET_ROBUST_LIST,
+        313 => LINUX_SYS_SPLICE,
+        315 => LINUX_SYS_TEE,
         319 => LINUX_SYS_EPOLL_PWAIT,
         // Preserve the time layout in the unused fifth argument. Both forms
         // must pass the same namespace restrictions as native utimensat.
@@ -303,6 +321,10 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         330 => LINUX_SYS_DUP3,
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
+        337 | 417 => {
+            args[5] = u64::from(number == 337);
+            LINUX_SYS_RECVMMSG
+        }
         345 => LINUX_SYS_SENDMMSG,
         351 => LINUX_SYS_SCHED_SETATTR,
         352 => LINUX_SYS_SCHED_GETATTR,
@@ -317,8 +339,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         362 => LINUX_SYS_CONNECT,
         363 => LINUX_SYS_LISTEN,
         364 => LINUX_SYS_ACCEPT4,
-        365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
-        366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
+        365 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_GETSOCKOPT, // IP_OPTIONS, IP_RECVERR
+        366 if b == 0 && matches!(c, 4 | 11) => LINUX_SYS_SETSOCKOPT,
         // TCP integer options share the same representation on both ABIs.
         365 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_GETSOCKOPT, // IPV6_V6ONLY
         366 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_SETSOCKOPT,
@@ -353,9 +375,14 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         413 => LINUX_SYS_PSELECT6,
         420 => return linux_semop(a, b, c, d),
         422 => LINUX_SYS_FUTEX,
+        423 => LINUX_SYS_SCHED_RR_GET_INTERVAL,
+        434 => LINUX_SYS_PIDFD_OPEN,
         435 => LINUX_SYS_CLONE3,
         436 => LINUX_SYS_CLOSE_RANGE,
+        437 => LINUX_SYS_OPENAT2,
         439 => LINUX_SYS_FACCESSAT2,
+        441 => LINUX_SYS_EPOLL_PWAIT2,
+        452 => LINUX_SYS_FCHMODAT2,
         442 => LINUX_SYS_MOUNT_SETATTR,
         0x4159_564e => return venus::dispatch(args),
         n => {
@@ -395,7 +422,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         _ => {}
     }
     [regs.rdi, regs.rsi, regs.rdx, regs.r10, regs.r8, regs.r9] = args;
-    dispatch_checked(&mut regs)
+    // Both interval layouts must pass through the same namespace filter.
+    dispatch_checked(&mut regs, number == 161)
 }
 
 // waitpid and wait4 share the same child selection and reaping rules.

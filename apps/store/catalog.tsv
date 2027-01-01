@@ -5,7 +5,7 @@ tested	inkscape	Inkscape	graphics	Edit SVG illustrations and export PNG images.	
 limited	kdenlive	Kdenlive	media	Video editing and effects. Import video, edit the timeline and render MP4 with H.264 video and AAC audio.	org.kde.kdenlive,kdenlive-data
 limited	kicad	KiCad	education	Circuit and PCB design. Create projects, edit and save PCB layouts, and inspect boards in 3D.	org.kicad.KiCad
 tested	sqlitebrowser	DB Browser for SQLite	dev	SQLite database editor. Create databases, run SQL queries and import CSV files.	DB Browser for SQLite
-limited	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress. Starting a slide show in Impress crashes it.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
+limited	libreoffice	LibreOffice	office	Writer, Calc, Draw and Impress for texts, tables and presentations.	libreoffice-writer,libreoffice-calc,libreoffice-impress,libreoffice-draw,libreoffice-core,libreoffice-common,soffice,swriter,scalc,sdraw,simpress,LibreOffice Suite,org.libreoffice.LibreOffice
 limited	audacity	Audacity	audio	Multitrack audio editor. WAV import, editing and playback tested. Recording is unavailable.	audacity-data,org.audacityteam.Audacity
 limited	google-chrome-stable	Google Chrome	web	Web browser by Google. Choose the original amd64 .deb. Tested on local pages.	google-chrome,chrome,com.google.Chrome
 limited	firefox-esr	Firefox ESR	web	Mozilla web browser. Local pages and keyboard input tested. Firefox reports reduced protection.	firefox,mozilla-firefox,org.mozilla.firefox,org.mozilla.firefox-esr
@@ -113,7 +113,7 @@ tested	baobab	Disk Usage Analyzer	system	Shows which folders take up the most sp
 limited	dolphin	Dolphin	system	File manager of the KDE desktop. Most files have no icon.	org.kde.dolphin
 tested	emacs	GNU Emacs	dev	Text editor that can be extended with its own language.	emacs
 tested	fritzing	Fritzing	dev	Plan circuits on a breadboard.	org.fritzing.Fritzing
-limited	gnome-system-monitor	GNOME System Monitor	system	Shows the running Linux programs. Opening Resources crashes it.	org.gnome.SystemMonitor
+tested	gnome-system-monitor	GNOME System Monitor	system	Shows the running Linux programs and how busy the computer is.	org.gnome.SystemMonitor
 tested	idle	IDLE	dev	Write and run Python programs.	idle-python3.11
 tested	konsole	Konsole	system	Linux terminal of the KDE desktop.	org.kde.konsole
 tested	lmms	LMMS	audio	Make music with beats, melodies and instruments.	io.lmms.LMMS
@@ -122,19 +122,19 @@ limited	musescore3	MuseScore	audio	Write sheet music. Whether playback sounds ri
 tested	mypaint	MyPaint	graphics	Paint and draw with many brushes.	org.mypaint.MyPaint
 tested	neverball	Neverball	games	Tilt the floor to roll a ball to the goal.	org.neverball.Neverball
 tested	octave	GNU Octave	education	Calculate with matrices and draw graphs.	org.octave.Octave
-limited	openshot-qt	OpenShot	media	Video editor. Dragging a film to the timeline crashes it.	org.openshot.OpenShot
+tested	openshot-qt	OpenShot	media	Cut videos, play them with sound and export MP4.	org.openshot.OpenShot
 tested	pingus	Pingus	games	Guide penguins safely to the exit.	org.pingus.Pingus
 tested	shotcut	Shotcut	media	Video editor with export to MP4.	org.shotcut.Shotcut
 tested	tuxpaint	Tux Paint	graphics	Painting program for children.	org.tuxpaint.Tuxpaint
 tested	vim-gui-common	GVim	utils	Vim in a window of its own.	gvim,vim-gtk3
 tested	wesnoth	Battle for Wesnoth	games	Turn-based strategy game with campaigns.	org.wesnoth.Wesnoth
-limited	wxmaxima	wxMaxima	education	Computer algebra. It opens, but does not calculate yet.	io.github.wxmaxima_developers.wxMaxima
+tested	wxmaxima	wxMaxima	education	Computer algebra with plots.	io.github.wxmaxima_developers.wxMaxima
 tested	ardour	Ardour	audio	Record, cut and mix music on several tracks.	ardour7
 limited	flightgear	FlightGear	games	Flight simulator. Far too slow without a graphics card.	org.flightgear.FlightGear
 tested	hedgewars	Hedgewars	games	Turn-based battles between teams of hedgehogs.	hedgewars
 tested	kstars	KStars	education	Star map that finds planets and stars.	org.kde.kstars
 tested	librecad	LibreCAD	graphics	Draw technical plans in 2D.	org.librecad.librecad
-limited	lyx	LyX	office	Write long documents. There is no PDF output without LaTeX.	org.lyx.LyX
+tested	lyx	LyX	office	Write long documents and create PDF files. LaTeX comes with it.	org.lyx.LyX
 tested	meshlab	MeshLab	graphics	Edit and refine 3D models.	net.meshlab.MeshLab
 limited	mixxx	Mixxx	audio	DJ program. Start a track with the D key, a click on Play stops at once.	org.mixxx.Mixxx
 tested	prusa-slicer	PrusaSlicer	graphics	Prepare 3D models for a 3D printer.	prusaslicer,com.prusa3d.PrusaSlicer
@@ -143,4 +143,4 @@ tested	solvespace	SolveSpace	graphics	Design parts in 2D and 3D with exact measu
 tested	supertux	SuperTux	games	Jump and run with the penguin Tux.	org.supertuxproject.SuperTux
 tested	kdevelop	KDevelop	dev	Development environment for C, C++ and other languages. A C project was built and run.	org.kde.kdevelop
 tested	gnome-builder	GNOME Builder	dev	Development environment of the GNOME desktop. A project was built and run. Lists have a black edge.	org.gnome.Builder
-tested	vlc	VLC	media	Plays videos and music. The picture opens in a window of its own.	org.videolan.vlc
+tested	vlc	VLC	media	Plays videos and music, also in full screen.	org.videolan.vlc

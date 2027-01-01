@@ -330,7 +330,10 @@ pub fn load_dotenv() -> Vec<AliasDef> {
     let nlen = anyos_std::process::getusername(uid, &mut name_buf);
     if nlen != u32::MAX && nlen > 0 {
         if let Ok(username) = core::str::from_utf8(&name_buf[..nlen as usize]) {
-            if username != "root" {
+            if uid == 0 {
+                // Files of older versions say `/`.
+                anyos_std::env::set("HOME", &anyos_std::user_dirs::home().unwrap_or_default());
+            } else {
                 let user_env = format!("/Users/{}/env", username);
                 source_env_file(&user_env, 0, Some(&mut aliases));
                 let home = format!("/Users/{}", username);
@@ -520,9 +523,10 @@ impl InputLine {
 
     /// Insert a string at the cursor position.
     pub fn insert_str(&mut self, s: &str) {
-        for c in s.chars() {
-            self.insert_char(c);
-        }
+        // Find the UTF-8 boundary once, even for a large paste.
+        let pos = self.cursor_byte_pos();
+        self.text.insert_str(pos, s);
+        self.cursor += s.chars().count();
     }
 
     /// Delete the character before the cursor (backspace).

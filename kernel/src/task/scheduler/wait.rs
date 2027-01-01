@@ -249,6 +249,7 @@ pub(crate) enum LinuxChildren {
     Any,
     Process(u32),
     Group(u32),
+    PidFd(super::pidfd::Target),
 }
 
 impl LinuxChildren {
@@ -287,10 +288,12 @@ pub(crate) fn linux_wait_child(
             let waiter = caller.tid;
             let pd = caller.page_directory;
             let mut found = false;
+            let mut waiting_for_worker = false;
             for i in 0..sched.threads.len() {
                 let t = &sched.threads[i];
                 let wanted = match target {
                     LinuxChildren::Any => true,
+                    LinuxChildren::PidFd(handle) => handle.matches_child(t),
                     LinuxChildren::Process(tid) => tid == t.tid,
                     LinuxChildren::Group(pgid) => pgid == t.linux_job.pgid,
                 };
@@ -307,6 +310,15 @@ pub(crate) fn linux_wait_child(
                 }
                 if t.state == ThreadState::Terminated {
                     let Some(code) = t.exit_code.filter(|_| changes.exited) else { continue };
+                    // A leader can exit while a worker is still running.
+                    // Even a thread pidfd must leave the process status intact.
+                    if matches!(target, LinuxChildren::PidFd(_))
+                        && super::pidfd::Target::child_still_live(sched, t)
+                    {
+                        found = true;
+                        waiting_for_worker = true;
+                        continue;
+                    }
                     let pid = t.tid;
                     let uid = sched.threads[me]
                         .linux_identity
@@ -355,6 +367,9 @@ pub(crate) fn linux_wait_child(
             current.state.set(ThreadState::Blocked);
             current.context.save_complete = 0;
             super::arm_sleeper(current, backstop);
+            // The leader cannot wake another waiter once it has terminated.
+            // Subscribe to the worker's exit under this same lock.
+            current.awaits_end = waiting_for_worker;
         }
         schedule();
     }
@@ -735,7 +750,11 @@ pub(crate) fn block_unless(wake_at: u32, ready: impl FnOnce(&dyn Fn(u32) -> bool
     if ready(&|tid| sched.find_idx(tid).is_some_and(|i| sched.threads[i].state != ThreadState::Terminated)) {
         return false;
     }
-    let thread = &mut sched.threads[idx];
+    arm_end_wait(&mut sched.threads[idx], cpu_id, wake_at);
+    true
+}
+
+fn arm_end_wait(thread: &mut crate::task::thread::Thread, cpu_id: usize, wake_at: u32) {
     let wake_at = if thread.retirement_requested() {
         crate::arch::hal::timer_current_ticks().wrapping_add(1)
     } else {
@@ -747,7 +766,96 @@ pub(crate) fn block_unless(wake_at: u32, ready: impl FnOnce(&dyn Fn(u32) -> bool
     thread.context.save_complete = 0;
     super::arm_sleeper(thread, wake_at);
     thread.awaits_end = true;
+}
+
+/// Mark the leader before clearing its child TID can wake a joining worker.
+pub(crate) fn begin_linux_leader_exit(code: u32) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(idx) = sched.current_idx(get_cpu_id()) else { return false };
+    let me = &mut sched.threads[idx];
+    if me.pd_shared || !me.abi.is_linux() || me.retirement_requested() {
+        return false;
+    }
+    me.linux_leader_exit = Some(code);
     true
+}
+
+/// Raw SYS_exit affects only the calling thread. Keep the leader available
+/// for status publication until the last worker exits or requests group
+/// retirement. Register under the same lock used by wake_for_end.
+pub(crate) fn finish_linux_leader() {
+    loop {
+        {
+            let mut guard = SCHEDULER.lock();
+            let cpu = get_cpu_id();
+            let Some(sched) = guard.as_mut() else { return };
+            let Some(idx) = sched.current_idx(cpu) else { return };
+            let me = &sched.threads[idx];
+            if me.pd_shared || !me.abi.is_linux() || me.retirement_requested()
+                || me.state != ThreadState::Running || me.page_directory.is_none()
+            {
+                return;
+            }
+            if !sched.threads.iter().any(|t| {
+                t.pd_shared && t.process_serial == me.process_serial
+                    && t.page_directory == me.page_directory && t.state != ThreadState::Terminated
+            }) {
+                return;
+            }
+            arm_end_wait(&mut sched.threads[idx], cpu, wait_backstop_deadline());
+        }
+        schedule();
+    }
+}
+
+fn finishing_helper(child: &crate::task::thread::Thread, parent: u32) -> bool {
+    child.parent_tid == parent && child.unwatched_helper && child.fd_table_released
+        && child.is_user && !child.pd_shared && child.abi == crate::task::abi::AbiPersonality::AnyOs
+        && child.state != ThreadState::Terminated
+}
+
+/// A pipe can reach EOF during descriptor cleanup, before the helper publishes
+/// Terminated. Give only our already exiting helpers time to finish before
+/// the normal child cascade. All children share one deadline.
+pub(super) fn finish_windows_helpers() {
+    if !super::current_thread_abi().is_windows() { return; }
+    use crate::arch::hal::{timer_current_ticks, timer_frequency_hz};
+    let start = timer_current_ticks();
+    let limit = (timer_frequency_hz() as u32 / 10).max(1);
+    loop {
+        {
+            let mut guard = SCHEDULER.lock();
+            let cpu = get_cpu_id();
+            let Some(sched) = guard.as_mut() else { return };
+            let Some(idx) = sched.current_idx(cpu) else { return };
+            let me = &sched.threads[idx];
+            if me.pd_shared || me.state != ThreadState::Running || me.retirement_requested()
+                || !sched.threads.iter().any(|child| finishing_helper(child, me.tid))
+                || timer_current_ticks().wrapping_sub(start) >= limit
+            {
+                return;
+            }
+            arm_end_wait(&mut sched.threads[idx], cpu, start.wrapping_add(limit));
+        }
+        schedule();
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub fn kunit_finishing_helper(ctx: &mut crate::kunit::TestContext) {
+    let mut t = super::kunit_make_pinned_user_thread(ThreadState::Running, 0, 0);
+    t.parent_tid = 123;
+    t.unwatched_helper = true;
+    ctx.expect_true(!finishing_helper(&t, 123), "a working helper still follows the cascade");
+    t.fd_table_released = true;
+    ctx.expect_true(finishing_helper(&t, 123), "native helper closing its pipe");
+    ctx.expect_true(!finishing_helper(&t, 124), "another process owns the helper");
+    t.unwatched_helper = false;
+    ctx.expect_true(!finishing_helper(&t, 123), "ordinary child");
+    t.unwatched_helper = true;
+    t.state.set(ThreadState::Terminated);
+    ctx.expect_true(!finishing_helper(&t, 123), "already finished");
 }
 
 /// Block the current thread until the given PIT tick is reached.
@@ -846,6 +954,11 @@ pub(crate) fn sleep_until_signal_of(set: u64, wake_at: u32) {
 /// `schedule()` and then this function with `None`.
 pub(crate) fn arm_signal_sleep(until: Option<u32>) -> bool {
     arm_sleep(until, 0, None)
+}
+
+/// The same, where one of `set` ends the sleep even if it is blocked.
+pub(crate) fn arm_sleep_with_signals(until: u32, set: u64) -> bool {
+    arm_sleep(Some(until), set, None)
 }
 
 fn arm_sleep(until: Option<u32>, set: u64, exact: Option<u64>) -> bool {

@@ -10,6 +10,7 @@ pub(super) struct Job {
     /// Device to look for among Windows drivers if anyOS has none
     then: Option<install::Target>,
     install: bool,
+    removes: bool,
     tid: u32,
     pipe: u32,
     reply: Vec<u8>,
@@ -19,6 +20,8 @@ impl Job {
     pub(super) fn status(&self) -> &'static str {
         if self.windows.is_some() {
             t("Searching Microsoft Update Catalog…", "Microsoft-Katalog wird durchsucht…")
+        } else if self.removes {
+            t("Removing driver…", "Treiber wird entfernt…")
         } else if self.install {
             t("Installing driver…", "Treiber wird installiert…")
         } else {
@@ -64,6 +67,7 @@ fn windows(state: &State, target: install::Target) {
         windows: Some(target),
         then: None,
         install: false,
+        removes: false,
         tid,
         pipe,
         reply: Vec::new(),
@@ -79,7 +83,16 @@ fn start(state: &State, id: String, pin: Option<&str>, then: Option<install::Tar
         if install {
             process::detach(tid);
         }
-        Job { id, windows: None, then, install, tid, pipe, reply: Vec::new() }
+        Job { id, windows: None, then, install, removes: false, tid, pipe, reply: Vec::new() }
+    });
+}
+/// Install or remove a driver from a folder, see `install`.
+pub(super) fn change(state: &State, order: &str) {
+    let removes = order.starts_with("driver-remove ");
+    spawn(state, &format!("sysupdate {order}"), |tid, pipe| {
+        // Closing the window does not take back what was agreed to.
+        process::detach(tid);
+        Job { id: String::new(), windows: None, then: None, install: true, removes, tid, pipe, reply: Vec::new() }
     });
 }
 fn spawn(state: &State, args: &str, job: impl FnOnce(u32, u32) -> Job) {
@@ -88,7 +101,14 @@ fn spawn(state: &State, args: &str, job: impl FnOnce(u32, u32) -> Job) {
     }
     let pipe = ipc::pipe_create(&format!("drivers-{}", process::getpid()));
     if pipe != 0 && pipe != u32::MAX {
-        let tid = process::spawn_piped("/System/bin/sysupdate", args, pipe);
+        const UPDATER: &str = "/System/bin/sysupdate";
+        // To look for a driver nobody has to agree.
+        let looks = ["sysupdate driver-check ", "sysupdate windows-driver "];
+        let (program, args) = match looks.iter().any(|order| args.starts_with(order)) {
+            true => (UPDATER.into(), args.into()),
+            false => anyos_std::authorization::as_admin(UPDATER, args),
+        };
+        let tid = process::spawn_piped(&program, &args, pipe);
         if tid > 0 && tid < process::STOPPED {
             let mut m = state.borrow_mut();
             m.job = Some(job(tid, pipe));
@@ -128,6 +148,9 @@ fn poll(state: &State) {
     };
     let reply = core::str::from_utf8(&job.reply).unwrap_or("").trim();
     let windows_search = job.windows.is_some();
+    if job.install {
+        install::forget_download();
+    }
     if let (0, Some(folder)) = (exit, reply.strip_prefix("DRIVER FOLDER ")) {
         if let Some(target) = job.windows {
             return install::search(state, folder.into(), target);
@@ -151,8 +174,10 @@ fn poll(state: &State) {
         }
     }
     if exit == 0 && job.install {
-        if let Some(text) = super::drivers::activation_message(reply) {
-            return ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+        if let Some(text) = super::windows::message(reply).or(super::drivers::activation_message(reply)) {
+            ui::MessageBox::show(ui::MessageBoxType::Info, text, None);
+            // The driver reports its state a moment later.
+            return state.borrow_mut().populate(true);
         }
     }
     let (kind, text) = match (exit, reply) {
@@ -177,8 +202,17 @@ fn poll(state: &State) {
                     "Der Microsoft-Katalog ist nicht erreichbar. Bitte die Netzwerkverbindung prüfen.",
                 )
             } else {
-                t("Cannot reach System Update.", "Systemupdate ist nicht erreichbar.")
+                t(
+                    "Check your internet connection and try again.",
+                    "Prüfe deine Internetverbindung und versuche es noch einmal.",
+                )
             })
+        }
+        (anyos_std::authorization::NOT_ALLOWED, _) => {
+            return message(t(
+                "Nothing was changed. An administrator has to agree.",
+                "Es wurde nichts geändert. Ein Administrator muss zustimmen.",
+            ))
         }
         (_, "UPDATE ERROR admin") => {
             return message(t(
@@ -196,6 +230,24 @@ fn poll(state: &State) {
             return message(t(
                 "Device status changed. Refresh and retry.",
                 "Gerätestatus geändert. Bitte aktualisieren.",
+            ))
+        }
+        (_, "UPDATE ERROR busy") => {
+            return message(t(
+                "Another driver is being installed or searched for. Try again in a moment.",
+                "Gerade wird ein anderer Treiber installiert oder gesucht. Bitte gleich noch einmal versuchen.",
+            ))
+        }
+        (_, "UPDATE ERROR storage") if job.removes => {
+            return message(t(
+                "The driver could not be removed completely. Restart anyOS and try again.",
+                "Der Treiber konnte nicht vollständig entfernt werden. Bitte anyOS neu starten und noch einmal versuchen.",
+            ))
+        }
+        (_, "UPDATE ERROR storage") => {
+            return message(t(
+                "The driver could not be saved. Check the free disk space.",
+                "Der Treiber konnte nicht gespeichert werden. Bitte den freien Speicherplatz prüfen.",
             ))
         }
         _ => return message(t("Driver update failed.", "Treiberupdate fehlgeschlagen.")),
@@ -216,22 +268,14 @@ fn confirm(state: &State, id: String, pin: String, size: u32) {
     place(&title, 20, 16, 428, 30);
     win.add(&title);
     let desc = label(13, false);
-    desc.set_text(if process::getuid() != 0 {
-        t(
-            "Sign in as an administrator to install.",
-            "Zur Installation als Administrator anmelden.",
-        )
-    } else {
-        t(
-            "Activates on all compatible devices when possible.",
-            "Wird auf passenden Geräten möglichst sofort aktiviert.",
-        )
-    });
+    desc.set_text(t(
+        "Activates on all compatible devices when possible.",
+        "Wird auf passenden Geräten möglichst sofort aktiviert.",
+    ));
     place(&desc, 20, 54, 428, 26);
     win.add(&desc);
     let cancel = ui::Button::new(t("Cancel", "Abbrechen"));
     let ok = ui::Button::new(t("Install", "Installieren"));
-    ok.set_enabled(process::getuid() == 0);
     place(&cancel, 196, 108, 116, 32);
     place(&ok, 322, 108, 126, 32);
     win.add(&cancel);

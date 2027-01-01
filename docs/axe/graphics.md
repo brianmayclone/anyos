@@ -6,8 +6,18 @@ There are two Vulkan drivers, and every app takes one when it starts
 
 - **Venus**, when the kernel offers a graphics card. It hands the work to the shared
   [graphics interface](../graphics-api.md) of anyOS and knows no card itself.
-- **Lavapipe** otherwise. It computes every picture on the processor. The graphics service of
-  anyOS would do the same with more work, so apps do not start it.
+  The kernel can also offer a card through a graphics service that runs a
+  Windows Vulkan driver. Both the Android startup check and the Venus driver
+  ask for a card only (`CAPS` with `ONLY_A_CARD`).
+- **Lavapipe** otherwise. It computes every picture on the processor inside
+  the app. The kernel may start the Windows graphics service to identify the
+  device. If the driver reports just one device and it is a CPU, Android
+  draws locally. This check needs a kernel and service that both understand
+  the CPU flag. It leaves drivers with several devices unchanged.
+
+The choice applies to both APIs in the process. A failure during the
+initial check selects local Lavapipe. If the card disappears after that
+choice, AXE cannot move an existing Vulkan instance to Lavapipe.
 
 They come from Mesa: lavapipe from 25.0.7, and Venus from 25.1.9 because it passes ray
 tracing on. `scripts/build_axe_lavapipe.py` builds both.

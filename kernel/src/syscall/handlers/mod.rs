@@ -6,18 +6,20 @@
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod capture;
+pub(crate) mod commands;
 mod debug;
 pub(crate) mod accounts;
 pub(crate) mod print;
 pub(crate) mod authorization;
 mod device;
 mod disk;
-mod display;
+pub(crate) mod display;
 pub(crate) mod driver_visit;
 mod filesystem;
 pub(crate) mod helpers;
-mod io;
+pub(crate) mod io;
 mod ipc;
+mod last_sync;
 #[cfg(target_arch = "x86_64")]
 mod monitor;
 pub(crate) mod net;
@@ -98,9 +100,14 @@ pub(crate) fn release_screen(pd: u64) {
 /// Lock-free: reads CR3 directly instead of acquiring the SCHEDULER lock.
 /// This is critical because the render thread calls GPU commands at 60Hz
 /// and each call checks is_compositor() — lock contention would be severe.
-pub(super) fn is_compositor() -> bool {
+pub(crate) fn is_compositor() -> bool {
     let comp_pd = COMPOSITOR_PD.load(Ordering::Relaxed);
     comp_pd != 0 && current_space() == comp_pd
+}
+
+/// Somebody draws the desktop.
+pub(crate) fn has_compositor() -> bool {
+    COMPOSITOR_PD.load(Ordering::Relaxed) != 0
 }
 
 /// The address space of the caller, without the scheduler's lock.

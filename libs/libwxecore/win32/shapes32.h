@@ -39,6 +39,10 @@ int WIN(GetClipRgn, 8) GetClipRgn(u32 dc, u32 region) {
     if (!d->clipped) return 0;
     return SetRectRgn(region, d->clip.left, d->clip.top, d->clip.right, d->clip.bottom) ? 1 : -1;
 }
+typedef u32 Handle;
+#define SHAPE(name, bytes) WIN(name, bytes) name
+#define REGION_TAKES(id, list, n) (lookup_region(id)->parts = (list), lookup_region(id)->count = (n))
+#include "../region_shapes.h"
 int WIN(IntersectClipRect, 20) IntersectClipRect(u32 dc, int l, int t, int r, int b) {
     Context *d = context(dc);
     if (!d) return 0;

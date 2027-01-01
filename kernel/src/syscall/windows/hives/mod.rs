@@ -6,6 +6,7 @@
 //! by the path that libwxecore builds, and each call checks who asks.
 mod disk;
 mod frames;
+mod grants;
 mod import;
 mod merge;
 #[cfg(feature = "kunit")]
@@ -80,6 +81,15 @@ impl Owner {
             Self::User(_) => return manages,
         };
         manages || check_permission(owner, group, encode_mode(0o755, false), if writes { PERM_MODIFY } else { PERM_READ })
+    }
+    /// Whether the access lists of this file count for the caller: a user of
+    /// this computer without the limits of a sandbox
+    fn listed(self) -> bool {
+        let (uid, _, limits) = scheduler::current_thread_credentials();
+        self.lists_serve(uid, !limits.is_none()) && self.permits(false)
+    }
+    fn lists_serve(self, uid: u16, sandboxed: bool) -> bool {
+        self == Self::Machine && uid >= 1000 && !sandboxed
     }
 }
 
@@ -215,11 +225,15 @@ fn serve(at: u64) -> Result<u64, u32> {
             _ => Err(5),
         };
     }
-    let (owner, path) = place(&call.path)?;
-    let path = path.as_bytes();
+    let (owner, name) = place(&call.path)?;
+    let path = name.as_bytes();
     let writes = matches!(call.op, PUT | MAKE | REMOVE | MOVE | RENEW);
     if !owner.permits(writes) {
-        return Err(5);
+        // An access list can open a key of the machine to its users.
+        if !matches!(call.op, PUT | MAKE | REMOVE) || !owner.listed() {
+            return Err(5);
+        }
+        grants::allow(&*writer::disk(owner)?, call.op, &name, call.data[0].1.saturating_add(call.data[1].1))?;
     }
     if call.op == VOLATILE {
         return if super::registry::present(&call.path) { Ok(0) } else { Err(2) };
@@ -301,6 +315,30 @@ fn serve(at: u64) -> Result<u64, u32> {
         }
         _ => Err(87),
     }
+}
+/// Type and data of a value of the machine, for the kernel itself. The caller
+/// has to be somebody who may read it.
+pub(super) fn machine_value(path: &str) -> Result<Option<(u32, Vec<u8>)>, u32> {
+    const MOST: usize = 16384;
+    if !Owner::Machine.permits(false) {
+        return Err(5);
+    }
+    let (owner, path) = place(path)?;
+    if owner != Owner::Machine {
+        return Err(5);
+    }
+    let disk = writer::disk(owner)?;
+    let mut out = alloc::vec![0; MOST];
+    let size = match disk.read(|h| h.read(path.as_bytes(), 0, &mut out)) {
+        Err(2 | 3) => return Ok(None),
+        size => size?,
+    };
+    if !(4..=MOST).contains(&size) {
+        return Err(13);
+    }
+    out.truncate(size);
+    let data = out.split_off(4);
+    Ok(Some((u32::from_le_bytes([out[0], out[1], out[2], out[3]]), data)))
 }
 /// For programs of Windows
 pub(super) fn dispatch(at: u64) -> u64 {

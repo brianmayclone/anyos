@@ -92,6 +92,7 @@ python3 scripts/vm-live/server.py --port 18792 --proxy-authority host.example.ts
 ```
 
 `chat.py` reads the end of the transcripts below `~/.claude/projects` and
+`~/Development/claude-zwei/projects` for the same checkout and worktrees. It
 follows them. It never writes to them, and nobody can talk to a session through
 the page. Commands, their output and the messages of the user are left out.
 Known forms of keys and the values of the files named with `--private` are
@@ -101,11 +102,16 @@ listener behind a proxy that knows its visitors, such as Tailscale Serve. A
 listener for the local network has no sign-in. Give it the address of the
 other one with `--chat-link`, then its second tab leads there.
 
-The ring at the top shows how much of the weekly Claude limit is used, tap it
-for the rest. `codex_talk.py` does the same for the Codex sessions below `~/.codex`.
-The small mark at a picture tells whether Claude or Codex works there. The page has
-a ring for each of them. `usage.py` asks the local Codex service, and it asks `claude -p /usage` every five minutes while
-somebody looks at the chat. That costs nothing and starts no conversation.
+The ring shows the average weekly usage of all accounts, with an arc in the
+color of each. Tap it for every account, reset times, other limits and assignments. The weekly comparison uses Claude and Codex. A third Claude account in `~/Development/claude-drei` appears as soon as it is signed in. Claude 2 has
+its own arc, a numbered star and a separate group for entries with
+`"team": "claude2"` in `balance.json`. Its transcript IDs are separate.
+If two transcripts have the same terminal ID, answer in Claude directly.
+
+While somebody views the chat, `usage.py` checks the local Codex service
+and runs `claude -p /usage` every five minutes. A separate command sets
+`CLAUDE_CONFIG_DIR` to `~/Development/claude-zwei`. Its arc stays hidden
+when that directory or sign-in is missing. Only the CLI handles sign-in.
 
 On phones and tablets the sun button keeps the screen on. It is off until
 somebody taps it, works only over HTTPS, and ends when the page is hidden.
@@ -132,6 +138,10 @@ the page itself, and from the visitor who chose the PIN. This keeps an agent
 from answering by calling the server. It is no wall against a program that runs
 as the same user and wants to cheat, because such a program can reach tmux too.
 Delete the file to choose a new PIN.
+
+A visitor with another Tailscale account than the owner of the PIN is a guest: the page shows the same
+machines and messages without open questions and without any button that orders something, and the server refuses every
+POST. Sharing the machine in Tailscale shares all its ports, so limit guests to port 8446 in the access rules.
 
 ## Ordering a release
 
@@ -209,3 +219,14 @@ The round button writes to the session that leads the agents (`--releases`), typ
 text, or the second manager leads at the moment, that one gets the message through the post of `scripts/team`. Like every
 answer it needs the PIN. *Speak* uses the dictation of the browser, which may send the sound to the maker of the browser
 (Apple or Google). Only the text reaches this server, after *Send*. An unsent text stays in the browser.
+
+## Reports of the managers
+
+The button above the pen offers three orders with one tap: the current status, a view of the
+stability, and waking the agents. Each needs the PIN and goes to the leading manager as a fixed
+text from `tasks.py`. The manager files the answer, and the page shows it under the button:
+
+    python3 scripts/vm-live/tasks.py status < report.json
+
+The fields are described at the top of `tasks.py`. An order without a report can be repeated
+after 15 minutes. Reports stay in `~/.local/state/anyos-team/reports`, not in the repository.

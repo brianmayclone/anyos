@@ -33,10 +33,11 @@ struct PropertyMap {
 struct CostEntry {
     uint64_t bytes;
     unsigned directory, level, condition, selected;
+    unsigned costed_level, conditioned; // after the Condition table, and whether a row of it held
     int feature;
 };
 struct CostPlan {
-    unsigned count, files_ready, finished;
+    unsigned count, files_ready, finished, flat_features;
     struct CostEntry entries[];
 };
 struct Session {
@@ -162,11 +163,57 @@ static unsigned open_session(struct Database *db, unsigned *out) {
     return finish(status);
 }
 
-IMPORT unsigned GetFullPathNameW(const Unit *, unsigned, Unit *, Unit **);
+// The session owns the path from here on.
+static unsigned take_source(unsigned handle, Unit *path, unsigned *out) {
+    if (!path) {
+        MsiCloseHandle(handle);
+        return NO_MEMORY;
+    }
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    if (!s)
+        discard(path);
+    else
+        s->session->props->source_file = path;
+    *out = handle;
+    return finish(s ? 0 : BAD_HANDLE);
+}
+
+// "#n" names the package of the open database with the handle n.
+static unsigned open_shared_package(const Unit *digits, unsigned *out) {
+    unsigned handle = 0;
+    for (; *digits >= '0' && *digits <= '9'; ++digits) {
+        if (handle > (UINT32_MAX - 9) / 10)
+            return BAD_HANDLE;
+        handle = handle * 10 + *digits - '0';
+    }
+    if (*digits)
+        return INVALID;
+    lock_slots();
+    struct Slot *s = lookup(handle, DATABASE);
+    struct Database *db = s ? s->db : NULL;
+    if (!db)
+        return finish(BAD_HANDLE);
+    ++db->refs;
+    finish(0);
+    unsigned status = open_decoded_session(db, &handle);
+    // The package of a running installation has no file of its own here.
+    const int named = !status && db->path;
+    Unit *path = named ? absolute_path(db->path) : NULL;
+    if (!status && !named)
+        *out = handle;
+    lock_slots();
+    release_db(db);
+    finish(0);
+    return named ? take_source(handle, path, out) : status;
+}
+
 unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     if (!out || !file || !*file)
         return INVALID;
     *out = 0;
+    if (*file == '#')
+        return open_shared_package(file + 1, out);
     struct Database *db;
     unsigned result = load_storage(file, &db);
     if (result)
@@ -175,22 +222,12 @@ unsigned API MsiOpenPackageW(const Unit *file, unsigned *out) {
     result = open_session(db, &handle);
     if (result)
         return result;
-    // Keep a private absolute path. Later working-directory or property
-    // changes must not redirect a source availability check.
-    Unit *path = allocate(32768 * sizeof(Unit));
-    if (!path) {
-        MsiCloseHandle(handle);
-        return NO_MEMORY;
-    }
-    unsigned n = GetFullPathNameW(file, 32768, path, NULL);
-    lock_slots();
-    struct Slot *s = lookup(handle, SESSION);
-    if (!s || !n || n >= 32768)
-        discard(path);
-    else
-        s->session->props->source_file = path;
-    *out = handle;
-    return finish(s ? 0 : BAD_HANDLE);
+    return take_source(handle, absolute_path(file), out);
+}
+
+// The state of the computer changes nothing about opening a package here.
+unsigned API MsiOpenPackageExW(const Unit *file, unsigned options, unsigned *out) {
+    return options > 1 ? INVALID : MsiOpenPackageW(file, out);
 }
 
 unsigned API MsiGetActiveDatabase(unsigned handle) {
@@ -285,6 +322,9 @@ static int same_property(const Unit *a, const Unit *b) {
     return *a == *b;
 }
 
+#ifdef _M_IX86
+extern unsigned wxe_call(unsigned, unsigned, unsigned, unsigned, unsigned);
+#endif
 #include "folder_paths.h"
 
 // Match the logical directories used by MSI costing, without creating
@@ -297,8 +337,8 @@ static const struct {
     {L"ProgramFilesFolder", 42}, {L"ProgramFiles64Folder", 38},
     {L"CommonFilesFolder", 44}, {L"CommonFiles64Folder", 43},
     {L"CommonAppDataFolder", 35}, {L"AppDataFolder", 26}, {L"LocalAppDataFolder", 28},
-    {L"DesktopFolder", 16}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
-    {L"ProgramMenuFolder", 2}, {L"StartMenuFolder", 11}
+    {L"DesktopFolder", 25}, {L"PersonalFolder", 5}, {L"FontsFolder", 20},
+    {L"ProgramMenuFolder", 23}, {L"StartMenuFolder", 22}
 };
 // The family of the processor in decimal digits.
 static const Unit *processor_level(Unit *text) {
@@ -321,7 +361,8 @@ static const Unit *standard_property(const Unit *name, Unit *dir) {
     for (unsigned i = 0; i < sizeof property_folders / sizeof property_folders[0]; ++i) {
         if (!same_property(name, property_folders[i].name))
             continue;
-        const Unit *path = native_folder_path(property_folders[i].folder);
+        Unit own[260];
+        const Unit *path = own_path(native_folder_path(property_folders[i].folder), own);
         unsigned n = 0;
         while (path && path[n] && n < 258) {
             dir[n] = path[n];

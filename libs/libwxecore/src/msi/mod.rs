@@ -3,11 +3,13 @@ use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use compound::{long, word, Streams};
 mod appsearch;
 mod assembly;
+mod component;
 mod compound;
 mod deferred;
 mod duplicate;
 mod environment;
 mod folders;
+pub use folders::use_profile;
 mod font;
 mod installshield;
 mod lifecycle;
@@ -15,14 +17,29 @@ mod media;
 mod metadata;
 mod native_image;
 mod options;
+mod pe_checksum;
+#[cfg(test)]
+mod pe_checksum_tests;
+mod platform;
+#[cfg(test)]
+mod platform_tests;
 mod properties;
 mod registry;
+mod related;
+#[cfg(test)]
+mod preflight_tests;
 mod resources;
+#[cfg(test)]
+mod sample;
+mod cleanup;
+mod ini;
 mod schedule;
 mod selfreg;
 mod sequence;
+mod session;
 mod shortcut;
 mod signature;
+mod store;
 mod tables;
 mod type_libraries;
 pub(crate) mod versioning;
@@ -84,7 +101,7 @@ fn table_width(db: &Streams, pool: &[&str], name: &str) -> Option<usize> {
             }
         }
         width += match kind & 0x8ff {
-            2 => 2,
+            1 | 2 => 2,
             4 => 4,
             _ if kind & 0x800 != 0 => 2,
             _ => return None,
@@ -129,6 +146,10 @@ pub(crate) mod scratch;
 pub(crate) mod sha256;
 #[cfg(not(feature = "host"))]
 pub(crate) mod query;
+#[cfg(any(test, not(feature = "host")))]
+mod class_receipt;
+#[cfg(not(feature = "host"))]
+mod live;
 #[cfg(not(feature = "host"))]
 pub(crate) mod worker;
 #[cfg(not(any(feature = "host", test)))]
@@ -139,9 +160,16 @@ pub struct Package<T = Vec<u8>> {
     selfreg: Vec<String>,
     readonly: Vec<String>,
     fonts: Vec<font::Font>,
+    /// Services that a removal stops, and those that the installation starts.
     services: Vec<String>,
+    started: Vec<String>,
+    /// Older entries of the registry and changes of INI files.
+    obsolete: Vec<cleanup::Obsolete>,
+    ini: Vec<ini::Change>,
     script: Vec<deferred::Action>,
     registry: Vec<registry::Value>,
+    /// The ones among them that a removal leaves behind.
+    lasting: Vec<registry::Value>,
     pub name: String,
     pub code: String,
     pub features: Vec<(String, bool)>,
@@ -154,6 +182,8 @@ pub struct Package<T = Vec<u8>> {
     pub scope: Option<String>,
     /// Registry rows of package actions, kept for repair and removal.
     rows: Vec<registry::Row>,
+    /// Properties that a removal needs to find the same components again.
+    kept: BTreeMap<String, String>,
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
@@ -386,6 +416,9 @@ pub fn verify_payload(input: &[u8]) -> Option<(usize, usize, usize)> {
         if long(t, 6 * rows + 4 * i)? ^ 0x80000000 != bytes.len() {
             return None;
         }
+        if word(t, 14 * rows + 2 * i)? & pe_checksum::CHECKSUM != 0 {
+            bytes.verify_image()?;
+        }
         if let Some(hash) = hashes.remove(id) {
             if !matches_file_hash(bytes.len(), anyos_std::crypto::md5(&bytes), hash) {
                 return None;
@@ -556,6 +589,8 @@ fn string_bytes(text: &str) -> Vec<u8> {
 // Component attributes that affect key paths and registry view.
 const REG_KEY: usize = 4;
 const SHARED_DLL: usize = 8;
+/// A removal leaves the values of such a component behind.
+const PERMANENT: usize = 16;
 const TRANSITIVE: usize = 64;
 /// An existing key file is kept. The transaction replaces only older versions
 /// of a file, see versioning.rs, so this makes no difference for others.
@@ -645,15 +680,16 @@ fn targets<'a>(
         // during fresh costing and verified again on receipt replay.
         if id != costed_id
             || id.is_empty()
-            || (active && flags & !(REG_KEY | SHARED_DLL | TRANSITIVE | NEVER_OVERWRITE | WIN64 | PATCHES_ONLY) != 0)
+            || (active && flags & !(REG_KEY | SHARED_DLL | PERMANENT | TRANSITIVE | NEVER_OVERWRITE | WIN64 | PATCHES_ONLY) != 0)
         {
             return None;
         }
         let key = text(comp, 2 * (5 * count + r))?;
-        if flags & REG_KEY != 0 && (key.is_empty() || flags & SHARED_DLL != 0)
-        {
+        if (flags & REG_KEY != 0 && key.is_empty()) || (active && flags & (PERMANENT | REG_KEY) == PERMANENT) {
             return None;
         }
+        // Only a file has a count of the products that share it.
+        let flags = if flags & REG_KEY != 0 { flags & !SHARED_DLL } else { flags };
         let dir = text(comp, 2 * (2 * count + r))?;
         paths.insert(id, (resolve(dir, &mut root)?, key, active, flags));
     }
@@ -696,6 +732,10 @@ trait Content: Clone {
     fn len(&self) -> usize;
     fn read_at(&self, at: usize, out: &mut [u8]) -> Option<()>;
     fn digest(&self) -> Option<[u8; 16]>;
+
+    fn verify_image(&self) -> Option<()> {
+        pe_checksum::verify(self)
+    }
 
     /// All bytes. "path" is the place on the drive of a file without a source
     /// of its own, which is the case for an installed product.
@@ -788,14 +828,16 @@ fn plan_with<T: Content>(
                     | "!_StringPool"
                     | "!Property" | "!Shortcut" | "!RemoveFile"
                     | "!Icon" | "!ModuleComponents" | "!ModuleSignature"
-                    | "!Directory"
-                    | "!DuplicateFile"
+                    | "!ModuleInstallExecuteSequence" | "!ModuleInstallUISequence"
+                    | "!Directory" | "!DuplicateFile"
                     // Presentation tables do not participate in the execute sequence.
                     | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
                     | "!CheckBox" | "!ComboBox" | "!ListBox" | "!ListView" | "!Billboard"
                     // Notes of the authoring tool without an effect at run time.
                     | "!ISCustomActionReference" | "!ISDFLInfo" | "!FileSaid"
                     | "!InitializationSequence" | "!SxsMsmGenComponents"
+                    // Texts for the setup program and the signers of later patches.
+                    | "!FeatureExtensionData" | "!MsiPatchCertificate"
                     // Hints for the taskbar of Windows. The shortcut works without them.
                     | "!MsiShortcutProperty"
                     // Dependencies of merged modules and hints for file protection.
@@ -811,15 +853,15 @@ fn plan_with<T: Content>(
                     | "!Wix4SecureObject"
                     | "!LockPermissions"
                     | "!CustomAction"
-                    | "!Registry"
+                    | "!Registry" | "!RemoveRegistry" | "!IniFile" | "!RemoveIniFile"
                     | "!Environment"
                     | "!Class"
-                    | "!ProgId"
+                    | "!ProgId" | "!Extension" | "!Verb" | "!MIME"
                     | "!AppId"
                     | "!TypeLib"
                     | "!_Validation"
                     | "!Error"
-                    | "!RegLocator"
+                    | "!RegLocator" | "!IniLocator"
                     | "!DrLocator"
                     | "!CompLocator"
                     | "!Signature"
@@ -842,6 +884,8 @@ fn plan_with<T: Content>(
                     | "!InstallExecuteSequence"
             )
         {
+            #[cfg(feature = "msi-snapshot-trace")]
+            tables::trace_rejection(key, value.len());
             return None;
         }
     }
@@ -869,6 +913,10 @@ fn plan_with<T: Content>(
     let fileless = db.get("!File").is_none_or(|t| t.is_empty());
     let mut duplicate_files = false;
     let mut install_services = false;
+    let mut start_services = false;
+    let (mut write_ini, mut remove_ini) = (false, false);
+    let (mut register_extension, mut unregister_extension) = (false, false);
+    let (mut register_mime, mut unregister_mime) = (false, false);
     let (mut configure_services, mut register_fonts) = (false, false);
     let mut finalized = false;
     let mut create_folders = false;
@@ -881,10 +929,16 @@ fn plan_with<T: Content>(
     let (mut register_progid, mut unregister_progid) = (false, false);
     let (mut register_types, mut unregister_types) = (false, false);
     let (mut write_environment, mut remove_environment) = (false, false);
-    let steps = sequence::steps(db, &pool, &preview.assignments)?;
+    let steps = if options.session {
+        // A live session has already chosen an order.
+        sequence::ordered_steps(db, &pool)?
+    } else {
+        sequence::transaction_steps(db, &pool, &preview.assignments, &preview.inactive_deferred)?
+    };
     let modules = selfreg::rows(db, &pool, &steps)?;
     let mut module_paths = BTreeMap::new();
     let mut protected = Vec::new();
+    let mut states = None;
     for step in steps {
         if step.order < 0 && options.immediate && preview.handled_actions.contains(&step.name) {
             // Terminal Type 1 callbacks are dispatched once by the live PE host.
@@ -923,11 +977,19 @@ fn plan_with<T: Content>(
         {
             continue;
         }
+        let mut decided = false;
+        if options.session && !custom_action && step.order > 0 && !step.condition.trim().is_empty() {
+            let states = states.get_or_insert_with(|| session::States::new(&preview));
+            if !session::holds(db, &pool, options, states, step.condition)? {
+                continue;
+            }
+            decided = true;
+        }
         // The preflight table allowlist excludes
         // all other unsupported data tables. Costing verifies InstallFiles
         // and ResolveSource conditions. The private assembly index follows
         // package ownership even when there is no Fusion unpublish job.
-        let checked = matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
+        let checked = decided || matches!(step.name, "SelfUnregModules" | "InstallFiles" | "ResolveSource")
             || (matches!(step.name, "StopServices" | "DeleteServices" | "InstallServices" | "StartServices"
                     | "MsiConfigureServices")
                 && sequence::version_only(step.condition)
@@ -955,6 +1017,9 @@ fn plan_with<T: Content>(
             "RemoveRegistryValues" if !publish => unpublish = true,
             "DuplicateFiles" if after && !duplicate_files => duplicate_files = true,
             "InstallServices" if after && !install_services => install_services = true,
+            "RemoveIniValues" if finalized && !install => remove_ini = true,
+            "WriteIniValues" if after => write_ini = true,
+            "StartServices" if install_services => start_services = true,
             "MsiConfigureServices" if install_services => configure_services = true,
             "RegisterFonts" if after => register_fonts = true,
             "WriteRegistryValues" if after => publish = true,
@@ -963,6 +1028,10 @@ fn plan_with<T: Content>(
             "RegisterClassInfo" if after => register_class = true,
             "UnregisterClassInfo" if !install => unregister_class = true,
             "RegisterProgIdInfo" if after => register_progid = true,
+            "RegisterExtensionInfo" if after => register_extension = true,
+            "UnregisterExtensionInfo" if !install => unregister_extension = true,
+            "RegisterMIMEInfo" if after => register_mime = true,
+            "UnregisterMIMEInfo" if !install => unregister_mime = true,
             "UnregisterProgIdInfo" if !install => unregister_progid = true,
             // Costing has evaluated the LaunchCondition table. The caller has
             // looked for the products of an Upgrade table.
@@ -1012,6 +1081,11 @@ fn plan_with<T: Content>(
         .into_iter()
         .map(|(id, active)| Some((id, active?)))
         .collect::<Option<BTreeMap<_, _>>>()?;
+    let kept = if options.session && !options.replay {
+        session::kept(db, &pool, options)?
+    } else {
+        options.kept.clone()
+    };
     // Removal has only the receipt's feature list. Never install a
     // component set that cannot be reproduced from that list.
     if !options.values.is_empty() || selection.len() > 1 {
@@ -1019,6 +1093,9 @@ fn plan_with<T: Content>(
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
         replay.cost_action = options.cost_action.clone();
+        replay.session = options.session;
+        replay.kept = kept.clone();
+        replay.late_location = options.late_location.clone();
         replay.script_actions = options.script_actions.clone();
         replay.scheduled = options.scheduled.clone();
         replay.rows = options.rows.clone();
@@ -1047,7 +1124,7 @@ fn plan_with<T: Content>(
             replay.values.insert((*id).into(), alloc::format!("C:\\{}", path.replace('/', "\\")));
         }
         let replayed = sequence::cost(db, &replay, true)?;
-        if replayed.aliases != preview.aliases
+        if !sequence::same_inactive(&preview.inactive_deferred, &replayed.inactive_deferred) || replayed.aliases != preview.aliases
             || replayed.overrides != preview.overrides
             || replayed.components != preview.components
             || replayed.advertised != preview.advertised
@@ -1067,6 +1144,8 @@ fn plan_with<T: Content>(
     let media = media::table(db, &pool)?;
     signature::cabinets(db, &pool)?;
     let shortcuts = filled("!Shortcut");
+    // Icons have their place outside of the program folder, like shortcuts.
+    let class_icons = filled("!ProgId") && filled("!Icon");
     if (shortcuts && !create_shortcuts) || (filled("!RemoveFile") && !remove_files) {
         return None;
     }
@@ -1074,11 +1153,12 @@ fn plan_with<T: Content>(
     if filled("!MsiAssembly") {
         stores = assembly::stores(db, &pool)?;
     }
-    let single = if stores.is_empty() && preview.overrides.is_empty() && !shortcuts && !media::external(&media) {
+    let single = if stores.is_empty() && preview.overrides.is_empty() && !shortcuts && !class_icons && !media::external(&media) {
         targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, false)
     } else {
         None
-    };
+    }
+    .filter(|(directory, _, _)| !options.registry || !options.taken.holds(directory));
     let (directory, paths, folders, multi_root) = if let Some((directory, paths, folders)) = single {
         (directory, paths, folders, false)
     } else {
@@ -1093,9 +1173,18 @@ fn plan_with<T: Content>(
     if registry_rows && (!options.registry || !publish || !unpublish) {
         return None;
     }
+    // Rows of either table without the action for it would be left out silently.
+    let inis = filled("!IniFile") || filled("!RemoveIniFile");
+    let old_entries = filled("!RemoveRegistry");
+    if (inis && !(options.registry && write_ini && remove_ini)) || (old_entries && !(options.registry && unpublish)) {
+        return None;
+    }
     let classes = db.get("!Class").is_some_and(|t| !t.is_empty());
     let progids = db.get("!ProgId").is_some_and(|t| !t.is_empty());
+    let extensions = filled("!Extension");
     if (classes && !(options.registry && register_class && unregister_class))
+        || (extensions && !(options.registry && register_extension && unregister_extension))
+        || (filled("!MIME") && !(register_mime && unregister_mime))
         || (progids && !(options.registry && register_progid && unregister_progid))
     {
         return None;
@@ -1141,9 +1230,13 @@ fn plan_with<T: Content>(
     let table = db.get("!File").map_or(&[][..], |t| &t[..]);
     let sequences = media::sequences(db, &pool)?;
     let rows = sequences.len();
-    if data.len() != rows || media.last().map_or(0, |m| m.last) < rows {
+    if data.len() > rows || media.last().map_or(0, |m| m.last) < rows {
         return None;
     }
+    let listed = (0..rows).map(|r| {
+        Some((text(table, 2 * r)?, paths.get(text(table, 2 * rows + 2 * r)?)?.2))
+    }).collect::<Option<Vec<_>>>()?;
+    media::complete(&listed, &data)?;
     let mut hashes = file_hashes(db, &pool, rows)?;
     let require_hash = !hashes.is_empty();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -1169,16 +1262,19 @@ fn plan_with<T: Content>(
             alloc::format!("{subdir}/{file}")
         };
         let attributes = word(table, 14 * rows + 2 * r)?;
-        // Vital, checksum and the two compression bits need no action here.
-        // The Media table already determines where each payload comes from.
-        let attributes = if attributes == 0 { 0 } else { (attributes ^ 0x8000) & !0x6600 };
-        let readonly = attributes == 1 && options.registry && options.deferred;
+        let attributes = if attributes == 0 { 0 } else { attributes ^ 0x8000 };
+        // Media determines compression. Check flagged embedded files below.
+        let other = attributes & !(0x6200 | pe_checksum::CHECKSUM);
+        let readonly = other == 1 && options.registry && options.deferred;
         if path.len() > 220
-            || (!readonly && attributes != 0)
+            || (!readonly && other != 0)
         {
             return None;
         }
-        let bytes = data.remove(id)?;
+        let Some(bytes) = data.remove(id) else {
+            hashes.remove(id); // of a part that stays out, see media::complete
+            continue;
+        };
         if long(table, 6 * rows + 4 * r)? ^ 0x80000000 != bytes.len() {
             return None;
         }
@@ -1186,12 +1282,18 @@ fn plan_with<T: Content>(
             if !matches_file_hash(bytes.len(), bytes.digest()?, hash) {
                 return None;
             }
-        } else if require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
+        } else if *active && require_hash && text(table, 10 * rows + 2 * r)?.is_empty() {
             return None;
         }
+        if *active && flags & PERMANENT != 0 {
+            return None; // Nothing could tell such a file from the others later.
+        }
         if *active {
+            if attributes & pe_checksum::CHECKSUM != 0 {
+                bytes.verify_image()?;
+            }
             type_libraries::read(&mut libraries, id, &path, &bytes)?;
-            if readonly || fonts || shortcuts || !libraries.is_empty() || !modules.is_empty() || registry_rows || classes || assemblies || install_services || flags & SHARED_DLL != 0 {
+            if readonly || fonts || shortcuts || !libraries.is_empty() || !modules.is_empty() || registry_rows || inis || old_entries || classes || extensions || assemblies || install_services || flags & SHARED_DLL != 0 {
                 let target = if multi_root {
                     alloc::format!(r"C:\{}", path.replace('/', "\\"))
                 } else {
@@ -1255,7 +1357,7 @@ fn plan_with<T: Content>(
     select_architecture(&mut files, &versions)?;
     let mut directories = BTreeMap::new();
     let mut component_dirs = BTreeMap::new();
-    if registry_rows || shortcuts || !libraries.is_empty() {
+    if registry_rows || shortcuts || inis || old_entries || !libraries.is_empty() {
         let table = db.get("!Directory")?;
         let n = table.len() / 6;
         let mut tree = BTreeMap::new();
@@ -1288,12 +1390,6 @@ fn plan_with<T: Content>(
             }
         }
     }
-    let generated = if shortcuts {
-        let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
-        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken)?
-    } else {
-        Vec::new()
-    };
     let scope = options.get("ALLUSERS");
     let all_users = match scope.or(prop("ALLUSERS")) {
         Some("") => None,
@@ -1307,6 +1403,15 @@ fn plan_with<T: Content>(
         }
         value => value,
     };
+    let mut versions = versioning::rules(&versioned);
+    let mut generated = if shortcuts {
+        let taken = files.iter().map(|(path, _)| path.to_ascii_lowercase()).collect();
+        shortcut::plan(db, &pool, code, &paths, &installed, &directories, &component_dirs, taken,
+            all_users.is_some(), &mut versions)?
+    } else {
+        Vec::new()
+    };
+    shortcut::class_icons(db, &pool, code, all_users.is_some(), &mut generated)?;
     // Registry rows may also name properties of the package.
     let mut names = directories.clone();
     for (key, value) in properties::fixed(db, &pool, options)? {
@@ -1329,6 +1434,7 @@ fn plan_with<T: Content>(
         db,
         &pool,
         &options.rows,
+        code,
         all_users,
         &paths,
         &names,
@@ -1336,11 +1442,20 @@ fn plan_with<T: Content>(
         &named_files,
         &selection,
     )?;
+    let mut lasting = paths.clone();
+    lasting.values_mut().for_each(|(_, _, active, flags)| *active &= *flags & PERMANENT != 0);
+    let lasting = if lasting.values().any(|(_, _, active, _)| *active) {
+        registry::plan(db, &pool, &options.rows, code, all_users, &lasting, &names, &component_dirs, &named_files, &selection)?
+    } else {
+        Vec::new()
+    };
     environment::plan(db, &pool, &paths, &names, &component_dirs, &named_files, &mut registry)?;
     type_libraries::publish(&libraries, all_users, &paths, &directories, &installed, &selection, &mut registry)?;
-    registry.extend(resources::services(db, &pool, &paths, &installed,
+    registry.extend(resources::services(db, &pool, &paths, &installed, options,
         install_services && options.registry && all_users == Some("1") && sequence::privileged(),
         configure_services)?);
+    let obsolete = cleanup::plan(db, &pool, all_users, &paths, &names, &component_dirs, &named_files)?;
+    let ini = ini::plan(db, &pool, &paths, &names, &component_dirs, &named_files)?;
     let mut shared = BTreeMap::new();
     for (_, key, active, flags) in paths.values() {
         if *active && !key.is_empty() && flags & SHARED_DLL != 0 {
@@ -1365,9 +1480,13 @@ fn plan_with<T: Content>(
         selfreg,
         readonly,
         fonts,
-        services: resources::stopped(db, &pool, &paths)?,
+        services: resources::controlled(db, &pool, &paths, resources::STOP_ON_REMOVAL)?,
+        obsolete,
+        ini,
+        started: if start_services { resources::controlled(db, &pool, &paths, resources::START)? } else { Vec::new() },
         script: preview.script,
         registry,
+        lasting,
         name: name.into(),
         code: code.into(),
         advertised: preview.advertised.into_iter().map(String::from).collect(),
@@ -1379,6 +1498,7 @@ fn plan_with<T: Content>(
         source: origin,
         scope: scope.map(String::from),
         rows: options.rows.clone(),
+        kept,
         features: selection
             .into_iter()
             .map(|(id, active)| (id.into(), active))
@@ -1386,7 +1506,7 @@ fn plan_with<T: Content>(
         directory,
         folders,
         files,
-        versions: versioning::rules(&versioned),
+        versions,
         generated,
     })
 }
@@ -1396,177 +1516,7 @@ pub fn parse(input: &[u8]) -> Option<Package> {
 }
 
 #[cfg(test)]
-mod cabinet_tests {
-    use super::{cabinet, file_hashes, target_name, Streams};
-
-    #[test]
-    #[cfg(wxe_native_lzx)]
-    #[ignore = "WXE_ISSCRIPT_MSI must point to the original trial ISScript11.Msi"]
-    fn installscript_engine_plan() {
-        let input = std::fs::read(std::env::var("WXE_ISSCRIPT_MSI").unwrap()).unwrap();
-        assert_eq!(super::verify_payload(&input), Some((12, 2701271, 2)));
-        let db = super::compound::decode(&input).unwrap();
-        let mut options = super::options::Options::default();
-        options.registry = true;
-        options.deferred = true;
-        let package = super::plan(&db, &options).unwrap();
-        assert_eq!(package.files.len(), 12);
-        let file = |suffix: &str| &package.files.iter()
-            .find(|(path, _)| path.ends_with(suffix)).unwrap().1;
-        assert_eq!(file("/IDriver.exe"), file("/IDriver2.exe"));
-        let path = crate::typelib::registered_path(
-            "{6AB6BBD4-8C50-4F3D-9724-314F3D2478E9}",
-            |key, name| {
-                let key = alloc::format!(r"Software\Classes\{key}");
-                let value = package.registry.iter().find(|v| {
-                    v.key.eq_ignore_ascii_case(&key) && v.name == name && v.kind == 1
-                })?;
-                let units: alloc::vec::Vec<_> = value.data.chunks_exact(2)
-                    .map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
-                alloc::string::String::from_utf16(units.strip_suffix(&[0])?).ok()
-            },
-        ).unwrap();
-        let server = path.strip_prefix("C:\\").unwrap().replace('\\', "/");
-        let bytes = crate::typelib::resource(file(&server)).unwrap();
-        assert!(bytes.starts_with(b"SLTG"));
-        let iid = [0xd4, 0xbb, 0xb6, 0x6a, 0x50, 0x8c, 0x3d, 0x4f,
-                   0x97, 0x24, 0x31, 0x4f, 0x3d, 0x24, 0x78, 0xe9];
-        let ty = crate::sltg::lookup(bytes, &iid).unwrap();
-        assert_eq!(ty.name, "IISInstallDriver");
-        assert_eq!(crate::typelib::iid_text(&iid), "{6AB6BBD4-8C50-4F3D-9724-314F3D2478E9}");
-        let signature = crate::automation_abi::encode(&iid, &ty).unwrap();
-        assert_eq!(signature.len(), 824);
-        assert_eq!(&signature[20..22], &[27, 20]);
-        assert_eq!(ty.methods.len(), 20);
-        for (name, slot) in [("Install", 10), ("Initialize", 11)] {
-            let m = ty.methods.iter().find(|m| m.name == name).unwrap();
-            assert_eq!((m.slot, m.callconv, m.result.vt), (Some(slot), 4, 25));
-            let size: Option<u16> = m.arguments.iter().map(|p| p.stack_bytes.map(u16::from)).sum();
-            assert_eq!(size, Some(16));
-        }
-        let helper = file("/ISBEW64.exe");
-        let offset = super::long(helper, 0x3c).unwrap();
-        assert_eq!(super::word(helper, offset + 4), Some(0x8664));
-        assert!(package.registry.iter().any(|v| v.root == 18 && v.name == "Type"
-            && v.key == r"SYSTEM\CurrentControlSet\Services\IDriverT"));
-        assert!(package.registry.iter().any(|v| v.kind == 0 && v.name.is_empty()
-            && v.key.ends_with(r"\Programmable")));
-    }
-
-    #[test]
-    fn empty_file_hash_sentinel_is_size_bound() {
-        let digest = anyos_std::crypto::md5(&[]);
-        assert!(super::matches_file_hash(0, digest, [0; 16]));
-        assert!(super::matches_file_hash(0, digest, digest));
-        assert!(!super::matches_file_hash(1, digest, [0; 16]));
-        assert!(!super::matches_file_hash(0, digest, [1; 16]));
-    }
-
-    #[test]
-    fn only_equal_version_itanium_amd64_pairs_can_share_a_path() {
-        let file = |machine: u16| {
-            let mut data = vec![0; 128];
-            data[..2].copy_from_slice(b"MZ");
-            data[60] = 64;
-            data[64..66].copy_from_slice(b"PE");
-            data[68..70].copy_from_slice(&machine.to_le_bytes());
-            data[86] = 2;
-            data[88..90].copy_from_slice(&0x20bu16.to_le_bytes());
-            (String::from("Bin/Helper.exe"), data)
-        };
-        let choose = |a, b, versions: &[&str]| {
-            let mut files = vec![file(a), file(b)];
-            super::select_architecture(&mut files, versions)?;
-            Some(files)
-        };
-        for (a, b) in [(0x200, 0x8664), (0x8664, 0x200)] {
-            assert_eq!(choose(a, b, &["1.2", "1.2"]), Some(vec![file(0x8664)]));
-            assert!(choose(a, b, &["1.2", "2.0"]).is_none());
-            assert!(choose(a, b, &["", ""]).is_none());
-        }
-        assert!(choose(0x8664, 0x8664, &["1", "1"]).is_none());
-        assert!(choose(0x14c, 0x8664, &["1", "1"]).is_none());
-    }
-
-    #[test]
-    fn sparse_hash_rows_use_their_own_column_count() {
-        let pool = ["", "A", "B"];
-        let mut db = Streams::new();
-        let mut table = vec![0; 40];
-        table[..8].copy_from_slice(&[1, 0, 2, 0, 0, 128, 0, 128]);
-        table[8..12].copy_from_slice(&0x81020304u32.to_le_bytes());
-        table[36..40].copy_from_slice(&0x85060708u32.to_le_bytes());
-        db.insert("!MsiFileHash".into(), table.clone());
-        let hashes = file_hashes(&db, &pool, 3).unwrap();
-        assert_eq!(&hashes["A"][..4], &[4, 3, 2, 1]);
-        assert_eq!(&hashes["B"][12..], &[8, 7, 6, 5]);
-        for (index, bad) in [(0, 0), (0, 3), (2, 1), (4, 1)] {
-            let mut invalid = table.clone();
-            invalid[index] = bad;
-            db.insert("!MsiFileHash".into(), invalid);
-            assert!(file_hashes(&db, &pool, 3).is_none());
-        }
-    }
-
-    #[test]
-    fn embedded_target_names() {
-        assert_eq!(
-            target_name("HELLO~1.TXT|Hello World.txt", false),
-            Some("Hello World.txt")
-        );
-        assert_eq!(
-            target_name("FOLDER~1|My Folder:FOLDER~1", true),
-            Some("My Folder")
-        );
-        assert_eq!(target_name("My Folder:.", true), Some("My Folder"));
-        for invalid in [
-            "|x",
-            "x|",
-            "x|y|z",
-            "x|../y",
-            "x|NUL.exe",
-            "..|x",
-            "x:../y",
-            "a:b:c",
-        ] {
-            assert!(target_name(invalid, true).is_none());
-        }
-        assert!(target_name("a:b", false).is_none());
-    }
-
-    #[test]
-    fn two_folders_and_an_alias() {
-        let mut cab = vec![0u8; 52];
-        cab[..4].copy_from_slice(b"MSCF");
-        cab[16] = 52;
-        cab[26] = 2;
-        cab[28] = 3;
-        for (index, folder) in [0, 1, 0].into_iter().enumerate() {
-            let mut file = [0; 18];
-            file[0] = 3;
-            file[8] = folder;
-            file[16] = b'a' + index as u8;
-            cab.extend_from_slice(&file);
-        }
-        for (i, data) in [b"abc", b"xyz"].into_iter().enumerate() {
-            let start = 36 + i * 8;
-            cab[start] = cab.len() as u8;
-            cab[start + 4] = 1;
-            cab.extend_from_slice(&[0, 0, 0, 0, 3, 0, 3, 0]);
-            cab.extend_from_slice(data);
-        }
-        cab[8] = cab.len() as u8;
-        let files = cabinet(&cab).unwrap();
-        assert_eq!(files["a"], b"abc");
-        assert_eq!(files["b"], b"xyz");
-        assert_eq!(files["c"], b"abc");
-        for (offset, bad) in [(88, 2), (92, 1), (96, 2), (44, 1), (106, 1)] {
-            let mut corrupt = cab.clone();
-            corrupt[offset] = bad;
-            assert!(cabinet(&corrupt).is_none());
-        }
-    }
-}
+mod cabinet_tests;
 
 #[test]
 #[cfg(all(wxe_native_lzx, not(feature = "host")))]

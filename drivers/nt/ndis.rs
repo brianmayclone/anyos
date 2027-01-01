@@ -205,7 +205,10 @@ pub(super) unsafe fn message(id: u16, buffer: *mut u8, input: u32, room: u32) ->
     let Some(nic) = own() else { return (FAILURE, 0) };
     let s = nic.state();
     s.answer = None;
-    let sent = super::wdinic::command(s.driver[8], s.adapter, id, buffer, input, room);
+    // Urgent requests have an entrance of their own, if the driver names one.
+    let direct = id == super::wdisae::ANSWER && s.driver[17] != 0;
+    let entrance = s.driver[if direct { 17 } else { 8 }];
+    let sent = super::wdinic::command(entrance, s.adapter, id, buffer, input, room);
     let (p, mut status) = match sent {
         Ok(sent) => sent,
         Err(status) => return (status, 0),
@@ -1564,7 +1567,16 @@ pub(super) unsafe fn resources(list: *mut u8, p: &PciDevice, messages: &[Message
     };
     for i in 0..6 {
         if let Some(bar) = pci::bar(p, i) {
-            add(if bar.io { 1 } else { 3 }, u16::from(bar.io), bar.base, bar.bytes as u32);
+            crate::serial_println!("NT driver: range {} at {:#x}, {:#x} bytes", i, bar.base, bar.bytes);
+            // Graphics cards have ranges beyond 4 GiB, coded in larger units.
+            let Some((kind, flags, units)) = super::rtl::range(bar.bytes as u64) else { continue };
+            // Drivers of Intel tell the picture memory from the registers by this.
+            let prefetchable = if p.bars[i] & 8 != 0 { 4 } else { 0 };
+            match bar.io {
+                // Ports with positive decoding
+                true => add(1, 0x21, bar.base, units),
+                false => add(kind, flags | prefetchable, bar.base, units),
+            }
         }
     }
     if messages.is_empty() {
@@ -1630,7 +1642,7 @@ unsafe fn start(nic: &'static Nic) -> Result<(), String> {
     set(parameters, 0x18, s.add_context);
     set(parameters, 0x20, 1u32);
     SERVICE.lock().push(nic);
-    if scheduler::spawn_worker(service, 60, "nt_ndis") == 0 {
+    if scheduler::spawn_worker(service, context::DRIVERS, "nt_ndis") == 0 {
         SERVICE.lock().retain(|n| !core::ptr::eq(*n, nic));
         return Err("no thread for the adapter".into());
     }

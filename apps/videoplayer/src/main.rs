@@ -9,6 +9,7 @@ mod clock;
 use anyos_std::{audio, format, fs, sys::uptime_ms, Vec};
 use anyui::Widget;
 use clock::{frame_ms, Playback, Update};
+use core::task::Poll;
 use libanyui_client as anyui;
 use libvideo::{sound::SoundTrack, AudioDecoder};
 
@@ -110,9 +111,9 @@ impl Clip {
         }
     }
 
-    fn next(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
+    fn poll_frame(&mut self, pixels: &mut [u32]) -> Result<Poll<Option<u64>>, ()> {
         match &mut self.source {
-            Source::Video(decoder) => decoder.next_frame(pixels),
+            Source::Video(decoder) => decoder.poll_frame(pixels),
             Source::Mjv {
                 data,
                 scratch,
@@ -120,13 +121,13 @@ impl Clip {
                 frames,
             } => {
                 if *next >= *frames {
-                    return Ok(None);
+                    return Ok(Poll::Ready(None));
                 }
                 libimage_client::video_decode_frame(data, *frames, *next, pixels, scratch)
                     .map_err(|_| ())?;
                 let pts = frame_ms(*next, self.fps_milli);
                 *next += 1;
-                Ok(Some(pts))
+                Ok(Poll::Ready(Some(pts)))
             }
         }
     }
@@ -500,11 +501,11 @@ impl AppState {
         let start = *self.started.get_or_insert(now);
         let action = self
             .clock
-            .tick(now, |slot| {
+            .tick_poll(now, |slot| {
                 let time = uptime_ms();
-                let result = self.clip.next(&mut self.pixels[slot]);
+                let result = self.clip.poll_frame(&mut self.pixels[slot]);
                 self.decode_ms += uptime_ms().wrapping_sub(time) as u64;
-                if matches!(result, Ok(Some(_))) {
+                if matches!(result, Ok(Poll::Ready(Some(_)))) {
                     self.decoded += 1;
                 }
                 result

@@ -1,4 +1,4 @@
-//! One monotonic progress estimate per transaction. Zero is indeterminate.
+//! Progress for the current transaction. Zero is indeterminate.
 use core::sync::atomic::{AtomicU32, Ordering};
 
 static CURRENT: AtomicU32 = AtomicU32::new(0);
@@ -92,6 +92,17 @@ impl Stall {
         }
         now.wrapping_sub(self.since) >= Self::LONG_MS
     }
+}
+
+/// Only the transfer reports byte counts. Verification, authorization and
+/// external setup do not report a fraction, so resume indeterminate progress.
+pub fn windows_download(done: u32, total: u32) {
+    let percent = if total == 0 || done >= total {
+        0
+    } else {
+        (u64::from(done) * 100 / u64::from(total)) as u32
+    };
+    CURRENT.store(percent, Ordering::Release);
 }
 
 pub extern "C" fn download(done: u32, total: u32, _: u64) {
@@ -235,6 +246,16 @@ mod tests {
         assert_eq!(read(), Some(74));
         decoder.feed(b"AXE-PROGRESS 100 done\n");
         assert_eq!(read(), Some(99));
+
+        begin(1);
+        windows_download(2048, 0);
+        assert_eq!(read(), None);
+        windows_download(2048, 8192);
+        assert_eq!(read(), Some(25));
+        windows_download(u32::MAX - 1, u32::MAX);
+        assert_eq!(read(), Some(99));
+        windows_download(u32::MAX, u32::MAX);
+        assert_eq!(read(), None);
     }
 }
 

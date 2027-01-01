@@ -347,6 +347,26 @@ CertGetNameStringW(ContextPointer context, u32 type, u32 flags, const void *extr
     }
     return text.count;
 }
+u32 WIN(CertGetNameStringA, 24)
+CertGetNameStringA(ContextPointer context, u32 type, u32 flags, const void *extra, char *buffer, u32 capacity) {
+    extern int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+    extern void free(void *);
+    u32 units = CertGetNameStringW(context, type, flags, extra, NULL, 0), bytes = 0;
+    u16 *wide = malloc(units * sizeof *wide);
+    char *text = NULL;
+    if (wide && CertGetNameStringW(context, type, flags, extra, wide, units) == units &&
+        (bytes = (u32)WideCharToMultiByte(0, 0, wide, (int)units, NULL, 0, NULL, NULL)) && buffer && capacity &&
+        (text = malloc(bytes)))
+        WideCharToMultiByte(0, 0, wide, (int)units, text, (int)bytes, NULL, NULL);
+    free(wide);
+    if (!buffer || !capacity) return bytes ? bytes : 1;
+    // No name is an empty text. One that is too long is cut.
+    u32 n = !text ? 1 : bytes < capacity ? bytes : capacity;
+    if (text) memcpy(buffer, text, n);
+    buffer[n - 1] = 0;
+    free(text);
+    return n;
+}
 
 // ---- Search
 static int contains(const u16 *text, const u16 *part) {

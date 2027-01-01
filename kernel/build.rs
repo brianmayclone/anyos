@@ -9,7 +9,11 @@ fn build_aml() {
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_thermal.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_speeds.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_events.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_intel_buttons.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_wmi_keys.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_vendor_keys.h");
     println!("cargo:rerun-if-changed=../drivers/platform/acpi_sleep.h");
+    println!("cargo:rerun-if-changed=../drivers/platform/acpi_graphics.h");
     println!("cargo:rerun-if-changed=../drivers/network/iwl_wifi/board.h");
     println!("cargo:rerun-if-changed=../drivers/usb4/osc.h");
     println!("cargo:rerun-if-changed=../drivers/input/amd_i2c.h");
@@ -53,6 +57,7 @@ fn build_aml() {
                     "-mgeneral-regs-only",
                     "-mcmodel=kernel",
                     "-DUACPI_USE_BUILTIN_STRING",
+                    "-DUACPI_GPE_OBSERVER=anyos_event_source",
                     "-DUACPI_DEFAULT_LOOP_TIMEOUT_SECONDS=2",
                     "-DUACPI_DEFAULT_MAX_CALL_STACK_DEPTH=64",
                     "-I",
@@ -87,12 +92,12 @@ fn build_aml() {
 /// `third_party`, plus their compatibility layer in `drivers/compat`.
 fn build_wlan() {
     let compat = Path::new("../drivers/compat");
-    let rtw89 = Path::new("../third_party/rtw89");
-    for dir in [compat, rtw89] {
+    let vendor = ["../third_party/rtw88", "../third_party/rtw89"].map(Path::new);
+    for dir in [compat, vendor[0], vendor[1]] {
         println!("cargo:rerun-if-changed={}", dir.display());
     }
     let mut sources = Vec::new();
-    for dir in [compat, &compat.join("linux"), rtw89] {
+    for dir in [compat, &compat.join("linux"), vendor[0], vendor[1]] {
         sources.extend(
             fs::read_dir(dir)
                 .unwrap()
@@ -134,7 +139,7 @@ fn build_wlan() {
                         "-Wframe-larger-than=8192",
                         "-Werror=frame-larger-than",
                     ]);
-                    if source.starts_with(rtw89) || source.parent() == Some(compat) {
+                    if vendor.iter().any(|v| source.starts_with(v)) || source.parent() == Some(compat) {
                         compiler.args(["-w", "-Werror=frame-larger-than"]);
                     }
                     let status = compiler
@@ -164,6 +169,18 @@ fn build_wlan() {
     println!("cargo:rustc-link-lib=static=anyos_wlan");
 }
 
+/// Switches that no release may have: all but these, so that nobody has to add a new one.
+fn test_switches() -> Vec<String> {
+    const OTHERS: [&str; 8] = [
+        "default", "debug-verbose", "driver-visit", "visit-drivers", "kept-drivers", "signed-drivers", "ps2-synaptics",
+        "smbus-touchpad",
+    ];
+    let name = |(key, _): (String, String)| Some(key.strip_prefix("CARGO_FEATURE_")?.to_lowercase().replace('_', "-"));
+    let mut all: Vec<_> = env::vars().filter_map(name).filter(|n| !OTHERS.contains(&n.as_str())).collect();
+    all.sort();
+    all
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
 
@@ -175,6 +192,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ANYOS_VERSION");
     if let Ok(ver) = std::env::var("ANYOS_VERSION") {
         println!("cargo:rustc-env=ANYOS_VERSION={}", ver);
+    }
+
+    // The kernel says it at its start, and scripts/no_test_parts.sh looks for it.
+    let switches = test_switches();
+    if !switches.is_empty() {
+        println!("cargo:rustc-env=ANYOS_TEST_SWITCHES=Kernel only for tests: {}", switches.join(", "));
     }
 
     println!("cargo:rerun-if-env-changed=ANYOS_ASM_OBJECTS");

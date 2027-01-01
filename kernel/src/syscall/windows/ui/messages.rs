@@ -69,13 +69,13 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
         if let Some(code) = s.quit {
             break (0x12, code, 0);
         }
-        if let Some((ch, hwnd)) = s.pending_char {
+        if let Some((ch, hwnd, system)) = s.pending_char {
             state(pd, s.shm, |s| s.pending_char = None);
             if hwnd != s.shm && !registered_child(hwnd) {
                 return 2;
             }
             target = hwnd;
-            break (WM_CHAR, ch, 1);
+            break if system { (WM_SYSCHAR, ch, 1 | keys::ALT_HELD) } else { (WM_CHAR, ch, 1) };
         }
         if s.close_sent {
             // The window host has already exited. Do not send an unbounded
@@ -108,6 +108,10 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
                 });
                 break (WM_SIZE, size_state(surface), l);
             }
+            if message == WM_ACTIVATE {
+                // Alt was held to change the window, its end opens no menu.
+                state(pd, s.shm, |s| s.alt_alone = false);
+            }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
                 record_input(pd);
             }
@@ -137,15 +141,22 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
                     );
                     continue;
                 }
+                let system = keys::system(vk, flags);
                 state(pd, s.shm, |s| {
                     s.key = Some((vk, l, flags, target));
                     s.modifiers = flags;
+                    s.alt_alone = vk == keys::ALT && system;
                 });
-                break (message, vk, place);
+                break (if system { WM_SYSKEYDOWN } else { message }, vk, place | keys::context(vk, flags));
             }
             if message == WM_KEYUP {
-                let (vk, place) = keys::pressed(w);
-                break (message, vk, place | 0xc0000000);
+                let (vk, place) = keys::pressed(w & 0xffff);
+                let flags = w >> 16;
+                // The end of Alt is an ordinary key when it was held for another one.
+                let system = if vk == keys::ALT { s.alt_alone } else { keys::system(vk, flags) };
+                state(pd, s.shm, |s| s.alt_alone = false);
+                let held = if vk == keys::ALT { 0 } else { keys::context(vk, flags) };
+                break (if system { WM_SYSKEYUP } else { message }, vk, place | held | 0xc0000000);
             }
             if message == WM_MOUSEWHEEL {
                 let origin = s.client_origin(surface);
@@ -202,11 +213,12 @@ pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, con
         }
         // A registered child has its own update region. Staged messages
         // stay in the PE queue until removal or explicit validation.
+        let destination = s.lent != 0 && peers::visible_container(s.embedded).is_some();
         if let Some(hwnd) = desktop(pd, |d| {
             d.children.iter().find(|c| {
                 c.hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT &&
                     !c.staged_paint && d.damage.ready(c.hwnd) &&
-                    surface_shown(surface) && child_shown(&d.children, c)
+                    child_shown(&d.children, c, surface_shown(surface), s.lent, destination)
             }).map(|c| c.hwnd)
         }).flatten() {
             let result = copy_message(ptr, hwnd, WM_PAINT, 0, 0);

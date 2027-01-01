@@ -206,6 +206,8 @@ impl Disk {
         let gate = self.gate.try_lock()?;
         Some(Quiet { _state: self.state.try_lock()?, _gate: gate })
     }
+    /// Pages of the file in use
+    pub(super) fn size(&self) -> u32 { self.state.lock().hive.store.size() }
     /// Pages in memory
     pub(super) fn pages(&self) -> usize { self.state.lock().hive.store.pages() }
     pub(super) fn shrink(&self, most: usize) { self.state.lock().hive.store.shrink(most) }

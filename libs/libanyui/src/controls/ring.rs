@@ -66,3 +66,21 @@ impl Ring {
         ((track * 46 + ink * 209) / 64) as u32
     }
 }
+
+/// A ring over a faint track. Angles in thousandths clockwise from noon.
+pub fn draw(surface: &crate::draw::Surface, x: i32, y: i32, size: u32, color: u32, start: u32, sweep: u32) {
+    let ring = Ring::new(size, start, sweep);
+    for j in 0..size {
+        for i in 0..size {
+            let alpha = ring.alpha(i, j);
+            if alpha != 0 {
+                crate::draw::blend_at(
+                    surface,
+                    x + i as i32,
+                    y + j as i32,
+                    (color & 0xFFFFFF) | ((alpha * (color >> 24) / 255) << 24),
+                );
+            }
+        }
+    }
+}

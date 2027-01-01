@@ -2,12 +2,14 @@
 // An empty file stands for each of them in the storage of the app. Its size is
 // told here, and opening it asks anyOS for the real one.
 #include "library.h"
+#include "shared.h"
 
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -36,6 +38,7 @@ int status(const char *path, struct stat *out, int flags) {
       out->st_blocks = (f->second + 511) / 512;
     }
   }
+  if (r == 0 && !axe_shared_status(path, out)) return -1;
   return r;
 }
 bool shown(const char *path) {
@@ -77,6 +80,7 @@ void axe_library(JNIEnv *e) {
   gallery = (jclass)e->NewGlobalRef(c);
   opens = e->GetStaticMethodID(c, "open", "(Ljava/lang/String;)I");
   e->GetJavaVM(&vm);
+  if (getenv("AXE_FILES_FD")) axe_shared_start();
 }
 
 EXPORT int stat(const char *path, struct stat *out) { return status(path, out, 0); }
@@ -85,7 +89,10 @@ EXPORT int stat64(const char *path, struct stat64 *out) { return status(path, (s
 EXPORT int lstat64(const char *path, struct stat64 *out) { return status(path, (struct stat *)out, AT_SYMLINK_NOFOLLOW); }
 EXPORT int access(const char *path, int mode) {
   if ((mode & W_OK) && axe_of_user(path)) return errno = EACCES, -1;
-  return syscall(__NR_faccessat, AT_FDCWD, path, mode);
+  if (int r = syscall(__NR_faccessat, AT_FDCWD, path, mode)) return r;
+  // The user may have removed the real one.
+  struct stat s;
+  return status(path, &s, 0);
 }
 EXPORT int open(const char *, int, ...);
 EXPORT int open64(const char *path, int flags, ...) {
@@ -101,15 +108,77 @@ EXPORT FILE *fopen(const char *path, const char *mode) {
     int fd = axe_open_of_user(path, O_RDONLY | (strchr(mode, 'e') ? O_CLOEXEC : 0));
     if (fd != -2) return fd < 0 ? nullptr : fdopen(fd, mode);
   }
+  if (path && mode) {
+    int flags = strchr(mode, '+') ? O_RDWR : mode[0] == 'r' ? O_RDONLY : O_WRONLY;
+    flags |= mode[0] == 'w' ? O_CREAT | O_TRUNC : mode[0] == 'a' ? O_CREAT | O_APPEND : 0;
+    flags |= (strchr(mode, 'x') ? O_EXCL : 0) | (strchr(mode, 'e') ? O_CLOEXEC : 0);
+    if (int fd = axe_shared_open(path, flags); fd != -2) return fd < 0 ? nullptr : fdopen(fd, mode);
+  }
   return next(path, mode);
 }
 EXPORT FILE *fopen64(const char *path, const char *mode) { return fopen(path, mode); }
 
-// Only an empty file would go. The app shall learn that the one of the user stays.
-template <typename... A> static int change(const char *name, bool user, A... a) {
-  if (user) { errno = EACCES; return -1; }
-  return reinterpret_cast<int (*)(A...)>(dlsym(RTLD_NEXT, name))(a...);
+// Only an empty file would go. The app shall learn that the one of the user
+// stays. The kernel is called directly: the C library could come back here.
+EXPORT int unlink(const char *path) {
+  if (int r = axe_shared_unlink(path); r != -2) return r;
+  if (shown(path)) return errno = EACCES, -1;
+  return syscall(__NR_unlinkat, AT_FDCWD, path, 0);
 }
-EXPORT int unlink(const char *path) { return change("unlink", shown(path), path); }
-EXPORT int remove(const char *path) { return change("remove", shown(path), path); }
-EXPORT int rename(const char *from, const char *to) { return change("rename", shown(from) || shown(to), from, to); }
+EXPORT int remove(const char *path) {
+  const int r = unlink(path);
+  return r && errno == EISDIR ? syscall(__NR_unlinkat, AT_FDCWD, path, AT_REMOVEDIR) : r;
+}
+EXPORT int rename(const char *from, const char *to) {
+  if (shown(from) || shown(to)) return errno = EACCES, -1;
+  if (int r = axe_shared_rename(from, to); r != -2) return r;
+  return syscall(__NR_renameat2, AT_FDCWD, from, AT_FDCWD, to, 0);
+}
+
+EXPORT int truncate(const char *path, off_t size) {
+  if (int fd = axe_shared_open(path, O_WRONLY | O_CLOEXEC); fd != -2) {
+    const int r = fd < 0 ? -1 : ftruncate(fd, size), e = errno;
+    if (fd >= 0) close(fd);
+    return errno = e, r;
+  }
+  return syscall(__NR_truncate, path, size);
+}
+EXPORT int truncate64(const char *path, off64_t size) { return truncate(path, size); }
+EXPORT int utimensat(int dir, const char *path, const timespec times[2], int flags) {
+  if (int fd = path ? axe_shared_open(path, O_WRONLY | O_CLOEXEC) : -2; fd != -2) {
+    const int r = fd < 0 ? -1 : futimens(fd, times), e = errno;
+    if (fd >= 0) close(fd);
+    return errno = e, r;
+  }
+  return syscall(__NR_utimensat, dir, path, times, flags);
+}
+
+// Calls that name a folder as well. Only complete paths matter here.
+static bool complete(int dir, const char *path) { return path && (*path == '/' || dir == AT_FDCWD); }
+EXPORT int openat(int dir, const char *path, int flags, ...) {
+  va_list a;
+  va_start(a, flags);
+  const mode_t mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(a, int) : 0;
+  va_end(a);
+  return complete(dir, path) ? open(path, flags, mode) : syscall(__NR_openat, dir, path, flags, mode);
+}
+EXPORT int openat64(int dir, const char *path, int flags, ...) {
+  va_list a;
+  va_start(a, flags);
+  const mode_t mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(a, int) : 0;
+  va_end(a);
+  return openat(dir, path, flags, mode);
+}
+EXPORT int fstatat(int dir, const char *path, struct stat *out, int flags) {
+  return complete(dir, path) ? status(path, out, flags) : syscall(__NR_newfstatat, dir, path, out, flags);
+}
+EXPORT int fstatat64(int dir, const char *path, struct stat64 *out, int flags) { return fstatat(dir, path, (struct stat *)out, flags); }
+EXPORT int faccessat(int dir, const char *path, int mode, int) {
+  return complete(dir, path) ? access(path, mode) : syscall(__NR_faccessat, dir, path, mode);
+}
+EXPORT int unlinkat(int dir, const char *path, int flags) {
+  return complete(dir, path) && !(flags & AT_REMOVEDIR) ? unlink(path) : syscall(__NR_unlinkat, dir, path, flags);
+}
+EXPORT int renameat(int dir, const char *from, int other, const char *to) {
+  return complete(dir, from) && complete(other, to) ? rename(from, to) : syscall(__NR_renameat2, dir, from, other, to, 0);
+}

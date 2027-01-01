@@ -36,6 +36,14 @@ pub(crate) struct ForegroundProcess {
     pub(crate) command: String,
 }
 
+impl ForegroundProcess {
+    /// Input from a file and pipelines use pipes only, with no terminal that
+    /// completes the line ends.
+    fn plain_output(&self) -> bool {
+        self.input.is_some() || !self.others.is_empty()
+    }
+}
+
 /// Tells the program with this input how much room it has.
 pub(crate) fn fit(stdin_pipe: u32, buf: &TerminalBuffer) {
     ipc::pty_set_winsize(stdin_pipe, buf.cols.min(1000) as u16, buf.visible_rows.min(1000) as u16);
@@ -114,21 +122,41 @@ fn resize_for_program(app: &mut TerminalApp) {
     }
 }
 
+/// One write takes 64 KiB. Without its end a program would wait for the rest
+/// of a pasted text and take no more keys.
+fn write_all(pipe: u32, mut data: &[u8]) {
+    let mut waits = 0;
+    while !data.is_empty() && waits < 100 {
+        match ipc::pipe_write(pipe, &data[..data.len().min(16 * 1024)]) {
+            u32::MAX => return,
+            0 => {
+                waits += 1;
+                anyos_std::process::sleep(10);
+            }
+            n => {
+                waits = 0;
+                data = &data[n as usize..];
+            }
+        }
+    }
+}
+
 /// Paste the clipboard into the running program or into the input line.
 pub(crate) fn paste(sess: &mut Session) {
-    let mut buf = alloc::vec![0u8; 64 * 1024];
-    let len = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
-    let text = String::from_utf8_lossy(&buf[..len]);
+    let (buf, _) = anyos_std::ui::clipboard::read_text(anyui::clipboard_get_marked);
+    let text = String::from_utf8_lossy(&buf);
     if text.is_empty() {
         return;
     }
     if let Some(fp) = &sess.fg_proc {
         if fp.stdin_pipe != 0 {
-            ipc::pipe_write(fp.stdin_pipe, &sess.buf.paste(&text));
+            write_all(fp.stdin_pipe, &sess.buf.paste(&text));
         }
     } else if sess.su_pending_user.is_none() {
-        for c in text.chars().filter(|c| !c.is_control()) {
-            sess.shell.insert_char(c);
+        let printable: String = text.chars().filter(|c| !c.is_control()).collect();
+        if !printable.is_empty() {
+            sess.shell.line.insert_str(&printable);
+            sess.shell.history.reset_index();
         }
         redraw_input_line(&mut sess.buf, &sess.shell);
         sess.dirty = true;
@@ -149,6 +177,7 @@ pub(crate) fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, l
     }
     let mut bytes = [0u8; READ];
     let mut changed = false;
+    buf.plain_output = fp.plain_output();
     for _ in 0..limit {
         let n = ipc::pipe_read(fp.pipe_id, &mut bytes);
         if n == 0 || n == u32::MAX {

@@ -110,7 +110,10 @@ static int access_mask(u32 kind, u32 *mask, u32 acl) {
         return fail(DENIED);
     u32 all = kind == MANAGER ? 0xf003f : 0xf01ff;
     u32 read = kind == MANAGER ? 0x20014 : 0x2008d;
-    u32 allowed = administrator(identity) ? all : read | (kind == MANAGER ? 1u : 0u);
+    // Others may start a service only if it has a list that says so. The right
+    // to stop it opens a handle, but the kernel does not carry it out for them.
+    u32 more = kind == MANAGER ? 1u : acl != UINT32_MAX ? 0x30u : 0u;
+    u32 allowed = administrator(identity) ? all : read | more;
     allowed &= acl;
     u32 requested = *mask;
     u32 rights = requested & ~(0xf0000000u | 0x02000000u);
@@ -182,7 +185,7 @@ Handle WIN(OpenServiceW, 12) OpenServiceW(Handle manager, const u16 *name, u32 a
     return publish(SERVICE, access, name);
 }
 enum { SC_START = 2, SC_QUERY, SC_CONTROL, SC_CONNECT, SC_READY,
-       SC_STATUS, SC_POLL, SC_REPLY, NO_ACTIVE_SERVICE = 1062 };
+       SC_STATUS, SC_POLL, SC_REPLY, SC_REQUEST = 11, NO_ACTIVE_SERVICE = 1062 };
 static int status(Handle h, u32 *out, u32 bytes, u32 *needed, u32 count) {
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, QUERY_STATUS, name))
@@ -508,6 +511,9 @@ static u32 dependency_units(const u16 *list) {
     return n + 1;
 }
 
+// Drivers of the kernel and of a file system. They only have an entry.
+static int driver(u32 type) { return type == 1 || type == 2; }
+
 // Install executable WXE services in the existing machine hive. The
 // native anyOS service manager and its accounts are never modified.
 Handle WIN(CreateServiceW, 52)
@@ -518,9 +524,9 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     if (!lookup(manager, MANAGER, 2, NULL) || !service_path(name, path) ||
         !access_mask(SERVICE, &access, UINT32_MAX))
         return 0;
-    if (!binary || !*binary || start < 2 || start > 4 || error > 3)
+    if (!binary || !*binary || (start < 2 && !driver(type)) || start > 4 || error > 3)
         return fail(INVALID);
-    if (type != 16 || tag || password)
+    if ((type != 16 && !driver(type)) || tag || password)
         return fail(UNSUPPORTED);
     u32 needs = dependencies && *dependencies ? dependency_units(dependencies) : 0;
     if (dependencies && *dependencies && !needs) return 0;
@@ -553,7 +559,7 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
         err = text_value(key, L"ImagePath", 2, binary);
     if (!err)
         err = text_value(key, L"DisplayName", 1, display);
-    if (!err)
+    if (!err && !driver(type))
         err = text_value(key, L"ObjectName", 1, L"LocalSystem");
     if (!err && group)
         err = text_value(key, L"Group", 1, group);
@@ -583,9 +589,9 @@ ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary
     const u32 KEEP = UINT32_MAX;
     u16 name[MAX_NAME + 1];
     if (!lookup(h, SERVICE, 2, name)) return 0;
-    if ((start != KEEP && (start < 2 || start > 4)) || (error != KEEP && error > 3) || (binary && !*binary))
+    if ((start != KEEP && start > 4) || (error != KEEP && error > 3) || (binary && !*binary))
         return fail(INVALID);
-    if ((type != KEEP && type != 16) || tag || (password && *password)) return fail(UNSUPPORTED);
+    if ((type != KEEP && type != 16 && !driver(type)) || tag || (password && *password)) return fail(UNSUPPORTED);
     if (account && !equal(account, L"LocalSystem")) return fail(1057);
     if ((binary && length(binary, MAX_CONFIG / 4) == MAX_CONFIG / 4) || (group && length(group, 257) > 256) ||
         (display && length(display, 257) > 256))
@@ -593,9 +599,14 @@ ChangeServiceConfigW(Handle h, u32 type, u32 start, u32 error, const u16 *binary
     u32 needs = dependencies && *dependencies ? dependency_units(dependencies) : 0;
     if (dependencies && *dependencies && !needs) return 0;
     Handle key;
-    if (!open_key(name, 2, &key)) return 0;
-    long err = 0;
-    if (start != KEEP) err = dword(key, L"Start", start);
+    if (!open_key(name, 3, &key)) return 0;
+    u32 now;
+    long err = !number(key, L"Type", &now) ? (long)GetLastError() : 0;
+    // Neither kind turns into the other, and only a driver starts with the system.
+    if (!err && type != KEEP && driver(type) != driver(now)) err = INVALID;
+    if (!err && start != KEEP && start < 2 && !driver(now)) err = INVALID;
+    if (!err && type != KEEP && type != now) err = dword(key, L"Type", type);
+    if (!err && start != KEEP) err = dword(key, L"Start", start);
     if (!err && error != KEEP) err = dword(key, L"ErrorControl", error);
     if (!err && binary) err = text_value(key, L"ImagePath", 2, binary);
     if (!err && display) err = text_value(key, L"DisplayName", 1, *display ? display : name);

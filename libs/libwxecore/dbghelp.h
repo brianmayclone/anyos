@@ -19,6 +19,17 @@ static int sym_session(U64 process) {
 EXPORT U32 SymSetOptions(U32 options) { return sym_options = options; }
 EXPORT U32 SymGetOptions(void) { return sym_options; }
 
+// Names without decoration stay as they are. So do decorated C++ names, as on
+// Windows if it cannot take one apart.
+EXPORT U32 UnDecorateSymbolName(const char *name, char *out, U32 capacity, U32 flags) {
+    (void)flags;
+    if (!name || !out || !capacity) return (U32)sym_fail(87);
+    U32 n = 0;
+    while (n < capacity - 1 && name[n]) out[n] = name[n], ++n;
+    out[n] = 0;
+    return n;
+}
+
 EXPORT int SymInitialize(U64 process, const char *path, int invade) {
     (void)invade; // Modules are resolved on demand against the live loader.
     if (process != UINT64_MAX)
@@ -155,7 +166,10 @@ typedef struct {
 typedef struct {
     WxeAddress64 pc, ret, frame, stack, store;
     Function *function;
+    U64 parameters[4];
+    U32 far, walking; // Virtual: set by the first call
 } WxeFrame64;
+_Static_assert(offsetof(WxeFrame64, walking) == 124, "STACKFRAME64");
 
 EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
                        Context *ctx, void *read, void *table, void *module, void *translate) {
@@ -174,6 +188,16 @@ EXPORT int StackWalk64(U32 machine, U64 process, U64 thread, WxeFrame64 *frame,
     next.reg[5] = frame->frame.offset;
     Image image;
     Landing land;
+    // The first call describes the frame it was given. Each further one goes
+    // to its caller.
+    if (!frame->walking) {
+        frame->walking = 1;
+        frame->function = SymFunctionTableAccess64(process, next.rip);
+        frame->ret.mode = 3;
+        frame->ret.offset = unwind_image(next.rip, &image) &&
+            unwind(&image, next.rip, frame->function, &next, &land, NULL) ? next.rip : 0;
+        return 1;
+    }
     if (!unwind_image(next.rip, &image) ||
         !unwind(&image, next.rip, lookup(&image, next.rip), &next, &land, NULL) ||
         !next.rip || next.reg[4] <= frame->stack.offset)

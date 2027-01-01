@@ -6,12 +6,18 @@ extern crate self as libhttp_client;
 pub mod hashmap {
     pub use std::collections::HashMap;
 }
+#[path = "../libs/stdlib/src/i18n/languages.rs"]
+mod languages;
 pub mod i18n {
+    pub use crate::languages::polish_month;
     pub fn either(_: &'static str, german: &'static str) -> &'static str {
         german
     }
     pub fn lang() -> &'static str {
         "de"
+    }
+    pub fn day_of_month(day: u32) -> String {
+        day.to_string()
     }
 }
 /// The part of the system that reads and stores the time zone

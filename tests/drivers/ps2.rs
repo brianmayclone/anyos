@@ -1,5 +1,5 @@
 //! Run from the repository root with rustc --edition 2021 --test, also with
-//! --cfg 'feature="ps2-synaptics"'.
+//! --cfg 'feature="ps2-synaptics"', and with "smbus-touchpad" on top of that.
 #[path = "../../kernel/src/drivers/input/ps2.rs"]
 mod ps2;
 
@@ -71,6 +71,10 @@ struct Touchpad {
     mode: u8,
     stick: bool,
     reporting: bool,
+    resets: usize,
+    /// How the SMBus answers, and what it was told
+    smbus: bool,
+    told: Vec<(bool, bool)>,
 }
 
 impl Controller {
@@ -147,6 +151,14 @@ impl ps2::Io for Controller {
 
     fn config_read_delay(&mut self) {
         self.config_read_delays += 1;
+    }
+
+    fn start_on_smbus(&mut self, clickpad: bool, stick: bool) -> bool {
+        assert!(cfg!(feature = "smbus-touchpad") && self.output.is_empty());
+        let pad = self.touchpad.as_mut().unwrap();
+        assert!(pad.resets == 1 && pad.mode == 0 && !pad.reporting, "reset and silent");
+        pad.told.push((clickpad, stick));
+        pad.smbus
     }
 
     fn status(&mut self) -> u8 {
@@ -292,10 +304,16 @@ impl ps2::Io for Controller {
                     let pad = self.touchpad.as_mut().unwrap();
                     (pad.mode, pad.reporting) = (0, false);
                 }
+                0xff if self.touchpad.is_some() => {
+                    let pad = self.touchpad.as_mut().unwrap();
+                    (pad.mode, pad.stick, pad.reporting) = (0, false, false);
+                    pad.resets += 1;
+                    self.output.extend([(true, 0xaa), (true, 0)]);
+                }
                 0xf4 if self.touchpad.is_some() => self.touchpad.as_mut().unwrap().reporting = true,
                 0xf3 => self.next_sample_rate = true,
                 0xf2 => self.output.push_back((true, if self.basic_only { 0 } else { self.mouse_id })),
-                0xf6 | 0xf4 => (),
+                0xf6 | 0xf5 | 0xf4 => (),
                 _ => panic!("unexpected AUX command {byte:#x}"),
             }
             return;
@@ -920,7 +938,8 @@ fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
     io.touchpad = Some(touchpad());
     let found = io.probe().unwrap();
     assert!(found.keyboard && found.mouse == Some(0));
-    assert_eq!(found.pad.map(|p| (p.version, p.stick)), Some(((8, 1), true)));
+    let told = fingers::synaptics(found.pad);
+    assert_eq!((told.version, told.stick), ((8, 1), true));
     let pad = io.touchpad.as_ref().unwrap();
     assert_eq!((pad.mode, pad.stick, pad.reporting), (0xc1, true, true));
 
@@ -944,10 +963,70 @@ fn touchpad_leaves_the_simple_mode_only_if_all_is_understood() {
     }
 }
 
+/// Like `touchpad`, but it can go to the SMBus.
+#[cfg(feature = "ps2-synaptics")]
+fn two_buses(smbus: bool) -> Touchpad {
+    let mut pad = touchpad();
+    pad.answers.extend([(0x0c, [0x12, 0x60, 0]), (0x01, [2, 0, 0]), (0x10, [1, 0, 0])]);
+    pad.smbus = smbus;
+    pad
+}
+
+#[cfg(all(feature = "ps2-synaptics", not(feature = "smbus-touchpad")))]
+#[test]
+fn without_the_switch_nobody_asks_for_the_smbus() {
+    let mut io = Controller::new();
+    io.touchpad = Some(two_buses(true));
+    let found = io.probe().unwrap();
+    let pad = io.touchpad.as_ref().unwrap();
+    assert!(found.pad.is_some() && pad.told.is_empty() && pad.resets == 0);
+}
+
+#[cfg(feature = "smbus-touchpad")]
+#[test]
+fn goes_to_the_smbus_or_stays_as_it_was() {
+    let mut io = Controller::new();
+    io.touchpad = Some(two_buses(true));
+    let found = io.probe().unwrap();
+    assert!(found.keyboard && found.mouse == Some(0) && found.pad.is_none());
+    let pad = io.touchpad.as_ref().unwrap();
+    // It must stay silent here.
+    assert_eq!((&pad.told[..], pad.resets, pad.reporting), (&[(true, true)][..], 1, false));
+
+    // It does not answer there.
+    let mut io = Controller::new();
+    io.touchpad = Some(two_buses(false));
+    let found = io.probe().unwrap();
+    assert!(found.keyboard && found.mouse == Some(0));
+    fingers::synaptics(found.pad);
+    let pad = io.touchpad.as_ref().unwrap();
+    assert_eq!((pad.told.len(), pad.resets, pad.mode, pad.reporting), (1, 2, 0xc1, true));
+
+    // It cannot do so, or stops answering when asked.
+    let mut io = Controller::new();
+    io.touchpad = Some(touchpad());
+    let found = io.probe().unwrap();
+    assert!(found.pad.is_some() && io.touchpad.unwrap().told.is_empty());
+    for what in [0x01, 0x10] {
+        let mut io = Controller::new();
+        io.touchpad = Some(two_buses(true));
+        io.touchpad.as_mut().unwrap().silent_after = Some(what);
+        let found = io.probe().unwrap();
+        assert!(found.keyboard && found.pad.is_some(), "{what:#x}");
+        assert!(io.touchpad.unwrap().told.is_empty());
+    }
+    // An old one has no such question, and buttons of its own.
+    let mut io = Controller::new();
+    io.touchpad = Some(two_buses(true));
+    io.touchpad.as_mut().unwrap().answers.insert(0, [4, 0x47, 7]);
+    io.probe().unwrap();
+    assert_eq!(io.touchpad.unwrap().told, [(true, false)]);
+}
+
 #[cfg(feature = "ps2-synaptics")]
 mod fingers {
     use super::*;
-    use ps2::synaptics::{Event, Fingers, Stream};
+    use ps2::pads::{synaptics::{Fingers, Stream}, touch::Event, Pad};
 
     const SCREEN: (u32, u32) = (1920, 1080);
     struct Bench {
@@ -959,7 +1038,7 @@ mod fingers {
         fn new() -> Self {
             let mut io = Controller::new();
             io.touchpad = Some(touchpad());
-            Self { fingers: Fingers::new(io.probe().unwrap().pad.unwrap()), now: 0, events: Vec::new() }
+            Self { fingers: Fingers::new(synaptics(io.probe().unwrap().pad)), now: 0, events: Vec::new() }
         }
         fn send(&mut self, packet: [u8; 6]) {
             self.now += 12;
@@ -979,6 +1058,10 @@ mod fingers {
             buttons.dedup();
             (all.iter().map(|e| e.0).sum(), all.iter().map(|e| e.1).sum(), all.iter().map(|e| e.2).sum(), buttons)
         }
+    }
+    pub fn synaptics(pad: Option<Pad>) -> ps2::pads::synaptics::Pad {
+        let Some(Pad::Synaptics(pad)) = pad else { panic!("{pad:?}") };
+        pad
     }
     fn packet(x: i32, y: i32, z: u8, w: u8, press: bool) -> [u8; 6] {
         [

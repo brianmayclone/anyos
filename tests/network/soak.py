@@ -1,6 +1,6 @@
 """Traffic and silence in turns on one adapter, 15 minutes unless told otherwise.
 
-    python3 tests/network/soak.py --build <build or shared base>
+    python3 tests/network/soak.py [--build build/common-base/clean]
         [--kernel anyos_kernel.elf] [--nic e1000] [--seconds 900]
 """
 
@@ -10,14 +10,13 @@ import re
 import tempfile
 import threading
 
-from download import REPO, guest_parser, measure
-from probe_disk import Files, make_disk
+from download import measure
+from probe_disk import Files, check_driver, make_disk, probe_parser
 
 
 def main():
-    parser = guest_parser(__doc__)
+    parser = probe_parser(__doc__)
     parser.add_argument("--seconds", type=int, default=900)
-    parser.add_argument("--work", type=Path, default=REPO / "build")
     args = parser.parse_args()
     work = Path(tempfile.mkdtemp(prefix=f"soak-{args.nic}-", dir=args.work))
     print("Logs in", work, flush=True)
@@ -30,6 +29,7 @@ def main():
         finally:
             server.shutdown()
             disk.unlink()
+    check_driver(args, work)
     rows = re.findall(rb"SOAK round=(\d+) pause=(\d+) err=(\d)", out)
     bad = [tuple(int(v) for v in row) for row in rows if row[2] != b"0"]
     print(f"{args.nic}: {len(rows) - 1} rounds, failed {bad}")

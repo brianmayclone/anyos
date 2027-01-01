@@ -2,10 +2,13 @@
 //! this library. See codec.h for the stable provider ABI.
 #![no_std]
 extern crate alloc;
+mod accelerated;
 pub mod sound;
+use accelerated::Accelerated;
 use alloc::sync::Arc;
 use alloc::{boxed::Box, format, vec::Vec};
-use anyos_std::fs;
+use anyos_std::{fs, sys::uptime_ms};
+use core::task::Poll;
 use core::{
     ffi::c_void,
     ptr::NonNull,
@@ -225,7 +228,18 @@ pub fn supports_av1() -> bool {
     STATE.load(Ordering::Acquire) == 2
 }
 
+struct Replay {
+    anchor: u64,
+    matched: bool,
+    remaining_ms: u32,
+}
+
 pub struct Decoder {
+    accelerated: Option<Accelerated>,
+    // Keyframe target if the accelerated session fails just after a seek.
+    seek_target: Option<u64>,
+    replay: Option<Replay>,
+    recovery_failed: bool,
     api: &'static Api,
     audio_api: Option<&'static AudioApi>,
     handle: NonNull<c_void>,
@@ -326,7 +340,13 @@ impl Decoder {
             .map(|item| item.name)
             .collect();
         providers.sort_unstable();
+        let complete = !input.streaming
+            && input.bytes.as_ref().is_none_or(|data| data.len() as u64 == length);
+        let try_gpu = !audio && complete && providers.iter().any(|name| name == accelerated::MODULE);
         for name in providers {
+            if name == accelerated::MODULE {
+                continue;
+            }
             let path = format!("{}/{}", dir, name);
             let Some(module) = dynlink::dl_open(&path) else {
                 continue;
@@ -370,7 +390,19 @@ impl Decoder {
                 (api.close)(handle.as_ptr());
                 continue;
             }
+            // Keep the original open handle as a cold standby. A GPU call
+            // must not hold the legacy lock shared with audio decoders.
+            drop(_guard);
+            let accelerated = if try_gpu {
+                Accelerated::open(&source, &info)
+            } else {
+                None
+            };
             return Some(Self {
+                accelerated,
+                seek_target: None,
+                replay: None,
+                recovery_failed: false,
                 api,
                 audio_api,
                 handle,
@@ -394,13 +426,99 @@ impl Decoder {
         self.info.duration_ms
     }
     pub fn seek_ms(&mut self, time: u64) -> bool {
+        let switching = self.accelerated.is_some() || self.replay.take().is_some();
+        if let Some(session) = self.accelerated.as_mut() {
+            if session.seek(time) {
+                self.seek_target = Some(time);
+                return true;
+            }
+            self.accelerated = None;
+        }
         let _guard = ProviderGuard::lock();
-        (self.api.seek)(self.handle.as_ptr(), time) != 0
+        let ok = (self.api.seek)(self.handle.as_ptr(), time) != 0;
+        self.recovery_failed = !ok && (switching || self.recovery_failed);
+        ok
     }
+
+    /// Blocking compatibility entry point. Event loops should use poll_frame.
     pub fn next_frame(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
-        if pixels.len() < self.width() as usize * self.height() as usize {
+        loop {
+            if let Poll::Ready(frame) = self.poll_frame(pixels)? {
+                return Ok(frame);
+            }
+            anyos_std::process::sleep(1);
+        }
+    }
+
+    /// Retry Pending on the next timer tick. Pixels are valid only on
+    /// Ready(Some(pts)). Losing the timeline requires a successful seek.
+    pub fn poll_frame(&mut self, pixels: &mut [u32]) -> Result<Poll<Option<u64>>, ()> {
+        if self.recovery_failed || pixels.len() < self.width() as usize * self.height() as usize {
             return Err(());
         }
+        if let Some(session) = self.accelerated.as_mut() {
+            if let Ok(frame) = session.next(pixels) {
+                return Ok(Poll::Ready(frame));
+            }
+            let last = session.last;
+            self.accelerated = None;
+            if let Some(target) = last.or(self.seek_target) {
+                if !self.seek_ms(target) {
+                    self.recovery_failed = true;
+                    return Err(());
+                }
+            }
+            if let Some(anchor) = last {
+                self.replay = Some(Replay {
+                    anchor,
+                    matched: false,
+                    remaining_ms: 10_000,
+                });
+                // Yield after closing the session and seeking the provider.
+                return Ok(Poll::Pending);
+            }
+            let result = self.provider_frame(pixels);
+            self.recovery_failed = result.is_err();
+            return result.map(Poll::Ready);
+        }
+        if let Some(replay) = self.replay.take() {
+            let result = self.resume(pixels, replay);
+            self.recovery_failed = result.is_err();
+            return result;
+        }
+        self.provider_frame(pixels).map(Poll::Ready)
+    }
+
+    fn resume(&mut self, pixels: &mut [u32], mut replay: Replay) -> Result<Poll<Option<u64>>, ()> {
+        // Charge only time inside replay, never time paused or between UI
+        // callbacks. Synchronous provider calls cannot be interrupted.
+        let start = uptime_ms();
+        // Yield even on a coarse clock. A batch costs at least one ms so
+        // repeated timestamps cannot loop forever if the clock stalls.
+        let mut frames = 0;
+        loop {
+            frames += 1;
+            let frame = self.provider_frame(pixels)?;
+            let elapsed = uptime_ms().wrapping_sub(start).max(1);
+            if elapsed >= replay.remaining_ms {
+                return Err(());
+            }
+            match frame {
+                Some(pts) if pts == replay.anchor => replay.matched = true,
+                Some(pts) if pts < replay.anchor && !replay.matched => {}
+                Some(pts) if pts > replay.anchor && replay.matched => return Ok(Poll::Ready(frame)),
+                None if replay.matched => return Ok(Poll::Ready(None)),
+                _ => return Err(()),
+            }
+            if elapsed >= 4 || frames == 16 {
+                replay.remaining_ms -= elapsed;
+                self.replay = Some(replay);
+                return Ok(Poll::Pending);
+            }
+        }
+    }
+
+    fn provider_frame(&mut self, pixels: &mut [u32]) -> Result<Option<u64>, ()> {
         let _guard = ProviderGuard::lock();
         let mut pts = 0;
         match (self.api.next)(
@@ -417,6 +535,7 @@ impl Decoder {
 }
 impl Drop for Decoder {
     fn drop(&mut self) {
+        self.accelerated = None;
         let _guard = ProviderGuard::lock();
         (self.api.close)(self.handle.as_ptr());
     }

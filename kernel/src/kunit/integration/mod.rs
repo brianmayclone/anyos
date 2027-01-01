@@ -21,6 +21,7 @@ pub mod fuse_tests;
 pub mod hardware_tests;
 pub mod scheduler_tests;
 pub mod stability_tests;
+pub mod wake_tests;
 
 use crate::kunit::{TestCase, TestContext, TestSuite};
 use crate::sync::spinlock::Spinlock;
@@ -77,6 +78,7 @@ static ALL_INTEGRATION_SUITES: &[&TestSuite] = &[
     &fuse_tests::SUITE,
     &hardware_tests::SUITE,
     &stability_tests::SUITE,
+    &wake_tests::SUITE,
 ];
 
 /// Run all integration test suites and print a summary.

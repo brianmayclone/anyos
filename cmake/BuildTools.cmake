@@ -125,6 +125,7 @@ set(FORGER_TEXTURES
   "${FORGER_TEXTURES_DIR}/coarse.tex"
   "${FORGER_TEXTURES_DIR}/colors.tex"
   "${FORGER_TEXTURES_DIR}/slopes.tex"
+  "${FORGER_TEXTURES_DIR}/stuff.tex"
 )
 add_custom_command(
   OUTPUT ${FORGER_TEXTURES}
@@ -141,6 +142,8 @@ add_custom_command(
     "${_FORGER_SRC}/logo.rs"
     "${_FORGER_SRC}/textures.rs"
     "${_FORGER_SRC}/textures/fine.rs"
+    "${_FORGER_SRC}/textures/leaves.rs"
+    "${_FORGER_SRC}/textures/sprays.rs"
     "${_FORGER_SRC}/textures/caverns.rs"
     "${_FORGER_SRC}/textures/blocks.rs"
     "${_FORGER_SRC}/textures/store.rs"

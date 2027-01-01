@@ -157,9 +157,28 @@ pub(crate) struct DirectoryBind {
     pub flags: u64,
     pub ram: Option<Arc<crate::fs::vfs::tmpfs::Volume>>,
     pub entry: Option<BindEntry>,
-    /// Mounts below the target were hidden by this one and are gone. It must
-    /// not be removed alone, which would show the directory without them.
-    pub buried: bool,
+    pub hides: Hidden,
+}
+
+/// Mounts below the target of another mount that came later.
+#[derive(Clone)]
+pub(crate) enum Hidden {
+    Nothing,
+    /// Their targets are relative. They appear again when it is removed.
+    Mounts(Vec<DirectoryBind>),
+    /// It was made in another user namespace and stays.
+    Locked,
+}
+
+impl Hidden {
+    /// The number of all mounts in the list. None if they hide each other
+    /// more than `levels` deep, which the stack of the kernel has to bear.
+    pub fn count(list: &[DirectoryBind], levels: usize) -> Option<usize> {
+        list.iter().try_fold(list.len(), |sum, bind| match &bind.hides {
+            Self::Mounts(below) => Some(sum + Self::count(below, levels.checked_sub(1)?)?),
+            _ => Some(sum),
+        })
+    }
 }
 
 static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);
@@ -172,6 +191,9 @@ pub(crate) struct MountNamespace {
     /// Always lock the family before locking any member's binding table.
     pub family: Arc<Spinlock<Vec<Weak<MountNamespace>>>>,
     pub bindings: crate::sync::spinlock::Spinlock<alloc::vec::Vec<DirectoryBind>>,
+    /// The IDs of all read-only mounts of /proc so far. A descriptor can
+    /// outlive its mount. Lock `bindings` first.
+    pub readonly_proc: Spinlock<Vec<u32>>,
 }
 
 impl core::fmt::Debug for MountNamespace {
@@ -316,6 +338,8 @@ pub struct LinuxIdentity {
     /// macOS programs that locked themselves in.
     pub confined: Option<Arc<super::confinement::Confinement>>,
     pub dumpable: bool,
+    /// Flags of personality(2)
+    pub personality: u32,
     /// Sorted native GIDs, shared immutably across fork and exec. None
     /// keeps the launcher's groups. An explicit empty list drops them.
     pub groups: Option<Arc<[u16]>>,
@@ -325,6 +349,7 @@ pub struct LinuxIdentity {
     launch: u64,
     /// Started by the tools of LXE for root, see `users::linux_admin`.
     administrator: bool,
+    starter: Option<Arc<super::commands::Starter>>,
 }
 
 impl LinuxIdentity {
@@ -351,10 +376,12 @@ impl LinuxIdentity {
             filters: None,
             confined: None,
             dumpable: true,
+            personality: 0,
             groups: None,
             desktop: 0,
             launch: 0,
             administrator: false,
+            starter: None,
         }
     }
 
@@ -384,6 +411,22 @@ impl LinuxIdentity {
     pub(crate) fn leave_desktop(&mut self) {
         self.desktop = 0;
         self.administrator = false;
+        self.starter = None;
+    }
+
+    /// Who started this program and its forebears, see `commands`. Programs of
+    /// Windows and macOS have it as well.
+    pub(crate) fn starter(&self) -> Option<&Arc<super::commands::Starter>> {
+        self.starter.as_ref()
+    }
+
+    pub(crate) fn set_starter(&mut self, starter: Option<Arc<super::commands::Starter>>) {
+        self.starter = starter;
+    }
+
+    /// Whether the program gave rights away to run something it does not trust.
+    pub(crate) fn locked_in(&self) -> bool {
+        self.scope.is_some() || self.filters.is_some() || self.confined.is_some() || self.sealed()
     }
 
     pub fn launch(&self) -> u64 {
@@ -407,6 +450,7 @@ impl LinuxIdentity {
                     enabled: AtomicBool::new(false),
                     family: Arc::new(Spinlock::new(Vec::new())),
                     bindings: crate::sync::spinlock::Spinlock::new(alloc::vec::Vec::new()),
+                    readonly_proc: Spinlock::new(Vec::new()),
                 }));
             }
         }
@@ -478,10 +522,12 @@ impl LinuxIdentity {
             filters: self.filters.clone(),
             confined: self.confined.clone(),
             dumpable: self.dumpable,
+            personality: self.personality,
             groups: self.groups.clone(),
             desktop: 0,
             launch: self.launch,
             administrator: false,
+            starter: None,
         })
     }
 
@@ -557,7 +603,10 @@ impl LinuxIdentity {
         let family = self.mounts.as_ref().map(|ns| ns.family.clone())
             .unwrap_or_else(|| Arc::new(Spinlock::new(Vec::new())));
         let mut members = family.lock();
-        let bindings = self.mounts.as_ref().map(|ns| ns.bindings.lock().clone()).unwrap_or_default();
+        let mut bindings = self.mounts.as_ref().map(|ns| ns.bindings.lock().clone()).unwrap_or_default();
+        if self.mounts.as_ref().is_some_and(|ns| ns.owner != owner) {
+            bindings.iter_mut().filter(|b| matches!(b.hides, Hidden::Mounts(_))).for_each(|b| b.hides = Hidden::Locked);
+        }
         let shared = bindings.iter().any(|entry| entry.shared != 0 || entry.master != 0);
         // Crossing user scopes needs a one-way slave relationship. Never
         // allow a less privileged child to mount back into its parent.
@@ -571,6 +620,7 @@ impl LinuxIdentity {
             enabled: AtomicBool::new(true),
             family: family.clone(),
             bindings: Spinlock::new(bindings),
+            readonly_proc: Spinlock::new(self.mounts.as_ref().map(|ns| ns.readonly_proc.lock().clone()).unwrap_or_default()),
         });
         if shared {
             members.retain(|p| p.strong_count() != 0);

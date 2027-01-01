@@ -3,17 +3,21 @@
 //! and nested fields with type and length. The driver scans, authenticates,
 //! associates and encrypts. anyOS runs the key handshake and installs the
 //! keys. WiFiCx and WDI drivers use the same messages.
-use super::{context, cx, wdf::Host};
+use super::{
+    context, cx,
+    wdf::Host,
+    wdisae::{self, Way},
+};
 use crate::{
     arch::x86::pit,
     drivers::network,
-    net::wifi::{self, BssInfo, Refusal},
+    net::wifi::{self, BssInfo},
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use libwifi::{
     station::{Capabilities, Error, Prepared, Station, Target},
-    wpa_core::{Action, AssociationId, Cipher, EntropyError, InstallKey, KeyType, Mode, Submission},
+    wpa_core::{Action, AssociationId, Cipher, EntropyError, InstallKey, KeyType, Submission},
     Beacon, WifiSecurity, SCAN_LIMIT,
 };
 use zeroize::Zeroizing;
@@ -55,13 +59,13 @@ impl Body {
         self.0.extend_from_slice(value);
         self
     }
-    fn some(self, kind: u16, value: Option<&[u8]>) -> Self {
+    pub(super) fn some(self, kind: u16, value: Option<&[u8]>) -> Self {
         match value {
             Some(value) => self.add(kind, value),
             None => self,
         }
     }
-    fn nest(self, kind: u16, inner: Body) -> Self {
+    pub(super) fn nest(self, kind: u16, inner: Body) -> Self {
         self.add(kind, &inner.0)
     }
 }
@@ -79,11 +83,11 @@ impl<'a> Iterator for Fields<'a> {
 pub(super) fn find(fields: &[u8], kind: u16) -> Option<&[u8]> {
     Fields(fields).find(|(k, _)| *k == kind).map(|(_, v)| v)
 }
-fn word(bytes: &[u8], at: usize) -> u32 {
+pub(super) fn word(bytes: &[u8], at: usize) -> u32 {
     bytes.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 /// Several 32-bit values in a row
-fn words(values: &[u32]) -> Vec<u8> {
+pub(super) fn words(values: &[u32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
@@ -102,6 +106,8 @@ struct Control {
     /// The access point of the connection
     peer: [u8; 6],
     disabled: bool,
+    /// Protects management frames, can WPA3
+    abilities: (bool, bool),
     online: bool,
     rx: VecDeque<Vec<u8>>,
     tx: VecDeque<Vec<u8>>,
@@ -118,6 +124,7 @@ impl Adapter {
             active: None,
             peer: [0; 6],
             disabled: false,
+            abilities: (false, false),
             online: false,
             rx: VecDeque::new(),
             tx: VecDeque::new(),
@@ -169,6 +176,9 @@ impl Adapter {
     pub(super) fn set_online(&self, online: bool) {
         self.0.lock().online = online;
     }
+    pub(super) fn describe(&self, abilities: (bool, bool)) {
+        self.0.lock().abilities = abilities;
+    }
     fn wanted(&self, id: u64) -> bool {
         self.0.lock().active == Some(id)
     }
@@ -183,7 +193,11 @@ impl wifi::Radio for Adapter {
         true
     }
     fn supports(&self, security: WifiSecurity) -> bool {
-        matches!(security, WifiSecurity::Open | WifiSecurity::Wpa2Personal)
+        match security {
+            WifiSecurity::Open | WifiSecurity::Wpa2Personal | WifiSecurity::Transition => true,
+            WifiSecurity::Wpa3Personal => self.0.lock().abilities.1,
+            _ => false,
+        }
     }
     fn join(&self, id: u64, bss: &BssInfo, credential: &[u8]) -> bool {
         if !bss.security.accepts(credential) || !self.supports(bss.security) {
@@ -268,7 +282,7 @@ struct Heard {
     probed: bool,
     context: Option<Vec<u8>>,
 }
-type Source = fn(&mut [u8; 32]) -> Result<(), EntropyError>;
+pub(super) type Source = fn(&mut [u8; 32]) -> Result<(), EntropyError>;
 struct Link {
     id: u64,
     bss: BssInfo,
@@ -288,7 +302,7 @@ pub(super) struct State {
 fn now() -> u64 {
     pit::elapsed_100ns() / 10_000
 }
-fn nonce(out: &mut [u8; 32]) -> Result<(), EntropyError> {
+pub(super) fn nonce(out: &mut [u8; 32]) -> Result<(), EntropyError> {
     if crate::crypto::random::fill_from_rng(out) == out.len() {
         Ok(())
     } else {
@@ -325,6 +339,17 @@ pub(super) unsafe fn control(h: &'static Host) {
     if h.state().cx.wdi.link.is_some() {
         if let Err(why) = keep(h) {
             crate::serial_println!("NT driver: Wi-Fi {}", why);
+            if let Some(link) = h.state().cx.wdi.link.as_ref().filter(|l| !l.online) {
+                // Tells a wrong password from frames that never arrived.
+                let rejected = link.keys.as_ref().is_some_and(|(s, _)| s.key_rejected());
+                crate::serial_println!(
+                    "NT driver: Wi-Fi handshake ended after {} frames in, {} out, key rejected: {}",
+                    link.steps.0, link.steps.1, rejected
+                );
+                if rejected {
+                    wifi::key_rejected(link.id);
+                }
+            }
             leave(h);
         }
         return;
@@ -470,42 +495,25 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     };
     let capabilities = u16::from_le_bytes([entry.body[10], entry.body[11]]);
     let advert = Beacon::parse(capabilities, &entry.body[12..]).ok_or("network is damaged")?;
-    let protected = bss.security != WifiSecurity::Open;
-    let prepared = if protected {
-        let target = Target {
-            station: mac,
-            peer: bss.bssid,
-            ssid: name,
-            beacon: &advert,
-            radio: Capabilities { ccmp: true, ..Default::default() },
-        };
-        let key = context::outside(|| target.psk(Mode::Wpa2(Cipher::Ccmp128), &credential, || true));
-        Some(key.map_err(|why| {
-            let (reason, text) = match why {
-                _ if advert.ssid != Some(name) => {
-                    (Refusal::Name, "network announces another name")
-                }
-                _ if advert.security() != WifiSecurity::Wpa2Personal => {
-                    (Refusal::Protection, "network announces another protection")
-                }
-                Error::Credential => (Refusal::Password, "password does not fit the network"),
-                _ => (Refusal::Unsupported, "network demands a protection that is not supported"),
-            };
-            wifi::refuse(id, reason);
-            text
-        })?)
-    } else {
-        None
+    let (protects, _) = h.radio.0.lock().abilities;
+    let target = Target {
+        station: mac,
+        peer: bss.bssid,
+        ssid: name,
+        beacon: &advert,
+        radio: Capabilities { ccmp: true, group_tkip: true, pmf: protects, ..Default::default() },
     };
+    let mut way = Way::find(id, &bss, target, &credential)?;
     drop(credential);
-    // Open or WPA2 with a passphrase, no cipher or CCMP
-    let (login, cipher) = if protected { (7, 4) } else { (1, 0) };
+    let (login, cipher, group, protects) = way.profile();
+    let mut settings = settings(version);
+    settings[3] = protects.into();
     let parameters = Body::default()
-        .add(0x3f, &settings(version))
+        .add(0x3f, &settings)
         .add(0x3b, name)
         .add(0x3c, &words(&[login]))
         .add(0x3d, &words(&[cipher]))
-        .add(0x3e, &words(&[cipher]));
+        .add(0x3e, &words(&[group]));
     let target = Body::default()
         .add(BSSID, &bss.bssid)
         .add(if entry.probed { PROBE_RESPONSE } else { BEACON }, &entry.body)
@@ -517,7 +525,7 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     if !network::try_register_wifi(Box::new(Card(h, mac))) {
         return Err("data slot is occupied");
     }
-    take(h, &[ASSOCIATED, CONNECT_DONE, DISASSOCIATED]);
+    take(h, &[ASSOCIATED, CONNECT_DONE, DISASSOCIATED, wdisae::NEEDED]);
     {
         let mut q = h.radio.0.lock();
         q.keys_in.clear();
@@ -538,12 +546,14 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     loop {
         context::wait(Some(200), || {
             let all = &h.state().cx.indications;
-            all.iter().any(|(k, _)| matches!(*k, ASSOCIATED | CONNECT_DONE))
+            all.iter().any(|(k, _)| matches!(*k, ASSOCIATED | CONNECT_DONE | wdisae::NEEDED))
         });
         let mut done = false;
-        for (kind, message) in take(h, &[ASSOCIATED, CONNECT_DONE]) {
+        for (kind, message) in take(h, &[ASSOCIATED, CONNECT_DONE, wdisae::NEEDED]) {
             if kind == CONNECT_DONE {
                 done = true;
+            } else if kind == wdisae::NEEDED {
+                way.serve(h, id, &bss.bssid, &message)?;
             } else {
                 associated = result(&message).or(associated);
             }
@@ -560,6 +570,7 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     let Some(request) = associated else { return Err("access point refused the association") };
     let mut link = Link { id, bss, mac, keys: None, online: false, since: now(), steps: (0, 0) };
     wifi::associated(id, link.bss.bssid);
+    let prepared = way.finish().map_err(|_| "association without the WPA3 exchange")?;
     if let Some(prepared) = prepared {
         link.keys = Some(start(prepared, &request, link.bss.bssid).map_err(|_| {
             "association does not match the network profile"
@@ -618,15 +629,25 @@ fn result(message: &[u8]) -> Option<Vec<u8>> {
 /// Install one key of the handshake.
 unsafe fn install(h: &'static Host, key: &InstallKey, peer: [u8; 6]) -> bool {
     let pairwise = matches!(key.kind, KeyType::Pairwise);
-    let mut kind = words(&[4, if pairwise { 3 } else { 1 }]);
+    let tkip = key.cipher == Cipher::Tkip;
+    let mut kind = words(&[if tkip { 2 } else { 4 }, if pairwise { 3 } else { 1 }]);
     kind.push(0);
     kind.extend(words(&[if pairwise { 1 } else { 2 }]));
     let entry = Body::default()
         .some(0x4c, pairwise.then_some(&peer[..]))
         .add(0x4d, &words(&[key.index.into()]))
         .add(0x4e, &kind)
-        .add(0x4f, &key.rsc[..6])
-        .add(0x50, key.bytes());
+        .add(0x4f, &key.rsc[..6]);
+    let entry = if tkip {
+        // The key, then its codes for sending and for receiving
+        let (key, codes) = key.bytes().split_at(16);
+        entry.nest(0x4b, Body::default().add(0x49, key).add(0x4a, codes))
+    } else {
+        entry.add(0x50, key.bytes())
+    };
+    add_key(h, entry)
+}
+unsafe fn add_key(h: &'static Host, entry: Body) -> bool {
     let body = Zeroizing::new(Body::default().nest(0x52, entry).0);
     cx::command(h, ADD_KEYS, false, &body).is_ok()
 }
@@ -675,6 +696,7 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
                 context::wait(Some(500), || cx::sent(h) && h.radio.0.lock().keys_out.is_empty())
             }
             Action::Install(key) => install(h, key, peer),
+            Action::InstallIgtk(key) => add_key(h, wdisae::management_key(key)),
             _ => false,
         };
         let outcome = if good { Submission::Submitted } else { Submission::Failed };
@@ -688,13 +710,16 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
     if !ready {
         return if now() - link.since > 10_000 { Err("handshake timed out") } else { Ok(()) };
     }
-    link.online = true;
     let (peer, security) = (link.bss.bssid, link.bss.security);
     h.radio.0.lock().online = true;
-    let end = now() + 500;
-    while !network::select_wifi_primary(true) && now() < end {
-        context::outside(|| context::pause(1));
+    // Not while another adapter hands over its frames. The next round tries
+    // again; without the switch there would be a connection without a network.
+    if !network::select_wifi_primary(true) {
+        // Asking ends the attempt when its time is over, also if nobody looks.
+        let _ = wifi::get_state();
+        return Ok(());
     }
+    link.online = true;
     wifi::port_authorized(id, peer, security);
     if !wifi::is_connected() {
         return Err("connection was superseded");

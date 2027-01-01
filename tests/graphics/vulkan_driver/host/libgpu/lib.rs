@@ -4,10 +4,19 @@ use std::ffi::{c_char, c_int, c_void, CString};
 #[path = "../../../../../libs/libgpu/src/abi.rs"]
 mod abi;
 pub use abi::*;
+#[path = "../../../../../libs/libgpu_abi/src/adapter.rs"]
+mod adapter;
 
 extern "C" {
     fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
     fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// This computer has no kernel of anyOS that could name its cards.
+pub mod adapters {
+    pub use super::adapter::*;
+    pub fn get(_index: u16) -> Option<AdapterInfo> { None }
+    pub fn in_virtual_card() -> bool { false }
 }
 
 pub struct Library(*mut c_void);

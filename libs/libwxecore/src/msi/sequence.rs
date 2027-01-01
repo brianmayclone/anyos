@@ -1,7 +1,7 @@
 //! Component costing for Windows Installer previews and file transactions.
 //! Never run a custom-action binary or assume an unknown condition is true.
 use super::{folders, word, Streams};
-use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec::Vec};
+use alloc::{borrow::Cow, collections::BTreeMap, string::{String, ToString}, vec::Vec};
 
 pub(super) struct Step<'a> {
     pub name: &'a str,
@@ -9,26 +9,16 @@ pub(super) struct Step<'a> {
     pub order: i16,
 }
 
-pub(super) fn steps<'a>(
-    db: &Streams,
-    pool: &[&'a str],
-    aliases: &folders::Aliases,
-) -> Option<Vec<Step<'a>>> {
-    let steps = ordered_steps(db, pool)?;
-    if steps.windows(2).any(|p| {
-        p[0].order > 0
-            && p[0].order == p[1].order
-            // A table-free ODBC setup has no output that could affect
-            // validation. No other ties between standard actions qualify.
-            && !(matches!((p[0].name, p[1].name),
-                ("SetODBCFolders", "ValidateProductID") | ("ValidateProductID", "SetODBCFolders"))
-                && !db.keys().any(|key| key.starts_with("!ODBC")))
-            && !(aliases.contains_key(p[0].name) && aliases.contains_key(p[1].name))
-    }) {
-        return None;
-    }
-    Some(steps)
+pub(super) fn no_odbc_tables(db: &Streams) -> bool {
+    !db.keys().any(|key| key.starts_with("!ODBC"))
 }
+
+mod order;
+mod feature_guard;
+mod launch;
+#[cfg(test)]
+pub(super) use order::steps;
+pub(super) use order::{same_inactive, transaction_steps, removal_guard};
 
 pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Step<'a>>> {
     let seq = db.get("!InstallExecuteSequence")?;
@@ -45,11 +35,7 @@ pub(super) fn ordered_steps<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<St
         if !identifier(name) || order == i16::MIN || seen.insert(name, ()).is_some() {
             return None;
         }
-        steps.push(Step {
-            name,
-            condition,
-            order,
-        });
+        steps.push(Step { name, condition, order });
     }
     // Tied sequence numbers occur in real MSI databases. The preview
     // preserves table order. Execution still rejects ambiguous ordering.
@@ -64,13 +50,27 @@ pub(super) fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_'))
 }
 
-/// DLL actions that run at their place in the sequence: type 1, also with
-/// Continue (64), Async (128) or FirstSequence (256).
-pub(super) fn immediate_dll(kind: usize) -> bool {
-    matches!(kind, 1 | 65 | 193 | 257)
+/// The type of an action without the options that change nothing here. A session
+/// runs every immediate action once, so OncePerProcess (512) always holds, and
+/// it never has other rights than its user, so NoImpersonate (2048) says
+/// nothing. HideTarget (8192) only concerns a log. FirstSequence (256) holds as well; DLL calls keep it, because their
+/// order is judged by it. Actions of the script (1024) use the same bits for
+/// something else.
+pub(super) fn plain(kind: usize) -> usize {
+    match kind {
+        _ if kind & 1024 != 0 => kind,
+        _ if matches!(kind & 0x13f, 0x113 | 0x123 | 0x133) => kind & !(256 | 512 | 2048 | 8192),
+        _ => kind & !(512 | 2048 | 8192),
+    }
 }
 
-type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
+/// DLL actions that run at their place in the sequence: type 1, also with
+/// Continue (64), Async (128) or FirstSequence (256). `kind` comes from `plain`.
+pub(super) fn immediate_dll(kind: usize) -> bool {
+    matches!(kind, 1 | 65 | 193 | 257 | 321)
+}
+
+pub(super) type Props<'a> = BTreeMap<&'a str, Cow<'a, str>>;
 
 fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     for word in expr.split([' ', '(', ')']) {
@@ -101,17 +101,22 @@ fn absent_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     public_inputs(expr, props);
 }
 
-fn atom(s: &str, props: &Props) -> Option<bool> {
+fn atom(s: &str, props: &Props, launch: bool) -> Option<bool> {
     if let Ok(n) = s.parse::<i32>() {
         return Some(n != 0);
     }
     let Some(i) = s.find(['<', '>', '=', '~']) else {
         return props.get(s).map(|p| !p.is_empty());
     };
-    let left = props.get(s[..i].trim())?;
+    let key = s[..i].trim();
+    // A resolved state of a component or a feature is a number.
+    let left = match key {
+        "-1" | "1" | "2" | "3" => &Cow::Borrowed(key),
+        _ => props.get(key)?,
+    };
     let insensitive = s.as_bytes()[i] == b'~';
     let rhs = &s[i + usize::from(insensitive)..];
-    let op = [">=", "<=", "<>", "=", ">", "<"]
+    let op = [">=", "<=", "<>", "><", "<<", ">>", "=", ">", "<"]
         .into_iter()
         .find(|p| rhs.starts_with(p))?;
     let rhs = rhs[op.len()..].trim();
@@ -119,11 +124,27 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         if value.contains('"') {
             return None;
         }
-        if insensitive {
+        // Contains, begins with and ends with.
+        let (text, part) = if insensitive {
+            (left.to_ascii_uppercase(), value.to_ascii_uppercase())
+        } else {
+            (left.to_string(), value.to_string())
+        };
+        match op {
+            "><" => return Some(!left.is_empty() && text.contains(&part)),
+            "<<" => return Some(!left.is_empty() && text.starts_with(&part)),
+            ">>" => return Some(!left.is_empty() && text.ends_with(&part)),
+            _ => (),
+        }
+        if launch {
+            launch::compare(left, value, insensitive)?
+        } else if insensitive {
             left.to_ascii_uppercase().cmp(&value.to_ascii_uppercase())
         } else {
             left.as_ref().cmp(value)
         }
+    } else if launch && launch::property(key) && launch::property(rhs) {
+        launch::compare(left, props.get(rhs)?, insensitive)?
     } else {
         let number = rhs.parse::<i32>().ok()?;
         // MSI comparisons between an integer and a non-convertible
@@ -131,6 +152,13 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         let Ok(parsed) = left.parse::<i32>() else {
             return Some(op == "<>");
         };
+        match op {
+            // Common bits, the upper and the lower half of the number.
+            "><" => return Some(parsed & number != 0),
+            "<<" => return Some((parsed as u32 >> 16) as i32 == number),
+            ">>" => return Some(parsed & 0xffff == number),
+            _ => (),
+        }
         parsed.cmp(&number)
     };
     Some(match op {
@@ -139,12 +167,12 @@ fn atom(s: &str, props: &Props) -> Option<bool> {
         "<>" => order.is_ne(),
         "=" => order.is_eq(),
         ">" => order.is_gt(),
-        _ => order.is_lt(),
+        "<" => order.is_lt(),
+        _ => return None,
     })
 }
 
-/// Whether a fresh installation passes over an optional standard action.
-/// Accepts only conditions on state that the installer itself determines.
+/// Skip optional standard actions only for installer-defined state.
 pub(super) fn inactive(step: &Step, options: &super::options::Options) -> bool {
     let mut props: Props = [("Installed", ""), ("CCP_TEST", ""), ("CCP_SUCCESS", "")]
         .into_iter()
@@ -168,7 +196,7 @@ const FRESH: [&str; 11] = [
 /// The version that Windows Installer reports on Windows 10 (Microsoft KB
 /// 3202260), here and in the live session of the PE side.
 /// The level of the processor is its family, set on 64-bit systems alone.
-fn system<'a>() -> [(&'a str, Cow<'a, str>); 4] {
+pub(super) fn system<'a>() -> [(&'a str, Cow<'a, str>); 4] {
     [
         ("VersionNT", Cow::Borrowed("603")),
         ("VersionNT64", Cow::Borrowed("603")),
@@ -259,7 +287,7 @@ pub(super) fn given_condition(
     if let Some(table) = db.get("!CustomAction") {
         let rows = table.len() / super::action_width(db, pool)?;
         for r in 0..rows {
-            if matches!(word(table, 2 * (rows + r))? ^ 0x8000, 35 | 51) {
+            if matches!(super::schedule::execute_kind(table, 2 * (rows + r))?, 35 | 51) {
                 props.remove(*pool.get(word(table, 2 * (2 * rows + r))?)?);
             }
         }
@@ -267,16 +295,16 @@ pub(super) fn given_condition(
     condition(text, &props)
 }
 
-fn condition(s: &str, props: &Props) -> Option<bool> {
+pub(super) fn condition(s: &str, props: &Props) -> Option<bool> {
     if s.trim().is_empty() {
         return Some(true);
     }
-    expr(s, props, 0)
+    expr(s, props, 0, false)
 }
 
 // Split only at the outermost operator. A false conjunction or a true
 // disjunction is decisive even if a separate property remains unresolved.
-fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
+fn expr(s: &str, props: &Props, depth: usize, launch: bool) -> Option<bool> {
     let s = s.trim();
     if depth > 32 || s.is_empty() || s.len() > 4096 {
         return None;
@@ -318,21 +346,25 @@ fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
         return None;
     }
     if wrapped {
-        return expr(&s[1..s.len() - 1], props, depth + 1);
+        return expr(&s[1..s.len() - 1], props, depth + 1, launch);
     }
     if let Some(i) = split_or.or(split_and) {
         let or = split_or.is_some();
-        let a = expr(&s[..i], props, depth + 1);
-        let b = expr(&s[i + if or { 4 } else { 5 }..], props, depth + 1);
+        let a = expr(&s[..i], props, depth + 1, launch);
+        let b = expr(&s[i + if or { 4 } else { 5 }..], props, depth + 1, launch);
+        if launch {
+            let (left, right) = (a?, b?);
+            return Some(if or { left || right } else { left && right });
+        }
         if a == Some(or) || b == Some(or) {
             return Some(or);
         }
         return Some(if or { a? || b? } else { a? && b? });
     }
     if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT ") || p.eq_ignore_ascii_case("NOT(")) {
-        return expr(&s[3..], props, depth + 1).map(|v| !v);
+        return expr(&s[3..], props, depth + 1, launch).map(|v| !v);
     }
-    atom(s, props)
+    atom(s, props, launch)
 }
 
 fn selected<'a>(
@@ -596,10 +628,13 @@ fn command(db: &Streams, pool: &[&str], costed: &Preview, active: &BTreeMap<&str
         if let Some(id) = token.strip_prefix(['#', '!']) {
             let files = db.get("!File")?;
             let count = super::media::sequences(db, pool)?.len();
-            let (n, row, component) = owner(files, files.len().checked_div(count)?, 1, id)?;
-            if active.get(component) != Some(&Some(true)) {
-                return None;
-            }
+            // Windows Installer leaves nothing in place of a file that the
+            // package does not have or does not install.
+            let found = owner(files, files.len().checked_div(count)?, 1, id);
+            let Some((n, row, component)) = found.filter(|f| active.get(f.2) == Some(&Some(true))) else {
+                rest = tail;
+                continue;
+            };
             let (_, _, dir) = owner(db.get("!Component")?, 12, 2, component)?;
             line.push_str(&directory_path(db, pool, costed, dir)?);
             line.push_str(super::target_name(text(files, 2 * (2 * n + row))?, false)?);
@@ -612,23 +647,19 @@ fn command(db: &Streams, pool: &[&str], costed: &Preview, active: &BTreeMap<&str
     (!rest.contains(']') && !target.contains(['{', '}', '|']) && !target.is_empty()).then_some(line)
 }
 
-fn directory_path(db: &Streams, pool: &[&str], costed: &Preview, id: &str) -> Option<String> {
-    let dirs = db.get("!Directory")?;
-    let n = dirs.len() / 6;
-    let mut tree = BTreeMap::new();
-    for i in 0..n {
-        let field = |col: usize| pool.get(word(dirs, 2 * (col * n + i))?).copied();
-        if tree.insert(field(0)?, (field(1)?, field(2)?)).is_some() {
-            return None;
-        }
-    }
-    let path = super::drive_dir(&tree, &costed.aliases, &costed.overrides, id)?;
-    let mut full = alloc::format!("C:\\{}", path.replace('/', "\\"));
-    if !full.ends_with('\\') {
-        full.push('\\');
-    }
-    Some(full)
+/// The path of every directory of the package.
+pub(super) fn directories(db: &Streams, pool: &[&str], costed: &Preview) -> Option<BTreeMap<String, String>> {
+    let table = db.get("!Directory")?;
+    (0..table.len() / 6)
+        .map(|r| {
+            let id = *pool.get(word(table, 2 * r)?)?;
+            Some((id.into(), directory_path(db, pool, costed, id)?))
+        })
+        .collect()
 }
+
+mod location;
+use location::directory_path;
 
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Deferred {
@@ -658,8 +689,11 @@ pub struct Preview<'a> {
     pub(super) assignments: folders::Aliases<'a>,
     pub(super) overrides: folders::Overrides<'a>,
     pub(super) handled_actions: Vec<&'a str>,
+    pub(super) inactive_deferred: order::Inactive<'a>,
     /// A launch condition or an error action stops the installation.
     pub(super) refused: bool,
+    #[cfg(test)]
+    checks: launch::Checks,
     pub actions: usize,
     pub custom_actions: usize,
     pub(super) advertised: Vec<&'a str>,
@@ -733,7 +767,8 @@ fn script_phase(
     } else if let Some(first) = writes.next() {
         if first.order > order {
             Phase::BeforeRegistry
-        } else if writes.any(|a| a.order > order) {
+        // An action after the registry finds the services a little early.
+        } else if writes.any(|a| a.order > order && a.name != "InstallServices") {
             return None;
         } else {
             Phase::Late
@@ -775,7 +810,7 @@ fn cost_for_user<'a>(
         None if strict => return None,
         None => folders::Overrides::new(),
     };
-    for (key, value) in &options.values {
+    for (key, value) in options.kept.iter().chain(&options.values) {
         props.insert(key.as_str(), Cow::Borrowed(value.as_str()));
     }
     // Do not infer identity from package properties or caller overrides.
@@ -814,7 +849,7 @@ fn cost_for_user<'a>(
             if strict && options.empty_native_schedule && super::native_image::action(name) {
                 continue;
             }
-            let ty = word(table, 2 * (rows + r))? ^ 0x8000;
+            let ty = super::schedule::execute_kind(table, 2 * (rows + r))?;
             let source = *pool.get(word(table, 2 * (2 * rows + r))?)?;
             let target = *pool.get(word(table, 2 * (3 * rows + r))?)?;
             // Availability of an immediate DLL host is relevant only when
@@ -823,9 +858,12 @@ fn cost_for_user<'a>(
             if strict
                 && actions.iter().any(|a| a.name == name)
                 && ((!matches!(ty, 19 | 35 | 51)
-                    && !(immediate_dll(ty) && (options.immediate || dormant(name)))
+                    && !dormant(name)
+                    && !(immediate_dll(ty) && options.immediate)
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
-                    && !(options.deferred && super::deferred::supported(ty)))
+                    && !(options.deferred && super::deferred::supported(ty))
+                    // The live session ends the installation at such an action.
+                    && !options.session)
                     || (width == 12 && super::long(table, 8 * rows + r * 4)? != 0))
             {
                 return None;
@@ -842,8 +880,10 @@ fn cost_for_user<'a>(
     let mut skipped = alloc::collections::BTreeSet::new();
     let mut searched = false;
     let mut refused = false;
+    #[cfg(test)]
+    let mut checks = launch::Checks::default();
     if options.unrelated {
-        // The caller found no related product, so none of these is set.
+        // The caller has set the ones with a related product.
         if let Some(table) = db.get("!Upgrade") {
             let rows = table.len() / 16;
             for r in 0..rows {
@@ -876,13 +916,16 @@ fn cost_for_user<'a>(
             }
             continue;
         }
-        if action.name == "LaunchConditions" && !options.replay {
+        if action.name == "LaunchConditions" && !options.replay && !options.session && !options.launch_checked {
             let table = db.get("!LaunchCondition").map_or(&[][..], |t| &t[..]);
             for r in 0..table.len() / 4 {
                 let text = *pool.get(word(table, 2 * r)?)?;
                 let mut input = props.clone();
                 absent_inputs(text, &mut input);
-                match condition(text, &input) {
+                let outcome = launch::evaluate(text, &input);
+                #[cfg(test)]
+                checks.required.push(outcome);
+                match outcome {
                     Some(true) => (),
                     Some(false) => refused = true,
                     None if strict => return None,
@@ -894,13 +937,21 @@ fn cost_for_user<'a>(
         let Some(&(ty, key, value)) = custom.get(action.name) else {
             continue;
         };
+        // The live session has run it or passed over it.
+        if options.session && ty & 1024 == 0 {
+            handled_actions.push(action.name);
+            continue;
+        }
         if ty == 19 {
             // Display a message and end the installation. Removal and
             // recovery replay a session that has already passed this point.
-            if !options.replay {
+            if !options.replay && !options.checked_stops.iter().any(|name| name == action.name) {
                 let mut input = props.clone();
                 absent_inputs(action.condition, &mut input);
-                match condition(action.condition, &input) {
+                let outcome = condition(action.condition, &input);
+                #[cfg(test)]
+                checks.stops.push(outcome);
+                match outcome {
                     Some(false) => (),
                     Some(true) => refused = true,
                     None if strict => return None,
@@ -910,7 +961,7 @@ fn cost_for_user<'a>(
             handled_actions.push(action.name);
             continue;
         }
-        if immediate_dll(ty) && (options.immediate || dormant(action.name)) {
+        if immediate_dll(ty) && options.immediate || !matches!(ty, 35 | 51) && dormant(action.name) {
             handled_actions.push(action.name);
             continue;
         }
@@ -919,14 +970,16 @@ fn cost_for_user<'a>(
         }
         // Every earlier action has delivered its values here, so a public
         // property without one is empty. What does not run may name anything.
-        if strict && options.registry && (searched || !db.contains_key("!AppSearch")) {
+        let mut active = condition(action.condition, &props);
+        if strict && options.registry && active.is_none() {
             let mut input = props.clone();
             absent_inputs(action.condition, &mut input);
-            if condition(action.condition, &input) == Some(false) {
-                skipped.insert(action.name);
-                handled_actions.push(action.name);
-                continue;
-            }
+            active = condition(action.condition, &input);
+        }
+        if strict && options.registry && active == Some(false) {
+            skipped.insert(action.name);
+            handled_actions.push(action.name);
+            continue;
         }
         if let Some(folder) = folders::reference(value) {
             if key == "TARGETDIR"
@@ -948,7 +1001,7 @@ fn cost_for_user<'a>(
                 }
                 continue;
             }
-            match condition(action.condition, &props) {
+            match active {
                 Some(true) => {
                     if strict && aliases.contains_key(key) {
                         return None;
@@ -965,6 +1018,12 @@ fn cost_for_user<'a>(
                     props.remove(key);
                 }
             }
+            handled_actions.push(action.name);
+            continue;
+        }
+        // An assignment of what is already there decides nothing.
+        let same = formatted(value, &props).is_some_and(|v| props.get(key) == Some(&v));
+        if strict && same {
             handled_actions.push(action.name);
             continue;
         }
@@ -992,7 +1051,7 @@ fn cost_for_user<'a>(
             }
         }
         let value = formatted(value, &props);
-        match (condition(action.condition, &props), value) {
+        match (active, value) {
             (Some(false), _) => {
                 skipped.insert(action.name);
             }
@@ -1034,6 +1093,13 @@ fn cost_for_user<'a>(
             }
         }
     }
+    if options.session {
+        for name in super::session::deciding(db, &pool)? {
+            if let Some(value) = super::session::value(db, &pool, options, name) {
+                props.entry(name).or_insert(Cow::Borrowed(value));
+            }
+        }
+    }
     let table = db.get("!Component")?;
     let rows = table.len() / 12;
     if rows > super::MAX_ROWS || rows * 12 != table.len() {
@@ -1067,6 +1133,13 @@ fn cost_for_user<'a>(
                     }
                 }
             }
+            if options.session {
+                for name in super::session::condition_names(step.condition) {
+                    if let Some(value) = super::session::value(db, &pool, options, name) {
+                        input.insert(name, Cow::Borrowed(value));
+                    }
+                }
+            }
             if condition(step.condition, &input) != Some(true)
                 && fresh_condition(db, &pool, step.condition) != Some(true)
             {
@@ -1084,7 +1157,10 @@ fn cost_for_user<'a>(
         overrides,
         advertised,
         handled_actions,
+        inactive_deferred: order::Inactive::new(),
         refused,
+        #[cfg(test)]
+        checks,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
@@ -1103,9 +1179,10 @@ fn cost_for_user<'a>(
         }
     }
     if strict {
-        super::resources::inactive(db, &pool, &owners)?;
+        super::resources::inactive(db, &pool, options, &owners)?;
     }
-    if options.cost_action.is_some()
+    if options.session
+        || options.cost_action.is_some()
         || custom
             .values()
             .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
@@ -1125,6 +1202,7 @@ fn cost_for_user<'a>(
                 Some((alloc::format!("${id}"), state))
             })
             .collect::<Vec<_>>();
+        let same_scope = super::schedule::scope::unchanged(db, &pool, &actions, options);
         let mut after = props;
         // An inactive first assignment leaves an unset property empty.
         // Keep unknown search results and earlier unresolved writes distinct.
@@ -1156,11 +1234,7 @@ fn cost_for_user<'a>(
         let mut folders_created = false;
         let mut installed = false;
         let mut finished = false;
-        for step in actions
-            .iter()
-            .skip_while(|s| s.name != "CostFinalize")
-            .skip(1)
-        {
+        for step in actions.iter().skip_while(|s| s.name != "CostFinalize").skip(1) {
             // Only allow a proven inactive reboot action. Reject unresolved
             // writes as well as late property and AppSearch assignments.
             if strict && step.name == "ScheduleReboot" && options.cost_action.is_some() {
@@ -1199,6 +1273,10 @@ fn cost_for_user<'a>(
                 result.handled_actions.push(step.name);
                 continue;
             }
+            if options.session && ty & 1024 == 0 {
+                result.handled_actions.push(step.name);
+                continue;
+            }
             if strict
                 && (options.script_actions.iter().any(|name| name == step.name)
                     || super::resources::empty_scheduler(db, step.name, ty, key, value))
@@ -1230,7 +1308,11 @@ fn cost_for_user<'a>(
                     }
                 }
             }
-            let active = condition(step.condition, &after);
+            let active = condition(step.condition, &after).or_else(|| {
+                if ty != 3137 || !strict || !initialized || finished { return None; }
+                if known_inputs && !options.replay && order::live_pair(step, &after, options) { return Some(false); }
+                feature_guard::evaluate(step.condition, &after, &result.features, &result.advertised)
+            });
             if ty == 35 {
                 match active {
                     Some(true) if super::schedule::unused_directory(db, &pool, key)? => {
@@ -1262,8 +1344,22 @@ fn cost_for_user<'a>(
                 }
                 result.handled_actions.push(step.name);
             } else if ty == 51 {
+                if same_scope == Some(step.name) && after.get(key).is_some_and(|v| v == "1") {
+                    result.handled_actions.push(step.name);
+                    continue;
+                }
                 // The live host has already resolved this property against
                 // the Directory table. Cross-check it with the file planner.
+                if strict && key == "ARPINSTALLLOCATION"
+                    && options.late_location.as_ref().is_some_and(|live| live.action == step.name)
+                {
+                    if initialized { return None; }
+                    let path = location::verify(db, &pool, &result, options, &actions, &custom, step)?;
+                    after.insert(key, Cow::Owned(path));
+                    written.insert(key);
+                    result.handled_actions.push(step.name);
+                    continue;
+                }
                 if strict && options.cost_action.as_deref() == Some(step.name) {
                     if key != "ARPINSTALLLOCATION" || !options.immediate {
                         return None;
@@ -1279,9 +1375,8 @@ fn cost_for_user<'a>(
                     continue;
                 }
                 if strict {
-                    // After CostFinalize, allow only data for a later DLL
-                    // action or a condition proven inactive. An unresolved
-                    // template must never turn into empty CustomActionData.
+                    // Other active writes must supply a later DLL. Never
+                    // turn an unresolved template into empty CustomActionData.
                     if active?
                         && !custom.get(key).is_some_and(|(kind, _, _)| {
                             super::deferred::supported(*kind)
@@ -1332,26 +1427,31 @@ fn cost_for_user<'a>(
                         return None;
                     }
                     result.handled_actions.push(step.name);
-                    if !options.replay && active? {
+                    if ty == 3137 {
+                        order::record_inactive(&mut result, &actions, step, &after, active);
+                    }
+                    let running = options.running.iter().find(|(name, _)| name == step.name);
+                    if options.session && options.replay {
+                        continue;
+                    }
+                    if !options.replay && if options.session { running.is_some() } else { active? } {
                         let phase = script_phase(db, &actions, step.order, installed, folders_created)?;
-                        // DuplicateFile rows share the file write batch.
+                        // Copies of files come with the files, a little earlier
+                        // than an action between the two would expect them.
                         if result.script.len() >= 128
                             || result.script.last().is_some_and(|prev| prev.phase > phase)
-                            || (installed
-                                && db.get("!DuplicateFile").is_some_and(|t| !t.is_empty())
-                                && actions
-                                    .iter()
-                                    .any(|a| a.name == "DuplicateFiles" && a.order > step.order))
                         {
                             return None;
                         }
-                        if written.contains(step.name) && !after.contains_key(step.name) {
+                        if running.is_none() && written.contains(step.name) && !after.contains_key(step.name) {
                             return None;
                         }
                         let program;
                         let data = if super::deferred::program(ty) {
                             program = command(db, &pool, &result, &owners, key, value)?;
                             program.as_str()
+                        } else if let Some((_, data)) = running {
+                            data
                         } else {
                             after.get(step.name).map_or("", |v| v.as_ref())
                         };
@@ -1392,330 +1492,4 @@ fn cost_for_user<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn set<const N: usize>(items: [(&'static str, &'static str); N]) -> Props<'static> {
-        items.into_iter().map(|(k, v)| (k, Cow::Borrowed(v))).collect()
-    }
-
-    #[test]
-    fn deferred_stages_and_unknown_conditions() {
-        let mut d = Deferred::default();
-        let properties = set([("VersionNT", "603"), ("$Local", "3")]);
-        for (kind, expr) in [
-            (3073, "VersionNT<600 AND $Unknown=2"),
-            (3137, "$Local > 2"),
-            (11521, "$Local > 2"),
-            (3649, "1"),
-            (3393, "$Unknown=2"),
-            (1024, "1"),
-        ] {
-            d.record(kind, condition(expr, &properties));
-        }
-        assert_eq!(
-            (d.execute, d.rollback, d.commit, d.inactive, d.unresolved),
-            (1, 1, 1, 1, 2)
-        );
-    }
-
-    #[test]
-    fn table_free_odbc_tie_does_not_relax_other_ordering() {
-        let pool = ["", "SetODBCFolders", "ValidateProductID"];
-        let seq: Vec<u8> = [1u16, 2, 0, 0, 700 ^ 0x8000, 700 ^ 0x8000]
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        let mut db = Streams::from([("!InstallExecuteSequence".into(), seq)]);
-        let aliases = folders::Aliases::new();
-        assert!(steps(&db, &pool, &aliases).is_some());
-        assert!(steps(&db, &["", "InstallFiles", "ValidateProductID"], &aliases).is_none());
-        db.insert("!ODBCDriver".into(), alloc::vec![1]);
-        assert!(steps(&db, &pool, &aliases).is_none());
-    }
-
-    #[test]
-    fn favor_advertise_only_applies_to_default_selection() {
-        let table = [1u16, 0, 0, 0, 0, 0x8001, 0, 0x8004]
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>();
-        let pool = ["", "Feature"];
-        let db = Streams::from([("!Feature".into(), table)]);
-        for (props, local, advertised) in [
-            (Props::new(), false, true),
-            (set([("ADDLOCAL", "ALL")]), true, false),
-            (set([("REMOVE", "ALL")]), false, false),
-            (set([("ADVERTISE", "Feature")]), false, true),
-        ] {
-            let mut selected = selected(&db, &pool, &props).unwrap();
-            let names = advertise(&db, &pool, &props, &mut selected).unwrap();
-            assert_eq!(names.contains(&"Feature"), advertised);
-            assert_eq!(selected[0].1, Some(local));
-        }
-    }
-
-    #[test]
-    fn transaction_properties_leave_non_property_state_unresolved() {
-        let mut p = set([("PUBLIC", "1")]);
-        let expr = "OTHER OR (PUBLIC AND NOT EXTRA)";
-        public_inputs(expr, &mut p);
-        assert_eq!(condition(expr, &p), Some(true));
-        public_inputs("$Component OR %ENV OR Private", &mut p);
-        assert_eq!(condition("$Component OR %ENV OR Private", &p), None);
-    }
-
-    #[test]
-    fn negated_groups_and_state_of_a_new_product() {
-        let text = "NOT( (ADDEPLOY = 1 OR NOVSUI = 1 OR ADVERTISED =1 OR ProductState >= 1) )";
-        for (value, result) in [("1", false), ("", true)] {
-            let mut props = set([("NOVSUI", value)]);
-            absent_inputs(text, &mut props);
-            assert_eq!(condition(text, &props), Some(result));
-        }
-        let mut props = set([("VersionNT", "603")]);
-        absent_inputs("VersionNT >= 501", &mut props);
-        assert_eq!(condition("VersionNT >= 501", &props), Some(true));
-    }
-
-    #[test]
-    fn version_and_constant_properties() {
-        let p = set([
-            ("VersionNT", "603"),
-            ("VersionNT64", "603"),
-            ("OPTION", "TRUE"),
-        ]);
-        assert_eq!(condition("VersionNT>=602", &p), Some(true));
-        assert_eq!(condition("OPTION=1", &p), Some(false));
-        assert_eq!(condition("OPTION<>1", &p), Some(true));
-        assert_eq!(condition("UNRESOLVED<>1", &p), None);
-        assert_eq!(condition("VersionNT64 AND NOT OPTION", &p), Some(false));
-        assert_eq!(condition("VersionNT < 600", &p), Some(false));
-        assert_eq!(condition("UNKNOWN", &p), None);
-        assert_eq!(condition("VersionNT>=602 OR X", &p), Some(true));
-        assert_eq!(condition("VersionNT64 AND X", &p), None);
-        assert_eq!(
-            condition("X OR (OPTION~=\"true\" AND NOT UNKNOWN)", &p),
-            None
-        );
-        assert_eq!(
-            condition("X OR (OPTION~=\"true\" AND NOT 0)", &p),
-            Some(true)
-        );
-        assert_eq!(condition("NOT (OPTION AND 1)", &p), Some(false));
-        assert_eq!(condition("(X OR OPTION", &p), None);
-    }
-
-    #[test]
-    fn conditions_of_a_first_installation() {
-        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
-        let pool = ["", "NEWER", "OWN", "text"];
-        let mut db = Streams::new();
-        assert_eq!(fresh_condition(&db, &pool, "VersionNT64 AND Msix64 AND MsiAMD64 > 5"), Some(true));
-        assert_eq!(fresh_condition(&db, &pool, "NOT NEWER"), None);
-        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), None);
-        // Without a related product the properties of the Upgrade table are empty.
-        let mut row = [0u16; 8];
-        row[7] = 1;
-        db.insert("!Upgrade".into(), words(&row));
-        assert_eq!(fresh_condition(&db, &pool, "NOT NEWER"), None);
-        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), Some(true));
-        assert_eq!(first_condition(&db, &pool, "NEWER OR OWN"), None);
-        // A default of the package takes part in its own way.
-        db.insert("!Property".into(), words(&[1, 3]));
-        assert_eq!(first_condition(&db, &pool, "NOT NEWER"), None);
-    }
-
-    #[test]
-    fn copy_property_without_expanding_twice() {
-        let p = set([("Source", "[Nested]"), ("Nested", "text")]);
-        assert_eq!(formatted("[Source]", &p).as_deref(), Some("[Nested]"));
-        assert_eq!(formatted("[Nested]", &p).as_deref(), Some("text"));
-        assert_eq!(formatted("/a=[Nested] [Source]", &p).as_deref(), Some("/a=text [Nested]"));
-        for invalid in [
-            "[Unknown]",
-            "[#File]",
-            "[%TEMP]",
-            "[~]",
-            "[]",
-        ] {
-            assert_eq!(formatted(invalid, &p), None);
-        }
-    }
-
-    #[test]
-    fn feature_levels_respect_preselection_and_reject_ambiguous_matches() {
-        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
-        let mut db = Streams::new();
-        let pool = ["", "Extra", r#"REMOVE~<>"ALL""#, "1", "UNKNOWN"];
-        db.insert(
-            "!Feature".into(),
-            words(&[1, 0, 0, 0, 0, 0x8014, 0, 0x8018]),
-        );
-        db.insert("!Condition".into(), words(&[1, 0x8001, 2]));
-        let mut props = set([("REMOVE", "")]);
-        assert_eq!(
-            selected(&db, &pool, &props).unwrap(),
-            [("Extra", Some(true))]
-        );
-        props.insert("ADDLOCAL", Cow::Borrowed("Main"));
-        assert_eq!(
-            selected(&db, &pool, &props).unwrap(),
-            [("Extra", Some(false))]
-        );
-        props.remove("ADDLOCAL");
-        db.insert("!Condition".into(), words(&[1, 0x8001, 4]));
-        assert_eq!(selected(&db, &pool, &props).unwrap(), [("Extra", None)]);
-        db.insert("!Condition".into(), words(&[1, 1, 0x8001, 0x8000, 2, 3]));
-        assert!(selected(&db, &pool, &props).is_none());
-    }
-
-    #[test]
-    fn immediate_property_precedes_costing() {
-        let mut db = Streams::new();
-        let mut pool = vec![0u8; 4];
-        let mut data = Vec::new();
-        for s in [
-            "CostFinalize",
-            "SelectMode",
-            "VersionNT>=602",
-            "MODERN",
-            "TRUE",
-            "Test",
-            "NOT MODERN",
-            "CustomAction",
-            "Action",
-            "Type",
-            "Source",
-            "Target",
-        ] {
-            pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
-            pool.extend_from_slice(&[1, 0]);
-            data.extend_from_slice(s.as_bytes());
-        }
-        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
-        db.insert("!_StringPool".into(), pool);
-        db.insert("!_StringData".into(), data);
-        db.insert(
-            "!InstallExecuteSequence".into(),
-            words(&[1, 2, 0, 3, 0x8000 + 1000, 0x8000 + 797]),
-        );
-        db.insert("!CustomAction".into(), words(&[2, 0x8000 + 51, 4, 5, 0, 0]));
-        db.insert("!Component".into(), words(&[6, 0, 0, 0x8000, 7, 0]));
-        assert_eq!(preview(&db).unwrap().components, [("Test", Some(false))]);
-        db.insert(
-            "!InstallExecuteSequence".into(),
-            words(&[1, 2, 0, 3, 0x8000 + 1000, 0x8000 + 1001]),
-        );
-        assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
-
-        // A pre-ExtendedType schema has four fields, all two bytes wide.
-        db.insert(
-            "!_Columns".into(),
-            words(&[
-                8, 8, 8, 8, 0x8001, 0x8002, 0x8003, 0x8004, 9, 10, 11, 12, 0xad48, 0x8502, 0x9d40,
-                0x9dff,
-            ]),
-        );
-        db.get_mut("!CustomAction").unwrap().truncate(8);
-        assert_eq!(super::super::table_rows(&db, "CustomAction"), Some(1));
-        assert_eq!(preview(&db).unwrap().components, [("Test", None)]);
-        assert!(super::super::schedule::early(&db).unwrap().is_empty());
-        db.get_mut("!_Columns").unwrap()[10] = 1;
-        assert!(preview(&db).is_none());
-        assert!(super::super::schedule::early(&db).is_none());
-    }
-
-    #[test]
-    fn set_target_path_uses_guest_identity_and_known_directories() {
-        let mut db = Streams::new();
-        let mut pool = vec![0; 4];
-        let mut data = Vec::new();
-        for s in [
-            "CostFinalize",
-            "SetDir",
-            "INSTALLDIR",
-            "[AppDataFolder]",
-            "TARGETDIR",
-            "NOT Privileged AND NOT AdminUser AND NOT Version9X",
-            "Test",
-            "ALLUSERS",
-            "2",
-            "VersionNT AND Privileged AND ALLUSERS",
-            "InstallFiles",
-            "ExternalState",
-            "C:\\Temp",
-            "Version9X",
-            "Privileged",
-            "AdminUser",
-        ] {
-            pool.extend_from_slice(&(s.len() as u16).to_le_bytes());
-            pool.extend_from_slice(&1u16.to_le_bytes());
-            data.extend_from_slice(s.as_bytes());
-        }
-        let words = |v: &[u16]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>();
-        db.insert("!_StringPool".into(), pool);
-        db.insert("!_StringData".into(), data);
-        db.insert("!Directory".into(), words(&[3, 5, 0]));
-        db.insert("!Property".into(), words(&[8, 14, 15, 16, 9, 9, 9, 9]));
-        db.insert("!CustomAction".into(), words(&[2, 0x8023, 3, 4, 0, 0]));
-        db.insert("!Component".into(), words(&[7, 0, 3, 0x8000, 10, 0]));
-        let order = |cond, at| words(&[1, 2, 11, 0, cond, 0, 0x8001, at, 0x8003]);
-        db.insert("!InstallExecuteSequence".into(), order(6, 0x8002));
-        let options = Default::default();
-        for admin in [false, true] {
-            let p = cost_for_user(&db, &options, true, admin).unwrap();
-            assert_eq!(p.components, [("Test", Some(admin))]);
-            assert_eq!(
-                p.aliases.get("INSTALLDIR").copied(),
-                (!admin).then_some("AppDataFolder")
-            );
-            assert_eq!(p.handled_actions, ["SetDir"]);
-        }
-        for (cond, at) in [(12, 0x8002), (6, 0x8004)] {
-            db.insert("!InstallExecuteSequence".into(), order(cond, at));
-            assert!(cost_for_user(&db, &options, true, false).is_none());
-        }
-        db.insert("!InstallExecuteSequence".into(), order(6, 0x8002));
-        for (key, value) in [(3, 13), (5, 4), (7, 4)] {
-            db.insert(
-                "!CustomAction".into(),
-                words(&[2, 0x8023, key, value, 0, 0]),
-            );
-            assert!(cost_for_user(&db, &options, true, false).is_none());
-        }
-    }
-
-    #[test]
-    #[ignore = "WXE_TEST_ISSCRIPT points at a private ISScript11 installer"]
-    fn installscript_user_and_machine_schedules() {
-        let bytes = std::fs::read(std::env::var("WXE_TEST_ISSCRIPT").unwrap()).unwrap();
-        let db = super::super::compound::decode(&bytes).unwrap();
-        assert!(super::super::schedule::early(&db).unwrap().is_empty());
-        let opts = super::super::options::Options {
-            registry: true,
-            deferred: true,
-            ..Default::default()
-        };
-        for admin in [false, true] {
-            let preview = cost_for_user(&db, &opts, false, admin).unwrap();
-            assert!(cost_for_user(&db, &opts, true, admin).is_some());
-            let owners =
-                local_components(&db, &super::super::strings(&db).unwrap(), &preview).unwrap();
-            for component in ["ISBEW64.exe", "ISBEW64A.exe"] {
-                assert_eq!(owners[component], Some(true));
-            }
-            for (id, expected) in [
-                ("IDriverT.exe", admin),
-                ("PerUser", !admin),
-                ("PerMachine", admin),
-            ] {
-                assert!(preview.components.contains(&(id, Some(expected))));
-            }
-            assert_eq!(
-                preview.aliases.get("INSTALLDIR").copied(),
-                (!admin).then_some("AppDataFolder")
-            );
-            assert!(preview.handled_actions.contains(&"SetBaseToUserFolder"));
-        }
-    }
-}
+mod tests;

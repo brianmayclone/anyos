@@ -20,6 +20,8 @@ extern void anyos_power_event(uacpi_u32 kind, uacpi_u32 value);
 extern void anyos_connect_sci(void);
 /* The query command of the controller. Zero means nothing is waiting. */
 extern uacpi_u32 anyos_ec_query(void);
+/* Counts a press of the power button (0) or the sleep button (1). */
+extern void anyos_event_button(uacpi_u32 sleep);
 
 #define LEVELS 32
 static struct {
@@ -179,6 +181,10 @@ static void ideapad_keys(void)
         if (bits >> i & 1 && kinds[i]) anyos_power_event(kinds[i], i);
 }
 
+#include "acpi_intel_buttons.h"
+#include "acpi_wmi_keys.h"
+#include "acpi_vendor_keys.h"
+
 /* ---- notifications and buttons --------------------------------------------- */
 
 static uacpi_status event_notify(uacpi_handle unused, uacpi_namespace_node *node, uacpi_u64 value)
@@ -189,6 +195,8 @@ static uacpi_status event_notify(uacpi_handle unused, uacpi_namespace_node *node
         anyos_power_event(EVENT_LID, event_integer(node, "_LID", 1) != 0);
         return UACPI_STATUS_OK;
     }
+    if (intel_keys_notify(node, value) || wmi_notify(node, value) || vendor_notify(node, value))
+        return UACPI_STATUS_OK;
     if (node == event_bus.hotkeys) {
         thinkpad_keys();
         return UACPI_STATUS_OK;
@@ -228,6 +236,7 @@ static void button_work(uacpi_handle kind)
 }
 static uacpi_interrupt_ret button(uacpi_handle kind)
 {
+    anyos_event_button((uacpi_uintptr)kind == EVENT_SLEEP_BUTTON);
     uacpi_kernel_schedule_work(UACPI_WORK_NOTIFICATION, UACPI_NULL, button_work, kind);
     return UACPI_INTERRUPT_HANDLED;
 }
@@ -266,7 +275,7 @@ static uacpi_iteration_decision event_device(void *unused, uacpi_namespace_node 
         if (!event_bus.hotkeys && usable(node)) event_bus.hotkeys = node;
     } else if (uacpi_device_matches_pnp_id(node, ideapads)) {
         if (!event_bus.ideapad && usable(node)) event_bus.ideapad = node;
-    } else {
+    } else if (!intel_keys_device(node) && !wmi_device(node) && !vendor_device(node)) {
         panel_levels(node);
     }
     return UACPI_ITERATION_DECISION_CONTINUE;
@@ -306,6 +315,9 @@ uacpi_u32 anyos_events_start(void)
     uacpi_install_fixed_event_handler(UACPI_FIXED_EVENT_SLEEP_BUTTON, button,
                                       (uacpi_handle)(uacpi_uintptr)EVENT_SLEEP_BUTTON);
     if (event_bus.hotkeys) thinkpad_start();
+    intel_keys_start();
+    wmi_start();
+    vendor_start();
     anyos_connect_sci();
     uacpi_finalize_gpe_initialization();
     if (event_bus.ec_events) {
@@ -320,5 +332,6 @@ uacpi_u32 anyos_events_summary(void)
 {
     return (event_bus.lid != UACPI_NULL) | (event_bus.hotkeys != UACPI_NULL) << 1 |
            (event_bus.ideapad != UACPI_NULL) << 2 | (event_bus.panel != UACPI_NULL) << 3 |
-           event_bus.ec_events << 4 | event_bus.levels << 8;
+           event_bus.ec_events << 4 | intel_keys.filter_on << 5 | intel_keys.buttons_on << 6 | (wmi_keys.events != 0) << 7 |
+           event_bus.levels << 8 | (uacpi_u32)vendor_found() << 16;
 }

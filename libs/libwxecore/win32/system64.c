@@ -71,10 +71,6 @@ EXPORT long RegConnectRegistryW(const u16 *machine, uintptr_t root, uintptr_t *o
     *out = root;
     return 0;
 }
-EXPORT long RegLoadKeyW(uintptr_t key, const u16 *name, const u16 *file) {
-    return (void)key, (void)name, (void)file, 1314; // ERROR_PRIVILEGE_NOT_HELD
-}
-
 // Files and volumes
 
 int GetDiskFreeSpaceExW(const u16 *, uint64_t *, uint64_t *, uint64_t *);
@@ -225,7 +221,6 @@ EXPORT u32 PowerReadFriendlyName(uintptr_t root, const void *scheme, const void 
 
 // Other libraries
 
-EXPORT u32 GetIfEntry(void *row) { return row ? 50 : 87; }
 int LCMapStringW(u32, u32, const u16 *, int, u16 *, int);
 EXPORT int LCMapStringA(u32 locale, u32 flags, const char *src, int n, char *out, int cap) {
     if (!src || !n || cap < 0 || (cap && !out)) return fail(87);

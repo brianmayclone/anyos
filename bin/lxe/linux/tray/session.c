@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Runs inside dbus-run-session after lxe-user has established the desktop
-// user. Keep the application as the direct child and preserve its exit code.
+// Runs after lxe-user has established the desktop user, inside dbus-run-session
+// if D-Bus is installed. Keep the application as the direct child and preserve its exit code.
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <poll.h>
@@ -28,15 +28,40 @@ static int start_helper(const char *path, const char *name, const char *argument
     return -1;
 }
 
+// A second start of the program that brings an address finds the first one on
+// this bus, see libs/liblxecore/src/desktop/addresses.rs. The folder is private.
+static void note_bus(const char *runtime) {
+    const char *display = getenv("DISPLAY"), *bus = getenv("DBUS_SESSION_BUS_ADDRESS");
+    const char *number = display ? strrchr(display, ':') : NULL;
+    char path[112];
+    if (!runtime || !number || !bus || !number[1] || number[1 + strspn(number + 1, "0123456789")] ||
+        snprintf(path, sizeof path, "%s/bus-%s", runtime, number + 1) >= (int)sizeof path) return;
+    int file = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (file < 0) return;
+    size_t len = strlen(bus);
+    if (write(file, bus, len) != (ssize_t)len) unlink(path);
+    close(file);
+}
+
+void choose_graphics(char **args);
+
 int main(int argc, char **argv) {
     if (argc < 2 || argv[1][0] != '/') return 126;
+    choose_graphics(argv + 1);
+    if (getenv("LXE_GL_ONLY")) {
+        unsetenv("LXE_GL_ONLY");
+        execv(argv[1], argv + 1);
+        return 127;
+    }
     struct pollfd ready[2] = {{-1, POLLIN, 0}, {-1, POLLIN, 0}};
-    ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL, NULL);
+    // Symbols in the menu bar come over the bus.
+    if (getenv("DBUS_SESSION_BUS_ADDRESS")) ready[0].fd = start_helper("/usr/local/bin/lxe-tray", "lxe-tray", NULL, NULL);
 
     // Each start of a program has its own sound server, see bin/lxe/linux/sound.
     // It may lack the permission to execute it, see user.c.
     const char *runtime = getenv("XDG_RUNTIME_DIR");
     char folder[96], server[112];
+    note_bus(runtime);
     if (runtime && !getenv("PULSE_SERVER") && access(SOUND, F_OK) == 0 &&
         snprintf(folder, sizeof folder, "%s/pulse.%d", runtime, (int)getpid()) < (int)sizeof folder) {
         const char *slash = strrchr(argv[1], '/');

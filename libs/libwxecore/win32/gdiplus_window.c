@@ -7,6 +7,7 @@
 uintptr_t __stdcall GetDC(uintptr_t window);
 int __stdcall ReleaseDC(uintptr_t window, uintptr_t dc);
 int __stdcall GetDeviceCaps(uintptr_t dc, int cap);
+uintptr_t __stdcall CreateHalftonePalette(uintptr_t dc);
 enum { LOGPIXELSX = 88, LOGPIXELSY = 90 };
 
 int WIN(GdipCreateFromHWND, 8) GdipCreateFromHWND(uintptr_t window, Graphics **out) {
@@ -45,3 +46,6 @@ static int resolution(const Graphics *g, int cap, float *out) {
 }
 int WIN(GdipGetDpiX, 8) GdipGetDpiX(const Graphics *g, float *out) { return resolution(g, LOGPIXELSX, out); }
 int WIN(GdipGetDpiY, 8) GdipGetDpiY(const Graphics *g, float *out) { return resolution(g, LOGPIXELSY, out); }
+
+// The caller deletes the palette. Windows Forms asks for it before it paints.
+uintptr_t WIN(GdipCreateHalftonePalette, 0) GdipCreateHalftonePalette(void) { return CreateHalftonePalette(0); }

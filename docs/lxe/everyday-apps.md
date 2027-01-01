@@ -131,6 +131,17 @@ the audio-only guest shut down.
 The first run timed out on quit. In the second, the video reached at least
 22.72 s. After playback, VLC quit, reopened and quit again with status 0.
 QEMU reported “No medium found” during shutdown of the second guest.
+
+A later test on the same day used 0.6.8685 with a development kernel. The
+24-second MP4 had a tone that rises steadily, so that each part of a recording
+shows its place in the source. In one session, QEMU wrote the recording to a
+busy drive of the host. Both runs that were recorded there had gaps of up to
+0.69 s and skipped parts of the tone, and the guest logged lock timeouts,
+several of them for sound. In the next session, the recording was in memory.
+Three runs in VLC and one of the WAV file in `play` had no gap and lost
+nothing, and there was no lock timeout. This suggests that the recording of the
+test itself can cause gaps. Record to memory in tests of sound. Other causes
+are not excluded.
 The separate [lock timeout investigation](https://github.com/brianmayclone/anyos/issues/2563)
 recorded nine and five audio lock timeouts in the video runs and eleven in
 the audio-only run. Their connection to
@@ -324,8 +335,8 @@ crashes and closes the program. It does not open documents, play media or
 connect to servers. The [compatibility page](../app-compatibility.md#linux-apps)
 therefore leaves **Usable** open for nearly all of them.
 
-- Celluloid is the only one of these that does not run. It crashes because mpv
-  draws into its window over a connection of its own.
+- Celluloid was the only one of these that did not run. mpv draws into its window
+  over a connection of its own, which `lxegui` can do since 30 December 2026.
 - 15 programs opened, but had not ended when the time limit after the close
   command was over. A second check on 25 December 2026 found the reasons:
   - calibre, Code::Blocks, LibreOffice Draw and Impress, LMMS and MuseScore
@@ -338,6 +349,10 @@ therefore leaves **Usable** open for nearly all of them.
   - VLC asked a question behind its main window. This is fixed.
   - Clementine stays in the menu bar. Remmina also keeps running, but shows no
     symbol there.
+  - On 30 December 2026 OpenShot, LyX, wxMaxima, TeXstudio and GNOME System Monitor were
+    used for real tasks. The compatibility page has the results.
+  - The first message of TeXstudio says that LaTeX is missing. Install
+    `texlive-latex-recommended` with it.
   - TeXstudio and Hydrogen show a message that does not close with Alt+F4. Use
     its buttons.
   - Chromium showed no window within 30 seconds once. In a later run its start

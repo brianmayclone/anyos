@@ -30,7 +30,7 @@ impl Sheet {
             let free = !block::is_solid(here);
             let water = below == block::WATER && free;
             // A bank gets wet, but nothing runs over it.
-            let bank = !free && matches!(Column::of(world, x, z), Column::Open(y) | Column::Held(y) | Column::Railed(y) if y == SEA_LEVEL + 1);
+            let bank = !free && matches!(Column::of(world, x, z), Column::Open(y) | Column::Held(y) | Column::Railed(y) | Column::Rooted(y) if y == SEA_LEVEL + 1);
             far.push(if water { 0.0 } else { NEVER });
             runs.push(if free && (water || block::is_solid(below)) { 2 } else { bank as u8 });
         }
@@ -109,7 +109,12 @@ impl World {
 
     /// Top of the water in this cell of a river, a lake or a basin.
     pub fn water_top(&self, x: i32, y: i32, z: i32) -> Option<f32> {
-        let water = |y| self.get_block(x, y, z) == block::WATER;
+        if let Some(&v) = self.rain.stored.get(&[x, y, z]) {
+            if v > 0.0 && self.known(x, z) {
+                return Some(y as f32 + v);
+            }
+        }
+        let water = |y| self.get_block(x, y, z) == block::WATER && !self.rain.stored.contains_key(&[x, y, z]);
         let level = || (SEA_LEVEL + 1) as f32 + self.rise + self.swell(x as f32 + 0.5, z as f32 + 0.5);
         if water(y) {
             return Some(if y == SEA_LEVEL && !water(y + 1) { level() } else { (y + 1) as f32 });
@@ -117,6 +122,26 @@ impl World {
         // High water and waves reach into the cells above.
         let above = (SEA_LEVEL + 1..=SEA_LEVEL + 2).contains(&y) && water(SEA_LEVEL) && (SEA_LEVEL + 1..=y).all(|y| !self.is_solid(x, y, z));
         above.then(level).filter(|level| *level > y as f32)
+    }
+
+    /// For an eye below water: how high its surface is, and the part of the sky
+    /// that shines in, nothing for a lake in a cave.
+    pub fn daylight_below(&self, pos: V3) -> [f32; 2] {
+        let [x, y, z] = cell(pos);
+        let high = (y..y + 64).take_while(|y| self.get_block(x, *y, z) == block::WATER).last();
+        // High water on land has no cells of its own.
+        let surface = high.unwrap_or(SEA_LEVEL);
+        let (mut water, mut free) = (0, 0);
+        for (i, [x, z]) in (0..9).map(|i| (i, [x + (i % 3 - 1) * 3, z + (i / 3 - 1) * 3])) {
+            // A bank is no roof.
+            if i == 4 || self.get_block(x, surface, z) == block::WATER {
+                // Light comes through the crown of a tree.
+                let roof = (surface.max(y) + 2..=self.top(x, z)).any(|y| !matches!(self.get_block(x, y, z), block::AIR | block::LEAVES | block::NEEDLES));
+                water += 1;
+                free += !roof as i32;
+            }
+        }
+        [(surface + 1) as f32, free as f32 / water as f32]
     }
 
     /// Whether a point is below water, high water on land counts too.

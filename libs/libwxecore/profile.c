@@ -62,19 +62,7 @@ EXPORT void RtlGetNtVersionNumbers(unsigned *major, unsigned *minor, unsigned *b
   if (build) *build = info[3] | 0xf0000000u;
 }
 
-// SHLWAPI ordinal 437 reports the existing Win64 NT compatibility level.
-// WXE has no Windows edition, Windows domain membership or terminal server.
-EXPORT int IsOS(unsigned feature) {
-  unsigned info[69] = {sizeof info};
-  if (!GetVersionExW(info) || info[4] != 2)
-    return 0;
-  switch (feature) {
-  case 1: return 1;            // OS_NT
-  case 3: return info[1] >= 4; // OS_NT4ORGREATER
-  case 7: return info[1] >= 5; // OS_WIN2000ORGREATER
-  default: return 0;
-  }
-}
+#include "win32/os_kind.h"
 
 EXPORT unsigned GetVersion(void) {
   unsigned info[69] = {sizeof info};
@@ -302,7 +290,8 @@ EXPORT int PathCanonicalizeA(char *out, const char *src) {
 // Reuse the WXE shell view so KERNEL32 and SHELL32 always report the
 // same system directories. On a size query the terminating NUL counts.
 static unsigned directory_path(unsigned id, void *out, unsigned cap, int wide) {
-  const Unit *path = folder_path(id);
+  Unit own[260];
+  const Unit *path = folder_path(id, own);
   unsigned length = 0;
   while (path[length])
     ++length;

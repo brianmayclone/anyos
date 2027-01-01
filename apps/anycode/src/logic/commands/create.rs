@@ -148,7 +148,7 @@ pub fn create_windows_project_named(project_name: String, project_root: String) 
     let problem = if !is_valid_project_name(name) {
         "Start the name with a letter and use only letters, digits, spaces and hyphens."
     } else if !path::is_directory(WINDOWS) {
-        "WXE is missing. Set up WXE before building .NET projects."
+        "Windows support is missing. Set it up before building .NET projects."
     } else if root.is_empty() || path::exists(root) {
         "Choose a new empty project folder"
     } else if !path::is_directory(path::parent(root)) {

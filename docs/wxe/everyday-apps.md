@@ -19,10 +19,10 @@ The results below distinguish the two paths.
 | 10 | IrfanView 4.76 | German setup exited 0 twice. No wizard, no writes to drive C, only Common Files in Program Files. English ZIP tested separately. | Yes | Opened a two-color BMP with O, rotated with R, saved with S and reopened the 1,073-byte JPEG. The yellow corner moved from top left to top right. Measured 320 × 180 before and 180 × 320 after. | The forward-slash command line left the viewer empty. Save As appended .jpg to copy.bmp. |
 | 14 | jq 1.8.2 | Portable EXE | Yes | Extracted the array `[12, 30, 50]` from a local JSON file with `.prices`. Exit 0. | Console only. A separate filter file is still under test. |
 | 25 | gVim 9.2.1563 | Portable ZIP | Yes | Declined OLE registration, typed two lines, saved with `:w`, edited, saved again, reloaded with `:e` and exited with `:q` (exit 0). An independent disk reader confirmed all 12 bytes including both CRLF pairs. | The text area and status line work. Menu and toolbar are incomplete. OLE type library registration remains unsupported. |
-| 36 | paint.net 5.2.1 | The x64 installer exited with 1150. | No | The portable x64 build also stopped before the canvas (0x8007047E). No shape or PNG. | Both dialogs require Windows 10 21H2 or later. The default profile reports build 19041. |
+| 36 | paint.net 5.2.1 | On 0.6.9436, a personal administrator account opened the x64 setup from Downloads in Finder twice. Both runs reported “Cannot secure output file” and exited with 1 during extraction ([#2972](https://github.com/brianmayclone/anyos/issues/2972)). | No | The earlier portable x64 test stopped before the canvas (0x8007047E). No shape or PNG. | On the earlier 19041 profile both programs required Windows 10 21H2 or later and setup exited with 1150 ([#2508](https://github.com/brianmayclone/anyos/issues/2508)). The 9436 default is 19045. Neither new setup run showed the version warning. |
 | 47 | SQLite CLI 3.55.0 | Portable ZIP | Yes | Ran a local SQL script using `-init`. Inserted three rows and verified count 3 and sum 92. Exit 0. | Console only. Persistence after restart untested. |
 | 11 | WinMerge 2.16.60.2 | Portable ZIP | Yes | Compared two text files, copied one difference to the other side and saved. | Dark area behind the tabs, black current line. The [folder comparison](portable-apps.md#winmerge-folder-comparison) showed the differing file twice after the list header fix (#2560). Copying from this view remains untested. |
-| 42 | Media Player Classic Home Cinema 2.8.7 | [Setup](https://github.com/brianmayclone/anyos/issues/2391) raised C06D007F after choosing English. Tested the ZIP separately. | Yes | Requested playback of a silent 320 × 180 AVI (60 uncompressed frames at 5 fps). After Play the video area still showed the same logo in three captures. | The controls open and close. WXE reported the DirectShow FilterGraph class as unregistered. |
+| 42 | Media Player Classic Home Cinema 2.8.7 | [Setup](https://github.com/brianmayclone/anyos/issues/2391) previously raised C06D007F after choosing English. On 5ba6077909d8 the PE32 setup for the x64 edition reached the license page. Stopped on the license page without clicking Next. Tested the ZIP separately. | Yes | Requested playback of a silent 320 × 180 AVI (60 uncompressed frames at 5 fps). After Play the video area still showed the same logo in three captures. | The controls open and close. WXE reported the DirectShow FilterGraph class as unregistered. |
 | 44 | HandBrakeCLI 1.12.0 | Portable ZIP | Console | Converted a short video with sound to MKV with x264. | The graphical edition is untested. |
 | 46 | DB Browser for SQLite 3.13.1 | Portable ZIP | Yes | Created a database with one table through the save dialog. SQLite on the host read it. | Three warnings at the start, letters cut off at the bottom. |
 | – | Inkscape 1.4.4 | The EXE installer completed with exit 0 on a longer run. The first run ended during extraction. | CLI works, GUI crashes | Used `select-all` and `transform-translate:40,0` on an SVG with one rectangle. Saved a new SVG. A new process reopened the file with `--query-all` and reported `90,70,110,60` instead of `50,70,110,60`. The PNG in Image Viewer contained 6,600 blue pixels. | The installed editor read the SVG, warned about surface size and GetDC, then exited with 0xC0000005. The 7z build showed the welcome pages, then a blank new document and std::bad_alloc (exit 3). |
@@ -96,6 +96,66 @@ seconds at rest. Holding W for 1.3 seconds brought the player into a
 different part of the corridor. Escape opened the menu and Alt+F4
 returned status 0. No sustained turn was visible at the sample times.
 We did not trace mouse delivery inside the game or motion between samples.
+
+#### Xonotic camera with updated WXE input
+
+We rebuilt WXE from `50e0903ac086` including the relative mouse changes
+in `d64248d746`. We replaced only WXE in the earlier 0.6.8685 setup
+and repeated the six groups of horizontal moves on a fresh offline
+overlay. The game reported that Tester was playing. The spawn differed
+from the previous run, so we measured three lights in this view and
+read the direction vector from the game's `r_speeds` display.
+
+Across the initial sample, six input groups and final idle sample,
+the horizontal direction varied between (−0.707, +0.707) and
+(−0.708, +0.706). The vertical component stayed at 0.000. The three
+lights initially covered x=504–538, 687–689 and 720–724 with the
+same RGB threshold as above. Each boundary shifted by at most one
+pixel. Holding W for 1.3 seconds changed the scene and left no hits
+in any of the three rectangles. We used half-open rectangles from
+(480, 398) to (562, 427), (670, 526) to (704, 554) and (711, 526)
+to (738, 554) in the 1024×768 captures.
+
+The guest cursor log showed (500, 390) at rest and (523, 390) by
+the end of the last burst. These sparse samples show guest pointer
+movement. Delivery to Xonotic remains unverified. No sustained turn
+was visible. The process exited with status 0. The guest
+reported one 194 ms spin timeout and three desktop stalls of up to
+1.084 seconds.
+
+#### Xonotic click and keyboard controls
+
+We repeated the zero-bot test with the same WXE on another fresh
+offline overlay. We added `+exec viewprobe.cfg` before `+map warfare`.
+The local test configuration bound J to `+right`, K to `+left`, I to
+`vid_mouse 0` and U to `vid_mouse 1`. The console initially reported
+`vid_mouse` as 1. Echo markers confirmed execution of both toggle
+commands during play.
+
+Starting at (500, 390), we sent absolute pointer positions with x
+values 600, 700, 600 and 500 at y=390. We repeated this after a left
+click and again after pressing I and U. Finally we selected QEMU
+mouse 2 and sent horizontal moves of +100, +100, −100 and −100.
+We took a screenshot two seconds after each move.
+
+All four sequences gave the same horizontal direction readings from
+`r_speeds`. The first three samples showed (0.000, 1.000) and the
+last showed (−0.001, 1.000). For each step we compared the pixels
+with all channels above 120 in the half-open rectangle (773, 584)
+to (945, 592). The masks matched across the four sequences, with
+445 pixels in the first three steps and 422 in the fourth. Guest
+cursor samples included both (500, 390) and (600, 390).
+
+Holding J and then K for 400 ms each changed the direction to
+(0.962, −0.272) and then (−0.096, 0.995). Keyboard turning worked.
+Neither the click nor toggling mouse input restored sustained mouse
+turning. The samples cannot establish which motion events reached the
+game. The process exited with status 0 after Alt+F4. Seven desktop
+stalls reached up to 735 ms.
+
+Both camera checks predate the raw mouse input change in `0e070485d0`.
+Repeat the same controls with a matching WXE, kernel and window helper
+before drawing conclusions about the current build.
 
 #### Xonotic sound on Warfare
 
@@ -1231,6 +1291,19 @@ All 64 Tab returns passed, including 16 after Space. All four programs
 exited 0. Mouse clicks, mnemonics and reuse of destroyed window slots
 were outside this run.
 
+A separate run paired `dialog-arrows-tab-alt` with the Space test on
+the same runtime. Only the second radio in the middle group has the
+caption `&Choice`. Leave focus on the checked first radio and send
+Alt+C in place of Space. The probe pumps messages for another 750 ms
+after the first command and checks for duplicates. It does not require
+the guest to receive the individual keys of the shortcut.
+
+Across PE32+ and PE32 with A/W, all four shortcuts moved focus and
+selection to ID 27. Each delivered one command with the expected
+handle and all five tab stops correct inside the handler. Both Tab
+directions returned to the new selection. The four Space controls
+also passed. All four programs exited 0 on the private 0.6.8685 base.
+
 #### Releasing native focus on PE32+ (#2766)
 
 A private 0.6.8685 clean overlay combined the radio changes above
@@ -1974,6 +2047,47 @@ probe selected only the second file and exited with 31. After the probe
 enabled multiple selection again, both text files remained selected.
 The item array, enumeration and stream checks passed with exit status 0.
 The WXE runtime was unchanged.
+
+### Win64 Open dialog on anyOS 0.6.9171
+
+On 30 December 2026 the [Open probe](../../tests/compat/windows_open_dialog.h)
+passed in the clean offline guest `a71286e53c96` (#1219, #1243).
+Cancelling left both result APIs empty. The same dialog then selected
+`zzx.txt` with the Text filter and finally both files with Ctrl-click.
+The probe verified each path and its distinct contents (11 and 13 bytes).
+
+After dialog reuse and release, the original single selection still
+provided two independent streams. Both remained readable after the shell
+items were released. An explicit binding context returned `E_NOTIMPL`.
+Neither the parent directory nor an unsupported interface yielded a stream.
+
+### PE32 Winsock on anyOS 0.6.9171
+
+On 30 December 2026 the full [32-bit Winsock probe](../../tests/compat/windows_winsock32.c)
+exited with zero in the clean guest `a71286e53c96`. The test used IPv4
+loopback with external networking disabled.
+
+- **#1230** — `WSASocketA` and `WSASocketW` each rejected an unsupported
+  provider catalog with error 10045. With the default provider the two
+  sockets exchanged a four-byte UDP payload and verified its contents.
+- **#1236** — A nonblocking TCP connection to a bound port without a
+  listener appeared only in `exceptfds`. The write set was empty and
+  `SO_ERROR` returned 10061. The probe also checked successful transfers,
+  a read timeout and rejection of a closed socket.
+
+### Four isolated Win64 checks on anyOS 0.6.9171
+
+On 30 December 2026 the stock WXE runtime in the clean x86-64 guest
+`a71286e53c96` ran four modes of a PE32+ test program in separate
+processes. All four exited with zero. These checks cover individual API
+calls. The complete runtime and graphics suites were outside this run.
+
+| Check | Result |
+|---|---|
+| [GetVersionExW](../../tests/compat/windows_runtime.c) (#1182) | The prefilled 276-byte record matched the 284-byte record in every shared field after the size. All 128 service pack characters were zero and both trailing guard words were intact. |
+| [GetGlyphOutlineW](../../tests/compat/windows_dwrite.h) (#1251) | Doubling the horizontal scale with a valid glyph and grayscale format returned GDI_ERROR. The identity transform produced matching character and glyph-index masks. |
+| [ExtTextOut](../../tests/compat/windows_d2d.h) (#1266) | ANSI and Unicode draws matched two independent TextOutW draws outside the previous clip. Both glyphs changed pixels. The selected font, bitmap, colors, alignment and background mode survived clipping. |
+| [DrawImage](../../tests/compat/windows_d2d.h) (#1222) | A 192 DPI bitmap drawn on a 96 DPI target passed full and cropped draws with an offset. Direct3D readback matched all nine expected pixels, including the untouched background. |
 
 ### Win64 multiple selection and file contents
 

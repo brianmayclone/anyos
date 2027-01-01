@@ -45,7 +45,11 @@ impl Renderer {
     }
 
     pub(super) fn replace_tiles(&mut self, kind: usize, fresh: u32) {
-        let place = if kind == 0 { &mut self.terrain_tex } else { &mut self.normal_tex };
+        let place = match kind {
+            0 => &mut self.terrain_tex,
+            1 => &mut self.normal_tex,
+            _ => &mut self.stuff_tex,
+        };
         let old = core::mem::replace(place, fresh);
         gl::delete_textures(&[old]);
     }

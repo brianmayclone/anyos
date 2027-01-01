@@ -35,6 +35,34 @@ static u32 fill_command(const u16 *command, const u16 *path, u16 *out) {
     return n;
 }
 
+// A relative name counts from the folder of the call first. If something is
+// there, its full path goes to `out` and the length is the result, otherwise 0.
+typedef union { u16 wide[512]; char narrow[1024]; } ShellName;
+u32 __stdcall GetFileAttributesA(const char *);
+u32 __stdcall GetFullPathNameA(const char *, u32, char *, char **);
+static __attribute__((noinline)) u32 in_folder(const void *file, const void *dir, int wide, ShellName *out) {
+    ShellName joined;
+    const u32 room = wide ? 512 : 1024;
+    const u32 first = unit(file, 0, wide), second = first ? unit(file, 1, wide) : 0;
+    if (!dir || !unit(dir, 0, wide) || first == '\\' || first == '/' || second == ':') return 0;
+    u32 n = 0;
+    for (const void *part = dir; ; part = file) {
+        for (u32 i = 0, c; (c = unit(part, i, wide)); ++i) {
+            if (n + 2 >= room) return 0;
+            if (wide) joined.wide[n++] = (u16)c;
+            else joined.narrow[n++] = (char)c;
+        }
+        if (part == file) break;
+        if (wide) joined.wide[n++] = '\\';
+        else joined.narrow[n++] = '\\';
+    }
+    if (wide) joined.wide[n] = 0;
+    else joined.narrow[n] = 0;
+    if ((wide ? GetFileAttributesW(joined.wide) : GetFileAttributesA(joined.narrow)) == UINT32_MAX) return 0;
+    n = wide ? GetFullPathNameW(joined.wide, room, out->wide, NULL) : GetFullPathNameA(joined.narrow, room, out->narrow, NULL);
+    return n < room ? n : 0;
+}
+
 static int open_document(ShellInfo *info, const void *file, const void *dir, int wide) {
     typedef struct { u16 name[DOCUMENT_PATH], path[DOCUMENT_PATH], command[COMMAND_LINE], line[COMMAND_LINE]; } Work;
     Work *w = malloc(sizeof *w);

@@ -522,7 +522,7 @@ u32 WIN(NtQuerySystemInformation, 16) NtQuerySystemInformation(u32 class, void *
         u32 *info = out;
         for (u32 i = 0; i < 7; ++i) info[i] = wide[i];
         info[7] = wide[8];
-        info[8] = 0x7ffeffff;
+        info[8] = wide[11] ? 0x7ffeffff : wide[10];
         info[9] = wide[12];
         info[10] = wide[14] & 255;
         return 0;

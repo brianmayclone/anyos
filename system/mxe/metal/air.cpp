@@ -58,7 +58,7 @@ struct Picture { unsigned index; StringRef shape; char kind; bool storage, array
 
 class Translator {
 public:
-  Translator(llvm::Module &m, Stage stage, const char *varyings) : m(m), data(m.getDataLayout()), stage(stage), varyings(varyings ? varyings : "") {}
+  Translator(llvm::Module &m, Stage stage, const char *varyings, bool several) : m(m), data(m.getDataLayout()), stage(stage), varyings(varyings ? varyings : ""), several(several) {}
   std::string error, layout;
   std::vector<uint8_t> constants;
   uint32_t group_bytes = 0;
@@ -96,6 +96,7 @@ private:
   const DataLayout &data;
   Stage stage;
   std::string varyings;
+  bool several;  // samples in the targets
   sv::Module s;
   Id void_, bool_, u32, u64, glsl, table, scratch = 0, group = 0, group_size = 0;
   bool depth = false;
@@ -313,8 +314,9 @@ private:
       else if (is("air.render_target")) {
         // The colour that the picture has at this place so far.
         unsigned at = unsigned(n.after("air.render_target")); char k = kind(n.text("air.arg_type_name")); Type *p = plain(t); auto *w = dyn_cast<FixedVectorType>(p); Id part = type(p->getScalarType()); if (at > 7) { fail("a target with the number " + Twine(at)); return; }
-        s.capability(InputAttachment); Id image = s.type(sv::TypeImage, {part, 6, 0, 0, 0, 2, 0}), x = s.variable(pointer(sv::UniformConstant, image), sv::UniformConstant); s.decorate(x, sv::DescriptorSet, {1}); s.decorate(x, sv::Binding, {at + MXE_TARGETS}); s.decorate(x, sv::InputAttachmentIndex, {at}); interface.push_back(x);
-        Id all = s.value(sv::ImageRead, vector(part, 4), {s.value(sv::Load, image, {x}), s.constant(sv::ConstantNull, vector(u32, 2))}); if (!w) all = s.value(sv::CompositeExtract, part, {all, 0}); else if (w->getNumElements() < 4) { Words pick{all, all}; for (unsigned i = 0; i < w->getNumElements(); i++) pick.push_back(i); all = s.value(sv::VectorShuffle, type(p), pick); }
+        s.capability(InputAttachment); Id image = s.type(sv::TypeImage, {part, 6, 0, 0, several, 2, 0}), x = s.variable(pointer(sv::UniformConstant, image), sv::UniformConstant); s.decorate(x, sv::DescriptorSet, {1}); s.decorate(x, sv::Binding, {at + MXE_TARGETS}); s.decorate(x, sv::InputAttachmentIndex, {at}); interface.push_back(x);
+        Words from{s.value(sv::Load, image, {x}), s.constant(sv::ConstantNull, vector(u32, 2))}; if (several) { s.capability(SampleRate); from.push_back(0x40); from.push_back(input(18, u32)); }  // the operand Sample
+        Id all = s.value(sv::ImageRead, vector(part, 4), from); if (!w) all = s.value(sv::CompositeExtract, part, {all, 0}); else if (w->getNumElements() < 4) { Words pick{all, all}; for (unsigned i = 0; i < w->getNumElements(); i++) pick.push_back(i); all = s.value(sv::VectorShuffle, type(p), pick); }
         v = shrink(all, t); layout += ("fetch " + Twine(at) + " " + Twine(k) + "\n").str();
       }
       else if (is("air.position")) v = input(15, vector(real(32), 4));
@@ -645,7 +647,7 @@ static void name_memory(llvm::Module &m, llvm::Function &f) {
   }
 }
 
-extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, MXEShader *out) {
+extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char *function, const char *varyings, bool several, MXEShader *out) {
   memset(out, 0, sizeof *out); LLVMContext context; context.setDiagnosticHandlerCallBack([](const DiagnosticInfo *, void *) {});
   auto read = parseBitcodeFile(MemoryBufferRef(StringRef(static_cast<const char *>(bitcode), bytes), "function"), context);
   if (!read) { out->error = copy("the code cannot be read: " + toString(read.takeError())); return; }
@@ -669,7 +671,7 @@ extern "C" void mxe_air_translate(const void *bitcode, size_t bytes, const char 
     legacy::PassManager passes; passes.add(createFixIrreduciblePass()); passes.add(createLoopSimplifyPass()); passes.add(createUnifyLoopExitsPass()); passes.add(createStructurizeCFGPass()); passes.add(createDeadCodeEliminationPass()); passes.run(m);
   }
   if (getenv("MXE_DEBUG")) addresses(*f);
-  Translator t(m, stage, varyings); Words w = t.run(*f, description);
+  Translator t(m, stage, varyings, several); Words w = t.run(*f, description);
   if (!t.error.empty()) { out->error = copy(t.error); return; }
   out->words = static_cast<uint32_t *>(malloc(w.size() * 4)); memcpy(out->words, w.data(), w.size() * 4); out->count = w.size(); out->constant_bytes = t.constants.size(); out->constants = static_cast<uint8_t *>(malloc(t.constants.size() + 1)); if (!t.constants.empty()) memcpy(out->constants, t.constants.data(), t.constants.size()); out->group_memory = t.group_bytes; out->layout = copy(t.layout);
 }

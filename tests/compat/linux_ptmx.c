@@ -12,6 +12,8 @@ extern int ptsname_r(int, char *, unsigned long);
 extern int ioctl(int, unsigned long, ...);
 extern int fcntl(int, int, ...);
 extern int isatty(int);
+extern int chmod(const char *, unsigned);
+extern int chown(const char *, unsigned, unsigned);
 extern int access(const char *, int);
 extern int statx(int, const char *, int, unsigned, void *);
 extern int dup(int);
@@ -20,6 +22,7 @@ extern long read(int, void *, unsigned long);
 extern long write(int, const void *, unsigned long);
 extern int fork(void);
 extern int setsid(void);
+extern void (*signal(int, void (*)(int)))(int);
 extern int waitpid(int, int *, int);
 extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
@@ -29,6 +32,9 @@ extern int poll(struct pollfd *, unsigned long, int);
 enum { RDWR = 2, NOCTTY = 256, NONBLOCK = 2048, CLOEXEC = 524288, FLAGS = RDWR|NOCTTY|NONBLOCK|CLOEXEC };
 #define CHECK(c) do { if (!(c)) { perror("PTY FAIL " #c); return 1; } } while (0)
 #define ERROR(c,e) ((c) == -1 && *__errno_location() == (e))
+
+static volatile int resized;
+static void on_resize(int number) { resized = number; }
 
 // A terminal emulator forks a session leader, opens the slave, and
 // expects /dev/tty and foreground job control to refer to that slave.
@@ -51,6 +57,12 @@ static int session(const char *path, int automatic) {
                 && ERROR(open("/dev/tty", FLAGS), 6)));
     }
     CHECK(waitpid(other, &status, 0) == other && status == 0);
+    // The programs in front learn that the window has a new size.
+    unsigned short ws[4] = {0};
+    signal(28, on_resize);
+    CHECK(write(s, "R", 1) == 1);
+    for (int i = 0; i < 200 && !resized; i++) poll(0, 0, 10);
+    CHECK(resized == 28 && !ioctl(s, 0x5413, ws) && ws[0] == 12 && ws[1] == 34);
     CHECK(!close(tty) && !close(s));
     return 0;
 }
@@ -64,13 +76,25 @@ static int check(void) {
     unsigned st[64];
     CHECK(statx(-100, path, 0, 0x7ff, st) == 0 && (st[7] & 0170777) == 0020600);
     CHECK(st[32] == 136);
+    CHECK(!chown(path, -1, -1) && !chmod(path, 0400));
+    CHECK(!statx(-100, path, 0, 0x7ff, st) && (st[7] & 0777) == 0400);
+    CHECK(!chmod(path, 0600) && !access(path, 6));
     CHECK(fcntl(m, 1) == 1 && (fcntl(m, 3) & (RDWR|NONBLOCK)) == (RDWR|NONBLOCK));
     int value;
     CHECK(!ioctl(m, 0x80045439UL, &value) && value == 1);
+    // musl's openpty passes the request as a signed int. The kernel reads 32 bits
+    // of it, and still tells an unknown request and the wrong side apart.
+    if (sizeof(long) == 8) {
+        int number = -1, extended = -2;
+        CHECK(!ioctl(m, 0x80045430UL, &number) && number >= 0);
+        CHECK(!ioctl(m, ~0UL << 32 | 0x80045430UL, &extended) && extended == number);
+        CHECK(ERROR(ioctl(m, ~0UL << 32 | 0x800454ffUL, &extended), 25));
+    }
     CHECK(ERROR(open(path, FLAGS), 5));
     CHECK(!unlockpt(m) && !ioctl(m, 0x80045439UL, &value) && !value);
     int s = open(path, FLAGS);
     CHECK(s >= 0 && isatty(s));
+    if (sizeof(long) == 8) CHECK(ERROR(ioctl(s, ~0UL << 32 | 0x80045430UL, &value), 25));
     CHECK(ERROR(read(s, buf, sizeof(buf)), 11));
     CHECK(ERROR(read(m, buf, sizeof(buf)), 11));
     // VTE requests packet mode before unlocking. Verify control and data
@@ -140,6 +164,10 @@ static int check(void) {
         child = fork();
         CHECK(child >= 0);
         if (!child) _exit(session(path, automatic));
+        p = (struct pollfd){m, 1, 0};
+        CHECK(poll(&p, 1, 5000) == 1 && read(m, buf, 1) == 1 && buf[0] == 'R');
+        unsigned short size[4] = {12, 34, 0, 0};
+        CHECK(!ioctl(m, 0x5414, size));
         CHECK(waitpid(child, &status, 0) == child && status == 0);
         CHECK(!close(m));
     }

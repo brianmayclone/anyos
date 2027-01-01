@@ -295,8 +295,10 @@ central registry without a risky flag day.
 ## Desktop preferences and login
 
 The compositor records the authenticated account name in the system key
-`system/login/state/last_user` before changing its identity. The compositor
-then reads the selected account's preferences through
+`system/login/state/last_user` before changing its identity. When a personal
+administrator exists, a rescue sign-in leaves this key unchanged. On systems
+where root is still offered in the picker, its selection is saved as before.
+The compositor then reads the selected account's preferences through
 `libconf_schema::profile`. The user hive is resolved by ConfD.
 
 | User key | Consumer |

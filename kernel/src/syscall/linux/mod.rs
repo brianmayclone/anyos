@@ -19,6 +19,8 @@ mod fb;
 mod fifo;
 mod fs;
 mod utime;
+mod advice;
+mod user_folders;
 mod io;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod i386;
@@ -27,6 +29,8 @@ mod itimer;
 pub(crate) use itimer::exec as drop_exec_timers;
 #[cfg(feature = "kunit")]
 pub(crate) use itimer::timer_periods;
+#[cfg(feature = "kunit")]
+pub(crate) use procfs::descriptor_names;
 #[cfg(target_arch = "x86_64")]
 mod kvm;
 #[cfg(target_arch = "x86_64")]
@@ -35,14 +39,21 @@ mod mqueue;
 mod memory;
 mod mounts;
 pub(crate) mod loopdev;
+pub(crate) use user_folders::{in_home, working_folder};
+#[cfg(feature = "kunit")]
+pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;
+pub(crate) mod commands;
 mod path;
 #[cfg(target_arch = "x86_64")]
 mod picture_memory;
 mod opath;
+mod openat2;
 pub(crate) use opath::{open_symlink, path_incref, path_decref, symlink_info, try_path_incref};
+mod mode_at;
+pub(crate) mod personality;
 mod process;
 mod procfs;
 pub(crate) mod netns;
@@ -56,6 +67,7 @@ pub(crate) mod seccomp;
 mod sigwait;
 mod shared_mmap;
 mod socket;
+mod splice;
 pub(crate) use socket::unix::SocketNode;
 mod trace;
 
@@ -71,6 +83,8 @@ use memory::*;
 #[cfg(feature = "kunit")]
 pub(crate) use memory::region_for;
 pub(crate) use path::{invalidate_native_paths, link_leads_out};
+#[cfg(feature = "kunit")]
+pub(crate) use path::resolved;
 use path::*;
 use process::*;
 use procfs::*;
@@ -330,6 +344,7 @@ const LINUX_SYS_SCHED_SETSCHEDULER: u64 = 144;
 const LINUX_SYS_SCHED_GETSCHEDULER: u64 = 145;
 const LINUX_SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
 const LINUX_SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
+const LINUX_SYS_SCHED_RR_GET_INTERVAL: u64 = 148;
 const LINUX_SYS_MLOCK: u64 = 149;
 const LINUX_SYS_MUNLOCK: u64 = 150;
 const LINUX_SYS_MLOCK2: u64 = 325;
@@ -341,10 +356,12 @@ const LINUX_SYS_PIVOT_ROOT: u64 = 155;
 const LINUX_SYS_MOUNT: u64 = 165;
 const LINUX_SYS_UMOUNT2: u64 = 166;
 const LINUX_SYS_ARCH_PRCTL: u64 = 158;
+const LINUX_SYS_PERSONALITY: u64 = 135;
 const LINUX_SYS_SETRLIMIT: u64 = 160;
 const LINUX_SYS_SWAPON: u64 = 167;
 const LINUX_SYS_SWAPOFF: u64 = 168;
 const LINUX_SYS_GETTID: u64 = 186;
+const LINUX_SYS_READAHEAD: u64 = 187;
 const LINUX_SYS_SETXATTR: u64 = 188;
 const LINUX_SYS_LSETXATTR: u64 = 189;
 const LINUX_SYS_FSETXATTR: u64 = 190;
@@ -373,6 +390,7 @@ const LINUX_SYS_TGKILL: u64 = 234;
 const LINUX_SYS_RT_TGSIGQUEUEINFO: u64 = 297;
 const LINUX_SYS_WAITID: u64 = 247;
 const LINUX_SYS_UTIMES: u64 = 235;
+const LINUX_SYS_IOPRIO_GET: u64 = 252;
 const LINUX_SYS_INOTIFY_INIT: u64 = 253;
 const LINUX_SYS_INOTIFY_ADD_WATCH: u64 = 254;
 const LINUX_SYS_INOTIFY_RM_WATCH: u64 = 255;
@@ -396,6 +414,8 @@ const LINUX_SYS_SETNS: u64 = 308;
 const LINUX_SYS_UNSHARE: u64 = 272;
 const LINUX_SYS_SET_ROBUST_LIST: u64 = 273;
 const LINUX_SYS_GET_ROBUST_LIST: u64 = 274;
+const LINUX_SYS_SPLICE: u64 = 275;
+const LINUX_SYS_TEE: u64 = 276;
 const LINUX_SYS_SYNC_FILE_RANGE: u64 = 277;
 const LINUX_SYS_UTIMENSAT: u64 = 280;
 const LINUX_SYS_FALLOCATE: u64 = 285;
@@ -404,6 +424,7 @@ const LINUX_SYS_PIPE2: u64 = 293;
 const LINUX_SYS_PRLIMIT64: u64 = 302;
 const LINUX_SYS_SYNCFS: u64 = 306;
 const LINUX_SYS_SENDMMSG: u64 = 307;
+const LINUX_SYS_RECVMMSG: u64 = 299;
 const LINUX_SYS_GETCPU: u64 = 309;
 const LINUX_SYS_SCHED_SETATTR: u64 = 314;
 const LINUX_SYS_SCHED_GETATTR: u64 = 315;
@@ -417,9 +438,13 @@ const LINUX_SYS_EXECVEAT: u64 = 322;
 const LINUX_SYS_COPY_FILE_RANGE: u64 = 326;
 const LINUX_SYS_STATX: u64 = 332;
 const LINUX_SYS_RSEQ: u64 = 334;
+const LINUX_SYS_PIDFD_OPEN: u64 = 434;
 const LINUX_SYS_CLONE3: u64 = 435;
 const LINUX_SYS_CLOSE_RANGE: u64 = 436;
+const LINUX_SYS_OPENAT2: u64 = 437;
 const LINUX_SYS_FACCESSAT2: u64 = 439;
+const LINUX_SYS_EPOLL_PWAIT2: u64 = 441;
+const LINUX_SYS_FCHMODAT2: u64 = 452;
 const LINUX_SYS_MOUNT_SETATTR: u64 = 442;
 
 const LINUX_AT_FDCWD: i32 = -100;
@@ -500,10 +525,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     if let Some(result) = seccomp::check(regs.rax as u32, regs.rip, args, Some(regs)) {
         return result;
     }
-    dispatch_checked(regs)
+    dispatch_checked(regs, false)
 }
 
-fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
+fn dispatch_checked(regs: &mut SyscallRegs, time32: bool) -> u64 {
     let nr = regs.rax;
     let rbp_before = regs.rbp;
     let a1 = regs.rdi;
@@ -569,6 +594,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         0x4159_564e => venus::dispatch([a1, a2, a3, a4, a5, a6]),
         0x4159_5653 => vulkan_service::dispatch([a1, a2, a3, a4, a5, a6]),
+        0x4159_434d => commands::dispatch(a1, a2, a3),
         0x4159_4750 => match a1 {
             0 => (handlers::sys_gpu_compute(0, 0, 0, 0, 0) & libgpu_abi::GPU_COMPUTE_GRID) as u64,
             op if op == libgpu_abi::GPU_COMPUTE_INFO as u64 => {
@@ -588,6 +614,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_WRITE => linux_write(a1 as u32, a2, a3),
         LINUX_SYS_OPEN => linux_open(a1, a2, a3),
         LINUX_SYS_OPENAT => linux_openat(linux_i32_arg(a1), a2, a3, a4),
+        LINUX_SYS_OPENAT2 => openat2::open(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_CLOSE => linux_close(a1),
         LINUX_SYS_CLOSE_RANGE => linux_close_range(a1 as u32, a2 as u32, a3 as u32),
         LINUX_SYS_STAT => linux_stat(a1, a2, false),
@@ -631,7 +658,9 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_RT_SIGACTION => linux_rt_sigaction(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGPROCMASK => linux_rt_sigprocmask(a1, a2, a3, a4),
         LINUX_SYS_RT_SIGRETURN => handlers::linux_rt_sigreturn(regs),
-        LINUX_SYS_IOCTL => linux_ioctl(a1 as u32, a2, a3),
+        // The Linux request is an unsigned int. musl passes it as a signed int,
+        // so requests with the top bit set arrive sign-extended.
+        LINUX_SYS_IOCTL => linux_ioctl(a1 as u32, a2 as u32 as u64, a3),
         LINUX_SYS_PREAD64 => linux_pread64(a1 as u32, a2, a3, a4),
         LINUX_SYS_PWRITE64 => linux_pwrite64(a1 as u32, a2, a3, a4),
         LINUX_SYS_READV => linux_readv(a1 as u32, a2, a3),
@@ -661,7 +690,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_DUP2 => linux_dup2(a1, a2),
         LINUX_SYS_DUP3 => linux_dup3(a1, a2, a3),
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 4 => match crate::memory::pager::dontneed(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 4 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             // Pages of a shared file would come back with the same contents.
             Err(crate::memory::swap::SwapError::NotFound) if shared_mmap::covers(a1, a2) => 0,
@@ -670,7 +699,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             Err(_) => linux_err(EINVAL),
         },
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 21 => match crate::memory::pager::pageout(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 21 => match crate::memory::pager::pageout(a1, a2) {
             Ok(_) | Err(crate::memory::swap::SwapError::NoSpace) => 0,
             Err(crate::memory::swap::SwapError::Invalid) => linux_err(EINVAL),
             Err(crate::memory::swap::SwapError::NotFound) => linux_err(ENOMEM),
@@ -678,14 +707,18 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         },
         // MADV_FREE: the contents may go at once. Only for private anonymous memory.
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if a3 == 8 => match crate::memory::pager::dontneed(a1, a2) {
+        LINUX_SYS_MADVISE if a3 as u32 == 8 => match crate::memory::pager::dontneed(a1, a2) {
             Ok(()) => 0,
             Err(crate::memory::swap::SwapError::Busy) => linux_err(EAGAIN),
             Err(_) => linux_err(EINVAL),
         },
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_MADVISE if matches!(a3, 10 | 11) => linux_madvise_fork(a1, a2, a3 == 10),
-        LINUX_SYS_MADVISE => 0,
+        LINUX_SYS_MADVISE if matches!(a3 as u32, 10 | 11) => linux_madvise_fork(a1, a2, a3 as u32 == 10),
+        // Preserve the existing treatment of other known advice. A successful
+        // WIPEONFORK promises zeroed pages in the child, which LXE cannot
+        // provide yet. Reject it and KEEPONFORK like an unknown operation.
+        LINUX_SYS_MADVISE if matches!(a3 as u32, 0..=4 | 8..=17 | 20..=25 | 100..=103) => 0,
+        LINUX_SYS_MADVISE => linux_err(EINVAL),
         LINUX_SYS_SCHED_YIELD => linux_sched_yield(),
         LINUX_SYS_PAUSE => itimer::pause(),
         LINUX_SYS_NANOSLEEP => linux_nanosleep(a1, a2),
@@ -697,6 +730,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_TIMER_GETTIME => itimer::gettime(a1 as i32, a2, false),
         LINUX_SYS_TIMER_GETOVERRUN => itimer::getoverrun(a1 as i32),
         LINUX_SYS_TIMER_DELETE => itimer::delete(a1 as i32),
+        LINUX_SYS_PERSONALITY => personality::syscall(a1),
         LINUX_SYS_ARCH_PRCTL => linux_arch_prctl(a1, a2),
         LINUX_SYS_GETPID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id()) as u64,
         LINUX_SYS_SENDFILE => linux_sendfile(a1 as u32, a2 as u32, a3, a4),
@@ -708,6 +742,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_RECVFROM => linux_recvfrom(a1 as u32, a2, a3, a4, a5, a6),
         LINUX_SYS_SENDMSG => linux_sendmsg(a1 as u32, a2, a3),
         LINUX_SYS_RECVMSG => linux_recvmsg(a1 as u32, a2, a3),
+        LINUX_SYS_RECVMMSG => socket::receive_many::receive(a1 as u32, a2, a3, a4, a5, compat32() && a6 == 1),
         LINUX_SYS_SENDMMSG => linux_sendmmsg(a1 as u32, a2, a3, a4),
         LINUX_SYS_SHUTDOWN => linux_shutdown(a1 as u32, a2),
         LINUX_SYS_BIND => linux_bind(a1 as u32, a2, a3),
@@ -725,6 +760,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MOUNT => mounts::mount(a1, a2, a3, a4, a5),
         LINUX_SYS_MOUNT_SETATTR => mounts::setattr(linux_i32_arg(a1), a2, linux_u32_arg(a3) as u64, a4, a5),
         LINUX_SYS_UMOUNT2 => mounts::umount(a1, a2),
+        LINUX_SYS_PIDFD_OPEN => event::pidfd_open(linux_i32_arg(a1), linux_u32_arg(a2)),
         LINUX_SYS_CLONE3 => linux_clone3(regs, a1, a2),
         LINUX_SYS_FORK => linux_fork(regs),
         LINUX_SYS_VFORK => linux_vfork(regs),
@@ -830,6 +866,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_UTIME => linux_utime(a1, a2),
         LINUX_SYS_STATFS => linux_statfs(a1, a2),
         LINUX_SYS_FSTATFS => linux_fstatfs(a1 as u32, a2),
+        LINUX_SYS_IOPRIO_GET => scheduling::ioprio_get(linux_i32_arg(a1), linux_i32_arg(a2)),
         LINUX_SYS_GETPRIORITY => scheduling::getpriority(a1, linux_i32_arg(a2)),
         LINUX_SYS_SETPRIORITY => linux_setpriority(a1, linux_i32_arg(a2), linux_i32_arg(a3)),
         LINUX_SYS_SCHED_SETPARAM => scheduling::set(linux_i32_arg(a1), None, a2),
@@ -838,6 +875,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SCHED_GETSCHEDULER => scheduling::get(linux_i32_arg(a1), None),
         LINUX_SYS_SCHED_GET_PRIORITY_MAX => scheduling::priority_bound(linux_i32_arg(a1), true),
         LINUX_SYS_SCHED_GET_PRIORITY_MIN => scheduling::priority_bound(linux_i32_arg(a1), false),
+        LINUX_SYS_SCHED_RR_GET_INTERVAL => scheduling::interval(linux_i32_arg(a1), a2, time32),
         LINUX_SYS_SYNC => linux_sync(),
         LINUX_SYS_SECCOMP => seccomp::syscall(a1, a2, a3),
         LINUX_SYS_PRCTL if a1 == 21 => seccomp::mode(),
@@ -853,20 +891,14 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_GETDENTS => linux_getdents(a1 as u32, a2, a3),
         LINUX_SYS_GETDENTS64 => linux_getdents64(a1 as u32, a2, a3),
         LINUX_SYS_SET_TID_ADDRESS => linux_set_tid_address(a1),
-        LINUX_SYS_FADVISE64 => 0,
+        LINUX_SYS_READAHEAD => advice::advise(a1 as u32, a2, a3, None),
+        LINUX_SYS_FADVISE64 => advice::advise(a1 as u32, a2, a3, Some(a4 as u32)),
         LINUX_SYS_CLOCK_GETTIME => linux_clock_gettime(a1, a2, false),
         LINUX_SYS_CLOCK_GETRES => linux_clock_getres(a1, a2, false),
         LINUX_SYS_CLOCK_NANOSLEEP => linux_clock_nanosleep(a1, a2, a3, a4, false),
         // Linux reports only the low eight bits to wait4. In particular,
         // exit(-1) must not collide with the native waitpid error sentinel.
-        LINUX_SYS_EXIT => {
-            if !crate::task::scheduler::has_live_pd_siblings() {
-                if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
-                    undo_semaphores(pd);
-                }
-            }
-            handlers::sys_exit(a1 as u8 as u32) as u64
-        }
+        LINUX_SYS_EXIT => handlers::linux_thread_exit(a1 as u8 as u32) as u64,
         LINUX_SYS_EXIT_GROUP => {
             let code = a1 as u8 as u32;
             crate::task::scheduler::exit_linux_group(code);
@@ -895,9 +927,13 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_READLINKAT => linux_readlinkat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FCHMODAT => linux_fchmodat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT => linux_faccessat(linux_i32_arg(a1), a2, a3),
+        LINUX_SYS_EPOLL_PWAIT2 => event::pwait2(a1 as u32, a2, a3 as i32, a4, a5, a6),
+        LINUX_SYS_FCHMODAT2 => mode_at::chmod(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FACCESSAT2 => linux_faccessat2(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SET_ROBUST_LIST => robust::set(a1, a2),
         LINUX_SYS_GET_ROBUST_LIST => robust::get(a1 as u32, a2, a3),
+        LINUX_SYS_SPLICE => splice::transfer(a1 as u32, a3 as u32, a5, a6 as u32, false, a2 != 0 || a4 != 0),
+        LINUX_SYS_TEE => splice::transfer(a1 as u32, a2 as u32, a3, a4 as u32, true, false),
         LINUX_SYS_SYNC_FILE_RANGE => linux_sync_file_range(a1 as u32, a2, a3, a4),
         LINUX_SYS_FALLOCATE => linux_fallocate(a1 as u32, a2, a3, a4),
         LINUX_SYS_UTIMENSAT => {

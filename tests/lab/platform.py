@@ -35,7 +35,7 @@ from module_boot import build_image
 
 VERBOSE = ["-fw_cfg", "name=opt/org.anyos/verbose,string=1"]
 FAIL = r"KERNEL PANIC|LAB (FAIL|REFUSED)[^\n]*\n"
-USB_FAIL = (r"|xHCI: (halt timeout|reset timeout|BIOS hand-off timeout|controller failed to start|no answer from slot"
+USB_FAIL = (r"|xHCI: (halt timeout|reset timeout|BIOS hand-off timeout|controller failed to start|no answer from (slot|device)"
             r"|port \d+ (reset|enumeration) failed)[^\n]*\n")
 
 

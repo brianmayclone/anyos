@@ -5,7 +5,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ## How we test
 
-1. Every test uses a build whose source is public. Its version and commit are in the list.
+1. Every test uses a build whose source is public. Its version and commit are in the list, as far as a report names them.
 2. On rented computers a test runs without anybody there. It decides by itself whether the result is right, for example by comparing every pixel of a picture.
 3. A device in a rented computer is handed to anyOS in a virtual machine. The driver works with the real device then, but the start of the computer, its screen and its sleep are not tested.
 4. No test changes the firmware, the clocks, the voltage or the fans of a device.
@@ -16,9 +16,11 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 ## Graphics
 
-| Device | Computer | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
-| --- | --- | --- | --- | --- | --- | --- |
-| [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
+| Device | Computer | Driver starts | Screen output | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
+| [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
+| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-windows-driver-20270101) | Desktop PC | ✓ |  |  | ◐ | Handed to a VM | 2027-01-01 | 0.7.11604 |
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -44,6 +46,45 @@ With Intel's open driver i915, which is not part of the usual image. The card co
 - **Build** 0.5.7517, `6d7589b503`, tested on 2026-12-28
 - **Driver** [gpu.intel-gen9](driver-compatibility.md#driver-gpu-intel-gen9)
 - **Test** [docs/hardware-lab.md](../docs/hardware-lab.md)
+
+</details>
+
+<a id="p15s-uhd-i915-0.6.8798"></a>
+### Intel UHD Graphics (Comet Lake) in Lenovo ThinkPad P15s Gen 1
+
+With Intel's open driver i915, which is in the image but switched off, chosen for one start in the Device Manager. The desktop ran on the built-in screen at 1920x1080 for about 7 minutes. By then the card had copied 4096 areas, 8657 MiB, and the log excerpt shows no error of the driver apart from a missing firmware file. Without that file the driver saves less power. The Device Manager wrongly named the driver of the firmware picture. Not tried: 3D, brightness, a second monitor, sleep, long use.
+
+- **Device ID** `8086:9B41` (PCI)
+- **Owner** Computer of the project
+- **Evidence** anyOS starts on the computer itself, we saw the result
+- **Build** 0.6.8798, `4952f96b2e`, tested on 2026-12-29
+- **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
+- **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
+
+<a id="rtx5090-windows-driver-20270101"></a>
+### NVIDIA GeForce RTX 5090, with a Windows driver in Desktop PC
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. Windows programs drew with Vulkan, OpenGL and Direct3D 11, Linux programs with Vulkan and OpenGL. Every point of the test pictures was right. Three later runs failed: wrong points, a hang of the card, and a start without an answer of the card. The cause is open. Not checked: Direct3D 12, a monitor at the card, long use (#3105).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.11604, `d12921805c`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md)
+
+<details><summary>Older tests: 1</summary>
+
+**2027-01-01: Driver starts ✓, 3D acceleration ✓, Computing ✓**
+
+MXE Metal on a physical RTX 5090 (subsystem 1458:4199) assigned to a VM. A diagnostic build of the graphics service recorded nvoglv64.dll on the first successful nonempty Vulkan submission for each of three clients. The x86_64 and ARM64 probes each read back four correct pixels and 32 correct compute results. Shotcut played a local clip. The Windows driver failed to stop within 46.8 seconds and the run ended with status 1 (#3105, #2224).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.11604, `2d7537b7b7`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/mxe/README.md](../docs/mxe/README.md), [tests/compat/mxe_graphics_card.py](../tests/compat/mxe_graphics_card.py), [tests/mxe/metal.m](../tests/mxe/metal.m)
 
 </details>
 
@@ -122,6 +163,7 @@ anyOS starts from this SSD and writes its log and settings to it. The file syste
 | Device | Computer | Driver starts | Network | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- |
 | [Intel I219-LM](#d3401-i219-0.5.7796) | Fujitsu D3401-H1, Core i7-6700 |  | ✓ | On the computer | 2026-12-28 | 0.5.7796 |
+| [Intel Wi-Fi 6 AX201](#p15s-ax201-builtin-20261229) | Lenovo ThinkPad P15s Gen 1 | ✗ |  | Report | 2026-12-29 | unknown |
 | [Intel Wi-Fi 6 AX201, with a Windows driver](#p15s-ax201-0.4.4567) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | On the computer | 2026-12-24 | 0.4.4567 |
 | [Realtek RTL8922AE](#rtl8922ae-builtin-0.4.3417) | Desktop PC | ✓ | ◐ | Handed to a VM | 2026-12-22 | 0.4.3417 |
 | [Realtek RTL8922AE, with a Windows driver](#rtl8922ae-windows-0.4.3494) | Desktop PC | ✓ | ✓ | Handed to a VM | 2026-12-22 | 0.4.3494 |
@@ -182,6 +224,18 @@ No link and no address, while Linux uses the same adapter with the same cable. S
 - **Driver** [net.i219](driver-compatibility.md#driver-net-i219)
 
 </details>
+
+<a id="p15s-ax201-builtin-20261229"></a>
+### Intel Wi-Fi 6 AX201 in Lenovo ThinkPad P15s Gen 1
+
+Photo of the Device Manager after the anyOS driver was chosen for one start. It refused the adapter, because message interrupts were still on from before anyOS started. The Windows driver ran instead. The version is not in the photo. A change that ends this state first has not been tried on the notebook yet (#2555).
+
+- **Device ID** `8086:02F0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Somebody else tried it and told us
+- **Build** unknown, tested on 2026-12-29
+- **Driver** [net.ax201](driver-compatibility.md#driver-net-ax201)
+- **Test** [tests/drivers/intel_wlan.rs](../tests/drivers/intel_wlan.rs)
 
 <a id="p15s-ax201-0.4.4567"></a>
 ### Intel Wi-Fi 6 AX201, with a Windows driver in Lenovo ThinkPad P15s Gen 1

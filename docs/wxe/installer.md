@@ -103,6 +103,16 @@ Build the probes with `tests/compat/build-pe-msi-properties.sh OUT.exe i386`
 or `x64` and put the package from `windows_msi_payload.wxs` at
 `C:\Session.msi`.
 
+The session accepts `@` after the first character in a Directory key,
+including keys used as parent references. This extension is local to
+directory costing. The general MSI expression grammar is unchanged.
+Build the PE32 probe with
+`sh tests/compat/build-pe-msi-dirs.sh OUT.exe --directory-keys`
+using wixl, msiinfo and msibuild. Place the resulting sibling
+`Session.msi` at `C:\Session.msi` and run the executable. It reads parent
+and child properties after costing, retargets the parent, and checks
+that a rejected path containing `..` leaves the child unchanged.
+
 ## Windows Installer service
 
 WXE provisions `msiserver` as a demand-start service in the shared Windows
@@ -215,6 +225,166 @@ The host tests cover both writing orders and journal rollback. Existing
 claim counts from older installations are unchanged. An older duplicate
 claim may therefore keep a value after removal.
 
+A separate guest check on 29 December 2026 tested successful removal
+with a pre-existing value. Build `windows_msi_shared.wxs` with
+`wixl -a x64 -o shared.msi windows_msi_shared.wxs` beside nonempty
+`first.txt` and `second.txt`. Check the Component attributes (0 and 256)
+and Registry row order with `msiinfo export`. Put the package at
+`C:\shared.msi` on a disposable disk. Build the PE32+ caller with
+`tests/compat/build-pe-msi-database.sh shared64.exe --shared`.
+
+The two components assigned `first` and then `second-value` to the same
+machine SYSTEM value. The caller checked REG_SZ type, size and every
+UTF-16 unit including the terminator after installation and reinstallation.
+Both cycles logged a verified unchanged installation. Both removals
+returned success. A fresh key handle confirmed that an initially absent
+value was absent again. When the caller had seeded `original`, the fresh
+handle still returned `second-value` (exit 102).
+
+The identical package and caller gave 102 on both clean 0.6.8685 and a
+second overlay with the private directory changes above. The first
+probe expected restoration of the old value. Microsoft's
+[RemoveRegistryValues documentation](https://learn.microsoft.com/en-us/windows/win32/msi/removeregistryvalues-action)
+instead specifies removal of the authored REG_SZ when the locally
+installed component is uninstalled.
+[Rollback](https://learn.microsoft.com/en-us/windows/win32/msi/rollback-installation)
+restores state after a failed installation. In WXE, `shared_value` in
+`msi_install.h` tracks additional claims and marks differing content
+without saving the old bytes.
+
+For a single-writer control, omit the `FirstValue` row from the WiX
+source and add `-DDIRECT_REMOVE` after `--shared` when building the
+caller. The exported Registry table then contained only `SecondValue`
+from the 64-bit component. Each cycle removed the package directly after
+installation. Clean 0.6.8685 again returned 102. The initially absent
+value disappeared on removal, while the seeded value still read
+`second-value` through a new handle. The result therefore occurs with
+one registry writer and no reinstall.
+
+The revised single-writer probe expects removal in both cycles. It
+keeps an unrelated `Keep` value so the key stays nonempty. The package
+scheduled InstallValidate at 1400, RemoveRegistryValues at 2600 and
+WriteRegistryValues at 5000. On clean 0.6.8685 the caller confirmed
+local feature state 3 before both removals and read back `Keep`
+unchanged after each. With a seeded value it again exited 102
+(installed data remained). Exit 101 would indicate restoration of the
+old data. This run used a synthetic package. A native Windows comparison
+is still open.
+
+For the two-product control, keep the single-writer package, build
+`windows_msi_partner.wxs` with `wixl -a x64` and a nonempty `partner.txt`,
+and supply the result as `C:\partner.msi`. Select `-DTWO_PRODUCTS`
+instead of `-DDIRECT_REMOVE`. Each product has a distinct component
+and file path. Both write the same REG_SZ to an initially absent value.
+Clean 0.6.8685 passed both removal orders (exit 0). After removing
+either product first, the other feature was still local and a new
+handle read the installed value. After the second removal a new handle
+reported the value missing. The unrelated value survived both steps.
+This covers identical data from two packages in the same registry view.
+
+For the [mixed-view check (#2691)](https://github.com/brianmayclone/anyos/issues/2691)
+run `tests/compat/build-pe-msi-shared.sh OUTDIR` with an existing empty
+output directory. The script needs wixl, msiinfo, Clang and LLVM tools.
+It checks both packages' Component and Registry rows, builds four
+callers with the SOFTWARE control and claim diagnostics, and prints
+SHA-256 hashes. Put `shared.msi` and `partner.msi` at the root of C:
+on each of four disposable guests. Run one caller per guest. The first
+name in `shared-partner.exe` identifies the package installed first and
+the second identifies the package removed first. Read the full process
+exit code. All four should be zero when both removal orders work.
+
+To build the variants by hand, set `Win64="no"` on the partner component,
+still using `wixl -a x64` for both packages. The two writers then had
+Component attributes 256 (shared) and 0 (partner). The PE32+ caller used
+`-DTWO_PRODUCTS` and `-DORDER_MASK=1` to remove shared first or
+`-DORDER_MASK=2` to remove partner first. Add `-DINSTALL_PARTNER_FIRST`
+to reverse installation. Each run used a separate clean 0.6.8685 overlay
+with the same pair of MSI files and no previous Marker.
+
+| Installed first | Removed first | Exit | Marker after first removal |
+| --- | --- | --- | --- |
+| shared | shared | 110 | missing |
+| shared | partner | 0 | present |
+| partner | shared | 0 | present |
+| partner | partner | 111 | missing |
+
+On both failures the other feature still reported local state 3 and
+the fresh handle still read the unrelated Keep value. The probe stopped
+before the second removal. Both successful runs removed Marker only
+after the last product. WXE maps machine SYSTEM to one location in
+`registry.c` (`shared_key`). In `msi_install.h`, `shared_value` records
+the additional claim under SOFTWARE in the second writer's view.
+Removing the first writer looks up the count in the other view. This
+case is separate from the pre-existing value check above.
+
+For an independent SOFTWARE control, add `-D SOFTWARE_CONTROL=1` to
+both wixl calls and `-DSOFTWARE_CONTROL` to the two-product caller.
+Both packages also write Marker under `HKLM\SOFTWARE\WxeShared2673`.
+The 64-bit view receives `x64` and the 32-bit view receives `x86-partner`.
+The first SOFTWARE control used line numbers as error codes. Its
+exit 110 could also mean that a later check on Keep had failed.
+Use the revised probe, which reports line failures as 256 plus the
+source line and reserves 110 and 111 for a missing Marker after the
+first removal. Read the full Windows exit code.
+
+Add `-DTRACE_CLAIMS` to the caller for a WXE diagnostic. It reads the
+test value's additional claim count in both SOFTWARE views through
+fresh handles. Stages 0–4 cover the initial state, each installation
+and each removal. The trace now prints eight hexadecimal digits per
+DWORD to include the high mixed-content bit. Dashes indicate absence
+and question marks indicate an unreadable or malformed value. The verdict
+uses the visible registry values and feature states independently of
+this diagnostic.
+
+Four new clean overlays with the same MSI files confirmed the table
+with the revised codes. The two SOFTWARE values stayed separate through
+every completed step. Neither view had a counter at stages 0 and 1.
+At stage 2 only the second writer's view held a count of 1. In both
+failures it still held 1 at stage 3 even though Marker was missing.
+In the two passing runs neither view held a counter after either
+removal. Only these runs reached stage 4.
+
+To separate installation and removal across boots, pass `--stage`
+as the only argument to a single-order caller. After exit 0, sync and
+restart the same disposable guest. Run the same caller with `--resume`.
+It reopens the existing key, checks Keep, both SOFTWARE views, Marker
+and both local feature states before removing a product. Trace stage
+`R` reports the counters on restart. With no arguments the probe still
+performs both phases in one process.
+
+On two separate clean 0.6.8685 overlays, `shared-shared.exe` and
+`partner-partner.exe` both returned 0 for installation. The former
+retained a count of 1 only in the 32-bit view at stages 2, R and 3
+and exited 110 on removal. The latter retained a count of 1 only in
+the 64-bit view and exited 111. These cases cover one existing counter
+at a time.
+
+For simultaneous counters, use `shared-shared.exe --stage-same` or
+`--stage-different` on separate clean overlays, then sync, restart and
+run `shared-shared.exe --resume`. The caller writes and reads back
+`second-value` or `original` respectively before installing either MSI.
+Only the installers create claims.
+
+On 0.6.8685 both installation phases returned 0. Stages 2 and R showed
+a 32-bit count of 1 in both runs. The 64-bit DWORD was 00000001 for
+the matching seed and 80000001 for the different seed. Removing the
+64-bit writer first left the 32-bit count at 1 and either removed the
+64-bit counter or left 80000000 respectively. After the second removal
+the 32-bit counter was gone in both runs. The mixed bit remained alone
+in the different-seed run. Both callers verified Keep and the absence
+of both SOFTWARE markers, then returned 102 for the remaining SYSTEM
+value `second-value` (#2685). These are successful MSI removals with
+a failed value check. Transaction rollback remains untested.
+
+Since then, a key that both widths share has one count, in the 64-bit list
+(`msi_shared_value.h`). `tests/compat/windows_msi_shared.py` runs the four
+callers in one offline guest. On clean 0.6.8685 the first order still ended
+with 110. The same image with only the `wxe` program replaced passed all four
+orders. The two SOFTWARE values stayed separate, and no count was left at the
+end. Counts from older versions are covered on the build computer by
+`msi_shared_value_host.c`. The value that was there before the installation
+(#2685) still stays after the removal.
+
 ## Package sessions
 
 Both x86 and x64 applications can open an MSI package with
@@ -283,6 +453,25 @@ bash tests/compat/build-pe-msi-session.sh game/test32.exe game/test64.exe -DWXE_
 
 The installation worker runs with the caller's identity and receives package
 bytes or a product code and bounded UTF-16 installation properties over pipes.
+Native pipe helpers reserve descriptor 2 as a local terminal (#3010).
+The two protocol pipes occupy descriptors 0 and 1. Opening a package
+or scratch file must leave the diagnostic channel intact. With verbose
+serial output enabled, look for worker messages in the guest log.
+The worker sends a single status word for completed installs, removals and
+errors. The caller closes its request writer and reads for the end of the
+reply pipe before returning that status (#2992). An interrupted exchange
+skips this read. Successful package path and session queries read their
+payloads instead. Pipe closure occurs during cleanup
+and does not prove process exit. On normal exit a Windows process leader
+waits only for its own unwatched native helpers that have begun releasing
+their descriptor tables. Individual file closes can still be in progress.
+All such helpers share one 100 ms deadline, computed as a tenth of the timer frequency
+in ticks and rounded down to at least one tick. Waking for another thread's
+exit does not restart this interval. At expiry the normal child termination
+path resumes. Scheduling delays can extend elapsed time beyond this budget.
+The scheduler can wake the parent
+before the child's exit line is printed. Check serial ordering separately
+with the two-account probe.
 The [native installer guide](README.md#windows-installer-packages) covers
 the supported file transactions, registry updates and AppSearch lookups.
 PE64 installations store the original package and its receipt alongside
@@ -311,6 +500,15 @@ requests each action by name. The caller resolves the code from its
 original package and keeps one live installation session. Inspection,
 feature queries and removal never execute this code. A later unsupported
 table can still prevent installation after an immediate action has run.
+
+With no early actions, a live session can set `ARPINSTALLLOCATION` from
+a single directory reference immediately after `CostFinalize` (#2976).
+The next live action must be an immediate DLL. The worker checks both
+the assignment result and the final session value against the resolved
+directory. Receipt verification rebuilds the directory without running
+the DLL. A nonempty `RemoveRegistry` table still blocks installation.
+The host tests in `msi::preflight_tests` cover these cases separately.
+
 For a new installation WXE supports a limited set of deferred x64
 DLL actions after file and registry publication. Each action receives
 a restricted session and runs under the caller’s existing permissions.
@@ -319,9 +517,178 @@ Commit actions run after the execution phase. WXE rejects unsupported
 schedules and active changes to services or access control lists.
 It can omit a service or permission row only when all its owning
 components are known to be inactive.
+
+Two deferred Continue DLL actions (type 3137) may share one position
+between InstallInitialize and InstallFinalize when exactly one is proven
+inactive by a removal guard. WXE requires an empty REMOVE property and a
+false condition during costing. The guard must be `REMOVE="ALL"` alone
+or follow a parenthesized group of feature state tests joined to the guard
+by AND. Both DLL declarations and sequence rows still undergo validation.
+When WXE checks receipt replay for explicit options or multiple features,
+it requires the same inactive actions.
+
+The x64 `--deferred-tie` fixture in `tests/compat/build-pe-msi-action.sh`
+checks separate execute and removal markers on cancellation and on a new
+install with ADDLOCAL=ALL. It also checks rollback, commit and uninstall.
+This fixture does not establish whether an original application installs.
+
+The x64 `--deferred-feature` fixture uses separate positions for two
+type 3137 DLLs with opposite feature conditions before a commit or
+cancellation. On a fresh install, a parenthesized group of feature tests
+can be followed by `AND NOT REMOVE="ALL"`. The group can also be negated.
+WXE distinguishes a request for local installation (`&Feature=3`) from a
+previous local installation (`!Feature=3`). A known unselected feature
+without advertisement or removal has no action (`&Feature=-1`).
+The fixture checks the default selection and ADDLOCAL=ALL using distinct
+files written by the DLLs. It checks the two branches at separate positions.
+
+The x64 `--deferred-feature-tie` fixture puts both branches and a third
+type 3137 DLL at the same position. WXE accepts this group between
+InstallInitialize and InstallFinalize only when the third condition is
+a single property known to be empty and the other conditions are opposite
+feature guards with exactly one enabled. All three DLL declarations must
+validate. A missing private property is unresolved unless its value has
+been established. Two enabled actions still make the order ambiguous.
+The fixture sets SKIP_EXTRA=1 first and requires error 1620 with no action
+markers before testing both valid selections.
+
+The host test `deferred_private_guard_uses_the_immediate_snapshot` supplies
+a simulated immediate DLL reply to the installer worker. A missing private
+property leaves the deferred condition unresolved and the worker returns
+1620. An explicit empty value skips the optional DLL. A nonempty value
+requests it once. Both resolved cases cancel at the next unconditional
+action with 1602 before folder creation. Run the MSI host tests with
+`--ignored windows_msi_phases` and wixl, msiinfo and msibuild on PATH.
+The probe checks worker messages without executing a package DLL.
+
+The companion test `deferred_private_guard_uses_the_last_post_cost_reply`
+schedules two type 65 actions at the same position after CostFinalize.
+It checks both calls in table order. The second simulated reply replaces
+the first snapshot. Omitting a previously set key in this control yields
+1620. Explicitly clearing or setting it selects the corresponding branch.
+The omission tests the worker protocol. It does not show that a real
+session drops earlier overrides.
+
+The host test
+`deferred_private_guards_keep_table_slots_but_need_distinct_positions`
+compares two deferred type 3137 actions guarded by separate private
+properties. Both rows at 1501 retain their table slots in the trace.
+The worker rejects this tie with 1620 even when exactly one property
+is set and the other explicitly empty. Moving the second row to 1502
+lets the same simulated reply select either action, both in sequence
+or neither. Omitting the second key still yields 1620. The ordered
+control cancels at BeforeFolders after the selected calls.
+
+The host test
+`deferred_removal_peer_preserves_private_guard_in_both_orders`
+pairs a private condition with a feature condition requiring full removal.
+It reads the sequence back from each generated MSI to verify both table
+orders. During initial installation the removal action stays inactive.
+The key differs from the action name. Its absence still yields 1620.
+Empty and nonempty values select
+zero and one optional calls respectively before cancellation. This test
+does not exercise uninstallation.
+
+The host test `deferred_self_guard_requires_a_negative_live_reply`
+checks a pair of deferred type 3137 actions at the same position.
+One requires removal. The other tests a private property with the
+same name as the action. If that override is missing, WXE asks the
+live PE session after a reply from an earlier unconditional type 1
+or 65 action using the same Binary. A Continue reply alone does not
+establish DLL success. The check excludes declared defaults, searches,
+property assignments, directory keys and asynchronous actions.
+Both builds inspect at most the first 32 matching private conditions.
+With known inputs and empty REMOVE, only an explicit false answer
+can resolve the missing condition. The worker records no property
+assignment. The removal guard still has to resolve the tie on replay.
+The probe reaches cancellation before folder creation for false.
+True and unknown replies leave the missing input unresolved (1620).
+
+The host test
+`deferred_triple_distinguishes_session_clear_from_replayed_assignment`
+puts a private condition between two complementary feature branches at
+1501. The test verifies the imported order. A simulated Prepare reply at
+31 with the key missing, empty or set yields 1620 in all three cases.
+An empty session override alone is unavailable when costing replays the
+receipt inputs. In a separate fixture a type 51 action at 39 copies the
+empty REMOVE value into the private property before CostFinalize. The
+worker then requests Selected exactly once and reaches the deliberate
+cancellation at BeforeFolders for all three replies. The snapshot trace
+still describes the original reply in slot 2. It precedes the assignment.
+
+For the explicit empty reply, the host test also runs strict costing on
+the single-feature fixture with and without the private override. The
+initial order check succeeds in both packages. Without the assignment,
+the inactive set changes from Optional and Unselected to empty on replay.
+With the assignment both names remain inactive. A separate order check
+on replay succeeds only in that case. Features, components,
+aliases, directory overrides and advertised features agree in each pair.
+This check models replay inputs without installing or removing files.
+
+For the host tests, add `--cfg 'feature="msi-snapshot-trace"'` to the
+rustc command for `windows_msi_engine.rs`. Each snapshot case checks the
+diagnostic lines from its own worker call, including their order, reply
+count, slot and state. Only the empty reply in the triple without the
+assignment should report two lost entries. The default build checks
+that both kinds of diagnostic lines are absent. Tests may run in parallel.
+
+For a diagnostic WXE build add `--features libwxecore/msi-snapshot-trace`
+to the Cargo build of `wxe`. This feature is off by default. After the
+live prefix completes with at least one successful action reply, the
+worker inspects the last reply before merging overrides. It reports up
+to 32 positive sequence rows of type 3137 with zero ExtendedType and a
+single private property as the condition. Each line contains the number
+of successful action replies, the sequence position, the one-based slot
+and one of `missing`, `empty` or `set`. These lines omit property names
+and values. The count includes standard actions. Slots follow table
+order among all rows at the same position, including rows omitted from
+the trace. A missing override may still have a default in the Property
+table. For each missing override the diagnostic build asks the same PE
+session to evaluate the single identifier and appends `live=false`,
+`live=true` or `live=unknown`. This samples the session after the last
+reply, before the planner processes later assignments. For the pair
+described above, both builds use the same query. The diagnostic build
+prints `inactive live pair position=N` when costing uses a false answer.
+All other queries are diagnostic only. A pipe error stops subsequent
+queries and propagates to the worker.
+
+The same feature prints `inactive replay lost=N added=M` when the planner
+compares the two sets of deferred actions excluded from ordering and
+finds a difference. Lost entries were present only during initial costing.
+Added entries appear only on replay. The comparison runs for packages
+with option values or more than one feature in the costed selection.
+An earlier failure can prevent it from running. The
+line omits action names and does not change rejection of the plan.
+
 Opening the package alone does not run DLL actions. Type 51 actions can
 also set a session property using a formatted value. Standard directories
 such as ProgramFilesFolder and CommonFiles64Folder use WXE shell paths.
+Type 307 combines type 51 with FirstSequence. WXE plans the execute
+sequence alone, so the assignment runs once at its scheduled position
+when its condition holds. An explicit `MsiDoActionW` call evaluates the
+assignment directly.
+
+Type 321 runs an immediate DLL action with FirstSequence and Continue.
+The session retains property changes when the DLL returns an error.
+Failure to load the DLL or prepare its thread state still fails the
+action. A function that the DLL does not export is passed over like one
+that fails, because the package of Citrix Workspace names such a function
+and installs on Windows. The 32-bit helper applies Continue before
+returning changed properties to a 64-bit caller.
+
+Build the direct-call fixture with
+`bash tests/compat/build-pe-msi-action.sh OUT x86 --first-continue`.
+Place its `probe.msi` at `C:\probe.msi` and run both `action32.exe`
+and `action.exe`. Repeat with the x64 package and its `action.exe`.
+Each client checks that SetFlag writes 7 despite returning 1602 and that
+a separate action without Continue still reports 1602.
+
+A type 65 DLL action uses Continue without FirstSequence. When it precedes
+a required immediate DLL in the early plan, WXE calls it before that DLL
+and keeps its property changes. A type 65 action alone does not extend the
+early plan. The return value of the function and its absence are ignored.
+Loading the module must still succeed. `windows_msi_missing_entry.c` checks
+this with a package that `msi_database.py` writes without further tools.
 
 Calling `MsiDoActionW(session, L"AppSearch")` uses the same lookup engine
 as package installation. The caller handles read-only folder queries and
@@ -345,10 +712,384 @@ For each build, copy the generated `probe.msi` to `C:\probe.msi` in a disposable
 and run the generated `action.exe`. The two DLL entry points set a session
 property and return a cancellation code. The probe checks both results.
 
+With `msiinfo` and `msibuild` installed, append `x64 --first-sequence`
+or `x86 --first-sequence` after the output directory. Use `action.exe`
+for x64 and `action32.exe` for x86 with the matching package. This variant
+checks the direct type 307 call and reads back the formatted folder.
+The host tests check ordering around `CostFinalize` separately.
+
 Append `--scheduled` after the architecture to build an installation
 probe as well. Place `RequireFlag.msi` at `C:\multi.msi` and
 `CancelAction.msi` at `C:\CancelAction.msi`. Run `scheduled.exe` to
 check cancellation, property propagation, installation and removal.
+
+Use `--scheduled-cost` with that layout to check DLL calls after
+`CostFinalize`. For flat features the live
+session accepts `ADDLOCAL=ALL` and includes all positive feature levels.
+Named selections and explicit selection in a feature hierarchy remain
+unsupported in this pass. The transaction planner still verifies the
+installation and removal independently. Without
+`ADDLOCAL`, a row of the Condition table gives its feature another level while
+its condition is true. Two such rows with different levels are refused, as the
+table has no order (`windows_msi_feature_level.c`).
+
+The test DLL checks `CostingComplete` and `PrimaryVolumeSpaceRequired`.
+The default selection uses 495 bytes (one 512-byte unit). Adding the
+optional feature brings this to 1,007 bytes (two units). Counting the
+shared file twice would require three units. Both successful runs
+require the property written by the DLL, then remove the product.
+
+Use `--scheduled-condition` with that layout to check a final conditional
+DLL call. After costing, `SetFlag` writes `Flag=7`. The live session then
+evaluates `Flag = 7 AND NOT SKIP_VERIFY` before calling `Verify`. The two
+packages exercise cancellation (1602) and failure (1603). Setting
+`SKIP_VERIFY=1` lets the second package install without `PUBLIC_FLAG`
+and the client removes it again.
+
+The planner can extend a known synchronous DLL call over adjacent
+conditional synchronous DLLs with unique positions between `CostFinalize`
+and `InstallInitialize`. It stops at feature or component state selectors,
+intervening assignments and ambiguous ties.
+
+The `--scheduled-condition-tie` fixture adds a second synchronous DLL
+at the same position as `Verify`. Its condition is `REMOVE="ALL" And Not
+PATCH`. An empty removal selection alone rules out this call on a fresh
+install. Both declarations are validated. The transaction keeps both
+rows, and the live plan checks the remaining condition regardless of
+the order of the two rows. A package-defined removal property prevents
+this inference. If the preceding DLL sets `REMOVE=ALL`, WXE returns 50
+before dispatching either tied call. The fixture uses a cancelling DLL
+for the removal row so an unexpected call would fail a success case.
+
+Use `--scheduled-condition-odbc` to insert `SetODBCFolders` between
+`SetFlag` and the tied calls. With no ODBC tables, the unconditional
+standard action has no work. WXE can then evaluate the following DLL
+condition in the same live session. The action stays in the transaction
+sequence. A custom action with that name, a condition on the step,
+a shared position or any ODBC table prevents this extension.
+
+The `--scheduled-condition-scope` fixture inserts a type 307 action
+between the first DLL and `SetODBCFolders`. Its condition is
+`Not Installed And Privileged`. The package already specifies
+`ALLUSERS=1` and the assignment repeats that literal. WXE can omit
+this write at a unique position between costing and initialization
+when the package has a single scope definition and assignment and
+the command line leaves that value intact. It checks the live value
+before the next DLL and verifies the transaction value independently.
+The probe also makes the first DLL change the value to `2` and expects
+error 50 before the cancelling DLL can run. This case does not grant
+privileges or switch installation scope.
+
+Use `--scheduled-feature-state` to append a cancelling DLL with the
+condition `&Extra=2 And !Extra=3 And Not PATCH`. A fresh install has
+no previously local feature, even if `ADDLOCAL=ALL` selects it for
+installation. WXE validates the DLL and marks the action as skipped.
+The receipt check reconstructs the original plan without calling the DLL.
+
+This check covers unique synchronous DLL actions after the live prefix
+and before `InstallInitialize`. It accepts only conjunctions of state
+comparisons (`=2` or `=3`) on declared features and optional `Not PATCH`.
+At least one comparison must require the previously local state
+(`!Feature=3`). It does not evaluate arbitrary feature expressions.
+
+Use `--scheduled-product` with that layout to run the standard
+`ValidateProductID` action between SetFlag and Verify. With no product
+key, Verify can cancel the first package with 1602. Supplying the test
+value `PIDKEY=UNVALIDATED` instead must stop the installation with 1603
+before Verify. This exercises the existing session handler. WXE does
+not generate a product ID or validate license keys.
+
+Use `--scheduled-stop` with the same file layout. The first DLL sets
+`Flag` to 7. A type 19 error action between that DLL and Verify tests
+`Flag = 7 AND BLOCK_ACTION` in the live session. With `BLOCK_ACTION=1`,
+installation must return 1603 before Verify can cancel with 1602. Without
+the switch, Verify runs and the usual cancellation, failure, installation
+and removal checks apply. The preview can still refuse an installation
+when the condition is already true before any DLL runs.
+
+Use `--scheduled-private-stop` to test a private property in the live
+session (#7). Run the PE64 client with each DLL architecture. Between
+SetFlag at 31 and Verify at 33, StopIfSet tests `PrivateStop` at 32.
+With `STOP_MODE=E` the DLL passes an empty string to MsiSetPropertyW
+and Verify cancels with 1602. With `STOP_MODE=S` the DLL sets the value
+to `yes`. Require 1603 and the worker message
+`the package ends the installation with a message` before the next
+Verify cancellation. Without a mode the DLL leaves the property alone
+and Verify cancels with 1602 again. The live results do not distinguish
+an empty value from an absent one in the exported property snapshot.
+
+For the session identity check (#2010), run
+`bash tests/compat/build-pe-msi-action.sh OUT x86 --privilege`.
+Put the resulting `probe.msi` at `C:\probe.msi` in a disposable guest.
+Run both `action32.exe` and `action.exe` against that same x64 package.
+The clients open a session and call LaunchConditions directly. They do
+not install the package or run its custom DLL.
+
+On a standard account both clients must exit **42**. This requires empty
+AdminUser and Privileged properties and a 1603 result for the Privileged
+condition. Under technical root both must exit **0**, requiring both
+properties to be 1 and the condition to pass. Each client checks the same
+results after attempting to reverse both values with MsiSetPropertyW.
+These checks do not exercise Finder, the approval dialog or a separate
+installation worker.
+
+For the worker check, build the local fixtures with
+`python3 tests/compat/windows_msi_privilege.py --build OUT` using the
+WiX and MSI tools from the action probe. Put the same `plain.msi` and
+`gate.msi` in the root of C: on two fresh overlays of the same baseline.
+Run these commands once per overlay, first with the standard account
+(UID 1000), then with technical root.
+
+```text
+wxe setup
+wxe run c:/windows/syswow64/msiexec.exe /i c:/plain.msi /qn
+wxe run c:/windows/syswow64/msiexec.exe /i c:/gate.msi /qn
+```
+
+Check the serial logs with
+`python3 tests/compat/windows_msi_privilege.py --check STANDARD_LOG ROOT_LOG`.
+The control reaches the intentional DLL cancellation (1602) for both
+accounts. Replacing the launch condition with Privileged makes the worker
+refuse the standard account (1603) before Verify. Root still reaches Verify.
+These packages do not request machine scope. This checks the quiet worker
+path. It does not test the identity after interactive approval.
+
+To check the 64-bit engine, repeat both runs on fresh overlays with
+`c:/windows/system32/msiexec.exe` and use `--check-x64 STANDARD_LOG ROOT_LOG`.
+Keep the same MSI files. Their two x86 custom actions require separate
+PE32 helper processes under the 64-bit engine. The checker verifies each
+helper’s parent and requires exactly one successful exit before both the
+installer exit and the launcher report. It also checks the rest of the
+invocation for conflicting exit records. Refusal before the actions must start
+no helpers. The 32-bit engine runs the x86 actions in process.
+
+For a comparison between two known properties in LaunchCondition (#2989),
+build `bash tests/compat/build-msi-property-compare.sh OUT` and place both
+MSIs at the root of C: on a fresh technical guest. Use SysWOW64 msiexec
+with `/qn`. Run `/i c:/block.msi` first and expect 1603 before file
+publication. Then `/i c:/pass.msi` and `/x c:/pass.msi` must both succeed.
+The packages compare CURRENT (#10) to MinVersion (#11 or #10) as UTF-16
+strings. A numeric literal on the right still requests numeric comparison.
+The fixture supplies both values directly and does not test AppSearch.
+
+Repeat on a fresh guest with `--mixed` after the output directory.
+This variant uses msibuild and msiinfo to set and check code page 1252.
+Both properties contain #10. The block condition also requires Label
+(ä) to differ from "Ä" ignoring case. The pass condition accepts their
+case-insensitive equality. Expect the same three exit codes. The worker
+evaluates conditions containing non-ASCII text with the PE UTF-16 ordering
+and limited case folding, requiring both branches to be understood.
+
+For registry discovery (#7), use `--registry` instead and copy all three
+packages to a fresh guest. This variant omits CURRENT from the Property
+table. AppSearch at 25 requests the raw HKLM value CurrentMajorVersionNumber
+from the 64-bit Windows NT CurrentVersion key before LaunchConditions at
+100. Run the following with SysWOW64 msiexec and `/qn` in order.
+
+| Command | Registry input | Minimum | Expected exit |
+| --- | --- | --- | --- |
+| `/i c:/missing.msi` | Missing value | #10 | 1603 |
+| `/i c:/block.msi` | CurrentMajorVersionNumber | #11 | 1603 |
+| `/i c:/pass.msi` | CurrentMajorVersionNumber | #10 | 0 |
+| `/x c:/pass.msi` | Installed product | — | 0 |
+
+Only the successful install should publish MsiFeatures/hello.txt (5 bytes).
+This checks the two comparison thresholds without writing registry values
+or distinguishing views that expose the same version.
+
+For a host-only view comparison set `WXE_TEST_STORAGES_MSI` to an MSI
+with a raw CurrentMajorVersionNumber lookup and run the MSI host binary
+with `--ignored --nocapture preview_version_search`. The probe reads
+metadata and supplies a simulated HKLM DWORD in just one view per case.
+Root 2 is the 32-bit view and 18 the 64-bit view. Other lookups miss.
+Each row reports the requested roots, number of resolved properties and
+the aggregate preview refusal flag for one simulated privilege level.
+The flag also covers type 19 actions that stop installation.
+The following line separates LaunchCondition rows (`required`) from
+type 19 conditions (`stops`) in evaluation order within each group.
+Each character represents one evaluated expression, with `1` for true,
+`0` for false and `?` for unknown. A zero in required or a one in stops
+sets the refusal flag. An empty group means no evaluations were recorded.
+An unset refusal flag cannot establish that every condition was resolved
+or that installation will succeed.
+
+The built-in host test
+`version_search_separates_requirements_from_unresolved_stops` uses
+synthetic MSI tables. A missing private property in its second type 19
+condition leaves the preview at `required=11 stops=0?` with no refusal
+flag. Strict costing rejects the unresolved condition. Supplying an empty
+value gives `stops=00` and allows costing. A nonempty value gives
+`stops=01` and triggers refusal.
+
+In the LibreOffice 26.8.4 x64 metadata probe with a simulated 64-bit HKLM version
+of 10, the standard account reports `required=01 stops=00`. The first
+condition checks Privileged and the second compares the version. The
+simulated administrator reports `required=11 stops=00`. Supplying 10
+only in the 32-bit view changes the administrator result to
+`required=10 stops=00`. These results describe the preview only.
+
+With the registry fixtures above, only root 18 supplies the property.
+Version 10 clears the version check in pass.msi and fails it in block.msi.
+Version 1 fails both. Versions 9 and 11 clear both because the raw text
+`#9` sorts after `#10` and `#11`. This comparison uses the host preview
+and makes no changes to the guest registry.
+
+To combine the registry and privilege checks, run
+`python3 tests/compat/windows_msi_privilege.py --registry --build OUT`.
+Use the two-account worker procedure above with the three MSIs in OUT.
+After gate.msi run `/i c:/high.msi /qn` with the same engine. Pass
+`--registry` alongside `--check` when checking the two logs.
+AppSearch at 25 precedes LaunchConditions at 30 and both DLL actions.
+
+| Package | Conditions | UID 1000 | Technical root |
+| --- | --- | --- | --- |
+| plain.msi | Minimum #10 | 1602 | 1602 |
+| gate.msi | Minimum #10 and Privileged | 1603 | 1602 |
+| high.msi | Minimum #11 and Privileged | 1603 | 1603 |
+
+Compare plain and gate on UID 1000 to isolate the privilege check.
+Compare gate and high on root to isolate the version check. Both conditions
+fail for high on UID 1000. A 1602 result requires the deliberate Verify
+cancellation. A 1603 result requires refusal before Verify.
+For #2992 repeat with System32 and `--registry --check-x64` on separate
+fresh overlays. Require one worker for refusal and two for the live search
+and DLL path. Each must have exactly one successful exit with the installer
+as parent between worker start and installer exit. A cascade message alone
+cannot identify a worker.
+
+For an automated run of the three packages, use a published LXE baseline
+with both technical accounts. Build the fixture once and keep it for all
+runs. For example, start with the standard account and SysWOW64.
+
+```sh
+python3 tests/compat/windows_msi_privilege.py --registry --build build/msi-inputs
+python3 tests/compat/windows_msi_worker.py --packages build/msi-inputs --output build/msi-user32
+```
+
+Repeat with `--x64`, `--root`, and both options together, using a new
+output directory each time. Use `--base` to pin the same resolved baseline
+directory across runs. Optional `--kernel` (flat binary) and `--wxe` replace
+files in the temporary overlay. Each run saves the serial log and
+`inputs.json` with the baseline identity and input hashes. Verification runs
+after the VM has stopped. Pass all four output directories in any order to
+`python3 tests/compat/windows_msi_privilege.py --compare USER32 USER64 ROOT32 ROOT64`.
+This checks that the baseline commit, disk digest and injected file hashes
+match, requires each account and engine pair once and rechecks every log.
+
+The #2992 regression run used LXE baseline `a71286e53c96`, kernel
+SHA-256 prefix `3466d1d7b713` and WXE prefix `7088ceb5906b`. Six fresh
+overlays used the same disk and input hashes. Each engine ran twice as
+UID 1000 and once as root. In package order (plain, gate, high), UID 1000
+returned 1602, 1603, 1603 and root returned 1602, 1602, 1603. The eight
+intentional cancellations started two workers each and the ten refusals
+started one each. All 26 workers had exactly one successful exit with
+the expected parent before its installer exit in the serial log. This
+observation does not guarantee log ordering under other scheduling loads.
+
+Use `--scheduled-launch` to check a populated LaunchCondition table before
+the first DLL. Run the same two packages and client as for `--scheduled`.
+With `BLOCK_LAUNCH=1`, the preview refuses installation with 1603. Without
+that property the live session checks the table before SetFlag changes
+`Flag`. Later costing must preserve the successful check even though the
+changed property would now fail it. A conditional LaunchConditions step
+or a populated table after an earlier DLL remains outside this early plan.
+
+Use `--scheduled-ignore` in place of `--scheduled` to run a type 65
+producer followed by an unconditional type 1 consumer. Build once with
+`x64` and once with `x86`. Both packages use a PE32+ client. With the
+x86 DLL, the 32-bit helper must send the changed property back even when
+the DLL returns 1602. The probe does not cover a condition on that property.
+
+Use `--scheduled-continue` with the same file layout to test a type 321
+action and a second DLL action sharing sequence number 31. The second
+action has the literal condition `0`. It stays visible to validation but
+cannot run or create an ordering conflict. Before costing, two active DLL calls at the same position still fail
+planning, even with a disabled row between them.
+The following action reads the property set before the first DLL returned
+1602. Its own return value still controls whether installation proceeds.
+
+Use `--scheduled-pair` with the same layout as `--scheduled-cost` to test
+two synchronous DLLs at one position strictly between unconditional
+`CostFinalize` and `InstallInitialize`. WXE uses stored table order
+when all rows at that position are unconditional type 65 actions with
+zero ExtendedType and valid Binary references. This ordering is a WXE
+policy. The calls can depend on each other. Only their return values
+are ignored. The probe requires SetFlag followed by AdvanceFlag, each
+once, even though alphabetical order would run AdvanceFlag first.
+Verify checks the final value after both calls return 1602.
+
+Merged packages may retain standard action references in
+`ModuleInstallExecuteSequence` and `ModuleInstallUISequence` (#3012).
+WXE checks the module signature and component links. Both tables can
+reference AppSearch. The execute table can also reference RemoveFiles
+and InstallFiles. Each reference needs a unique positive position and
+an unconditional product action of the same name. Product positions may
+change during merging if their relative order stays intact. WXE rejects
+relative scheduling, conditions, custom action name collisions and ties
+at the referenced positions. Only the product sequence schedules actions.
+
+In the x64 guest the synthetic package went from 1620 to successful
+installation and removal. Adding a UI BaseAction of CostInitialize still
+returned 1620. The original x64 package also returned 1620 without a
+reported failing action. See #3013 for the separate
+component reference check.
+
+For a ModuleComponents key longer than 72 characters, WXE accepts a
+valid component identifier of up to 72 characters followed by a dot
+and the exact GUID suffix of the declared module (#3013). The full
+key must still match a Component row and the module language must
+match its signature. Ordinary keys retain their 72-character limit.
+In the x64 guest a synthetic 74-character reference installed and
+removed successfully. Changing the final GUID digit consistently in
+the component references while leaving the module ID unchanged
+returned 1620. The original x64 package still returned 1620 after
+the early callbacks, with no reported failing action.
+
+The `--scheduled-inputs` variant checks a merge module that copies standard
+folders into distinct module properties before one synchronous FirstSequence
+DLL call at the same sequence number. WXE preserves table order when these
+unconditional assignments precede the call and the entire group precedes
+`CostFinalize`. The supported sources are WindowsFolder and the 32-bit and
+64-bit system, program files and common files folders. The test DLL reads
+both system paths before setting its flag. Reversed rows, repeated targets
+and a second DLL at the same position remain unsupported.
+
+For a read-only check, set `WXE_TEST_STORAGES_MSI` to a local MSI and
+run the host MSI test binary with `--ignored --nocapture steps_of_a_package`.
+It reports up to 128 pairs of positive sequence rows with equal numbers.
+The diagnostic checks literal-false DLL conditions and independent property
+assignments. An unresolved pair may still depend on feature selection or
+session properties. The diagnostic passes the completed early and costing
+actions to the live planner. Compare `whole` with `late` to distinguish a
+rejected full plan from a successful fallback with no calls. The test
+reads metadata and never calls package DLLs.
+
+The same host check reports up to 128 positive execute-sequence rows
+whose deferred action type the script engine does not support. A row is
+a declaration. Its presence does not mean the installer ran the action.
+
+For WinDirStat 2.9.3 x64 (#2511), the unmodified MSI (2,486,272 bytes,
+SHA-256 `96c4c4beb63c7c5ad6b1a206f96560d7a9a2b6063f3cd175a82f392977a9af5d`)
+reports `unsupported deferred kind=3154 position=4001`. The action
+`DoLegacyUninstall` names the installed file `File_Main` and supplies
+`/LegacyUninstall` as its argument. Its type uses a File key (18) with
+Continue, InScript and NoImpersonate. The supported directory command
+uses a Directory key (34). The strict host planner rejects the scheduled
+type before evaluating `NOT REMOVE`. The ordinary preview still reports
+one unresolved action. The 1620 guest log on 0.6.10009 does not identify
+the rejected row. Other checks may also prevent installation.
+
+Match each `guard` line to a snapshot by position and slot from the same
+package. The flags identify a Property row, an AppSearch destination and
+a type 51 or 307 assignment with zero ExtendedType, respectively. These
+declarations alone cannot establish which actions ran or supplied a value.
+
+For up to 128 type 3137 actions, a `deferred` line identifies the last
+immediate DLL declaration at a strictly earlier positive position with
+the same case-sensitive Binary key. The diagnostic skips immediate rows
+with a literal zero condition and requires zero ExtendedType on both rows.
+This helps locate actions to trace in a live session. A shared key alone
+does not establish that either action ran or set a property.
 
 Two original Office integration actions have completed in isolated guest
 probes with package-backed sessions. The 32-bit tablet check set its
@@ -439,14 +1180,45 @@ again with `/uninstall`. This needs the following rules:
   name a key to delete on removal, and WXE leaves that key alone.
 - If a value already exists with the same content, WXE counts another owner
   under `Software\Microsoft\Windows\CurrentVersion\Installer\WxeSharedValues`.
+  A key that programs of both widths share, such as `HKLM\SYSTEM`, has one
+  count for both, in the 64-bit list. Counts that an older version left in the
+  32-bit list are still used.
   Only the last removal deletes the value. Different content is replaced, as
   on Windows. It comes back if the installation fails. A removal fails if
   something other than an installation has changed the value since.
 - `MsiSourceListAddSourceExW` checks its arguments and succeeds for an
   installed product. The kept package makes another source unnecessary.
 
-Two products that install the same file to the same place are not supported
-yet. The second one stops before it changes anything.
+### Replacing a related product
+
+The MSI worker can replace one older product when the Upgrade table selects
+the entire product and the execute sequence calls FindRelatedProducts before
+RemoveExistingProducts. The worker checks the cached package against the
+receipt, product code, upgrade code, version and installed files. It keeps
+the file and registry changes reversible until the new package succeeds.
+A failed replacement can therefore restore the old files, values, cached
+package and ownership records. This transaction covers one MSI at a time.
+It does not cover a whole installer bundle or a power failure.
+
+The worker still refuses downgrades, detection-only matches, partial removal,
+language filters and multiple matches. It also refuses action, feature or
+component conditions that refer to the matched upgrade property. Its value
+would be missing when the worker reconstructs the removal plan.
+The worker requires the old MSI to fit in the
+in-memory package limit. An external cabinet can be restored from installed
+files. Services, self-registration, fonts, read-only files and deferred
+scripts in the old package are outside this path. Unrelated products still
+cannot both take ownership of the same file.
+
+Run the ignored `windows_msi_upgrade` tests in `windows_msi_engine.rs` with
+`wixl`, `msiinfo` and `msibuild` on PATH. The tests interrupt a file write
+and deny the second registry write, then check recovery and removal.
+For `external_media_upgrade`, point `WXE_MEDIA_OLD` and `WXE_MEDIA_NEW` to
+the x64 minimum runtime MSIs, and the same variables with suffix `_EXTRA`
+to the additional runtime MSIs. Each needs its own adjacent `cab1.cab`.
+The host test processes each pair separately with a simulated registry.
+With versions 14.0.24215 and 14.44.35211, the minimum runtime adds
+`Windows/System32/vcruntime140_1.dll` after a successful retry.
 
 To repeat the host test, set `WXE_MEDIA_RUNTIME=1` in addition to the
 variables named in `tests/compat/windows_msi_media.rs`. The test then starts
@@ -499,6 +1271,41 @@ For a normal boot comparison use `boot_keys=()` and first verify that
 both timing markers remain available. Record the boot mode, clock and
 endpoints separately for each run. A missing log entry alone cannot
 establish that a process failed to start.
+
+### Program folders for mixed architectures (#3082)
+
+Build the 32-bit test with NSIS 3.10 in an empty directory. Copy
+`tests/compat/windows_nsis_folders.nsi` there and run
+`makensis windows_nsis_folders.nsi`. Put `folders.exe` on a fresh WXE
+drive, run `wxe setup` and launch the test with `wxe run`. It reads both
+registry views without installing a program. Expect exit code 0.
+
+Codes 11–13 check the default 32-bit folder and the explicit 64-bit
+program and common folders. Code 21 checks `ProgramFilesDir` after
+`SetRegView 64`. Codes 22 and 23 check that the explicit 32-bit
+folders still point to `Program Files (x86)`. Code 31 checks the
+registry value after switching back to the 32-bit view.
+
+To test file replacement and removal, put makensis on PATH and run
+`python3 tests/compat/windows_nsis_upgrade.py --nvme --base build/common-base/clean --output build/nsis-upgrade`.
+Use a new output directory. The optional `--wxe` argument selects a local
+WXE binary for the private overlay.
+
+The test installs one sample under `Program Files (x86)\NsProbe`, replaces
+it in place, then installs a different sample under `Program Files\NsProbe`.
+Both copies must coexist. Removing the first must leave the second intact.
+The test checks both temporary uninstallers' exit codes, then reads five
+saved samples and checks that both directories are absent on the stopped
+disk. All three installers are PE32. The samples are data files. This
+checks explicit NSIS folder selection and does not simulate a vendor's
+automatic migration policy.
+
+On a clean offline guest with a matching WXE build and the IsOS correction,
+the three installers, two uninstallers and both temporary workers exited
+with zero. Offline readback found the original, replacement and native
+samples in order. The replacement remained after the native install and the
+native sample survived removal of the replacement. Neither test directory
+remained after the second uninstall.
 
 ### Timing the silent NSIS fixture (#2703)
 
@@ -788,6 +1595,46 @@ original overlay byte for byte. The installer and the saved copies
 of the 1 MiB payload and test program also matched. This checks one
 ordinary WXE launch. The test never executed instructions from the INI.
 
+### Moves and deletions at the next start (#2778)
+
+`MoveFileExW` with `MOVEFILE_DELAY_UNTIL_REBOOT` appends to
+`PendingFileRenameOperations` below
+`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`, in the format of
+Windows (`win32/pending_moves.h`). It needs the right to write there: root or
+an approved installation. Everyone else gets `ERROR_ACCESS_DENIED`, as on
+Windows. NSIS then writes `wininit.ini`, which neither Windows nor WXE reads.
+Only drive C is possible. A missing source is refused, which has not been
+compared with Windows.
+
+At the start of the system, `wxe --prepare-system` looks for the list before
+Windows programs may run. If there is one, `services.exe /moves`
+(`win32/pending_moves.c`) works through it in order and removes the value.
+Without a list, no program starts for this. A failed entry is not tried again.
+After a power failure in between, the next start begins with the list again.
+
+The list is carried out with the account `windows-setup`, not as root:
+
+- An entry can do no more than the installation that wrote it. Files that only
+  root may change stay, also if root wrote the entry.
+- An entry whose path leads through a link is skipped.
+- A move is skipped unless root or `windows-setup` owns the source, nobody else
+  may change it and it has only one name. The kernel checks this under the same
+  lock as the move and follows no link (`kernel/src/fs/vfs/installed.rs`).
+  Who may change the folder of the source can still put another file there that root
+  or an installation has made, such as an older version, but no content of its own.
+- A folder is only deleted if it is empty.
+
+`tests/compat/windows_pending_moves.py --wxe WXE --output NEW` checks this in
+both widths across a restart, `tests/compat/pending_moves_host.c` damaged lists.
+On clean 0.6.8685 both widths failed at the first delayed request. The same
+image with only the `wxe` program replaced passed both starts, also with a link
+and a file of another user in the folder.
+
+`tests/compat/windows_nsis_restart.py nsprobe.exe --wxe WXE --output NEW` does
+the same with a real NSIS setup in the account of approved installations. After
+the removal, the copy of the uninstaller in Temp was still there. The next start
+deleted it. On clean 0.6.8685 it stayed. Its empty folder is not checked.
+
 ### Repeating the NSIS installation and removal (#2778, #2703)
 
 Another offline copy of the first post-removal overlay ran the same
@@ -876,11 +1723,28 @@ exit was captured. The markers alone cannot establish exit status,
 startup time or total removal time. One normal run cannot isolate the
 cost of verbose logging.
 
+A separate offline boot of the same clean base used the buffered
+1 MiB installer (`d26d9e96accc`) without boot keys. Verbose output
+remained off through setup, launch, removal and sync. Installation
+markers spanned guest ticks 23,085 to 23,087 and deletion markers
+23,154 to 23,155. The installer, console program and removal launcher
+each reported exit 0. Both saved copies matched their inputs and
+the installation directory was absent after VM stop. The temporary
+uninstaller's exit and total removal time were not recorded.
+
 ### InstallShield component metadata in an MSI session (#2703)
 
 Run `python3 tests/compat/windows_msi_filter.py --nvme --base build/common-base/clean --output build/filter-first`
 with wixl, msibuild, msiinfo, Clang, llvm-dlltool and lld-link on PATH. Use
 a fresh output directory and a clean guest with serial logging enabled.
+Pass `--wxe PATH` to replace only the launcher and its bundled libraries in
+the private overlay. Use `--kernel PATH` with a flat kernel binary to
+replace both kernel copies in that overlay. The default engine is
+SysWOW64 (PE32). Repeat with
+`--x64` in a separate output directory to run the x86 packages under
+System32 (PE32+). Each invocation checks the engine path and architecture
+in the spawn record and requires a single successful native worker exit
+before the installer exits (#2992).
 
 This synthetic test adds one ISComponentExtended row to the x86 scheduled
 action fixture. All installation attempts pass PUBLIC_FLAG=1 so that the second DLL
@@ -901,6 +1765,57 @@ On clean 5ba6077909d8 the baseline took 19 ms to worker start and 43 ms
 through installation. With the component row the times were 9 and 31 ms.
 Both removals took 10 ms in total. These are individual observations in
 one guest, with the baseline first. They cannot establish a speed advantage.
+
+### Reading MSI action failures from a completed guest log
+
+Run `python3 tests/compat/windows_msi_report.py verify.log` on a serial
+test with one installer at a time. The JSON report pairs the engine folder
+and PE architecture with the first recorded action failure, all recorded
+CostFinalize failures and the process exit. Both the launcher and kernel
+must report the same exit once for the installer TID before the next start.
+
+Action messages have no process ID. The report considers only messages
+between the spawn and the earlier end record. A null first failure means
+no matching action message was observed. It does not imply success.
+For example, LaunchConditions can fail with 1603 before CostFinalize
+reports 1620 while the installer exits with 1603. Check account identity
+and any approval prompt separately. Keep package-specific names local.
+
+#### LibreOffice 26.8.4 x64 installer (#7)
+
+Run the unmodified MSI in a fresh offline LXE overlay per case. Use
+`wxe setup` followed by `wxe run c:/windows/system32/msiexec.exe /i c:/office.msi /qn`
+or substitute `syswow64`. The following runs used baseline `a71286e53c96`,
+MSI SHA-256 prefix `ee44cbdb322e` and diagnostic WXE `5af5c140f4ff`.
+
+| Technical account | Engine | First recorded action failure | Process exit |
+| --- | --- | --- | --- |
+| root | System32 PE32+ | CostFinalize 1620 | 1603 |
+| root | SysWOW64 PE32 | DLL action at sequence 98, 1633 | 1633 |
+| UID 1000 | SysWOW64 PE32 | None recorded | 1925 |
+
+The sequence 98 action uses a PE32+ DLL. The PE32 loader rejects this
+architecture before calling the DLL. In the UID 1000 run the baseline
+kernel reported unsupported service `0x341` during the elevation request.
+This does not establish a user decision or a LaunchConditions failure.
+
+Repeating only the root System32 case with kernel `3466d1d7b713` gave
+the same action and process statuses. Both System32 logs showed a denied
+46-byte write after the action failure. Its target and relevance remain
+unknown. Neither log supplied the deferred property snapshot. The original Directory table contains
+six keys with embedded `@`. On the same replacement kernel, WXE
+`740e3940be6a` with the Directory key change no longer logged the
+CostFinalize failure. The installer exited with 1620 without a recorded
+action failure. Three denied writes of 67, 68 and 37 bytes leave the
+worker output unresolved. This run does not establish installation.
+
+Repeating the last System32 run with the stderr reservation (#3010)
+and the same diagnostic WXE produced two snapshot lines after 18 replies.
+Both reported `slot=2 override=missing`, at positions 848 and 3148.
+The next message was `pre-cost actions completed`. The three denied
+writes disappeared and the process still exited with 1620. The snapshot
+describes the returned overrides. It does not identify which subsequent
+planning check rejected the package.
 
 ### Inno Setup launcher timing (#2703)
 
@@ -1125,3 +2040,124 @@ Cancellation returned 2 from the child, launcher
 and WXE wrapper. Sync returned 0 and both file checks passed in each run.
 No license was accepted. These single runs cannot establish whether the
 change in sampling area affected timing.
+
+## Citrix Workspace prerequisites (#2815)
+
+We ran the unchanged 26.3.20.31 setup offline on a clean x86-64 guest based
+on 0.6.9171. The installer opened its progress dialog. The 32-bit
+prerequisite manager loaded with no deferred imports. We supplied the
+Microsoft trust roots and the two Microsoft Windows Desktop Runtime 8.0.16
+installers in the local redist folder. Only the x86 installation was
+observed.
+
+The x86 bootstrapper previously failed to load its theme controls with
+`0x8007000D`. The background PNG ends after 3,979 bytes in a 4,601-byte
+stream. GDI+ now stops at the validated image end. The runtime, hostfxr,
+host and desktop MSI logs each reported status 0. The next prerequisite
+bundle returned 50 when it could not download the .NET Framework 4.8
+web installer. This run did not reach Workspace or a server prompt.
+
+A separate PE32 probe loads the fiber, synchronization and locale API
+sets by name and calls the thread initialization policy through the
+application model API set. It also checks that an unknown fiber contract
+version fails to load. After the change, the setup log no longer reported
+those five missing modules or the missing thread policy function. Three
+MSI patch queries still failed to resolve. All four desktop runtime MSI
+packages still installed successfully.
+
+On 30 December 2026 the same setup ran online on a guest based on 0.6.9436.
+.NET Framework 4.8 and every other prerequisite installed with status 0. The
+main program starts with the 32-bit runtime of .NET 8 and reads the packages of
+Workspace. Its window shows the welcome page, the license and the choice of
+add-ons, and all of them can be used with the mouse. Twelve components install,
+and the setup ends with status 0. The driver of App Protection is refused, as
+WXE loads no kernel drivers. The custom actions that register performance
+counters and set up the filter of App Protection return 1603, and the setup
+continues. It cannot start Workspace at its end, because it looks for the
+process of a Windows shell (#3035).
+The test ran as root on a prepared disk.
+
+On 31 December 2026 the setup was started with a double click in Downloads.
+
+- An account that manages the computer: after the password the setup installs
+  .NET 8, the Visual C++ runtimes and WebView2. The setup of .NET Framework 4.8
+  ends with status 0 without installing anything, because the reported version
+  of Windows includes it. See `managed.md` for the switch that it needs. The
+  package `GenericUSB.msi` stores its driver, tries to start it and ends with
+  1603 when that is refused. The whole setup then ends.
+- Password refused: the setup ends without a message.
+- An account without these rights: no password, the setup installs for the
+  current user. The first package installs, the second one,
+  `ICAWebWrapper.msi`, is not supported in this form yet and ends with 1620.
+
+### Packages for the current user
+
+A package without `ALLUSERS=1` that is installed by an account without
+administrator rights belongs to this account (`src/msi/store.rs`):
+
+| Part | Place |
+| --- | --- |
+| Package, receipt and lists | `AppData\Local\Microsoft\Installer` in the profile |
+| Files | Where the package puts them, with the rights of the account |
+| Registry rows with root -1 or 0 | `HKEY_CURRENT_USER` |
+| Shortcuts | Start menu and desktop of this account |
+
+Queries find the products of the account first, then those for all users. An
+upgrade only replaces a product of the same kind. Administrators never read a
+package from a profile, since its owner can change it there. They still
+install every package for all users
+([test](../../tests/compat/windows_msi_personal.c)).
+
+### Drivers in an INF
+
+`InstallHinfSection` copies the files of a section and carries out `DelFiles`,
+`AddService` and `DelService`. The entry of a driver (types 1 and 2) is stored
+like on Windows without the device. `StartService` answers with
+`ERROR_DRIVER_BLOCKED` (1275), its state stays stopped, and nothing loads it
+when the computer starts. Only an administrator can create such an entry. A
+section changes nothing if a row is not supported, such as `AddReg` or
+`Security` below a service, or if the account may not create services ([test](../../tests/compat/windows_oem_inf.c)).
+
+`DiInstallDriver` and `UpdateDriverForPlugAndPlayDevices` of `newdev.dll`, and
+`SetupDiInstallDevice` of `setupapi.dll`, store signed graphics packages, see
+[Graphics packages](../windows-drivers.md#graphics-packages)
+([test](../../tests/compat/windows_driver_install.c)). `SetupOpenInfFile` reads
+up to 32 MiB. A line with an open quote cannot be read, the rest of the file
+can.
+
+### Smaller rules
+
+- `NoImpersonate` (2048) and `HideTarget` (8192) change nothing in an immediate
+  action ([test](../../tests/compat/windows_msi_missing_entry.c)).
+- `[~]text[~]` in the Registry table is a list with one string, `[~][~]` an
+  empty list.
+- `GetExitCodeProcess` tells the exit code as soon as the program has announced
+  it. A caller that waits for the end of the output can ask right away
+  ([test](../../tests/compat/windows_exit_after_output.c)).
+
+`Receiver.exe` starts with its icon in the menu bar. `SelfService.exe` opens the
+Workspace window with its welcome page, which WebView2 shows. The field for the
+store address takes the focus, text and the Tab key. No address was sent.
+The page needs three things of a 32-bit program: the size of a shared section
+from `NtQuerySection`, a STATIC window that can hold a window of the program,
+and `SetParent` for the window of the browser process, see `ui.md`.
+
+A section of a file accepts `PAGE_EXECUTE_READ` like `PAGE_READONLY`. Its
+views stay without the right to execute. `LoadLibrary` maps a 32-bit program
+as it does a 64-bit one: without running it and without its imports.
+`MsiOpenPackage` takes `#` and the handle of an open database. Transforms
+are refused, and the list of sources of a product is always empty.
+Sockets of 32-bit programs can be bound to a completion port.
+
+The WXE probes cover the task dialog by ordinal, drawing, structured
+storage and both widths of popup menus, accessibility objects, restart
+settings and GDI+ codecs. The restart probes register, query and clear a
+command line in the calling process and check the desktop exit policy.
+WXE does not automatically restart a crashed application.
+The codec tests read an image with extra data and reject a corrupt
+or incomplete end chunk. Run them with the other WXE probes on a base
+that includes these changes.
+
+```sh
+python3 tests/compat/windows_wxe_probes.py
+```

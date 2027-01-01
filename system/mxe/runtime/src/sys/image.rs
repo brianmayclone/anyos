@@ -111,7 +111,7 @@ fn search_path(directory: u32, domain: u32) -> &'static [&'static str] {
         (13, 1) => &["~/Library/Caches"], (13, 2) => &["/Library/Caches"], (13, 8) => &["/System/Library/Caches"],
         (14, 1) => &["~/Library/Application Support"], (14, 2) => &["/Library/Application Support"],
         (15, 1) => &["~/Downloads"], (16, 1) => &["~/Library/Input Methods"], (16, 2) => &["/Library/Input Methods"], (16, 8) => &["/System/Library/Input Methods"],
-        (17, 1) => &["~/Movies"], (18, 1) => &["~/Music"], (19, 1) => &["~/Pictures"],
+        (17, 1) => &["~/Videos"], (18, 1) => &["~/Music"], (19, 1) => &["~/Pictures"],
         (20, 8) => &["/System/Library/Printers/PPDs"], (21, 1) => &["~/Public"],
         (22, 1) => &["~/Library/PreferencePanes"], (22, 2) => &["/Library/PreferencePanes"], (22, 8) => &["/System/Library/PreferencePanes"],
         (100, 1) => &["~/Applications"], (100, 2) => &["/Applications", "/Applications/Utilities"],

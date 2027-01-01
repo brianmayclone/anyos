@@ -146,28 +146,7 @@ pub extern "C" fn libzip_open(path_ptr: *const u8, path_len: u32) -> u32 {
         core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_ptr, path_len as usize))
     };
 
-    let fd = syscall::open(path, 0);
-    if fd == u32::MAX {
-        return 0;
-    }
-
-    let size = syscall::file_size(fd) as usize;
-    let mut data = alloc::vec![0u8; size];
-    let mut read = 0usize;
-    while read < size {
-        let chunk = &mut data[read..];
-        let n = syscall::read(fd, chunk);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        read += n as usize;
-    }
-    syscall::close(fd);
-
-    if read < size {
-        data.truncate(read);
-    }
-
+    let Some(data) = read_file_to_vec(path) else { return 0 };
     match ZipReader::parse(data) {
         Some(reader) => alloc_handle(ZipHandle::Reader(reader)),
         None => 0,
@@ -314,29 +293,7 @@ pub extern "C" fn libzip_extract_to_file(
         core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_ptr, path_len as usize))
     };
 
-    let fd = syscall::open(
-        path,
-        syscall::O_WRITE | syscall::O_CREATE | syscall::O_TRUNC,
-    );
-    if fd == u32::MAX {
-        return u32::MAX;
-    }
-
-    let mut written = 0usize;
-    while written < data.len() {
-        let n = syscall::write(fd, &data[written..]);
-        if n == u32::MAX {
-            break;
-        }
-        written += n as usize;
-    }
-    syscall::close(fd);
-
-    if written == data.len() {
-        0
-    } else {
-        u32::MAX
-    }
+    if write_vec_to_file(path, &data) { 0 } else { u32::MAX }
 }
 
 /// Add a file to a ZIP writer. `compress`: 0=stored, 1=deflate.
@@ -408,29 +365,7 @@ pub extern "C" fn libzip_write_to_file(handle: u32, path_ptr: *const u8, path_le
         core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_ptr, path_len as usize))
     };
 
-    let fd = syscall::open(
-        path,
-        syscall::O_WRITE | syscall::O_CREATE | syscall::O_TRUNC,
-    );
-    if fd == u32::MAX {
-        return u32::MAX;
-    }
-
-    let mut written = 0usize;
-    while written < data.len() {
-        let n = syscall::write(fd, &data[written..]);
-        if n == u32::MAX {
-            break;
-        }
-        written += n as usize;
-    }
-    syscall::close(fd);
-
-    if written == data.len() {
-        0
-    } else {
-        u32::MAX
-    }
+    if write_vec_to_file(path, &data) { 0 } else { u32::MAX }
 }
 
 // ── Helper: file I/O ────────────────────────────────────────────────────────

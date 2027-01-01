@@ -37,6 +37,7 @@ struct CachedTile {
 pub(super) struct TileCache {
     pub(super) tiles: Vec<CachedTile>,
     pub(super) generation: u64,
+    pub(super) scaled_limit: Option<usize>,
     /// Pool of reusable pixel buffers (avoids alloc per tile).
     pub(super) free_bufs: Vec<Vec<u32>>,
 }
@@ -46,8 +47,23 @@ impl TileCache {
         Self {
             tiles: Vec::new(),
             generation: 0,
+            scaled_limit: None,
             free_bufs: Vec::new(),
         }
+    }
+
+    /// Extra density increases both dimensions. Limit speculative rows to
+    /// the raster budget, but always retain the viewport and its neighbours.
+    pub(super) fn configure(&mut self, density: super::density::TileDensity, w: u32, viewport_h: u32) {
+        let scale = density.for_width(w);
+        self.scaled_limit = if scale.percent() == 100 {
+            None
+        } else {
+            let height = (TILE_HEIGHT * scale.percent()).div_ceil(100);
+            let bytes = scale.width(w).max(1) as usize * height as usize * 4;
+            let visible = viewport_h.div_ceil(TILE_HEIGHT) + 1 + 2 * INITIAL_VISIBLE_EXTRA_ROWS;
+            Some((TILE_CACHE_BYTES / bytes).max(visible as usize).min(MAX_CACHED_TILES))
+        };
     }
 
     pub(super) fn get(&self, row: u32) -> Option<&[u32]> {
@@ -102,8 +118,8 @@ impl TileCache {
 
         // Keep enough rows for the visible viewport and both prefetch margins.
         let bytes = core::mem::size_of_val(pixels.as_slice()).max(1);
-        let capacity = (TILE_CACHE_BYTES / bytes).clamp(32, MAX_CACHED_TILES);
-        if self.tiles.len() >= capacity {
+        let capacity = self.scaled_limit.unwrap_or_else(|| (TILE_CACHE_BYTES / bytes).clamp(32, MAX_CACHED_TILES));
+        while self.tiles.len() >= capacity {
             let min_idx = self
                 .tiles
                 .iter()
@@ -112,7 +128,7 @@ impl TileCache {
                 .map(|(i, _)| i)
                 .unwrap_or(0);
             let evicted = self.tiles.swap_remove(min_idx);
-            if self.free_bufs.len() < 32 {
+            if self.free_bufs.len() < 32 && self.tiles.len() < capacity {
                 self.free_bufs.push(evicted.pixels);
             }
         }

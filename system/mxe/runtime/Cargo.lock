@@ -371,7 +371,6 @@ version = "0.1.0"
 name = "libpdf"
 version = "0.1.0"
 dependencies = [
- "libimage",
  "libpdfwrite",
  "libzip",
 ]
@@ -403,6 +402,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "libuserdirs"
+version = "0.1.0"
+
+[[package]]
 name = "libzip"
 version = "0.1.0"
 dependencies = [
@@ -420,6 +423,7 @@ dependencies = [
  "libmacho",
  "libpdf",
  "libtls",
+ "libuserdirs",
 ]
 
 [[package]]

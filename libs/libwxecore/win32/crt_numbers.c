@@ -61,3 +61,22 @@ CRT int fesetround(int mode) {
     __asm__ volatile("ldmxcsr %0; fldcw %1" : : "m"(state), "m"(control));
     return 0;
 }
+
+#ifdef _M_IX86
+// The Microsoft CRT ignores the tag and returns a quiet NaN.
+CRT double nan(const char *tag) {
+    (void)tag;
+    return __builtin_nan("");
+}
+CRT float nanf(const char *tag) {
+    (void)tag;
+    return __builtin_nanf("");
+}
+
+// The PE32 CRT uses 53-bit precision, unlike the x87 hardware reset.
+CRT void _fpreset(void) {
+    const u16 control = 0x027f;
+    const u32 vector = 0x1f80;
+    __asm__ volatile("fninit; fldcw %0; ldmxcsr %1" : : "m"(control), "m"(vector));
+}
+#endif

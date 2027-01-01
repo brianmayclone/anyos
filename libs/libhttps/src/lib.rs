@@ -22,6 +22,9 @@ pub struct Timeouts {
     pub total: u32,
 }
 
+/// Native resolution failed before a TCP connection was attempted.
+pub const DNS_FAILED: &str = "DNS lookup failed";
+
 /// What the reader of a response returns when a time limit ended the wait.
 pub const TIMED_OUT: i32 = -2;
 
@@ -62,6 +65,9 @@ mod native {
             let now = sys::uptime_ms();
             (self.start, self.last, self.limits, self.late) = (now, now, limits, false);
         }
+        pub(super) fn extend_total(&mut self, ms: u32) {
+            self.limits.total = self.limits.total.saturating_add(ms);
+        }
         /// Open, and the server sent nothing that nobody asked for.
         pub fn quiet(&mut self) -> bool {
             net::tcp_recv_available(self.fd) == 0
@@ -83,7 +89,7 @@ mod native {
             if let Ok(addr) = host.parse::<core::net::Ipv4Addr>() {
                 ip = addr.octets();
             } else if net::dns(host, &mut ip) != 0 {
-                return Err("DNS lookup failed");
+                return Err(super::DNS_FAILED);
             }
             if sys::uptime_ms().wrapping_sub(start) >= timeouts.resolve {
                 return Err("Timeout");
@@ -335,6 +341,13 @@ impl Connection {
     #[cfg(not(feature = "host"))]
     pub fn enable_interruptible_reads(&mut self) {
         self.socket.interruptible = true;
+    }
+
+    /// Credit an active native transfer with additional time after progress.
+    /// Keep the original start, idle timeouts and cancellation callback.
+    #[cfg(not(feature = "host"))]
+    pub fn extend_total_timeout(&mut self, ms: u32) {
+        self.socket.extend_total(ms);
     }
 
     /// Whether the next request may go over this connection, with new limits.

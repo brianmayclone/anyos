@@ -1011,6 +1011,7 @@ pub fn make_window(
     }
     document.set_property(String::from("defaultView"), win.clone());
     win.set_hidden_property("__workers".into(), native_fn("workers", super::workers::native));
+    win.set_hidden_property("__selectEmpty".into(), native_fn("selectEmpty", super::element::mark_empty_select));
     win.set_hidden_property("__popover".into(), native_fn("popover", super::element::popover::mark));
     win.set_hidden_property("__fonts".into(), native_fn("fonts", super::fonts::native));
     win.set_hidden_property("__wasm".into(), native_fn("wasm", super::webapi::native_wasm));
@@ -1869,11 +1870,14 @@ fn win_prompt(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let q = arg_string(vm, args, 0);
-    let (vw, vh) = current_viewport(vm);
-    let matches = crate::css::MediaQuery::parse(&q).matches(vw as i32, vh as i32);
     let mql = JsValue::new_object();
-    mql.set_property(String::from("matches"), JsValue::Bool(matches));
-    mql.set_property(String::from("media"), JsValue::String(q.into()));
+    if let JsValue::Object(obj) = &mql {
+        let mut obj = obj.borrow_mut();
+        obj.properties.insert("matches".into(), Property::accessor(
+            Some(native_fn("get matches", super::viewport::media_list_matches)), None,
+        ));
+        obj.properties.insert("media".into(), Property::readonly(JsValue::String(q.into())));
+    }
     mql.set_property(String::from("onchange"), JsValue::Null);
     mql.set_property(
         String::from("addListener"),

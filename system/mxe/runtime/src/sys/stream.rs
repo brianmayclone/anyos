@@ -129,11 +129,21 @@ macro_rules! through {
         })*
     };
 }
+pub unsafe extern "C" fn fwrite(from: *const c_void, size: usize, n: usize, file: *mut File) -> usize {
+    // Use the same locked stream and error flags for single-byte writes.
+    if size == 1 && n == 1 {
+        return (fputc(*from.cast::<u8>() as c_int, file) != libc::EOF) as usize;
+    }
+    let written = libc::fwrite(from, size, n, real(file));
+    note(file);
+    written
+}
+
 through! {
     libc::fgetc(;) -> c_int; raw::getc(;) -> c_int; raw::getw(;) -> c_int; raw::getc_unlocked(;) -> c_int;
     libc::fputc(c: c_int;) -> c_int; raw::putc(c: c_int;) -> c_int; raw::putc_unlocked(c: c_int;) -> c_int;
     libc::ungetc(c: c_int;) -> c_int; libc::fgets(s: *mut c_char, n: c_int;) -> *mut c_char; libc::fputs(s: *const c_char;) -> c_int;
-    libc::fread(to: *mut c_void, size: usize, n: usize;) -> usize; libc::fwrite(from: *const c_void, size: usize, n: usize;) -> usize;
+    libc::fread(to: *mut c_void, size: usize, n: usize;) -> usize;
     raw::fgetwc(;) -> u32; raw::fputwc(c: i32;) -> u32; raw::fputws(s: *const i32;) -> c_int; raw::ungetwc(c: u32;) -> u32; raw::fwide(; mode: c_int) -> c_int;
     libc::fseek(; by: c_long, from: c_int) -> c_int; libc::fseeko(; by: i64, from: c_int) -> c_int; libc::ftell(;) -> c_long; libc::ftello(;) -> i64; libc::rewind(;);
     libc::fgetpos(; place: *mut libc::fpos_t) -> c_int; libc::fsetpos(; place: *const libc::fpos_t) -> c_int;

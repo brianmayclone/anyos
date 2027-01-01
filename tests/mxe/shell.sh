@@ -22,6 +22,14 @@ is script "$("$0" inner 'two words'; echo $?)" "$0 two words 2
 5"
 is missing "$(/bin/no-such-program 2>/dev/null; echo $?)" 127
 is background "$( (exit 4) & wait $!; echo $?)" 4
+is named "$(sh -c 'exec -a other sh -c "echo \$0"') $(sh -c 'exec -- echo same')" 'other same'
+is unnamed "$(sh -c 'exec -a other /bin/no-such-program' 2>&1 | grep -c no-such-program)" 1
+me=$(id -un)
+is session "$(login -fpq "$me" sh -c 'echo "$0 $1 $USER"' name one)" "name one $me"
+is place "$(cd /System; login -flp "$me" pwd; cd /System; login -fp "$me" pwd)" "/System
+$(cd; pwd -P)"
+is stranger "$(login -f nobody-here echo in 2>/dev/null; echo $?)" 1
+is unproven "$(login "$me" echo in 2>/dev/null; echo $?)" 1
 is signal "$(sh -c 'kill -TERM $$'; echo $?)" 143
 is trap "$(sh -c 'trap "echo caught" USR1; kill -USR1 $$; echo after')" 'caught
 after'

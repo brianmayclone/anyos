@@ -82,7 +82,7 @@ impl Pmk {
         Ok(Self { ssid: Some(ssid), ..Self::from_pmk(self.pmk.clone()) })
     }
 
-    /// Derive a WPA PSK from 8–63 printable ASCII bytes and a binary SSID.
+    /// Derive a WPA PSK from 8–63 bytes of printable UTF-8 and a binary SSID.
     ///
     /// # Errors
     ///

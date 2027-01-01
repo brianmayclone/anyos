@@ -163,6 +163,8 @@ mod message {
     pub const RECORD: u32 = 29;
     /// A password for the keyring or from it, see `secrets`: what to do, number, length.
     pub const SECRET: u32 = 30;
+    /// The look of all windows: 0 follows the desktop, 1 is dark, 2 is light.
+    pub const APPEARANCE: u32 = 31;
 }
 
 struct Pane {
@@ -211,6 +213,8 @@ struct State {
     gone: bool,
     /// Keyboard layout that the program knows.
     layout: Option<u32>,
+    /// The look that the program wants, see `message::APPEARANCE`.
+    appearance: u32,
     helpers: Helpers,
     microphone: Microphone,
     /// Where the keyring has the passwords of the program, if it may keep any.
@@ -311,12 +315,11 @@ fn offer_layout() {
 
 /// Text copied elsewhere becomes available to the program that has the focus.
 fn offer_clipboard() {
-    let mut bytes = vec![0; 65536];
-    let length = (ui::clipboard_get(&mut bytes) as usize).min(bytes.len());
-    let Ok(text) = core::str::from_utf8(&bytes[..length]) else { return };
+    let (bytes, _) = anyos_std::ui::clipboard::read_text(ui::clipboard_get_marked);
+    let Ok(text) = core::str::from_utf8(&bytes) else { return };
     if text != app().clipboard {
         app().clipboard = String::from(text);
-        send(event::CLIPBOARD, 0, [0, 0, 0, 0, 0, length as i32]);
+        send(event::CLIPBOARD, 0, [0, 0, 0, 0, 0, text.len() as i32]);
         app().output.extend_from_slice(text.as_bytes());
     }
 }
@@ -357,6 +360,7 @@ fn create(id: u32, data: &[u8]) -> Option<()> {
     for (what, phase) in [(ui::EVENT_DRAG_ENTER, drag::ENTER), (ui::EVENT_DRAG, drag::OVER), (ui::EVENT_DRAG_LEAVE, drag::LEAVE), (ui::EVENT_DROP, drag::DROP)] {
         target.on_event(what, move |_| dragged(id, phase));
     }
+    window.set_appearance(a.appearance);
     a.panes.push(Pane { id, window, popup: None });
     Some(())
 }
@@ -812,7 +816,7 @@ fn draw(data: &[u8]) -> Option<()> {
     let buffer = LxeBuffer::memory(fd, (count + 1) * 4).ok()?;
     let text = core::str::from_utf8(data.get(32..)?).ok()?;
     let mut pixels = anyos_std::vec![0; count];
-    let (kind, look) = (word(data, 0)?, [word(data, 1)?, word(data, 2)?, word(data, 3)?]);
+    let (kind, look) = (word(data, 0)?, [word(data, 1)?, word(data, 2)? & 15 | a.appearance << 4, word(data, 3)?]);
     let drawn = known(kind) && ui::draw_control(kind, look, (w, h), text, &mut pixels, width, height);
     for (target, pixel) in buffer.words().iter().zip(&pixels) {
         target.store(multiplied(*pixel), Ordering::Relaxed);
@@ -881,6 +885,14 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::SPOOL => return spool(data),
         message::RECORD => return record(data),
         message::SECRET => return secret(data),
+        message::APPEARANCE => {
+            let look = word(data, 0).filter(|v| *v <= 2)?;
+            app().appearance = look;
+            for p in &app().panes {
+                p.window.set_appearance(look);
+            }
+            return Some(());
+        }
         message::ACCEPT => {
             pane(id)?;
             match word(data, 0)? {
@@ -1180,6 +1192,7 @@ fn connect(stream: LxeStream, helpers: Helpers) -> bool {
             jobs: 0,
             gone: false,
             layout: None,
+            appearance: 0,
             helpers,
             microphone: Microphone::default(),
             secrets: None,

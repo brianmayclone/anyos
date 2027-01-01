@@ -7,6 +7,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use libgl_client as gl;
 
+use crate::settings::Smoothing;
 use crate::materials::Reader;
 use crate::weather::Weather;
 use crate::world::World;
@@ -24,6 +25,16 @@ mod program;
 mod start;
 #[path = "render/sun.rs"]
 mod sun;
+#[path = "render/material.rs"]
+mod material;
+#[path = "render/waves.rs"]
+pub mod waves;
+#[path = "render/tread.rs"]
+pub mod tread;
+#[path = "render/veil.rs"]
+pub mod veil;
+#[path = "render/sheet.rs"]
+mod sheet;
 #[path = "render/tiles.rs"]
 mod tiles;
 #[path = "render/water.rs"]
@@ -47,6 +58,8 @@ mod shaders;
 mod tint;
 #[path = "render/gpu_shaders.rs"]
 mod gpu_shaders;
+#[path = "render/basin.rs"]
+mod basin;
 #[path = "render/smoke.rs"]
 pub mod smoke;
 #[path = "render/lighthouse.rs"]
@@ -55,6 +68,16 @@ pub mod lighthouse;
 mod trains;
 #[path = "render/overall.rs"]
 mod overall;
+#[path = "render/fsr.rs"]
+mod fsr;
+#[path = "render/strain.rs"]
+mod strain;
+#[path = "render/edges.rs"]
+mod edges;
+#[path = "render/past.rs"]
+mod past;
+#[path = "render/motion.rs"]
+pub mod motion;
 #[path = "render/movers.rs"]
 pub mod movers;
 #[path = "render/insects.rs"]
@@ -67,6 +90,11 @@ pub mod sleepers;
 pub mod footing;
 #[path = "render/figures.rs"]
 pub mod figures;
+#[path = "render/swing.rs"]
+mod swing;
+#[path = "render/grasp.rs"]
+pub mod grasp;
+mod limb;
 #[path = "render/detail.rs"]
 pub mod detail;
 #[path = "render/skin.rs"]
@@ -75,8 +103,16 @@ mod skin;
 mod flesh;
 #[path = "render/beasts.rs"]
 mod beasts;
+#[path = "render/cracks.rs"]
+mod cracks;
+#[path = "render/debris.rs"]
+pub mod debris;
 #[path = "render/dents.rs"]
 mod dents;
+#[path = "render/beckon.rs"]
+mod beckon;
+#[path = "render/field.rs"]
+mod field;
 #[path = "render/foliage.rs"]
 mod foliage;
 #[path = "render/mirror.rs"]
@@ -109,6 +145,8 @@ mod machines;
 mod bowmen;
 #[path = "render/tackle.rs"]
 mod tackle;
+#[path = "render/cove.rs"]
+pub mod cove;
 #[path = "render/glow.rs"]
 mod glow;
 #[path = "render/ice.rs"]
@@ -136,6 +174,8 @@ struct ChunkBuffer {
     vbo: u32,
     ranges: crate::mesh::Ranges,
     torches: Vec<[f32; 3]>,
+    /// The surface of its water, which waves cut into small pieces.
+    water: Vec<f32>,
     bytes: usize,
 }
 
@@ -145,7 +185,9 @@ pub const FOV: f32 = 70.0;
 pub struct Renderer {
     raytrace_enabled: bool,
     pub traced: traced::Traced,
-    pub smoothing: crate::settings::Smoothing,
+    pub smoothing: Smoothing,
+    /// The game chooses it, by how well the card keeps up.
+    strain: Option<strain::Strain>,
     pub focus: focus::Focus,
     /// How blurred things out of focus are, in parts of the height.
     pub blur: f32,
@@ -153,7 +195,7 @@ pub struct Renderer {
     post: Option<post::Post>,
     /// Whether the programs below were built for a graphics driver.
     for_driver: bool,
-    u_rich: [i32; 10],
+    u_rich: [i32; 11],
     pub weather: Weather,
     fall: fall::Fall,
     pub smoke: smoke::Smoke,
@@ -173,6 +215,8 @@ pub struct Renderer {
     pub phases: phases::Phases,
     lamps: lamps::Lamps,
     foliage: foliage::Foliage,
+    turf: foliage::Foliage,
+    field: field::Field,
     /// Draws what water mirrors, and the water that shows it. Made for the
     /// first picture that needs it.
     mirror: Option<(mirror::Mirror, Water)>,
@@ -195,7 +239,12 @@ pub struct Renderer {
     upload: Option<layers::Upload>,
     u_near: i32,
     terrain_tex: u32,
+    branches: Option<foliage::Branches>,
+    /// Where puddles stand, for programs that show them.
+    basin: Option<basin::Basin>,
     normal_tex: u32,
+    /// What the materials are like, zero where nobody asks.
+    stuff_tex: u32,
     pub sky_vbo: u32,
     // Block shader uniform/attrib locations
     pub u_mvp: i32,
@@ -219,9 +268,12 @@ pub struct Renderer {
     pub a_translucency: i32,
     pub u_shadow_pass_light_mvp: i32,
     pub a_shadow_position: i32,
+    /// Only the shadows of a graphics card move with the wind.
+    shadow_boughs: Option<chunks::Boughs>,
     // Sky shader locations
     sky: Atmosphere,
     water: [Water; 2],
+    pools: water::Pools,
     glass: Water,
     clouds: u32,
     surface: SurfaceMap,
@@ -236,6 +288,9 @@ pub struct Renderer {
     /// Everything that moves, filled before each picture.
     pub movers: movers::Movers,
     movers_vbo: u32,
+    /// Where it all was, and that for the graphics card.
+    past: motion::Past,
+    past_vbo: u32,
     // Camera
     /// Upright field of view in degrees.
     pub fov: f32,
@@ -245,8 +300,25 @@ pub struct Renderer {
     pub fog_distance: f32,
     /// The eye is below the surface of water.
     pub under: bool,
+    /// Height of that surface, and the part of the sky that shines in.
+    above: [f32; 2],
+    /// The water around the eye gives way.
+    pub waves: waves::Waves,
+    waves_changed: bool,
+    /// Where grass lies down.
+    pub treads: tread::Treads,
+    pub trodden: [[f32; 4]; tread::COUNT],
+    sheet: sheet::Sheet,
+    sheet_vbo: u32,
+    /// Draws no colour, made when there are waves for the first time.
+    cover: Option<u32>,
+    dived: u32,
     /// The eye is in lava.
     pub molten: bool,
+    /// Shooting stars cross the night.
+    pub falls: bool,
+    /// How much of the light of `veil.rs` is seen.
+    pub veil: f32,
     /// Blocks the rivers stand above their usual level.
     rise: f32,
     sea: crate::world::sea::Sea,
@@ -309,6 +381,28 @@ impl Renderer {
         self.post.is_some() && enlarge::size([1920, 1080], 1).is_some()
     }
 
+    /// Whether a way to smooth edges works on this card.
+    pub fn can(&self, way: Smoothing) -> bool {
+        match way {
+            _ if way.quality().is_some() => self.enlarges(),
+            Smoothing::Shapes => edges::smaa_ready(),
+            _ => way.samples() == 1 || way.samples() <= edges::most(),
+        }
+    }
+
+    /// The way that is used: the one for this card, or the next best if it
+    /// does not have the wished one.
+    pub fn suits(&self, wish: Smoothing) -> Smoothing {
+        match wish {
+            Smoothing::Auto if self.post.is_none() => Smoothing::Fast,
+            Smoothing::Auto if self.enlarges() => Smoothing::CardFine,
+            Smoothing::Auto => [Smoothing::Pictures, Smoothing::Small, Smoothing::Smaller][self.strain.map_or(0, |s| s.step) as usize],
+            _ if self.can(wish) => wish,
+            _ if wish.quality().is_some() => Smoothing::Pictures,
+            _ => Smoothing::Fast,
+        }
+    }
+
     pub fn set_rays(&mut self, enabled: bool) {
         let on = enabled && self.rays_available();
         if on == self.traced.on {
@@ -317,7 +411,7 @@ impl Renderer {
         self.traced.on = on;
         anyos_std::println!("forger: ray tracing {}", if on { "on" } else { "off" });
         self.traced.colours(&self.painted);
-        for chunk in self.chunk_vbos.values() {
+        for chunk in self.chunk_vbos.values().chain(self.field.buffers.values()) {
             if on {
                 self.traced.chunk_from_buffer(chunk.vbo, &chunk.ranges);
             } else {
@@ -348,7 +442,10 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.pools.clear();
         self.foliage.clear();
+        self.turf.clear();
+        self.field.clear(&self.traced);
         self.surface.chunks.clear();
         self.shade.forget();
         self.surface.origin = None;
@@ -374,6 +471,8 @@ impl Renderer {
         }
         let key = (cx, cz);
         self.foliage.changed(key);
+        self.turf.changed(key);
+        self.field.changed(key);
         self.skies.take(key, mesh.sky);
         self.lamps.changed(cx, cz);
         self.shade.changed(cx, cz);
@@ -398,9 +497,13 @@ impl Renderer {
         gl::buffer_data_f32(gl::GL_ARRAY_BUFFER, &mesh.vertices, gl::GL_STATIC_DRAW);
         self.traced.chunk(vbo, &mesh.vertices, &mesh.ranges);
 
+        let (first, count) = mesh.ranges.all(crate::mesh::Kind::Water);
+        let water = mesh.vertices[first as usize * crate::mesh::FLOATS_PER_VERTEX..(first + count) as usize * crate::mesh::FLOATS_PER_VERTEX].to_vec();
+        self.waves_changed = true;
         self.chunk_vbos.insert(
             key,
             ChunkBuffer {
+                water,
                 vbo,
                 ranges: mesh.ranges,
                 torches: mesh.torches,
@@ -418,18 +521,58 @@ impl Renderer {
     }
 
     /// Let the light of the torches spread around the camera.
-    pub fn spread_light(&mut self, world: &World, eye: [f32; 3], now: u32) {
+    pub fn spread_light(&mut self, world: &World, eye: [f32; 3], feet: [f32; 3], now: u32) {
+        self.field.turn(world, &self.chunk_vbos, &self.traced, [eye, feet], crate::clock::hour(now), now);
         if self.post.is_some() && self.leaves && !self.bare {
-            self.foliage.grow(world, eye);
+            let wide = self.fog_distance >= 190.0;
+            self.foliage.grow(world, eye, wide);
+            self.turf.grow(world, eye, wide);
         } else {
             self.foliage.clear();
+            self.turf.clear();
         }
         self.lamps.spread(world, self.chunk_vbos.values().flat_map(|c| &c.torches).chain(&self.fires), eye, now);
+    }
+
+    /// Flames of the torches next to the eye, which are seen to move.
+    pub fn torches(&self, world: &World, eye: [f32; 3]) -> Vec<[f32; 3]> {
+        let far = |p: &[f32; 3]| crate::math::length(crate::math::sub(*p, eye));
+        let all = self.chunk_vbos.values().flat_map(|c| &c.torches).copied().filter(|p| far(p) < 22.0);
+        let mut near: Vec<_> = all.map(|p| (p, crate::math::cell(p))).filter(|(_, [x, y, z])| world.get_block(*x, *y, *z) == crate::block::TORCH).collect();
+        near.sort_by(|a, b| far(&a.0).total_cmp(&far(&b.0)));
+        near.truncate(8);
+        near.into_iter().map(|(_, [x, y, z])| [x as f32 + 0.5, y as f32 + crate::mesh::torch::WICK, z as f32 + 0.5]).collect()
     }
 
     /// Whether waves lift the water. Without a graphics card it stays level.
     pub fn shows_waves(&self) -> bool {
         self.post.is_some()
+    }
+
+    /// Let the field of waves follow the eye. False where no water is near.
+    pub fn stir(&mut self, world: &World, eye: [f32; 3]) -> bool {
+        // The nearest surface below the eye, or the one it has just left.
+        let [x, y, z] = crate::math::cell(eye);
+        let top = |x: i32, z: i32| (y - 5..=y + 1).rev().find_map(|y| world.water_top(x, y, z));
+        let near = (0..25).map(|i| [(i % 5 - 2) * 2, (i / 5 - 2) * 2]).filter_map(|[a, b]| Some((a * a + b * b, top(x + a, z + b)?)));
+        let Some((_, level)) = near.min_by_key(|n| n.0) else { return false };
+        // The swell of the sea and high water move it a little all the time.
+        let level = if (level - self.waves.level).abs() < 0.45 { self.waves.level } else { crate::math::floor(level + 0.5) as f32 };
+        let changed = core::mem::take(&mut self.waves_changed);
+        let below = crate::math::floor(level - 0.5);
+        self.waves.follow(eye, level, changed, |x, z| world.get_block(x, below, z) == crate::block::WATER && world.get_block(x, below + 1, z) != crate::block::WATER);
+        true
+    }
+
+    /// What is above an eye below water, see `World::daylight_below`.
+    pub fn submerge(&mut self, below: Option<[f32; 2]>, now: u32) {
+        let passed = now.wrapping_sub(core::mem::replace(&mut self.dived, now)).min(1000) as f32 * 0.001;
+        if let Some([height, open]) = below {
+            // Light comes and goes within a second at the edge of a roof.
+            let most = if self.under { passed * 1.2 } else { 1.0 };
+            self.above = [height, self.above[1] + (open - self.above[1]).clamp(-most, most)];
+        }
+        self.under = below.is_some();
     }
 
     /// Whether distant mountains cast shadows by the horizons in the meshes.
@@ -456,6 +599,9 @@ impl Renderer {
         if self.weather.fall > 0.01 {
             self.fall.look(world, x, z, now);
         }
+        if let Some(basin) = &mut self.basin {
+            basin.look(world, &self.weather, x, z, now);
+        }
         // Without a graphics card, and in reflections, the colours of the
         // season are part of the texture. It changes only now and then.
         let shown = ((self.weather.season * 32.0) as i32, (self.weather.snow * 16.0 + 0.5) as i32);
@@ -468,7 +614,19 @@ impl Renderer {
         }
     }
 
+    pub fn set_smoothing(&mut self, wish: Smoothing) {
+        // Phones draw smaller pictures already.
+        let auto = wish == Smoothing::Auto && !crate::touch::on();
+        self.strain = auto.then(|| self.strain.unwrap_or_default());
+        gl::shadow_spare(self.strain.is_some_and(|s| s.step > 0));
+        self.smoothing = self.suits(wish);
+    }
+
     pub fn adapt_view_distance(&mut self, fps: f32) {
+        if self.strain.as_mut().is_some_and(|s| s.second(fps)) {
+            self.smoothing = self.suits(Smoothing::Auto);
+            gl::shadow_spare(true);
+        }
         if self.sight.is_some() {
             return;
         }

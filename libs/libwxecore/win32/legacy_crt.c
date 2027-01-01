@@ -15,6 +15,7 @@ void __stdcall OutputDebugStringA(const char *);
 u32 __stdcall GetCurrentProcessId(void);
 u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
 int64_t _time64(int64_t *);
+#include "crt_signals.h"
 
 // Per-thread CRT scratch between the canvas head (0x818) and the TLS
 // generations (0x900): the rand seed, a struct tm and the strtok position.
@@ -45,8 +46,8 @@ CRT int time(int *out) {
 }
 
 CRT int _getpid(void) { return (int)GetCurrentProcessId(); }
-static int mb_max = 1;
-CRT int *__p___mb_cur_max(void) { return &mb_max; }
+CRT int __mb_cur_max = 1; // msvcrt.dll exports the variable itself
+CRT int *__p___mb_cur_max(void) { return &__mb_cur_max; }
 CRT int _set_error_mode(int mode) {
     static int current;
     if (mode < 0 || mode > 3) {
@@ -295,7 +296,26 @@ CRT int _fstat64(int fd, Stat64 *out) {
     out->size = (int64_t)((uint64_t)info[8] << 32 | info[9]);
     return 0;
 }
-// The same record with 32-bit time stamps.
+// The UCRT _stat64i32 record keeps all three 64-bit times.
+typedef struct {
+    u32 device;
+    u16 inode, mode;
+    short links, uid, gid, pad;
+    u32 raw_device;
+    int size;
+    int64_t access, modified, changed;
+} Stat64i32;
+_Static_assert(sizeof(Stat64i32) == 48 && offsetof(Stat64i32, size) == 20, "struct _stat64i32");
+CRT int _fstat64i32(int fd, Stat64i32 *out) {
+    Stat64 s;
+    if (!out) return ERRNO = 22, -1;
+    if (_fstat64(fd, &s)) return -1;
+    if (s.size > INT32_MAX) return ERRNO = 132, -1; // EOVERFLOW
+    *out = (Stat64i32){s.device, s.inode, s.mode, s.links, s.uid, s.gid, 0, s.raw_device,
+                       (int)s.size, s.access, s.modified, s.changed};
+    return 0;
+}
+// The _stat64 record with 32-bit time stamps.
 CRT int _fstati64(int fd, u32 *out) {
     Stat64 s;
     if (!out || _fstat64(fd, &s)) {

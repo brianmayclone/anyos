@@ -47,6 +47,12 @@ const PRESENT: u64 = 1 << 0;
 const WRITABLE: u64 = 1 << 1;
 const FRAME: u64 = 0x000F_FFFF_FFFF_F000;
 
+/// End of the stack that an address belongs to. None for one outside this range.
+pub fn end_of(address: u64) -> Option<u64> {
+    let at = address.checked_sub(BASE).filter(|at| *at < SLOTS as u64 * SLOT_BYTES)?;
+    Some(BASE + (at / SLOT_BYTES + 1) * SLOT_BYTES)
+}
+
 /// The table for the whole range, set before the first process exists.
 static PDPT: AtomicU64 = AtomicU64::new(0);
 

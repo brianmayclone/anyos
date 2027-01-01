@@ -6,6 +6,8 @@ extern crate alloc;
 mod apt_release;
 mod index;
 #[cfg(any(not(feature = "host"), test))]
+mod added_line;
+#[cfg(any(not(feature = "host"), test))]
 mod deb_tar;
 #[cfg(any(not(feature = "host"), test))]
 mod alternatives;
@@ -16,9 +18,13 @@ mod system_users;
 #[cfg(any(not(feature = "host"), test))]
 use anyos_std::posix;
 #[cfg(any(not(feature = "host"), test))]
+mod caches;
+#[cfg(any(not(feature = "host"), test))]
 mod accounts;
 #[cfg(any(not(feature = "host"), test))]
 mod exit_status;
+#[cfg(any(not(feature = "host"), test))]
+mod tex;
 #[cfg(any(not(feature = "host"), test))]
 mod vendor;
 #[cfg(any(not(feature = "host"), test))]
@@ -32,7 +38,7 @@ mod desktop_entry;
 #[cfg(not(feature = "host"))]
 mod desktop;
 #[cfg(not(feature = "host"))]
-pub use desktop::application_name;
+pub use desktop::{addresses::running, application_name};
 pub mod config;
 pub mod installation;
 pub mod local_file;

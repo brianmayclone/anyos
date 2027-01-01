@@ -204,21 +204,40 @@ calls — the only added work is the extra `RESOURCE_FLUSH` per mirror.
 2. Driver writes the same bit to `events_clear` to ack.
 3. Driver issues `GET_DISPLAY_INFO`, refreshes its cached
    `Vec<ScanoutState>`.
-4. Driver pushes a `DisplayEvent::Hotplug { added: …, removed: … }` into
-   the kernel display event queue.
-5. Compositor wakes from `SYS_DISPLAY_POLL_EVENT`, forwards the event
-   over IPC as `EVT_OUTPUT_CHANGED`.
-6. `displayd` receives it, looks up the new EDID hashes against the
-   persisted `display.conf`, derives a new layout (re-using saved
-   positions for previously-seen outputs, default-stacking new ones to
-   the right of the primary) and pushes `CMD_APPLY_LAYOUT` to the
-   compositor.
-7. Compositor calls `SYS_DISPLAY_SET_LAYOUT` — kernel validates and
-   applies atomically.
+4. The compositor alone drains the kernel queue with
+   `SYS_DISPLAY_POLL_EVENT`. On a connector or EDID change it should
+   send `CMD_PROBE_HOTPLUG` (0x7005) to displayd. Set the requester
+   to `u32::MAX` for an asynchronous probe without a reply.
+5. Before handling a probe or client request, displayd compares the
+   connected ports, live keys and original EDID hashes with its last
+   snapshot. A change invalidates any pending trial and selects the
+   matching profile. When the snapshot is unchanged, a manual search
+   leaves the layout alone. A no-reply hotplug notification still
+   invalidates a trial and reapplies the confirmed layout once, since
+   unplugging and reconnecting can yield the same list. A delayed
+   notification can also cancel a trial started after the event.
+6. As the registered layout owner, displayd calls
+   `SYS_DISPLAY_SET_LAYOUT`. Never schedule a new apply in response
+   to `LayoutApplied`. A preferred mode change with unchanged keys
+   can request an explicit reapply with `CMD_REAPPLY_LAYOUT`.
 
-Failure path: if any step fails, the *previous* layout stays effective.
-There is no intermediate state where some outputs are reconfigured and
-others are not.
+### Confirming a trial layout
+
+`CMD_PREVIEW` (0x7015) takes a shared memory ID and an output count
+in words 2 and 3. The buffer holds a 32-byte GlobalConfig followed by
+one 104-byte OutputConfig per connected display (1 to 16). The daemon
+validates the complete set and applies it in one layout call. Reply
+0x7016 carries status in word 1 and a nonzero trial token in word 2
+on success. Only one trial can be active.
+
+Send the token in word 2 of `CMD_KEEP` (0x7017) to persist the trial
+or `CMD_CANCEL` (0x7019) to restore the previous layout. Replies
+0x7018 and 0x701A return status in word 1. The token can be used
+from a new client connection. After 15 seconds displayd rejects
+confirmation and rolls back on its next timer or request. A changed
+connector set also invalidates the token. Neither cancellation nor
+timeout writes the trial into a profile. Legacy single-edit commands
+still save immediately outside a trial.
 
 ## display.conf format
 
@@ -385,41 +404,30 @@ seed confd at first boot.
   primary (reusing the Phase 8 `move_window_to_output` helper).
 
 ### ✅ Phase 10 — auto-keyed monitor setups
-Replaces the named-profile model. The display layout is
-identified by a deterministic hash of the connected EDID set —
-the user no longer presses a "save" button at all. Reconnecting
-the same monitor combination anywhere always produces the same
-hash and therefore restores the same layout automatically.
+The settings page and compositor address a running output by its
+`DisplayInfo.edid_hash`. When the kernel also supplies original EDID hashes,
+`displayd` keeps a separate view of the saved layout for this combination.
 
-- **Hash** = CRC-64 (ECMA polynomial) of the sorted EDID hashes
-  concatenated as 8-byte big-endian buffers, rendered as
-  16 lower-case hex chars. Sort gives set semantics — plug
-  order doesn't matter.
-- **Storage** in confd:
-
-  ```
-  config/setups/<setup_hash>/edids               (canonical EDID list)
-  config/setups/<setup_hash>/friendly_name       (optional cosmetic
-                                                  label — "home", …)
-  config/setups/<setup_hash>/output/<edid>/...   (per-output config:
-                                                  same keys as the
-                                                  live config/output)
-  config/active_setup                             (current setup hash)
-  ```
-
-- **Auto-load** at boot and on every `HotplugChanged`:
-  `activate_current_setup()` computes the hash, copies the saved
-  per-output values onto the live `config/output/<edid>/*` keys,
-  then `apply_persisted_layout()` runs the regular pipeline.
-- **Auto-save**: every `CMD_SET_OUTPUT_CONFIG` writes both the
-  live keys and the active setup's per-output keys via
-  `write_output_to_live_and_active_setup()`. So re-plugging
-  this exact set later restores the change without any user
-  action.
-- **Fresh setups** (a combination never seen before) seed the
-  setup keys from whatever's currently in the live config —
-  effectively a snapshot of the kernel-reported defaults. The
-  next edit accumulates real values.
+- A single panel keeps its original EDID key across connector changes.
+  For duplicate EDIDs, the stored keys use the original enumeration in
+  connector order, even when a different panel was plugged in first.
+  This identifies connector positions. The identities of physically
+  swapped panels with identical EDIDs remain ambiguous.
+- The setup hash is the CRC-64/ECMA of the sorted stored keys, encoded
+  as big-endian eight-byte integers. The registry stores the list in
+  `config/setups/<hash>/edids` and individual values under
+  `config/setups/<hash>/output/<key>/`. Primary and mirror preferences
+  are saved per setup. The daemon translates references between stored
+  keys and live keys when applying and saving the layout.
+- Removing one twin leaves the survivor's running values in memory.
+  Only an explicit edit updates the single-panel profile. For example,
+  a running 100% scale can become 150% for the next single-panel boot
+  without changing the saved 200% and 100% settings for the pair.
+- The active hash is recorded in `config/active_setup`. Loading does
+  not create a saved profile. Existing per-output values and the
+  single-panel profile supply defaults when pair settings are missing.
+  With no original EDIDs (including older kernels) the daemon retains
+  the legacy live-key, snapshot and restore path.
 - **Friendly-name** API (`CMD_SET_SETUP_NAME`,
   `client.set_setup_name("home")`) attaches a cosmetic label
   to the current setup hash — purely for the GUI; the layout
@@ -436,8 +444,8 @@ prior code did, which combined with the new auto-save semantics
 caused an infinite write loop (apply → set_layout →
 LayoutApplied → apply → …). Confd would crash within ~25 s under
 the resulting write storm. Fixed by limiting re-apply triggers
-to `HotplugChanged` and `PreferredModeChanged`; `LayoutApplied`
-just emits `EVT_LAYOUT_CHANGED` for subscribers now.
+to topology and preferred mode changes. The compositor owns the
+kernel queue as described in the hotplug protocol above.
 
 ### ✅ Phase 7 — SPICE vdagent monitors-config
 vdagent parses `VD_AGENT_MONITORS_CONFIG`, builds a `LayoutEntry`

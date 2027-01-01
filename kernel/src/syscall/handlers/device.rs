@@ -184,16 +184,35 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 let action = match req[3] {
                     0 => return selection::change(at, None) as u32,
                     1 => authorization::INSTALL_DRIVER,
-                    2 => authorization::REMOVE_DRIVER,
+                    2 | 4 => authorization::REMOVE_DRIVER,
+                    // At every start: on, off, and what the next one does
+                    3 => authorization::INSTALL_DRIVER,
+                    5 => return selection::always(at, None) as u32,
                     _ => return (-22i32) as u32,
                 };
-                let name = alloc::format!("WiFi-Test-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
+                let what = if req[3] > 2 { "Always" } else { "Test" };
+                let name = alloc::format!("WiFi-{what}-{:02x}-{:02x}-{}", at[0], at[1], at[2]);
                 if !authorization::driver_change(action, &name) { return (-13i32) as u32; }
-                let result = selection::change(at, Some(req[3] == 1));
+                let result = match req[3] {
+                    3 | 4 => selection::always(at, Some(req[3] == 3)),
+                    _ => selection::change(at, Some(req[3] == 1)),
+                };
                 authorization::spend(action);
                 result as u32
             }
             0x071c => graphics_trial(arg),
+            // Windows display drivers: 0 whether one can be used on this card,
+            // 1 stop it.
+            0x071d => {
+                let Some(r) = copy_user_bytes(arg, 4, 4) else { return (-14i32) as u32; };
+                let at = (r[0], r[1], r[2]);
+                match r[3] {
+                    0 => crate::drivers::nt::cards::usable(at),
+                    1 if !crate::task::scheduler::current_thread_is_root() => (-13i32) as u32,
+                    1 => crate::drivers::nt::cards::stop(at),
+                    _ => (-22i32) as u32,
+                }
+            }
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },
@@ -354,6 +373,30 @@ fn graphics_trial(arg: u64) -> u32 {
     let Some(req) = copy_user_bytes(arg, 12, 12) else { return (-14i32) as u32; };
     let at = [req[0], req[1], req[2]];
     let number = u64::from_le_bytes(req[4..12].try_into().unwrap());
+    // 3 and 4: at every start, on and off. 5: what the next start will do.
+    if matches!(req[3], 3..=5) {
+        if number != 0 || (req[3] != 3 && at != [0; 3]) {
+            return (-22i32) as u32;
+        }
+        if req[3] == 5 {
+            let (at, state) = match graphics_trial::always() {
+                Ok(Some(found)) => found,
+                Ok(None) => return 0,
+                Err(code) => return code as u32,
+            };
+            let mut out = [0; 12];
+            out[..3].copy_from_slice(&at);
+            return if copy_to_user_bytes(arg, &out, 12) { state as u32 + 1 } else { (-14i32) as u32 };
+        }
+        let on = req[3] == 3;
+        let action = if on { authorization::INSTALL_DRIVER } else { authorization::REMOVE_DRIVER };
+        if !authorization::driver_change(action, "i915-Always") {
+            return (-13i32) as u32;
+        }
+        let result = graphics_trial::set_always(on.then_some(at));
+        authorization::spend(action);
+        return result.err().unwrap_or(0) as u32;
+    }
     let (action, cancel) = match req[3] {
         0 if number == 0 && at == [0; 3] => {
             let (at, state, number) = match graphics_trial::status() {

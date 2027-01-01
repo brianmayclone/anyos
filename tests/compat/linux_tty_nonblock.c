@@ -7,6 +7,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -27,7 +30,22 @@ static int empties(int fd) {
     return n == -1 && errno == EAGAIN;
 }
 
+/* tmux refuses a terminal called /dev/tty. The name leads back to it. */
+static void named(void) {
+    char name[64] = "";
+    struct stat by_name, by_fd;
+    check(ttyname_r(0, name, sizeof name) == 0 && !strncmp(name, "/dev/pts/", 9), "ttyname");
+    check(stat(name, &by_name) == 0 && fstat(0, &by_fd) == 0 && S_ISCHR(by_fd.st_mode)
+              && by_name.st_ino == by_fd.st_ino && by_name.st_dev == by_fd.st_dev
+              && by_name.st_rdev == by_fd.st_rdev && major(by_fd.st_rdev) == 136, "stat of the terminal");
+    int fd = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    check(fd >= 0 && isatty(fd) && access(name, R_OK | W_OK) == 0, "open by name");
+    close(fd);
+    check(open("/dev/pts/4000000000", O_RDWR | O_NOCTTY) == -1 && errno == ENOENT, "a terminal that does not exist");
+}
+
 int main(void) {
+    named();
     struct termios old, raw;
     alarm(10); /* a read that waits ends the test */
     if (tcgetattr(0, &old)) { perror("linux_tty_nonblock: FAILED no terminal"); return 1; }

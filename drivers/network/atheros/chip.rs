@@ -28,85 +28,85 @@
 // SUCH DAMAGE.
 use super::bus::{Bus, Result};
 
-const ERROR_SEVERITY: u32 = 0x10c;
-const SERIAL_LOAD: u32 = 0x218;
-const EEPROM_LOAD: u32 = 0x204;
-const PLL: u32 = 0x1104;
-const LINK_POWER: u32 = 0x12f8;
-const MASTER: u32 = 0x1400;
-const MODERATION: u32 = 0x1408;
-const PORT: u32 = 0x140c;
-const IDLE: u32 = 0x1410;
-const MDIO: u32 = 0x1414;
-const SERDES: u32 = 0x1424;
-const LOW_POWER_IDLE: u32 = 0x1440;
-const MDIO_EXTENDED: u32 = 0x1448;
-const IDLE_DECISION: u32 = 0x1474;
+pub const ERROR_SEVERITY: u32 = 0x10c;
+pub const SERIAL_LOAD: u32 = 0x218;
+pub const EEPROM_LOAD: u32 = 0x204;
+pub const PLL: u32 = 0x1104;
+pub const LINK_POWER: u32 = 0x12f8;
+pub const MASTER: u32 = 0x1400;
+pub const MODERATION: u32 = 0x1408;
+pub const PORT: u32 = 0x140c;
+pub const IDLE: u32 = 0x1410;
+pub const MDIO: u32 = 0x1414;
+pub const SERDES: u32 = 0x1424;
+pub const LOW_POWER_IDLE: u32 = 0x1440;
+pub const MDIO_EXTENDED: u32 = 0x1448;
+pub const IDLE_DECISION: u32 = 0x1474;
 pub const MAC_CONFIG: u32 = 0x1480;
 pub const ADDRESS: u32 = 0x1488;
-const MULTICAST: u32 = 0x1490;
-const FRAME_SIZE: u32 = 0x149c;
-const WAKE: u32 = 0x14a0;
-const RX_FIFO: u32 = 0x1524;
-const LOAD_RINGS: u32 = 0x1534;
+pub const MULTICAST: u32 = 0x1490;
+pub const FRAME_SIZE: u32 = 0x149c;
+pub const WAKE: u32 = 0x14a0;
+pub const RX_FIFO: u32 = 0x1524;
+pub const LOAD_RINGS: u32 = 0x1534;
 pub const RX_HIGH: u32 = 0x1540;
 pub const TX_HIGH: u32 = 0x1544;
-const STATS_HIGH: u32 = 0x1548;
-const STATS: u32 = 0x154c;
+pub const STATS_HIGH: u32 = 0x1548;
+pub const STATS: u32 = 0x154c;
 pub const RX_RING: u32 = 0x1550;
-const RX_COUNT: u32 = 0x1560;
-const RX_BUFFER: u32 = 0x1564;
+pub const RX_COUNT: u32 = 0x1560;
+pub const RX_BUFFER: u32 = 0x1564;
 pub const DONE_RING: u32 = 0x1568;
-const DONE_COUNT: u32 = 0x1578;
-const TX_RING_HIGH_PRIORITY: u32 = 0x157c;
+pub const DONE_COUNT: u32 = 0x1578;
+pub const TX_RING_HIGH_PRIORITY: u32 = 0x157c;
 pub const TX_RING: u32 = 0x1580;
-const TX_COUNT: u32 = 0x1584;
-const TX_DONE_BLOCK: u32 = 0x1588;
+pub const TX_COUNT: u32 = 0x1584;
+pub const TX_DONE_BLOCK: u32 = 0x1588;
 pub const TX_QUEUE: u32 = 0x1590;
-const OFFLOAD_LIMIT: u32 = 0x1594;
+pub const OFFLOAD_LIMIT: u32 = 0x1594;
 pub const RX_QUEUE: u32 = 0x15a0;
-const PAUSE_LIMITS: u32 = 0x15a8;
+pub const PAUSE_LIMITS: u32 = 0x15a8;
 pub const DMA: u32 = 0x15c0;
-const STATS_TIMER: u32 = 0x15c4;
-const TX_DONE_LIMIT: u32 = 0x15c8;
-const TX_DONE_TIMER: u32 = 0x15cc;
+pub const STATS_TIMER: u32 = 0x15c4;
+pub const TX_DONE_LIMIT: u32 = 0x15c8;
+pub const TX_DONE_TIMER: u32 = 0x15cc;
 pub const RX_FREE: u32 = 0x15e0;
 pub const TX_NEXT: u32 = 0x15f2;
 pub const TX_DONE: u32 = 0x15f6;
 pub const STATUS: u32 = 0x1600;
 pub const MASK: u32 = 0x1604;
-const RETRIGGER: u32 = 0x1608;
-const CLOCKS: u32 = 0x1814;
-const WEIGHTS: u32 = 0x1938;
-const HIGH_PRIORITY_BURST: u32 = 0x193c;
-const MISC: u32 = 0x19c0;
-const MISC2: u32 = 0x19c8;
-const MISC3: u32 = 0x19cc;
+pub const RETRIGGER: u32 = 0x1608;
+pub const CLOCKS: u32 = 0x1814;
+pub const WEIGHTS: u32 = 0x1938;
+pub const HIGH_PRIORITY_BURST: u32 = 0x193c;
+pub const MISC: u32 = 0x19c0;
+pub const MISC2: u32 = 0x19c8;
+pub const MISC3: u32 = 0x19cc;
 
-const MASTER_RESET: u32 = 1;
-const WAKEN_25M: u32 = 1 << 5;
-const CLOCK_SELECT_OFF: u32 = 1 << 12;
-const OSCILLATOR_OPEN: u32 = 1 << 3;
-const ISOLATION: u32 = 1 << 12;
-const LINK_SLEEP: u32 = 1 << 12 | 1 << 3; // L0s and L1
+pub const MASTER_RESET: u32 = 1;
+pub const WAKEN_25M: u32 = 1 << 5;
+pub const CLOCK_SELECT_OFF: u32 = 1 << 12;
+pub const OSCILLATOR_OPEN: u32 = 1 << 3;
+pub const ISOLATION: u32 = 1 << 12;
+pub const LINK_SLEEP: u32 = 1 << 12 | 1 << 3; // L0s and L1
 
 pub const MAC_ON: u32 = 3;
-const FULL_DUPLEX: u32 = 1 << 5;
-const SPEED: u32 = 3 << 20;
-const SPEED_100: u32 = 1 << 20;
-const SPEED_1000: u32 = 2 << 20;
+pub const FULL_DUPLEX: u32 = 1 << 5;
+pub const SPEED: u32 = 3 << 20;
+pub const SPEED_100: u32 = 1 << 20;
+pub const SPEED_1000: u32 = 2 << 20;
 pub const RX_QUEUE_ON: u32 = 1 << 31;
 pub const TX_QUEUE_ON: u32 = 1 << 5;
 /// Receive and send parts of the chip that are still working
-const BUSY_MACS: u32 = 3;
-const BUSY_QUEUES: u32 = 3 << 2;
+pub const BUSY_MACS: u32 = 3;
+pub const BUSY_QUEUES: u32 = 3 << 2;
 
 /// The largest frame the chip writes into one buffer
 pub const FRAME: u32 = 1536;
 /// Reading, writing or sending got stuck and needs a reset.
-const FAULTS: u32 = 1 << 9 | 1 << 10 | 1 << 14;
+pub const FAULTS: u32 = 1 << 9 | 1 << 10 | 1 << 14;
 /// A frame, no free entry, buffer full
-const RECEIVED: u32 = 1 << 16 | 1 << 4 | 1 << 3;
+pub const RECEIVED: u32 = 1 << 16 | 1 << 4 | 1 << 3;
 pub const EVENTS: u32 = FAULTS | RECEIVED;
 
 pub struct Bases {
@@ -120,6 +120,15 @@ pub struct Bases {
 pub struct Link {
     pub gigabit: bool,
     pub full: bool,
+}
+
+pub fn read_address<B: Bus>(bus: &B) -> Result<[u8; 6]> {
+    let (low, high) = (bus.read32(ADDRESS).to_be_bytes(), bus.read32(ADDRESS + 4).to_be_bytes());
+    let mac = [high[2], high[3], low[0], low[1], low[2], low[3]];
+    if mac[0] & 1 != 0 || mac == [0; 6] {
+        return Err("no usable hardware address");
+    }
+    Ok(mac)
 }
 
 #[derive(Clone, Copy)]
@@ -313,12 +322,7 @@ impl Chip {
         if !load(bus, SERIAL_LOAD, START, 1 << 12) && bus.read32(EEPROM_LOAD) & 3 << 9 != 0 {
             load(bus, EEPROM_LOAD, 1, 1 << 5);
         }
-        let (low, high) = (bus.read32(ADDRESS).to_be_bytes(), bus.read32(ADDRESS + 4).to_be_bytes());
-        let mac = [high[2], high[3], low[0], low[1], low[2], low[3]];
-        if mac[0] & 1 != 0 || mac == [0; 6] {
-            return Err("no usable hardware address");
-        }
-        Ok(mac)
+        read_address(bus)
     }
 
     /// From an unknown state to one that waits for a partner on the cable

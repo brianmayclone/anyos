@@ -440,6 +440,7 @@ void CGContextDrawShading(CGContextRef c, CGShadingRef h) { if (c && h) draw_ram
 // ---- Text
 
 SET(CGContextSetFontSize, CGFloat, size) SET(CGContextSetCharacterSpacing, CGFloat, spacing) SET(CGContextSetTextDrawingMode, CGTextDrawingMode, text)
+CGFontRef CGContextGetFont(CGContextRef c) { return c ? c->s->font : NULL; }
 void CGContextSetFont(CGContextRef c, CGFontRef f) { if (!c) return; CGFontRetain(f); CGFontRelease(c->s->font); c->s->font = f; }
 void CGContextSetTextMatrix(CGContextRef c, CGAffineTransform t) { if (c) c->matrix = t; }
 CGAffineTransform CGContextGetTextMatrix(CGContextRef c) { return c ? c->matrix : CGAffineTransformIdentity; }
@@ -489,8 +490,19 @@ void CGContextShowGlyphsAtPositions(CGContextRef c, const CGGlyph *g, const CGPo
   if (!c || !c->s->font || !n) return; if (c->s->text != kCGTextInvisible && c->s->text != kCGTextClip) SHADED(show(c, g, at, n));
   if (c->s->text >= kCGTextFillClip) { CGMutablePathRef p = CGPathCreateMutable(); for (size_t i = 0; i < n; i++) { CGAffineTransform t = CGAffineTransformConcat(glyph_place(c, at[i]), c->s->ctm); CGPathAddPath(p, &t, _MXEFontPath(c->s->font, g[i])); } clip_path(c, p, false); CGPathRelease(p); }
 }
-void CGContextShowGlyphsWithAdvances(CGContextRef c, const CGGlyph *g, const CGSize *a, size_t n) { if (!c || !n) return; CGPoint *p = malloc(n * sizeof *p), at = {0, 0}; for (size_t i = 0; i < n; i++) { p[i] = at; at.x += a[i].width + c->s->spacing; at.y += a[i].height; } CGContextShowGlyphsAtPositions(c, g, p, n); free(p); at = CGPointApplyAffineTransform(at, c->matrix); c->matrix.tx = at.x; c->matrix.ty = at.y; }
-void CGContextShowGlyphsAtPoint(CGContextRef c, CGFloat x, CGFloat y, const CGGlyph *g, size_t n) { if (!c || !c->s->font || !n) return; CGContextSetTextPosition(c, x, y); CGSize *a = malloc(n * sizeof *a); for (size_t i = 0; i < n; i++) a[i] = CGSizeMake(_MXEFontAdvance(c->s->font, g[i]) * c->s->size / CGFontGetUnitsPerEm(c->s->font), 0); CGContextShowGlyphsWithAdvances(c, g, a, n); free(a); }
+// The advances are along the line, before the text matrix.
+static void show_advanced(CGContextRef c, const CGGlyph *g, const CGSize *a, size_t n) { if (!c || !n) return; CGPoint *p = malloc(n * sizeof *p), at = {0, 0}; for (size_t i = 0; i < n; i++) { p[i] = at; at.x += a[i].width + c->s->spacing; at.y += a[i].height; } CGContextShowGlyphsAtPositions(c, g, p, n); free(p); at = CGPointApplyAffineTransform(at, c->matrix); c->matrix.tx = at.x; c->matrix.ty = at.y; }
+// The advances of the caller are in user space, so turned text needs turned ones.
+void CGContextShowGlyphsWithAdvances(CGContextRef c, const CGGlyph *g, const CGSize *a, size_t n) {
+  if (!c || !n) return;
+  const CGAffineTransform back = CGAffineTransformInvert(c->matrix);
+  CGSize *own = malloc(n * sizeof *own);
+  if (!own) return;
+  for (size_t i = 0; i < n; i++) own[i] = CGSizeApplyAffineTransform(a[i], back);
+  show_advanced(c, g, own, n);
+  free(own);
+}
+void CGContextShowGlyphsAtPoint(CGContextRef c, CGFloat x, CGFloat y, const CGGlyph *g, size_t n) { if (!c || !c->s->font || !n) return; CGContextSetTextPosition(c, x, y); CGSize *a = malloc(n * sizeof *a); for (size_t i = 0; i < n; i++) a[i] = CGSizeMake(_MXEFontAdvance(c->s->font, g[i]) * c->s->size / CGFontGetUnitsPerEm(c->s->font), 0); show_advanced(c, g, a, n); free(a); }
 
 // For CoreText: `m` shapes each glyph but not the places, `bold` is the width of an extra outline.
 void _MXEContextDrawGlyphs(CGContextRef c, CGFontRef f, CGFloat size, CGAffineTransform m, CGFloat bold, const CGGlyph *g, const CGPoint *at, size_t n) {

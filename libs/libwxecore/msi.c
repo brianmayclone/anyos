@@ -65,7 +65,12 @@ IMPORT int FlsFree(unsigned);
 IMPORT void *FlsGetValue(unsigned);
 IMPORT int FlsSetValue(unsigned, void *);
 static unsigned action_slot = UINT32_MAX;
-static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session) {
+// Whether this thread runs a DLL action of the session, which pins it.
+static int inside_action(unsigned session) {
+    unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
+    return slot != UINT32_MAX && (uintptr_t)FlsGetValue(slot) == session;
+}
+static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned session, int ignore_result) {
     unsigned slot = __atomic_load_n(&action_slot, __ATOMIC_ACQUIRE);
     if (slot == UINT32_MAX) {
         unsigned fresh = FlsAlloc(NULL);
@@ -82,7 +87,7 @@ static unsigned call_custom_action(unsigned (API *action)(unsigned), unsigned se
         return 8;
     unsigned result = action(session);
     FlsSetValue(slot, previous);
-    return result;
+    return ignore_result ? 0 : result;
 }
 
 unsigned API MsiSetExternalUIRecord(InstallRecordHandler handler, unsigned filter, void *context,
@@ -576,6 +581,7 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_log.h"
 #include "msi_install.h"
 #include "msi_products.h"
+#include "msi_dll_version.h"
 #include "msi_ansi.h"
 #include "msi_condition.h"
 #ifdef _M_IX86
@@ -585,6 +591,7 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_assembly.h"
 #endif
 #include "msi_action.h"
+#include "msi_record.h"
 #ifdef _M_IX86
 #include "msi_legacy.h"
 #endif

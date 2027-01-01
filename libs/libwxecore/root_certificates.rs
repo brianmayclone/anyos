@@ -22,5 +22,13 @@ pub fn generate(dir: &Path) {
         }
         writeln!(list, "}}, {}}},", der.len()).unwrap();
     }
+    // Windows programs also trust this one. It has to stay behind the anchors of
+    // tls_chain.h, which have the same order.
+    write!(list, "{{(const u8[]){{").unwrap();
+    let microsoft = include_bytes!("../libtls/src/microsoft_root_2011.crt");
+    for byte in microsoft {
+        write!(list, "{byte},").unwrap();
+    }
+    writeln!(list, "}}, {}}},", microsoft.len()).unwrap();
     std::fs::write(dir.join("root_certificates.inc"), list).unwrap();
 }

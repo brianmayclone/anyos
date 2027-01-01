@@ -44,8 +44,8 @@ pub struct Scene<'a> {
 }
 
 /// The mirror and the water that shows it.
-pub fn with_water() -> (Mirror, Water) {
-    (Mirror::new(), Water::of(super::compile_program(&vertex(), &Water::linear(&fragment()))))
+pub fn with_water(traces: bool) -> (Mirror, Water) {
+    (Mirror::new(), Water::lit(&vertex(), &Water::linear(&fragment()), traces))
 }
 
 impl Mirror {

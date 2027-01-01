@@ -4,14 +4,25 @@
 
 anyos_std::entry!(main);
 
+mod agreement;
 mod android;
 mod apkg;
 mod art;
 mod axe;
 mod catalog;
+mod categories;
 mod feed;
+mod library;
+mod layout;
+mod metadata;
+mod gallery;
+mod identity;
+mod grouping;
 mod lxe;
 mod mac;
+mod market;
+mod windows_choices;
+mod native;
 mod originals;
 mod progress;
 mod reason;
@@ -33,12 +44,8 @@ use libanyui_client as anyui;
 use liblxecore::config::LxeConfig;
 
 const DISCOVER: usize = 0;
-const NATIVE: usize = 1;
-const DEBIAN: usize = 2;
-const ANDROID: usize = 3;
-const MACOS: usize = 4;
-const INSTALLED: usize = 5;
-const UPDATES: usize = 6;
+const UPDATES: usize = 1;
+const INSTALLED: usize = 2;
 const PICKS: &[&str] = &[
     "Visual Studio Code",
     "GIMP",
@@ -55,11 +62,17 @@ const PICKS: &[&str] = &[
     "Paint",
 ];
 
+struct Outcome {
+    full: String,
+    message: &'static str,
+    short: &'static str,
+}
+
 struct AppState {
     packages: Vec<PackageInfo>,
     installed: Vec<InstalledEntry>,
     known: Vec<catalog::Entry>,
-    debian: String,
+    rows: Vec<grouping::Group>,
     linux_ids: BTreeSet<String>,
     // dpkg can record a package before a cache builder fails. Keep Retry
     // available across navigation and feed refreshes until the worker succeeds.
@@ -70,10 +83,19 @@ struct AppState {
     search: String,
     page: usize,
     detail: Option<usize>,
+    edition_page: ui::Page,
+    market: market::Market,
+    inventory: market::Inventory,
+    market_dirty: bool,
+    market_settings: Option<anyui::Window>,
+    terms: Option<anyui::Window>,
+    /// The terms of the Store, until this user has accepted them.
+    agreement: Option<agreement::Page>,
     win: anyui::Window,
     sidebar: ui::Sidebar,
     content: anyui::View,
     status: anyui::Label,
+    outcome: Option<Outcome>,
     details: anyui::Button,
     progress: anyui::ProgressBar,
     dock_progress: dock::Progress,
@@ -81,12 +103,12 @@ struct AppState {
     artwork: art::Artwork,
     fetch: Vec<feed::Fetch>,
     refresh_pid: Option<u32>,
+    refresh_failed: bool,
+    refresh_pending: bool,
     starting: bool,
     catalog_job: Option<axe::Refresh>,
     catalog_ring: Option<anyui::Spinner>,
     android_filter: anyui::Checkbox,
-    android_checked: bool,
-    android_cached: bool,
     hide_unsupported: bool,
     /// AXE requests awaiting the result from sessionhost.
     opening: Vec<u32>,
@@ -114,253 +136,6 @@ fn sha256_matches(data: &[u8], hex: &str) -> bool {
             .iter()
             .enumerate()
             .all(|(i, b)| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16) == Ok(*b))
-}
-
-impl PackageInfo {
-    fn key(&self) -> PackageKey {
-        if let Some(app) = &self.android {
-            return PackageKey::Android(app.id.clone());
-        }
-        if let Some(mac) = &self.mac {
-            return PackageKey::Mac(mac.bundle.clone());
-        }
-        match &self.linux {
-            Some(entry) => PackageKey::Linux(entry.id.clone()),
-            None => PackageKey::Native(self.name.clone()),
-        }
-    }
-}
-
-fn resolve_launcher(
-    entry: &catalog::Entry,
-    desktop: &BTreeMap<String, String>,
-    cache: &mut BTreeMap<String, Option<String>>,
-) -> Option<String> {
-    let id = entry.id.as_str();
-    if let Some(path) = cache.get(id) {
-        return path.clone();
-    }
-    let result = catalog::launcher(id, &entry.name, desktop, || {
-        if desktop.is_empty() || !catalog::valid_package(id) {
-            return None;
-        }
-        let root = LxeConfig::load().rootfs;
-        let path = format!("{root}/var/lib/dpkg/info/{id}.list");
-        let mut st = [0; 7];
-        if fs::lstat(&path, &mut st) != 0 || st[0] != 0 || st[2] & 1 != 0 || st[1] > 1024 * 1024 {
-            return None;
-        }
-        fs::read_to_string(&path).ok()
-    })
-    .cloned();
-    cache.insert(id.into(), result.clone());
-    result
-}
-
-impl AppState {
-    fn reload(&mut self) {
-        self.packages = apkg::load_index();
-        self.installed = apkg::load_installed();
-        (self.known, self.debian) = feed::load();
-        let config = LxeConfig::load();
-        // Keep thousands of filesystem checks out of the search input handler.
-        self.linux_ids = fs::read_to_string(&format!("{}/var/lib/dpkg/status", config.rootfs))
-            .unwrap_or_default()
-            .split("\n\n")
-            .filter(|p| p.lines().any(|line| line == "Status: install ok installed"))
-            .filter_map(|p| {
-                p.lines()
-                    .find_map(|line| line.strip_prefix("Package: "))
-                    .map(String::from)
-            })
-            .collect();
-        for entry in &self.known {
-            let mut package = PackageInfo::linux(
-                entry.clone(),
-                !self.incomplete.contains(&entry.id) && lxe::installed(&config, &entry.id),
-            );
-            package.outdated = package.present && liblxecore::runtime::update_available(&config, &entry.id);
-            self.packages.push(package);
-        }
-        self.packages.extend(mac::offers());
-        self.bundles.clear();
-        apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
-        if let Some(rows) = axe::catalog() {
-            self.artwork.originals.get_mut().reload();
-            self.packages.extend(rows);
-        }
-        self.launchers.clear();
-        for pkg in &mut self.packages {
-            if let Some(app) = &pkg.linux {
-                if pkg.present {
-                    pkg.bundle = resolve_launcher(app, &self.bundles, &mut self.launchers);
-                }
-            }
-        }
-        self.packages.sort_by_cached_key(PackageInfo::sort_key);
-        self.base = self.packages.len();
-        self.filter();
-    }
-
-    fn discover(&self) -> bool {
-        self.tab == DISCOVER && self.search.is_empty()
-    }
-
-    fn filter(&mut self) {
-        self.packages.truncate(self.base);
-        if let Some(pkg) = self.packages.iter_mut().find(|p| {
-            p.present
-                && p.linux
-                    .as_ref()
-                    .is_some_and(|entry| entry.id == "libreoffice")
-        }) {
-            if let Some((id, label)) = catalog::office_module(&self.search) {
-                pkg.name = label.into();
-                pkg.bundle = self.bundles.get(id).cloned();
-            } else if let Some(entry) = &pkg.linux {
-                pkg.name = entry.name.clone();
-                pkg.bundle = self.launchers.get(&entry.id).cloned().flatten();
-            }
-        }
-        if matches!(self.tab, DEBIAN | INSTALLED) || !self.search.is_empty() || self.tab > UPDATES {
-            for entry in catalog::search_debian(&self.debian, &self.known, &self.search) {
-                let present =
-                    self.linux_ids.contains(&entry.id) && !self.incomplete.contains(&entry.id);
-                if self.tab == INSTALLED && !present {
-                    continue;
-                }
-                if self.tab > UPDATES && !ui::matches(self.tab, &entry.category) {
-                    continue;
-                }
-                let bundle = if present {
-                    resolve_launcher(&entry, &self.bundles, &mut self.launchers)
-                } else {
-                    None
-                };
-                let mut pkg = PackageInfo::linux(entry, present);
-                pkg.bundle = bundle;
-                self.packages.push(pkg);
-            }
-        }
-        self.detail = None;
-        self.page = 0;
-        self.render();
-    }
-
-    /// The app whose page is open.
-    fn shown(&self) -> Option<PackageKey> {
-        self.detail.map(|index| self.packages[index].key())
-    }
-
-    /// Open the page of an app again after the lists were read anew.
-    fn show(&mut self, key: Option<PackageKey>) {
-        if let Some(key) = key {
-            self.detail = self.packages.iter().position(|pkg| pkg.key() == key);
-            self.render();
-        }
-    }
-
-    fn results(&self) -> Vec<usize> {
-        if self.discover() {
-            let rows: Vec<usize> = PICKS
-                .iter()
-                .filter_map(|name| {
-                    self.packages
-                        .iter()
-                        .position(|p| p.android.is_none() && p.mac.is_none() && p.name.eq_ignore_ascii_case(name))
-                })
-                .collect();
-            return rows;
-        }
-        let mut rows: Vec<usize> = self
-            .packages
-            .iter()
-            .enumerate()
-            .filter_map(|(i, pkg)| {
-                match self.tab {
-                    ANDROID if !pkg.android.as_ref().is_some_and(|app| {
-                        app.visible(self.hide_unsupported)
-                    }) => return None,
-                    NATIVE if pkg.android.is_some() || pkg.linux.is_some() || pkg.mac.is_some() => return None,
-                    MACOS if pkg.mac.is_none() => return None,
-                    DEBIAN if pkg.linux.is_none() => return None,
-                    INSTALLED if apkg::get_status(pkg, &self.installed) == PkgStatus::Available => {
-                        return None
-                    }
-                    UPDATES if apkg::get_status(pkg, &self.installed) != PkgStatus::Updatable => {
-                        return None
-                    }
-                    idx if idx > UPDATES && !ui::matches(idx, &pkg.category) => return None,
-                    _ => {}
-                }
-                if self.search.is_empty()
-                    || pkg
-                        .linux
-                        .as_ref()
-                        .is_some_and(|app| app.matches(&self.search))
-                    || pkg
-                        .android
-                        .as_ref()
-                        .is_some_and(|app| apkg::matches_search(&app.id, &self.search))
-                    || apkg::matches_search(&pkg.name, &self.search)
-                    || apkg::matches_search(pkg.title(), &self.search)
-                    || apkg::matches_search(&pkg.description, &self.search)
-                {
-                    Some(i)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if !self.search.is_empty() {
-            rows.sort_by_cached_key(|&i| {
-                let pkg = &self.packages[i];
-                let names = pkg.linux.as_ref().map_or(pkg.name.as_str(), |app| app.aliases.as_str());
-                catalog::rank(pkg.title(), names, &self.search)
-            });
-        }
-        if self.tab == ANDROID {
-            rows.sort_by_key(|&i| {
-                !self.packages[i]
-                    .android
-                    .as_ref()
-                    .is_some_and(|app| app.runnable)
-            });
-        }
-        rows
-    }
-
-    fn render(&mut self) {
-        // Keep only installation rings for the current page.
-        self.catalog_ring = None;
-        self.android_filter.set_visible(self.tab == ANDROID && self.detail.is_none() && !self.starting);
-        self.rings.get_mut().clear();
-        self.artwork.originals.get_mut().forget();
-        self.content.clear();
-        let (w, h) = self.win.get_size();
-        let w = w.max(MIN_W);
-        let h = h.max(MIN_H);
-        self.sidebar.position(h, self.tab);
-        let inner = w - ui::SIDE;
-        self.content.set_position(ui::SIDE as i32, 0);
-        self.content.set_size(inner, h);
-        self.status
-            .set_position((ui::SIDE + 24) as i32, h as i32 - 42);
-        self.status.set_size(inner - 162, 20);
-        self.details.set_position(w as i32 - 124, h as i32 - 48);
-        self.details.set_size(100, 26);
-        self.progress
-            .set_position((ui::SIDE + 24) as i32, h as i32 - 18);
-        self.progress.set_size(inner - 48, 10);
-
-        if self.starting {
-            ui::loading(self, inner, h, t("Loading apps…"));
-        } else if let Some(index) = self.detail {
-            ui::detail(self, index, inner, h);
-        } else {
-            ui::browse(self, inner, h);
-        }
-    }
 }
 
 /// Whether a network adapter has a link.
@@ -406,7 +181,7 @@ fn action(index: usize) {
     if let Some(path) = &pkg.bundle {
         // The page of an app offers to open it next to the update.
         if (apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
-            || pkg.linux.is_some() && state.detail == Some(index))
+            || state.detail == Some(index))
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
@@ -421,6 +196,9 @@ fn action(index: usize) {
 fn install_linux(index: usize, allow_setup: bool) {
     let state = app();
     if state.install.is_some() || state.detail != Some(index) {
+        return;
+    }
+    if state.packages[index].unavailable() || state.needs_agreement(index) {
         return;
     }
     let Some(entry) = state.packages[index].linux.clone() else {
@@ -442,6 +220,7 @@ fn install_linux(index: usize, allow_setup: bool) {
     };
     state.removing = false;
     state.installing = entry.name.clone();
+    state.clear_outcome();
     state.install = lxe::start(lxe::Job::Linux(lxe::Install {
         app: entry,
         setup,
@@ -453,7 +232,6 @@ fn install_linux(index: usize, allow_setup: bool) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -468,6 +246,7 @@ fn remove_linux(index: usize) {
     };
     state.removing = true;
     state.installing = entry.name.clone();
+    state.clear_outcome();
     state.install = lxe::start(lxe::Job::LinuxRemove(entry));
     if state.install.is_none() {
         state.status.set_mark(anyui::Mark::Error);
@@ -475,7 +254,6 @@ fn remove_linux(index: usize) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -485,12 +263,16 @@ fn install_package(index: usize, remove: bool) {
     if state.install.is_some() || state.detail != Some(index) {
         return;
     }
+    if !remove && state.needs_agreement(index) {
+        return;
+    }
     let pkg = &state.packages[index];
     if pkg.linux.is_some() || (pkg.android.is_some() && state.catalog_job.is_some()) {
         return;
     }
     let status = apkg::get_status(pkg, &state.installed);
-    if remove && pkg.mac.is_none() && pkg.bundle.is_some() && !state.installed.iter().any(|p| p.name == pkg.name) {
+    if pkg.windows.is_some() && pkg.product.is_none() { return; }
+    if remove && pkg.product.is_none() && pkg.mac.is_none() && pkg.android.is_none() && pkg.managed(&state.installed).is_none() {
         return;
     }
     if !remove && status == PkgStatus::Installed {
@@ -498,7 +280,14 @@ fn install_package(index: usize, remove: bool) {
     }
     state.installing = pkg.name.clone();
     state.removing = remove;
-    let job = if let Some(android) = &pkg.android {
+    let job = if let Some(product)=&pkg.product{
+        if remove && (!pkg.present || !state.inventory.can_remove(product))
+            || !remove && (pkg.level() == Some(0) || product.installer.is_none())
+        {
+            return;
+        }
+        lxe::Job::Windows{product:(**product).clone(),remove}
+    }else if let Some(android) = &pkg.android {
         let allowed = if remove { pkg.present } else { android.runnable && (!pkg.present || android.update) };
         if !allowed {
             return;
@@ -519,6 +308,7 @@ fn install_package(index: usize, remove: bool) {
             upgrade: status == PkgStatus::Updatable,
         }
     };
+    state.clear_outcome();
     state.install = lxe::start(job);
     if state.install.is_none() {
         state.status.set_mark(anyui::Mark::Error);
@@ -526,7 +316,6 @@ fn install_package(index: usize, remove: bool) {
         return;
     }
     state.active = Some(state.packages[index].key());
-    state.detail = None;
     state.render();
     poll();
 }
@@ -541,13 +330,17 @@ fn show_progress(state: &mut AppState) {
         state.dock_progress = task;
     }
     // The installers try again for minutes when the connection breaks.
-    let waiting = state.stall.check(percent, anyos_std::sys::uptime_ms())
+    let windows = matches!(&state.active, Some(PackageKey::Windows(_)));
+    let waiting = !windows
+        && state.stall.check(percent, anyos_std::sys::uptime_ms())
         && !state.removing
         && !connected();
     let phase = if waiting {
         "Waiting for the internet connection"
+    } else if windows && percent.is_some() {
+        "Downloading…"
     } else if lxe::setting_up() {
-        "Installing LXE"
+        "Preparing installation"
     } else if state.removing {
         "Removing"
     } else {
@@ -635,6 +428,7 @@ fn refresh() {
     if state.install.is_some() || state.refresh_pid.is_some() {
         return;
     }
+    state.clear_outcome();
     state.installing.clear();
     state.details.set_visible(false);
     state
@@ -648,15 +442,30 @@ fn refresh() {
     if state.catalog_job.is_none() {
         state.catalog_job = axe::refresh(false);
     }
-    state.refresh_pid = Some(process::spawn("/System/bin/apkg", "apkg update"));
+    let pid = process::spawn("/System/bin/apkg", "apkg update");
+    if matches!(pid, 0 | u32::MAX) {
+        state.finish_refresh(false);
+    } else {
+        state.refresh_pid = Some(pid);
+    }
+    state.render();
 }
 
 fn poll() {
     sync_log();
     let state = app();
+    state.market_dirty |= state.market.poll(&state.search);
+    if state.market_dirty && state.detail.is_none(){
+        state.filter();
+    }
+    if state.edition_page.gallery.poll() { state.edition_page.update_photos(); }
     // Present the initial window before scanning package databases.
     if state.starting {
         state.starting = false;
+        // Recheck local runtime profiles. Network refresh stays explicit.
+        if state.catalog_job.is_none() && axe::available() {
+            state.catalog_job = axe::refresh(true);
+        }
         state.reload();
         return;
     }
@@ -711,7 +520,7 @@ fn poll() {
         let mut result = lxe::finish();
         if let Some(PackageKey::Android(id)) = &active {
             if result.is_ok() && !axe::confirmed(id, !state.removing) {
-                result = Err("AXE did not confirm the change.");
+                result = Err("Android did not confirm the change.");
             }
         }
         if let Some(PackageKey::Linux(id)) = active {
@@ -725,10 +534,14 @@ fn poll() {
                 state.incomplete.insert(id);
             }
         }
-        let reason = result.is_err().then(lxe::failure_reason).flatten();
+        let cancelled = matches!(result, Err("Installation cancelled"));
+        let unapproved = result.is_err_and(reason::approval_missing);
+        let neutral = cancelled || unapproved;
+        let reason = (result.is_err() && !neutral).then(lxe::failure_reason).flatten();
         let message = match result {
             Ok(()) if state.removing => t("removed successfully"),
             Ok(()) => t("installed successfully"),
+            Err(_) if cancelled && state.removing => t("Removal cancelled"),
             Err(_) if reason.is_some() && state.removing => t("Failed to remove"),
             Err(_) if reason.is_some() => t("Failed to install"),
             Err(e) => t(e),
@@ -736,10 +549,35 @@ fn poll() {
         state.details.set_visible(true);
         let tc = anyui::theme::colors();
         state.status.set_text_color(tc.text);
-        state.status.set_mark(if result.is_err() { anyui::Mark::Error } else { anyui::Mark::Success });
+        state.status.set_mark(if neutral {
+            anyui::Mark::None
+        } else if result.is_err() {
+            anyui::Mark::Error
+        } else {
+            anyui::Mark::Success
+        });
         let mut summary = format!("{}  ·  {message}", state.installing);
-        state.status.set_text(&summary);
-        if result.is_err() {
+        let short = if unapproved {
+            t("Approval missing")
+        } else if cancelled {
+            t("Cancelled")
+        } else if result.is_err() {
+            t("Failed")
+        } else {
+            t("Done")
+        };
+        state.outcome = Some(Outcome { full: summary.clone(), message, short });
+        // The alert blocks until dismissed. Restore the selected page and
+        // its actions first so a finished worker no longer appears active.
+        let page = state.page;
+        state.reload();
+        state.page = page;
+        if detail.is_some() {
+            state.show(detail);
+        } else {
+            state.render();
+        }
+        if result.is_err() && !neutral {
             if let Some(reason) = reason {
                 summary.push_str("\n");
                 summary.push_str(t(&reason));
@@ -749,17 +587,15 @@ fn poll() {
             }
             anyui::MessageBox::show(anyui::MessageBoxType::Alert, &summary, None);
         }
-        let page = state.page;
-        state.reload();
-        state.page = page;
-        if detail.is_some() {
-            state.show(detail);
-        } else {
-            state.render();
-        }
         return;
     }
     state.artwork.originals.get_mut().poll();
+    if let Some(pid) = state.refresh_pid {
+        let code = process::try_waitpid(pid);
+        if code != process::STILL_RUNNING {
+            state.finish_refresh(code == 0);
+        }
+    }
     // Never change a selected package while the user is confirming it. An
     // Android app has nothing to confirm yet while its catalog is updated.
     let waiting = state.catalog_job.is_some()
@@ -767,25 +603,11 @@ fn poll() {
     if state.detail.is_some() && !waiting {
         return;
     }
-    let mut reload = false;
+    let mut reload = core::mem::take(&mut state.refresh_pending);
     if let Some(pid) = state.catalog_job.as_ref().map(|job| job.pid) {
         let code = process::try_waitpid(pid);
         if code != process::STILL_RUNNING {
             state.catalog_job = None;
-            state.android_checked = code == 0;
-            if state.android_cached && code != 0 && state.install.is_none() {
-                state.catalog_job = axe::refresh(false);
-            }
-            state.android_cached = false;
-            reload |= code == 0 || state.catalog_job.is_none();
-        }
-    }
-    if let Some(pid) = state.refresh_pid {
-        if process::try_waitpid(pid) != process::STILL_RUNNING {
-            state.refresh_pid = None;
-            if state.installing.is_empty() {
-                state.status.set_text("");
-            }
             reload = true;
         }
     }
@@ -796,35 +618,18 @@ fn poll() {
         }
         None => true,
     });
-    let redraw = state.artwork.poll();
+    state.artwork.poll();
     if reload {
         let detail = state.shown();
         state.reload();
         state.show(detail);
-    } else if redraw {
-        state.render();
     }
 }
 
 fn select(tab: usize) {
     let state = app();
+    state.market.clear();
     state.tab = tab;
-    // Leave the large F-Droid index off the normal Store startup path.
-    if tab == ANDROID
-        && state.catalog_job.is_none()
-        && state.install.is_none()
-        && !state.android_checked
-    {
-        // Runtime profiles may have changed since the last system update.
-        // Re-evaluate the signed local index once, before fetching a new one.
-        if state.packages.iter().any(|pkg| pkg.android.is_some()) {
-            state.catalog_job = axe::refresh(true);
-            state.android_cached = state.catalog_job.is_some();
-        }
-        if state.catalog_job.is_none() {
-            state.catalog_job = axe::refresh(false);
-        }
-    }
     if !state.search.is_empty() {
         state.search.clear();
         state.sidebar.search.set_text("");
@@ -832,10 +637,44 @@ fn select(tab: usize) {
     state.filter();
 }
 
+fn menu(win: &anyui::Window) {
+    let mut bar = anyui::MenuBarBuilder::new()
+        .menu(t("Store"))
+        .item(1, t("Refresh"), 0)
+        .item(2, t("Store settings"), 0)
+        .item(3, t("Terms of use"), 0)
+        .separator()
+        .item(4, t("Quit"), 0)
+        .end_menu();
+    anyui::MenuBar::set(win.id(), bar.build()).on_item(|event| match event.item_id {
+        1 => refresh(),
+        2 => ui::settings(),
+        3 => libstoreterms::show(&app().win),
+        4 => close(),
+        _ => {}
+    });
+}
+
+fn close() {
+    if app().install.is_some() {
+        anyui::MessageBox::show(
+            anyui::MessageBoxType::Info,
+            t("Wait for installation to finish before closing the store."),
+            None,
+        );
+    } else {
+        for pid in app().opening.drain(..) {
+            process::detach(pid);
+        }
+        app().fetch.clear();
+        anyui::quit();
+    }
+}
+
 /// Fits a screen of 1024x768 at 150 %.
 /// Half of the smallest usual screen still shows one column.
 const MIN_W: u32 = 500;
-const MIN_H: u32 = 370;
+const MIN_H: u32 = 250;
 
 fn main() {
     if !anyui::init() || !libhttp_client::init() {
@@ -846,10 +685,11 @@ fn main() {
     let (_, _, area_w, area_h) = anyui::work_area();
     let win = anyui::Window::new(
         t("App Store"), -1, -1,
-        area_w.saturating_sub(28).clamp(MIN_W, 964),
+        area_w.saturating_sub(28).clamp(MIN_W, if area_w <= 1024 { 964 } else { 1420 }),
         area_h.saturating_sub(48).clamp(MIN_H, 644),
     );
     win.set_min_size(MIN_W, MIN_H);
+    menu(&win);
     let sidebar = ui::Sidebar::new(&win);
     let content = anyui::View::new();
     content.set_color(tc.window_bg);
@@ -861,9 +701,11 @@ fn main() {
         let state = app();
         state.hide_unsupported = event.checked;
         state.page = 0;
-        state.render();
+        state.filter();
     });
     win.add(&android_filter);
+    let agreement = (!libstoreterms::accepted()).then(|| agreement::Page::new(&win));
+    sidebar.search.set_enabled(agreement.is_none());
     let status = anyui::Label::new("");
     status.set_text_color(tc.text_secondary);
     status.set_font_size(12);
@@ -881,7 +723,7 @@ fn main() {
             packages: Vec::new(),
             installed: Vec::new(),
             known: Vec::new(),
-            debian: String::new(),
+            rows: Vec::new(),
             linux_ids: BTreeSet::new(),
             incomplete: BTreeSet::new(),
             bundles: BTreeMap::new(),
@@ -890,21 +732,29 @@ fn main() {
             search: String::new(),
             page: 0,
             detail: None,
+            edition_page: Default::default(),
+            market: market::Market::new(),
+            inventory: Default::default(),
+            market_dirty:false,
+            market_settings:None,
+            terms:None,
+            agreement,
             win,
             sidebar,
             content,
             status,
+            outcome: None,
             details,
             progress,
             artwork: art::Artwork::new(),
             fetch,
             refresh_pid: None,
+            refresh_failed: false,
+            refresh_pending: false,
             starting: true,
             catalog_job: None,
             catalog_ring: None,
             android_filter,
-            android_checked: false,
-            android_cached: false,
             hide_unsupported: false,
             opening: Vec::new(),
             install: None,
@@ -927,30 +777,35 @@ fn main() {
             .trim();
         if query != app().search {
             let state = app();
+            state.market.clear();
             state.search = query.into();
-            if !state.search.is_empty() && state.tab != ANDROID {
+            if !state.search.is_empty() {
                 state.tab = DISCOVER;
             }
             state.filter();
         }
     });
-    app().win.on_resize(|_| app().render());
-    app().win.on_theme_changed(|_| app().render());
-    app().win.on_close_request(|_| {
-        if app().install.is_some() {
-            anyui::MessageBox::show(
-                anyui::MessageBoxType::Info,
-                t("Wait for installation to finish before closing the store."),
-                None,
-            );
-        } else {
-            for pid in app().opening.drain(..) {
-                process::detach(pid);
+    app().win.on_key_down(|e| {
+        if e.ctrl() && !e.shift() && !e.alt() && !e.altgr()
+            && matches!(char::from_u32(e.char_code), Some('f' | 'F'))
+        {
+            if app().agreement.is_none() {
+                app().sidebar.search.focus();
             }
-            app().fetch.clear();
-            anyui::quit();
+        } else if e.alt() && !e.ctrl() && !e.shift() && !e.altgr() && e.keycode == anyui::KEY_LEFT {
+            app().leave_detail();
         }
     });
+    app().win.on_focus(|_| app().check_windows_shortcuts());
+    app().win.on_resize(|_| app().render());
+    app().win.on_theme_changed(|_| app().render());
+    app().win.on_close_request(|_| close());
+    let mut args = [0; 256];
+    if let Some(name) = process::args(&mut args).strip_prefix("--show ") {
+        app().sidebar.search.set_text(name);
+        app().search = name.into();
+        app().filter();
+    }
     anyui::set_timer(100, poll);
     anyui::run();
 }

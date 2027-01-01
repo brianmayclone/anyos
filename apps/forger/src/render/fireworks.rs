@@ -45,6 +45,21 @@ impl Fireworks {
         Self { sparks: Vec::new(), bangs: Vec::new(), random: Random(seed | 1), wait: 0.0 }
     }
 
+    /// Small sparks that rise around something, none right before the eye.
+    pub fn glitter(&mut self, at: V3, eye: V3) {
+        for i in 0..14 {
+            let (sin, cos) = sin_cos(i as f32 * 2.399_963);
+            let pos = add(add(at, [cos * 0.55, 0.0, sin * 0.55]), [0.0, self.random.around(0.6), 0.0]);
+            let far = length(sub(pos, eye));
+            if far < 0.9 {
+                continue;
+            }
+            let vel = add([cos * 0.5, 1.9, sin * 0.5], self.random.vector(0.5));
+            let life = 0.9 + self.random.unit() * 0.9;
+            self.sparks.push(Spark { pos, vel, age: 0.0, life, color: COLORS[0], size: (0.018 + far * 0.011).min(0.13), loaded: false });
+        }
+    }
+
     /// `from` is the ground rockets rise from while it is celebrated.
     pub fn step(&mut self, from: Option<V3>, wind: [f32; 2], dt: f32) {
         self.bangs.clear();

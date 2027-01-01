@@ -9,6 +9,25 @@ use alloc::{
     vec::Vec,
 };
 
+/// Where the icons of a product are, for shortcuts and file types.
+pub(super) fn icon_path(code: &str, icon: &str, all_users: bool) -> String {
+    format!("{}/{}/{icon}", super::folders::icons(all_users), code.to_ascii_uppercase())
+}
+
+/// The icons of the class names. Shortcuts may have added some of them already.
+pub(super) fn class_icons(db: &Streams, pool: &[&str], code: &str, all_users: bool, files: &mut Vec<(String, Vec<u8>)>) -> Option<()> {
+    let rows = db.get("!ProgId").map_or(&[][..], |t| &t[..]);
+    let n = rows.len() / 12;
+    for r in 0..n {
+        let icon = *pool.get(word(rows, 2 * (4 * n + r))?)?;
+        let path = icon_path(code, icon, all_users);
+        if !icon.is_empty() && !files.iter().any(|(known, _)| known.eq_ignore_ascii_case(&path)) {
+            files.push((path, db.get(&format!("Icon.{icon}"))?.clone()));
+        }
+    }
+    Some(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan(
     db: &Streams,
@@ -19,6 +38,8 @@ pub(super) fn plan(
     directories: &BTreeMap<&str, String>,
     components: &BTreeMap<&str, String>,
     mut taken: BTreeSet<String>,
+    all_users: bool,
+    versions: &mut Vec<(String, super::versioning::Rule)>,
 ) -> Option<Vec<(String, Vec<u8>)>> {
     let table = db.get("!Shortcut")?;
     // Installer 4 added four columns for localized resources.
@@ -71,7 +92,7 @@ pub(super) fn plan(
         }
         let icon = text(8)?;
         if !icon.is_empty() {
-            let path = format!("Windows/Installer/{}/{icon}", code.to_ascii_uppercase());
+            let path = icon_path(code, icon, all_users);
             link.icon = format!("C:\\{}", path.replace('/', "\\"));
             link.index = i32::from(number(9)? as i16);
             if icons.insert(icon) {
@@ -83,7 +104,22 @@ pub(super) fn plan(
         if path.len() > 220 || !taken.insert(path.to_ascii_lowercase()) {
             return None;
         }
+        versions.push((path.clone(), super::versioning::Rule::Shortcut));
         result.push((path, encode(&link)?));
     }
     Some(result)
+}
+
+// A shortcut from another installer can have different descriptions,
+// icons or path encodings. Preserve it only for the same launch.
+#[cfg(not(feature = "host"))]
+pub(super) fn same_launch(old: &[u8], new: &[u8]) -> bool {
+    use crate::shell_link::decode;
+    let (Some(a), Some(b)) = (decode(old), decode(new)) else { return false };
+    a.target.as_bytes().get(1..3) == Some(b":\\")
+        && a.target.eq_ignore_ascii_case(&b.target)
+        && a.arguments == b.arguments
+        && a.folder.eq_ignore_ascii_case(&b.folder)
+        && a.show == b.show
+        && a.hotkey == b.hotkey
 }

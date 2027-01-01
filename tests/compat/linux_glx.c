@@ -40,6 +40,35 @@ static void paint(Display *dpy, Window window, const unsigned char color[3]) {
     require(rgb == (unsigned long)((color[0] << 16) | (color[1] << 8) | color[2]), "front buffer");
 }
 
+static unsigned long shown(Display *dpy, Window window, int x, int y) {
+    XImage *image = XGetImage(dpy, window, x, y, 1, 1, AllPlanes, ZPixmap);
+    require(image != NULL, "XGetImage");
+    unsigned long rgb = XGetPixel(image, 0, 0) & 0xffffff;
+    XDestroyImage(image);
+    return rgb;
+}
+
+/* Only the named part may change. Clutter draws nothing outside of it. */
+static void check_part(Display *dpy, int screen, Window window, const unsigned char color[3]) {
+    require(strstr(glXQueryExtensionsString(dpy, screen), "GLX_MESA_copy_sub_buffer") != NULL,
+            "GLX_MESA_copy_sub_buffer missing");
+    void (*copy)(Display *, GLXDrawable, int, int, int, int) =
+        (void *)glXGetProcAddressARB((const GLubyte *)"glXCopySubBufferMESA");
+    unsigned long old = (color[0] << 16) | (color[1] << 8) | color[2];
+    glClearColor(0, 1, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    copy(dpy, window, 16, 8, 32, 24);
+    glXWaitGL();
+    XSync(dpy, False);
+    const int bottom = HEIGHT - 1 - 8, top = HEIGHT - 8 - 24;
+    require(shown(dpy, window, 16, bottom) == 0x00ff00 && shown(dpy, window, 47, top) == 0x00ff00,
+            "part not copied");
+    require(shown(dpy, window, 15, bottom) == old && shown(dpy, window, 48, top) == old &&
+            shown(dpy, window, 16, bottom + 1) == old && shown(dpy, window, 47, top - 1) == old &&
+            shown(dpy, window, 16, 8) == old, "copied outside of the part");
+    puts("GLX part PASS");
+}
+
 static void check_pbuffer(Display *dpy, int screen, GLXContext context, XVisualInfo *visual) {
     int attributes[] = { GLX_DRAWABLE_TYPE, GLX_PBUFFER_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT,
                          GLX_VISUAL_ID, (int)visual->visualid, None };
@@ -63,6 +92,7 @@ static void check_pbuffer(Display *dpy, int screen, GLXContext context, XVisualI
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    int fb = argc == 2 && !strcmp(argv[1], "--indirect-fb");
     int indirect = argc == 2 && !strcmp(argv[1], "--indirect");
     int pbuffer = argc == 2 && !strcmp(argv[1], "--pbuffer");
     Display *dpy = XOpenDisplay(NULL);
@@ -88,7 +118,21 @@ int main(int argc, char **argv) {
     }
     int attrs[] = { GLX_RGBA, GLX_DOUBLEBUFFER, GLX_RED_SIZE, 8, GLX_GREEN_SIZE, 8,
                     GLX_BLUE_SIZE, 8, None };
-    XVisualInfo *visual = glXChooseVisual(dpy, screen, attrs);
+    GLXFBConfig config = NULL;
+    if (fb) {
+        const int request[] = { GLX_DRAWABLE_TYPE, GLX_WINDOW_BIT, GLX_RENDER_TYPE, GLX_RGBA_BIT,
+                                GLX_DOUBLEBUFFER, True, GLX_DEPTH_SIZE, 24, None };
+        int n, stencil, id;
+        GLXFBConfig *list = glXChooseFBConfig(dpy, screen, request, &n);
+        require(list && n, "glXChooseFBConfig");
+        config = list[0];
+        XFree(list);
+        require(!glXGetFBConfigAttrib(dpy, config, GLX_FBCONFIG_ID, &id) &&
+                !glXGetFBConfigAttrib(dpy, config, GLX_STENCIL_SIZE, &stencil) && !stencil,
+                "first FBConfig without stencil");
+        printf("GLX FBConfig %#x stencil=%d\n", id, stencil);
+    }
+    XVisualInfo *visual = fb ? glXGetVisualFromFBConfig(dpy, config) : glXChooseVisual(dpy, screen, attrs);
     require(visual != NULL, "glXChooseVisual RGBA double-buffer");
     printf("GLX visual %lu depth %d\n", visual->visualid, visual->depth);
     Window root = RootWindow(dpy, screen);
@@ -104,16 +148,20 @@ int main(int argc, char **argv) {
     XStoreName(dpy, window, "LXE GLX");
     XMapWindow(dpy, window);
     XSync(dpy, False);
-    GLXContext context = glXCreateContext(dpy, visual, NULL, indirect ? False : True);
+    GLXContext context = fb ? glXCreateNewContext(dpy, config, GLX_RGBA_TYPE, NULL, False)
+                            : glXCreateContext(dpy, visual, NULL, indirect ? False : True);
     require(context != NULL, "glXCreateContext");
     if (pbuffer) check_pbuffer(dpy, screen, context, visual);
     require(glXMakeCurrent(dpy, window, context), "glXMakeCurrent");
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     require(renderer != NULL, "GL_RENDERER");
     printf("GLX direct=%d renderer=%s\n", glXIsDirect(dpy, context), renderer);
+    if (fb) require(!glXIsDirect(dpy, context), "expected indirect rendering");
     const unsigned char colors[][3] = { {0xe1,0x15,0x25}, {0x11,0x3b,0xd4} };
     for (int i = 0; i < 2; ++i) {
         paint(dpy, window, colors[i]);
+        if (fb) break;
+        check_part(dpy, screen, window, colors[i]);
         XEvent e;
         do {
             XNextEvent(dpy, &e);

@@ -32,15 +32,15 @@ mod resolve;
 mod substitution;
 
 pub use crate::shell_line::{
-    split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
+    parse_heredoc, split_background, split_logical_operators, split_pipe_segments, tokenize, unquoted, InputRedirect, LogicalOp,
     Redirect,
 };
 pub use expand::{assignment, expand_args, expand_command, expand_tilde, expand_vars, home_folder};
-pub use line::{expand_line, split_background};
+pub use line::expand_line;
 pub use glob::{glob_match, has_glob_chars};
 #[cfg(not(feature = "host"))]
 pub use pipeline::{
-    create_job_pipe, has_pipe, run_pipeline, run_pipeline_apart, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult, spawn_here,
+    create_job_pipe, has_pipe, open_job_files, spawn_background, run_pipeline, run_pipeline_apart, run_pipeline_err, spawn_job, InputFeed, PipelineError, PipelineResult, spawn_here,
 };
 #[cfg(not(feature = "host"))]
 pub use redirect::{finish_redirect, open_redirect, parse_input_redirect, parse_redirects, write_redirect, FileOutput, PIPE_ROOM};

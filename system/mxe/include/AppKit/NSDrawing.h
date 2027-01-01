@@ -41,6 +41,20 @@ APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColor
 @property (class, readonly) NSColor *labelColor, *secondaryLabelColor, *tertiaryLabelColor, *quaternaryLabelColor, *linkColor, *placeholderTextColor, *windowFrameTextColor, *selectedMenuItemTextColor, *alternateSelectedControlTextColor, *headerTextColor, *separatorColor, *gridColor, *windowBackgroundColor, *underPageBackgroundColor, *controlBackgroundColor, *selectedContentBackgroundColor, *unemphasizedSelectedContentBackgroundColor, *unemphasizedSelectedTextBackgroundColor, *unemphasizedSelectedTextColor, *secondarySelectedControlColor, *alternateSelectedControlColor, *highlightColor, *shadowColor, *controlHighlightColor, *controlLightHighlightColor, *controlShadowColor, *controlDarkShadowColor, *findHighlightColor, *textColor, *textBackgroundColor, *selectedTextColor, *selectedTextBackgroundColor, *controlColor, *controlTextColor, *selectedControlColor, *selectedControlTextColor, *disabledControlTextColor, *keyboardFocusIndicatorColor, *controlAccentColor;
 @end
 
+@interface NSColorList : NSObject
++ (NSArray<NSColorList *> *)availableColorLists;
++ (nullable NSColorList *)colorListNamed:(NSString *)name;
+- (instancetype)initWithName:(NSString *)name;
+- (instancetype)initWithName:(NSString *)name fromFile:(nullable NSString *)path;
+@property (readonly, copy) NSString *name;
+@property (readonly, copy) NSArray<NSString *> *allKeys;
+@property (readonly, getter=isEditable) BOOL editable;
+- (nullable NSColor *)colorWithKey:(NSString *)key;
+- (void)setColor:(NSColor *)color forKey:(NSString *)key;
+- (void)insertColor:(NSColor *)color key:(NSString *)key atIndex:(NSUInteger)index;
+- (void)removeColorWithKey:(NSString *)key;
+@end
+
 typedef NS_ENUM(NSUInteger, NSCompositingOperation) { NSCompositingOperationClear, NSCompositingOperationCopy, NSCompositingOperationSourceOver, NSCompositingOperationSourceIn, NSCompositingOperationSourceOut, NSCompositingOperationSourceAtop, NSCompositingOperationDestinationOver, NSCompositingOperationDestinationIn, NSCompositingOperationDestinationOut, NSCompositingOperationDestinationAtop, NSCompositingOperationXOR };
 @interface NSGraphicsContext : NSObject
 @property (class, strong, nullable) NSGraphicsContext *currentContext;
@@ -79,6 +93,7 @@ typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero, NSWindingRule
 - (void)appendBezierPathWithRect:(NSRect)r;
 - (void)appendBezierPathWithOvalInRect:(NSRect)r;
 - (void)appendBezierPathWithRoundedRect:(NSRect)r xRadius:(CGFloat)x yRadius:(CGFloat)y;
+- (void)appendBezierPathWithArcFromPoint:(NSPoint)a toPoint:(NSPoint)b radius:(CGFloat)r;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b;
 - (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b clockwise:(BOOL)cw;
 - (void)setLineDash:(nullable const CGFloat *)d count:(NSInteger)n phase:(CGFloat)p;
@@ -99,6 +114,7 @@ typedef NS_ENUM(NSUInteger, NSWindingRule) { NSWindingRuleNonZero, NSWindingRule
 APPKIT_EXTERN void NSRectFill(NSRect r);
 APPKIT_EXTERN void NSRectFillUsingOperation(NSRect r, NSCompositingOperation o);
 APPKIT_EXTERN void NSRectFillList(const NSRect *r, NSInteger n);
+APPKIT_EXTERN void NSRectFillListUsingOperation(const NSRect *r, NSInteger n, NSCompositingOperation o);
 APPKIT_EXTERN void NSRectFillListWithColors(const NSRect *r, NSColor *_Nonnull const *_Nonnull c, NSInteger n);
 APPKIT_EXTERN void NSFrameRect(NSRect r);
 APPKIT_EXTERN void NSFrameRectWithWidth(NSRect r, CGFloat w);
@@ -125,7 +141,18 @@ APPKIT_EXTERN const NSFontWeight NSFontWeightUltraLight, NSFontWeightThin, NSFon
 /* CoreText implements the class, a CTFontRef is an NSFont. */
 @interface NSFont : NSObject <NSCopying>
 @end
+typedef uint32_t NSGlyph;
+enum { NSNullGlyph = 0, NSControlGlyph = 0x00ffffff };
+typedef NS_ENUM(NSUInteger, NSFontRenderingMode) {
+    NSFontDefaultRenderingMode = 0,
+    NSFontAntialiasedRenderingMode = 1,
+    NSFontIntegerAdvancementsRenderingMode = 2,
+    NSFontAntialiasedIntegerAdvancementsRenderingMode = 3
+};
 @interface NSFont (AppKit)
+@property (readonly, copy) NSFont *screenFont, *printerFont;
+@property (readonly) NSFontRenderingMode renderingMode;
+- (nullable NSFont *)screenFontWithRenderingMode:(NSFontRenderingMode)mode;
 + (nullable NSFont *)fontWithName:(NSString *)n size:(CGFloat)s;
 + (nullable NSFont *)fontWithDescriptor:(NSFontDescriptor *)d size:(CGFloat)s;
 + (NSFont *)systemFontOfSize:(CGFloat)s;
@@ -147,8 +174,11 @@ APPKIT_EXTERN const NSFontWeight NSFontWeightUltraLight, NSFontWeightThin, NSFon
 @property (readonly) CGFloat pointSize, ascender, descender, leading, capHeight, xHeight, underlinePosition, underlineThickness, italicAngle;
 @property (readonly, strong) NSFontDescriptor *fontDescriptor;
 @property (readonly) NSSize maximumAdvancement;
+- (NSSize)advancementForGlyph:(NSGlyph)glyph;
+- (NSSize)advancementForCGGlyph:(CGGlyph)glyph;
 @property (readonly) NSRect boundingRectForFont;
 @property (readonly, getter=isFixedPitch) BOOL fixedPitch;
+- (void)setInContext:(NSGraphicsContext *)context;
 - (void)set;
 @end
 

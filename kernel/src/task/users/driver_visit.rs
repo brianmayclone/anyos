@@ -57,19 +57,15 @@ pub fn capabilities(declared: CapSet) -> CapSet {
 /// also what is added later.
 pub fn may_call(call: u32) -> bool {
     match call {
-        SYS_EXIT | SYS_GETPID | SYS_GETPPID | SYS_YIELD | SYS_SLEEP | SYS_SLEEP_US | SYS_GETARGS | SYS_GETENV
-        | SYS_WORD | SYS_SIGRETURN | SYS_SIGACTION | SYS_SIGPROCMASK | SYS_GET_CAPABILITIES | SYS_TASK_LIMIT
-        // Memory
-        | SYS_SBRK | SYS_MMAP | SYS_MUNMAP | SYS_MMAP64 | SYS_MUNMAP64 | SYS_MMAP_PAGEABLE
+        call if crate::task::draw_only::harmless(call) => true,
+        SYS_GETENV | SYS_TASK_LIMIT
         | SYS_SHM_CREATE | SYS_SHM_SIZE | SYS_SHM_MAP | SYS_SHM_MAP_TRANSFER | SYS_SHM_UNMAP | SYS_SHM_DESTROY
-        // Time and chance
-        | SYS_TIME | SYS_UPTIME | SYS_UPTIME_MS | SYS_TICK_HZ | SYS_RANDOM | SYS_RANDOM_STRONG
         // Files, which it only reads
-        | SYS_OPEN | SYS_READ | SYS_WRITE | SYS_CLOSE | SYS_READDIR | SYS_READDIR_LONG | SYS_STAT | SYS_LSTAT
+        | SYS_OPEN | SYS_READDIR | SYS_READDIR_LONG | SYS_STAT | SYS_LSTAT
         | SYS_FSTAT | SYS_FILE_SIZE | SYS_LSEEK | SYS_LSEEK64 | SYS_READLINK | SYS_GETCWD | SYS_ISATTY
         | SYS_PIPE_BYTES_AVAILABLE | SYS_EVT_CHAN_WAIT
         // Who it is, and the names that must not be sent
-        | SYS_GETUID | SYS_GETGID | SYS_GETUSERNAME | SYS_LISTUSERS | SYS_GET_HOSTNAME
+        | SYS_GETUSERNAME | SYS_LISTUSERS | SYS_GET_HOSTNAME
         // The screen, as every window needs it. Only the desktop changes the session.
         | SYS_SCREEN_SIZE | SYS_GPU_INFO | SYS_GPU_HAS_ACCEL | SYS_KBD_GET_LAYOUT | SYS_WINDOW_NEWS
         | SYS_DESKTOP_SESSION

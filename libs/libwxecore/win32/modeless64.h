@@ -82,14 +82,12 @@ static u16 dialog_atom(void) {
     return atom;
 }
 
+#include "dialog_center.h"
 static int dialog_pixel(int value, int unit) {
     int64_t scaled = ((int64_t)value * unit + (value < 0 ? -4 : 4)) / 8;
     return scaled < INT32_MIN || scaled > INT32_MAX ? -1 : (int)scaled;
 }
-static int font_unit(u32 points) {
-    int dpi = GetDpiForSystem();
-    return ((int)points * 2 * (dpi ? dpi : 96) + 48) / 96;
-}
+#include "dialog_units.h"
 static Template *read_template(Reader data) {
     if (!data.p) return fail(87), NULL;
     Template *t = malloc(sizeof *t);
@@ -97,14 +95,6 @@ static Template *read_template(Reader data) {
     if (parse(data, t)) return t;
     free(t);
     return fail(1812), NULL;
-}
-static uintptr_t create_dialog_font(const Template *t) {
-    struct { int height, rest[3], weight; u8 kind[8]; u16 face[32]; } font = {
-        .height = -(font_unit(t->font) * 2 / 3), .weight = 400, .kind = {0, 0, 0, 1}};
-    static const u16 fallback[] = L"MS Shell Dlg";
-    const u16 *face = t->face && *t->face ? t->face : fallback;
-    for (unsigned i = 0; i < 31 && face[i]; ++i) font.face[i] = face[i];
-    return CreateFontIndirectW(&font);
 }
 // Native controls keep the size of the desktop font and only report the
 // font of the dialog. Classes of the program receive WM_SETFONT.
@@ -116,35 +106,75 @@ static void share_dialog_font(uintptr_t child, uintptr_t font) {
     leave();
     if (!native) SendMessageW(child, 0x30, font, 0);
 }
+uintptr_t LoadMenuW(uintptr_t, const u16 *);
+void wxe_discard_root_menu(uintptr_t);
+
+// A creation callback may have transferred the menu to another window
+// before rejecting WM_NCCREATE. Leave the new owner in charge of it.
+static void discard_dialog_menu(uintptr_t menu) {
+    enter();
+    for (unsigned i = 0; i < WINDOWS; ++i) {
+        Window64 *b = &bindings[i];
+        if (b->h && !child_parent(b) && b->id == menu) {
+            leave();
+            return;
+        }
+    }
+    wxe_discard_root_menu(menu);
+    leave();
+}
+
 // Takes over the template.
 static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
                               WindowProc64 proc, uintptr_t param, int modal) {
     Item *f = &t->frame;
-    int unit = font_unit(t->font);
-    int width = dialog_pixel(f->w, unit), height = dialog_pixel(f->h, unit);
+    int ux, uy;
+    uintptr_t font = dialog_units(t, f->style & 0x40000000u ? parent : 0, &ux, &uy);
+    if ((f->style & 0x40) && !font) {
+        free(t);
+        return fail(8);
+    }
+    int width = dialog_pixel(f->w, ux), height = dialog_pixel(f->h, uy);
     // Programs create empty child dialogs to measure dialog units.
     int least = f->style & 0x40000000 ? 0 : 1;
     if (width < least) width = least;
     if (height < least) height = least;
     if (width > 4096 || height > 4096) {
+        if (font) DeleteObject(font);
         free(t);
         return fail(87);
+    }
+    // A child window uses the menu slot for its identifier.
+    uintptr_t menu = 0;
+    if (t->menu && !(f->style & 0x40000000u)) {
+        menu = LoadMenuW(instance, t->menu);
+        if (!menu) {
+            if (font) DeleteObject(font);
+            free(t);
+            return 0;
+        }
     }
     // The template describes the client area. Windows with a caption are
     // created by their outer size.
     if ((f->style & 0x40c00000u) == 0x00c00000u) {
         int r[4] = {0, 0, width, height};
-        if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
+        if (AdjustWindowRectEx(r, f->style, menu != 0, f->extended)) {
             width = r[2] - r[0];
             height = r[3] - r[1];
         }
     }
+    int x = dialog_pixel(f->x, ux), y = dialog_pixel(f->y, uy);
+    dialog_center(f->style, width, height, &x, &y);
     uintptr_t atom = *f->class_name ? (uintptr_t)f->class_name : dialog_atom();
-    uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style,
-        dialog_pixel(f->x, unit), dialog_pixel(f->y, unit), width, height,
-        parent, 0, instance, NULL) : 0;
+    uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style, x, y, width, height,
+        parent, menu, instance, NULL) : 0;
     if (!h) {
+        // Creation can fail before binding or after window teardown.
+        u32 error = GetLastError();
+        if (menu) discard_dialog_menu(menu);
+        if (font) DeleteObject(font);
         free(t);
+        SetLastError(error);
         return 0;
     }
     if (*f->class_name) {
@@ -154,11 +184,12 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
         leave();
         if (!valid) {
             DestroyWindow(h);
+            if (font) DeleteObject(font);
             free(t);
             return fail(87);
         }
     }
-    uintptr_t font = f->style & 0x40 ? create_dialog_font(t) : 0, focus = 0;
+    uintptr_t focus = 0;
     if (font) {
         enter();
         Window64 *frame = binding(h);
@@ -168,13 +199,13 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
     }
     for (u32 j = 0; j < t->count; ++j) {
         Item *i = t->items + j;
-        int cw = dialog_pixel(i->w, unit), ch = dialog_pixel(i->h, unit);
+        int cw = dialog_pixel(i->w, ux), ch = dialog_pixel(i->h, uy);
         if ((i->style & 31) == 3 && (i->class_name[0] | 32) == 's') {
             if (!cw) cw = GetSystemMetrics(11);
             if (!ch) ch = GetSystemMetrics(12);
         }
         uintptr_t child = CreateWindowExW(i->extended, (uintptr_t)i->class_name, i->title,
-            i->style | 0x40000000, dialog_pixel(i->x, unit), dialog_pixel(i->y, unit),
+            i->style | 0x40000000, dialog_pixel(i->x, ux), dialog_pixel(i->y, uy),
             cw, ch, h, i->id, instance, NULL);
         if (!child) {
             free(t);
@@ -192,7 +223,8 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
     enter();
     Window64 *b = binding(h);
     if (b) {
-        b->dialog_unit = unit;
+        b->dialog_unit = ux;
+        b->dialog_unit_y = uy;
         b->modal_state = modal;
     }
     leave();
@@ -260,6 +292,7 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *, uintptr_t, u32, u32, u32);
 void WIN(PostQuitMessage, 4) PostQuitMessage(int);
 
+extern int wxe_end_task_dialog(uintptr_t, int);
 int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -271,7 +304,7 @@ int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     u32 tid = live && b->tid != me() ? b->tid : 0;
     leave();
     if (tid) news_tell(tid);
-    return live ? 1 : fail(1400);
+    return live || wxe_end_task_dialog(h, (int)result) ? 1 : fail(1400);
 }
 
 // Shows a modal dialog until EndDialog and destroys it.
@@ -404,10 +437,10 @@ int WIN(MapDialogRect, 8) MapDialogRect(uintptr_t dialog, int *rect) {
     if (!rect) return fail(87);
     enter();
     Window64 *b = binding(dialog);
-    int unit = b ? b->dialog_unit : 0;
+    int ux = b ? b->dialog_unit : 0, uy = b ? b->dialog_unit_y : 0;
     leave();
-    if (!unit) return fail(1400);
+    if (!ux || !uy) return fail(1400);
     for (unsigned i = 0; i < 4; ++i)
-        rect[i] = dialog_pixel(rect[i], unit);
+        rect[i] = dialog_pixel(rect[i], (i & 1) ? uy : ux);
     return 1;
 }

@@ -18,7 +18,7 @@ struct Entry {
     linked: bool,
     times: crate::fs::timestamps::FileTimes,
     mode: Option<u16>,
-    /// The file itself, once its name is gone.
+    /// Open identity for directories and files whose name is gone.
     held: Option<Held>,
 }
 
@@ -102,6 +102,11 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
 
 pub(super) fn open_as(path: &str, flags: u64, alias: Option<String>) -> Result<u32, i32> {
     let path = linux_resolve_translated_path(path, flags & O_NOFOLLOW == 0, false)?;
+    let pin = if flags & O_DIRECTORY != 0 && alias.is_none() && tmpfs::native_path(&path) {
+        crate::fs::vfs::file_bind::pin(path.clone()).ok()
+    } else {
+        None
+    };
     let (stat, times) = match (socket::unix::node(&path), fifo::metadata(&path)) {
         (Some(node), _) => (PathStat::Socket(node), Default::default()),
         (None, Some(info)) => (PathStat::Fifo(info), Default::default()),
@@ -120,6 +125,35 @@ pub(super) fn open_as(path: &str, flags: u64, alias: Option<String>) -> Result<u
     } else {
         None
     };
+    // A directory used as the base of a later constrained lookup needs
+    // an open identity. A path alone may name a replacement by then.
+    let directory = if pin.is_some() && stat.is_dir() {
+        hold_directory(&path).ok()
+    } else {
+        None
+    };
+    publish(path, flags, alias, stat, times, target, directory)
+}
+
+fn hold_directory(path: &str) -> Result<Held, i32> {
+    use crate::fs::{file::FileFlags, vfs};
+    if mounts::current().is_some() || !tmpfs::native_path(path)
+        || crate::fs::exfat::has_alternate_spelling(path)
+    {
+        return Err(ENOSYS);
+    }
+    let flags = FileFlags { read: false, ..FileFlags::READ_ONLY };
+    let held = Held(vfs::open_posix(path, flags, None).map_err(fs_errno)?);
+    if !vfs::path_for_metadata(held.0, true, true).is_ok_and(|p| p == path) {
+        return Err(ENOSYS);
+    }
+    Ok(held)
+}
+
+fn publish(
+    path: String, flags: u64, alias: Option<String>, stat: PathStat,
+    times: crate::fs::timestamps::FileTimes, target: Option<String>, held: Option<Held>,
+) -> Result<u32, i32> {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let file = Arc::new(PathFile {
         ram: tmpfs::Pin::for_path(&path),
@@ -141,18 +175,73 @@ pub(super) fn open_as(path: &str, flags: u64, alias: Option<String>) -> Result<u
             linked: true,
             times,
             mode: None,
-            held: None,
+            held,
             file,
         });
     }
-    let Some(fd) = scheduler::current_fd_alloc(FdKind::LinuxPath { id }) else {
+    let fd_flags = crate::fs::fd_table::FdFlags { cloexec: flags & 0o2000000 != 0, nonblock: false };
+    let Some(fd) = scheduler::current_fd_alloc_flags(FdKind::LinuxPath { id }, fd_flags) else {
         path_decref(id);
         return Err(24); // EMFILE
     };
-    if flags & 0o2000000 != 0 {
-        scheduler::current_fd_set_cloexec(fd, true);
-    }
     Ok(fd)
+}
+
+/// Keep the same open directory across lookup, even if another thread
+/// closes its local descriptor. Pin the name only while resolving the child.
+pub(super) fn child_directory(fd: u32, name: &str, flags: u64) -> Result<u32, i32> {
+    use crate::fs::vfs;
+    let kind = scheduler::current_fd_get(fd).ok_or(EBADF)?.kind;
+    let slot = match kind {
+        FdKind::File { global_id } => global_id,
+        FdKind::LinuxPath { id } => {
+            let entries = FILES.lock();
+            let entry = entries.iter().find(|f| f.id == id).ok_or(EBADF)?;
+            if !entry.linked { return Err(ENOENT); }
+            if !entry.file.stat.is_dir() { return Err(ENOTDIR); }
+            entry.held.as_ref().ok_or(ENOSYS)?.0
+        }
+        _ => return Err(ENOTDIR),
+    };
+    if !vfs::try_incref(slot) { return Err(EBADF); }
+    let _parent = Held(slot);
+    if scheduler::current_fd_get(fd).map(|e| e.kind) != Some(kind) {
+        return Err(EBADF);
+    }
+    let base = vfs::path_for_metadata(slot, true, true).map_err(fs_errno)?;
+    let root = current_linux_rootfs();
+    if root.is_empty() || !linux_path_under_rootfs(&root, &base) || mounts::current().is_some() {
+        return Err(ENOSYS);
+    }
+    let mut path = linux_join_path(&base, "");
+    if let Some(cases) = case_names::of(&root) {
+        cases.push(&root, &mut path, name);
+    } else {
+        path.push_str(name);
+    }
+    // The disk spelling alone cannot represent a redirected Linux folder.
+    let visible = linux_strip_rootfs(&path);
+    if linux_translate_absolute_path(&visible) != path || !tmpfs::native_path(&path) {
+        return Err(ENOSYS);
+    }
+    if crate::task::confinement::hides(&visible) {
+        return Err(EACCES);
+    }
+    let _pin = vfs::file_bind::pin(path.clone()).map_err(|_| EAGAIN)?;
+    if !vfs::path_for_metadata(slot, true, true).is_ok_and(|p| p == base) {
+        return Err(EAGAIN);
+    }
+    if let FdKind::LinuxPath { id } = kind {
+        if attached_path(id, true)? != base { return Err(EAGAIN); }
+    }
+    let parent = vfs::lstat(&base).map_err(fs_errno)?;
+    if parent.is_symlink || linux_check_access(&parent, 1) != 0 { return Err(EACCES); }
+    let st = vfs::lstat(&path).map_err(fs_errno)?;
+    let times = st.times;
+    let stat = PathStat::Vfs(st);
+    if !stat.is_dir() { return Err(ENOTDIR); }
+    let child = hold_directory(&path)?;
+    publish(path, flags, None, stat, times, None, Some(child))
 }
 
 /// Hold a symlink named by a native path for a WXE reparse-point handle.

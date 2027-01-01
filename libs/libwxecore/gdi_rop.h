@@ -29,8 +29,10 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   RECORD(d, wxe_meta_blit(m, id, 0, (const int[]){dx, dy, dw, dh}, needs_source ? src : 0, (const int[]){sx, sy, sw, sh}, op));
   Image *target = image(d), *source = s ? image(s) : NULL, temp = {0}, pattern = {0};
   Object *brush = d ? d->selected[BRUSH] : NULL;
-  if (!target || (needs_source && !source) || (needs_brush && !brush) || !limited(dx) || !limited(dy)) return 0;
-  if (!dw || !dh || (needs_source && (!sw || !sh))) return 1; // nothing to draw
+  if ((needs_source && !source) || !limited(dx) || !limited(dy)) return 0;
+  if (!d) return (!needs_source || (limited(sx) && limited(sy))) && draws_nothing(id);
+  if (needs_brush && !brush) return 0;
+  if (!dw || !dh || (needs_source && (!sw || !sh))) return target || draws_nothing(id); // nothing to draw
   if (!map_xy(d, &dx, &dy, 0)) return 0;
   int mx = raster_axis(&dx, &dw, d->world.xx, d->window_ext.x, d->viewport_ext.x);
   int my = raster_axis(&dy, &dh, d->world.yy, d->window_ext.y, d->viewport_ext.y);
@@ -42,6 +44,7 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
     if (!ax || !ay || !limited(sx) || !limited(sy)) return 0;
     mx = ax != mx, my = ay != my; // equal signs cancel out
   }
+  if (!target) return draws_nothing(id);
   if (needs_brush && brush->style == 5) return 1; // a hollow brush leaves the target alone
   Rect clip = restrict_bounds((Rect){dx, dy, dx + dw, dy + dh}, dc_bounds(d, image_bounds(target)));
   if (clip.left >= clip.right || clip.top >= clip.bottom) return 1;

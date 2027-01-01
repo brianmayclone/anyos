@@ -18,7 +18,11 @@ use ui::Widget;
 
 use crate::layout;
 
+mod commands;
+mod ownership;
 mod removal;
+mod rows;
+mod windows;
 
 // ── Capability bit definitions (must match kernel) ──────────────────────────
 
@@ -85,6 +89,7 @@ struct AppInfo {
     capabilities: String,
     icon_path: String,
     bundle_path: String,
+    entry_only: bool,
     /// What the rights of the app are stored under. Outside the folders of the
     /// system its ID is only a claim, there the path of the bundle counts.
     rights: String,
@@ -106,6 +111,10 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         i18n::t("Manage installed applications and permissions"),
     );
 
+    // Above the list, which is long.
+    store_terms(&panel);
+    layout::section_title(&panel, i18n::t("Installed"));
+
     // ── Scan apps ───────────────────────────────────────────────────────
     let apps = scan_apps();
 
@@ -119,18 +128,34 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
         panel.add(&empty);
     } else {
         // One card per app
+        let rows = rows::Rows::default();
         for app in &apps {
-            build_app_row(&panel, app);
+            build_app_row(&panel, app, &rows);
         }
     }
+
+    commands::build(&panel);
 
     parent.add(&panel);
     panel.id()
 }
 
+/// The terms that the user accepted in the Store, to read them again.
+fn store_terms(panel: &ui::View) {
+    layout::section_title(panel, i18n::t("App Store"));
+    let card = layout::build_auto_card(panel);
+    let row = layout::build_setting_row(&card, i18n::t("Terms of use"), true);
+    let button = ui::IconButton::new(i18n::t("Show"));
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size(110, 28);
+    button.set_margin(4, 8, 0, 8);
+    button.on_click(|_| libstoreterms::show(&ui::Window::from_id(crate::app().win_id)));
+    row.add(&button);
+}
+
 // ── Single app row ──────────────────────────────────────────────────────────
 
-fn build_app_row(panel: &ui::View, app: &AppInfo) {
+fn build_app_row(panel: &ui::View, app: &AppInfo, rows: &rows::Rows) {
     let card = layout::build_auto_card(panel);
 
     // Main row container
@@ -141,14 +166,15 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
 
     // ── Right-aligned buttons (added first so DOCK_RIGHT reserves space) ──
 
-    if let Some(remove) = removal_button(app, card) {
+    if let Some(remove) = removal_button(app, rows) {
+        rows.add(&app.bundle_path, &app.rights, app.entry_only, card);
         row.add(&remove);
     }
 
     // Details button (next from right)
     let btn_details = ui::IconButton::new(i18n::t("Details"));
     btn_details.set_dock(ui::DOCK_RIGHT);
-    btn_details.set_size(70, 28);
+    btn_details.set_size(86, 28);
     btn_details.set_margin(4, 10, 4, 10);
     let detail_name = app.name.clone();
     let detail_id = app.id.clone();
@@ -191,10 +217,12 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     name_lbl.set_margin(0, 6, 0, 0);
     info.add(&name_lbl);
 
-    let sub_text = if app.category.is_empty() {
+    let sub_text = if app.version.is_empty() {
+        String::from(i18n::t(&app.category))
+    } else if app.category.is_empty() {
         format!("v{}", app.version)
     } else {
-        format!("v{} — {}", app.version, app.category)
+        format!("v{} — {}", app.version, i18n::t(&app.category))
     };
     let sub_lbl = ui::Label::new(&sub_text);
     sub_lbl.set_dock(ui::DOCK_TOP);
@@ -222,7 +250,7 @@ fn open_details_window(
     let title = format!("{} — {}", i18n::t("App Details"), name);
     let hypervisor = capabilities.split(',').any(|cap| cap.trim() == "hypervisor");
     let print = capabilities.split(',').any(|cap| cap.trim() == "print");
-    let height = 450 + 40 * (u32::from(hypervisor) + u32::from(print));
+    let height = 512 + 40 * (u32::from(hypervisor) + u32::from(print));
     let win = ui::Window::new(&title, -1, -1, 400, height);
     let win_id = win.id();
 
@@ -240,9 +268,11 @@ fn open_details_window(
 
     build_detail_row(&info_card, i18n::t("Name"), name, true);
     build_detail_row(&info_card, i18n::t("ID"), app_id, false);
-    build_detail_row(&info_card, i18n::t("Version"), version, false);
+    if !version.is_empty() {
+        build_detail_row(&info_card, i18n::t("Version"), version, false);
+    }
     if !category.is_empty() {
-        build_detail_row(&info_card, i18n::t("Category"), category, false);
+        build_detail_row(&info_card, i18n::t("Category"), i18n::t(category), false);
     }
 
     root.add(&info_card);
@@ -370,14 +400,25 @@ fn build_detail_row(card: &ui::Card, label_text: &str, value_text: &str, first: 
 
 fn scan_apps() -> Vec<AppInfo> {
     let mut apps = Vec::new();
+    let mut packages = None;
     for bundle_path in icons::collect_app_bundles().into_iter().chain(icons::collect_personal_app_bundles()) {
         if let Some(mut info) = parse_app_bundle(&bundle_path) {
+            // Read apkg once per list, and only if a Windows shortcut exists.
+            // The removal worker still checks the current owner independently.
+            if info.entry_only {
+                let records = packages.get_or_insert_with(removal::package_records);
+                if let Some(db) = records {
+                    info.entry_only = ownership::owning_package(db, &bundle_path).is_none();
+                }
+            }
             info.rights = if bundle_path.starts_with("/Applications/") { info.id.clone() } else { bundle_path };
             apps.push(info);
         }
     }
 
-    // Sort by name
+    for app in &mut apps {
+        app.name = String::from(i18n::t(&app.name));
+    }
     apps.sort_unstable_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
     apps
 }
@@ -402,7 +443,7 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
     let mut name = String::new();
     let mut id = String::new();
-    let mut version = String::from("1.0");
+    let mut version = String::new();
     let mut category = String::new();
     let mut capabilities = String::new();
     let mut icon = String::new();
@@ -446,10 +487,12 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
         icon_path
     };
 
+    let entry_only = libopen::launcher::windows_launcher(&id, conf_str);
     Some(AppInfo {
+        entry_only,
         name,
         id,
-        version,
+        version: libopen::launcher::launcher_version(entry_only, conf_str, version),
         category,
         capabilities,
         icon_path: resolved_icon,
@@ -460,9 +503,63 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
 // ── Uninstall ───────────────────────────────────────────────────────────────
 
+fn removal_question(question: &str, name: &str, entry_only: bool) -> String {
+    // The confirmation question is one line. Keep the action visible even
+    // when the shortcut has a long name.
+    let title = i18n::tf(question, &[&name]);
+    if entry_only && ui::measure_text(&title, 0, 14).0 > 334 {
+        let mut name: String = name.chars().take(40).collect();
+        while !name.is_empty() && ui::measure_text(&i18n::tf(question, &[&format!("{}…", name)]), 0, 14).0 > 334 {
+            name.pop();
+        }
+        name.push('…');
+        return i18n::tf(question, &[&name]);
+    }
+    title
+}
+
+/// The program goes with its own uninstaller, which asks what else it wants to know.
+fn confirm_uninstaller(name: &str, bundle: &str, rows: rows::Rows) {
+    let bundle = String::from(bundle);
+    ui::MessageBox::confirm(
+        &removal_question("Uninstall \"{}\"?", name, true),
+        i18n::t("The uninstaller of this Windows program opens."),
+        i18n::t("Uninstall"),
+        move || {
+            let rows = rows.clone();
+            windows::uninstall(&bundle, move || rows.update(None));
+        },
+    );
+}
+
+/// Deletes the bundle. That of a Windows program without a known uninstaller
+/// only starts it, and nothing here may promise more.
+fn confirm_removal(name: &str, bundle: &str, entry_only: bool, rows: rows::Rows) {
+    let (action, question, effect) = if entry_only {
+        ("Remove from menu", "Remove \"{}\" from the menu?", "The Windows program itself stays installed.")
+    } else {
+        ("Uninstall", "Uninstall \"{}\"?", "The program is deleted. Your documents stay.")
+    };
+    let bundle = String::from(bundle);
+    ui::MessageBox::confirm(
+        &removal_question(question, name, entry_only),
+        i18n::t(effect),
+        i18n::t(action),
+        move || {
+            let (rows, removed) = (rows.clone(), bundle.clone());
+            removal::start(&bundle, entry_only, move |result| match result {
+                Ok(()) => rows.update(Some(&removed)),
+                Err(reason) => {
+                    ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
+                }
+            });
+        },
+    );
+}
+
 /// Programs of anyOS itself have no button: the next update would bring them
 /// back, and without some of them the desktop does not work.
-fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
+fn removal_button(app: &AppInfo, rows: &rows::Rows) -> Option<ui::IconButton> {
     if app.id.starts_with("com.anyos.") {
         return None;
     }
@@ -481,27 +578,18 @@ fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
     }
 
     let name = app.name.clone();
-    let id = app.rights.clone();
     let bundle = app.bundle_path.clone();
+    let entry_only = app.entry_only;
+    let rows = rows.clone();
     button.on_click(move |_| {
-        let (id, bundle) = (id.clone(), bundle.clone());
-        ui::MessageBox::confirm(
-            &i18n::tf("Uninstall \"{}\"?", &[&name]),
-            i18n::t("The program is deleted. Your documents stay."),
-            i18n::t("Uninstall"),
-            move || {
-                let id = id.clone();
-                removal::start(&bundle, move |result| match result {
-                    Ok(()) => {
-                        permissions::perm_delete(&id);
-                        card.remove();
-                    }
-                    Err(reason) => {
-                        ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(reason), None);
-                    }
-                });
-            },
-        );
+        if !entry_only {
+            return confirm_removal(&name, &bundle, false, rows.clone());
+        }
+        let (name, path, rows) = (name.clone(), bundle.clone(), rows.clone());
+        windows::uninstaller(&bundle, move |program| match program {
+            Some(program) => confirm_uninstaller(&program, &path, rows),
+            None => confirm_removal(&name, &path, true, rows),
+        });
     });
     Some(button)
 }

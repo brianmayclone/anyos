@@ -388,6 +388,23 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::network::rtl8139cp::probe(pci),
         specificity: 3,
     },
+    // ── Aquantia and Marvell AQtion, up to 10 Gbit/s ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1d6a,
+            devices: crate::drivers::network::aquantia::IDS,
+        },
+        factory: crate::drivers::network::aquantia::probe,
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1d6a,
+            devices: crate::drivers::network::aquantia::SECOND_IDS,
+        },
+        factory: crate::drivers::network::aquantia::probe,
+        specificity: 2,
+    },
     // ── Atheros and Killer wired network, on gaming boards ──
     PciDriverEntry {
         match_rule: PciMatch::Family {
@@ -395,6 +412,49 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
             devices: crate::drivers::network::atheros::IDS,
         },
         factory: crate::drivers::network::atheros::probe,
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1969,
+            devices: crate::drivers::network::atheros::EARLY_IDS,
+        },
+        factory: crate::drivers::network::atheros::probe,
+        specificity: 2,
+    },
+    // ── Broadcom wired network, in many notebooks and office computers ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x14E4,
+            devices: crate::drivers::network::broadcom::IDS,
+        },
+        factory: crate::drivers::network::broadcom::probe,
+        specificity: 2,
+    },
+    // ── NVIDIA nForce, part of the chipset until 2010 ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x10DE,
+            devices: crate::drivers::network::nforce::IDS,
+        },
+        factory: crate::drivers::network::nforce::probe,
+        specificity: 2,
+    },
+    // ── Marvell Yukon 2, on many boards and in many notebooks until 2011 ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x11AB,
+            devices: crate::drivers::network::yukon::IDS,
+        },
+        factory: crate::drivers::network::yukon::probe,
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1186,
+            devices: crate::drivers::network::yukon::DLINK_IDS,
+        },
+        factory: crate::drivers::network::yukon::probe,
         specificity: 2,
     },
     // ── Realtek network adapters, on most consumer boards ──

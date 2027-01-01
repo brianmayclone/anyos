@@ -23,10 +23,15 @@ API int CertFreeCertificateContext(const Context *);
 API int CryptQueryObject(U, const void *, U, U, U, U *, U *, U *, H *, H *, const void **);
 API int CertGetCertificateContextProperty(const Context *, U, void *, U *);
 API U CertGetNameStringW(const Context *, U, U, const void *, W *, U);
+API U CertGetNameStringA(const Context *, U, U, const void *, char *, U);
 API int CertVerifyTimeValidity(const U *, const void *);
 API const Oid *CryptFindOIDInfo(U, const void *, U);
 API int CryptDecodeObject(U, const char *, const B *, U, U, void *, U *);
+API int CryptDecodeObjectEx(U, const char *, const B *, U, U, const void *, void *, U *);
+API const Context *CertGetIssuerCertificateFromStore(H, const Context *, const Context *, U *);
+API void *LocalFree(void *);
 API const Context *CertFindCertificateInStore(H, U, U, U, const void *, const Context *);
+API int CertStrToNameA(U, const char *, U, void *, B *, U *, const char **);
 API int CertStrToNameW(U, const W *, U, void *, B *, U *, const W **);
 API int CryptFormatObject(U, U, U, void *, const char *, const B *, U, void *, U *);
 API U CertNameToStrW(U, const Blob *, U, W *, U);
@@ -115,6 +120,12 @@ void mainCRTStartup(void) {
     const Context *first = CertEnumCertificatesInStore(root, NULL), *copy = NULL, *member;
     CHECK(first && first->size < 8192);
     usages(first);
+    // Microsoft Root Certificate Authority 2011 by its SHA-1, exactly once
+    static B microsoft[] = {0x8f, 0x43, 0x28, 0x8a, 0xd2, 0x72, 0xf3, 0x10, 0x3b, 0x6f,
+                            0xb1, 0x42, 0x84, 0x85, 0xea, 0x30, 0x14, 0xc0, 0xbc, 0xfe};
+    const Blob sha1 = {sizeof microsoft, microsoft};
+    member = CertFindCertificateInStore(root, 1, 0, 0x10000, &sha1, NULL);
+    CHECK(member && member->size == 1521 && !CertFindCertificateInStore(root, 1, 0, 0x10000, &sha1, member));
     // Binary, PEM, the wrong kind and damaged data.
     Blob blob = {first->size, first->data};
     U encoding = 0, content = 0, format = 0, n;
@@ -152,6 +163,12 @@ void mainCRTStartup(void) {
     CHECK(CertGetNameStringW(copy, 4, 1, NULL, text + 128, 128) == n && same(text, text + 128, n * 2));
     CHECK(CertGetNameStringW(copy, 4, 0, NULL, text, 4) == 4 && !text[3]);
     CHECK(CertGetNameStringW(copy, 3, 0, "2.5.4.99", text, 256) == 1 && !text[0]);
+    char ansi[256];
+    U wide = CertGetNameStringW(copy, 4, 0, NULL, text, 256);
+    n = CertGetNameStringA(copy, 4, 0, NULL, NULL, 0);
+    CHECK(n >= wide && n < 256 && CertGetNameStringA(copy, 4, 0, NULL, ansi, 256) == n && !ansi[n - 1] && (W)ansi[0] == text[0]);
+    CHECK(CertGetNameStringA(copy, 4, 0, NULL, ansi, 4) == 4 && !ansi[3] && ansi[2]);
+    CHECK(CertGetNameStringA(copy, 3, 0, "2.5.4.99", ansi, 256) == 1 && !ansi[0]);
     // Identifiers.
     const Oid *o = CryptFindOIDInfo(1, "1.3.14.3.2.26", 0);
     CHECK(o && o->size == sizeof *o && o->value == 0x8004 && o->group == 1 && o->name[0] == 's');
@@ -182,6 +199,20 @@ void mainCRTStartup(void) {
     CHECK(CryptDecodeObject(1, (const char *)19, rsa, sizeof rsa, 0, buffer, &n) && n == 22 && v[2] == 0x31415352 && v[3] == 16 &&
           v[4] == 0x10001 && buffer[20] == 2 && buffer[21] == 0x81);
     CHECK(!CryptDecodeObject(1, (const char *)15, usage, sizeof usage, 0, NULL, &n) && GetLastError() == 0x80093103);
+    // The same into memory that the call allocates.
+    U *made = NULL;
+    CHECK(CryptDecodeObjectEx(0x10001, (const char *)15, ca, sizeof ca, 0x8000, NULL, &made, &n) && made && n == 12 && made[0] == 1 && made[2] == 3);
+    CHECK(!LocalFree(made));
+    CHECK(!CryptDecodeObjectEx(1, (const char *)15, usage, sizeof usage, 0x8000, NULL, &made, &n) && !made && GetLastError() == 0x80093103);
+    n = sizeof buffer;
+    CHECK(CryptDecodeObjectEx(1, "2.5.29.19", leaf, sizeof leaf, 0, NULL, buffer, &n) && !v[0] && !v[1]);
+    // A root has no issuer but itself. Without a revocation list that check stays open.
+    U wanted = 2;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 0x80092007 && !wanted);
+    wanted = 4;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && wanted == 0x10004);
+    wanted = 8;
+    CHECK(!CertGetIssuerCertificateFromStore(root, copy, NULL, &wanted) && GetLastError() == 87 && wanted == 8);
     // Stores that exist but are empty, and unknown ones.
     H my = CertOpenStore(10, 0x10001, 0, 0x1c204, L"My");
     CHECK(my && !CertEnumCertificatesInStore(my, NULL) && GetLastError() == 0x80092004 && CertCloseStore(my, 0));
@@ -244,6 +275,10 @@ void mainCRTStartup(void) {
     CHECK(CertStrToNameW(1, L"", 3, NULL, buffer, &n, NULL) && n == 2 && buffer[0] == 0x30 && !buffer[1]);
     static const W bad[] = L"CN=a, bad";
     CHECK(!CertStrToNameW(1, bad, 3, NULL, NULL, &n, &where) && GetLastError() == 0x80092023 && where == bad + 6);
+    static const char narrow[] = "CN=a, bad", *spot;
+    CHECK(!CertStrToNameA(1, narrow, 3, NULL, NULL, &n, &spot) && GetLastError() == 0x80092023 && spot == narrow + 6);
+    n = sizeof buffer;
+    CHECK(CertStrToNameA(1, "C=US", 3, NULL, buffer, &n, &spot) && !spot && n == 15 && buffer[13] == 'U');
     CHECK(!CertStrToNameW(1, L"CN=\"a", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092023);
     CHECK(!CertStrToNameW(1, L"C=Germany", 3, NULL, NULL, &n, NULL) && GetLastError() == 0x80092022);
     CHECK((member = CertFindCertificateInStore(root, 1, 0, 0, NULL, NULL)) && CertFreeCertificateContext(member));

@@ -6,17 +6,17 @@
 #include <stdint.h>
 #define API __declspec(dllimport)
 typedef uint16_t W;
-API void ExitProcess(unsigned);
-API void *LocalFree(void *);
-API long PathCchCanonicalizeEx(W *, size_t, const W *, unsigned);
-API long PathAllocCanonicalize(const W *, unsigned, W **);
-API long PathCchCombine(W *, size_t, const W *, const W *);
-API long PathCchAppend(W *, size_t, const W *);
-API long PathCchAppendEx(W *, size_t, const W *, unsigned);
-API long PathCchAddBackslash(W *, size_t);
-API int PathCchIsRoot(const W *);
-API long PathCchRemoveBackslash(W *, size_t);
-API long PathCchRemoveFileSpec(W *, size_t);
+API void __stdcall ExitProcess(unsigned);
+API void *__stdcall LocalFree(void *);
+API long __stdcall PathCchCanonicalizeEx(W *, size_t, const W *, unsigned);
+API long __stdcall PathAllocCanonicalize(const W *, unsigned, W **);
+API long __stdcall PathCchCombine(W *, size_t, const W *, const W *);
+API long __stdcall PathCchAppend(W *, size_t, const W *);
+API long __stdcall PathCchAppendEx(W *, size_t, const W *, unsigned);
+API long __stdcall PathCchAddBackslash(W *, size_t);
+API int __stdcall PathCchIsRoot(const W *);
+API long __stdcall PathCchRemoveBackslash(W *, size_t);
+API long __stdcall PathCchRemoveFileSpec(W *, size_t);
 enum { LONG_PATHS = 1, LONG_PROCESS = 2, KEEP_SEGMENTS = 8, EXTENDED = 16, SLASH = 32, SLASHES = 64 };
 #define INVALID (long)0x80070057
 #define CHECK(code, what) do { if (!(what)) ExitProcess(code); } while (0)
@@ -64,5 +64,14 @@ void mainCRTStartup(void) {
     CHECK(22, !PathCchRemoveBackslash(out, 260) && !PathCchRemoveFileSpec(out, 260) && same(out, L"C:\\a\\b"));
     CHECK(23, PathCchIsRoot(L"C:\\") && PathCchIsRoot(L"\\") && PathCchIsRoot(L"\\\\server\\share"));
     CHECK(24, !PathCchIsRoot(L"C:") && !PathCchIsRoot(L"C:\\a") && !PathCchIsRoot(L"") && !PathCchIsRoot(NULL));
+    // A relative directory is canonicalized before a child name is appended.
+    CHECK(25, !PathAllocCanonicalize(L"{bundle}\\", LONG_PATHS, &made) &&
+              same(made, L"{bundle}\\") && !LocalFree(made));
+    CHECK(26, is(L"{bundle}", LONG_PATHS, L"{bundle}") &&
+              is(L"one\\two\\..\\", 0, L"one\\") &&
+              is(L"C:\\one\\\\", SLASH, L"C:\\one\\"));
+    CHECK(27, is(L"folder/", 0, L"folder/") && is(L"folder/", SLASHES, L"folder\\"));
+    CHECK(28, PathCchCanonicalizeEx(out, 4, L"abc\\", 0) == (long)0x8007007a && !out[0]);
+    CHECK(29, !PathCchCanonicalizeEx(out, 5, L"abc\\", 0) && same(out, L"abc\\"));
     ExitProcess(0);
 }

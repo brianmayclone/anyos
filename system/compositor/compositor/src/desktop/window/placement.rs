@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::compositor::Rect;
 use crate::desktop::Desktop;
 use crate::desktop::resizing::self;
+use crate::desktop::snap_zones::{place, Zone};
 use crate::desktop::theme::*;
 use crate::desktop::window::{
     EVENT_RESIZE, EVENT_WINDOW_MAXIMIZED, EVENT_WINDOW_MOVED, WIN_FLAG_BORDERLESS,
@@ -81,35 +82,36 @@ impl Desktop {
                     self.push_event(win_id, [EVENT_WINDOW_MOVED, sx as u32, sy as u32, 0, 0]);
                 }
             } else {
-                let x = self.windows[idx].x;
-                let y = self.windows[idx].y;
-                let cw = self.windows[idx].content_width;
-                let ch = self.windows[idx].content_height;
-                // Half the screen is not the size to come back to.
-                if !self.windows[idx].snapped || self.windows[idx].saved_bounds.is_none() {
-                    self.windows[idx].saved_bounds = Some((x, y, cw, ch));
-                }
-                self.set_maximized(idx, true);
-
-                self.fit_maximized(idx);
-                // The corners change even if the size stays.
-                self.render_window(win_id);
+                let area = self.area_of(idx);
+                self.maximize_in(idx, area);
             }
         }
     }
 
+    /// Maximize a window that is not, on the screen with this work area.
+    pub(crate) fn maximize_in(&mut self, idx: usize, area: Rect) {
+        let win = &mut self.windows[idx];
+        let id = win.id;
+        // Half the screen is not the size to come back to.
+        if !win.snapped || win.saved_bounds.is_none() {
+            win.saved_bounds = Some((win.x, win.y, win.content_width, win.content_height));
+        }
+        self.set_maximized(idx, true);
+        self.fit_window_to_area(idx, area);
+        // The corners change even if the size stays.
+        self.render_window(id);
+    }
+
     /// Give a maximized window the work area of the output it is on.
     pub(crate) fn fit_maximized(&mut self, idx: usize) {
-        let (x, y, cw) = (self.windows[idx].x, self.windows[idx].y, self.windows[idx].content_width);
-        // Multi-monitor: maximize on the output under the window's
-        // titlebar centre (matching wlroots / Windows / macOS
-        // semantics). For pure single-output setups output_at()
-        // always returns the primary, so this collapses to the
-        // legacy 0,0,screen_width,screen_height path.
-        let titlebar_cx = x + (cw as i32 / 2);
-        let titlebar_cy = y;
-        let area = self.area_at(titlebar_cx, titlebar_cy);
+        let area = self.area_of(idx);
         self.fit_window_to_area(idx, area);
+    }
+
+    /// The work area of the output under the centre of the title bar.
+    fn area_of(&self, idx: usize) -> Rect {
+        let win = &self.windows[idx];
+        self.area_at(win.x + win.content_width as i32 / 2, win.y)
     }
 
     /// Room for windows on the screen that shows this point.
@@ -381,6 +383,7 @@ impl Desktop {
             }
         } else {
             // Restore: un-minimize all windows that have saved bounds
+            self.hidden_apps.clear();
             let ids: Vec<u32> = self
                 .windows
                 .iter()
@@ -399,13 +402,11 @@ impl Desktop {
         }
     }
 
-    /// Snap a window to the left or right half of the screen.
-    /// `edge`: 0 = left, 1 = right, 2 = top (full width top half), 3 = bottom (full width bottom half).
-    /// Windows of a fixed size stay where they were dropped.
-    pub(crate) fn snap_window_to_half(&mut self, win_id: u32, edge: u32) {
+    /// Give a window a part of the work area of the screen it is on or was
+    /// dropped on. Windows of a fixed size stay where they are.
+    pub(crate) fn snap_window(&mut self, win_id: u32, zone: Zone) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id && w.is_resizable()) {
-            let area = self.work_area();
-            let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
+            let part = place(self.area_at(self.mouse_x, self.mouse_y), zone);
 
             // Save original bounds for restore
             let placed = self.windows[idx].maximized || self.windows[idx].snapped;
@@ -418,25 +419,8 @@ impl Desktop {
                 ));
             }
 
-            let borderless = self.windows[idx].is_borderless();
-            let tb = if borderless { 0 } else { title_bar_height() };
-
-            let (wx, wy, cw, ch) = match edge {
-                0 => (area_x, area_y, area_w / 2, area_h.saturating_sub(tb)), // left
-                1 => (
-                    area_x + (area_w / 2) as i32,
-                    area_y,
-                    area_w / 2,
-                    area_h.saturating_sub(tb),
-                ), // right
-                2 => (area_x, area_y, area_w, (area_h / 2).saturating_sub(tb)), // top
-                _ => (
-                    area_x,
-                    area_y + (area_h / 2) as i32,
-                    area_w,
-                    (area_h / 2).saturating_sub(tb),
-                ), // bottom
-            };
+            let bar = if self.windows[idx].is_borderless() { 0 } else { title_bar_height() };
+            let (wx, wy, cw, ch) = (part.x, part.y, part.width, part.height.saturating_sub(bar).max(1));
 
             self.windows[idx].x = wx;
             self.windows[idx].y = wy;

@@ -15,6 +15,8 @@ mod login;
 mod raster;
 #[path = "../system/compositor/settings/src/page_update/protocol.rs"]
 mod update;
+#[path = "../system/compositor/settings/src/page_update/activity.rs"]
+mod update_activity;
 #[path = "../system/compositor/dock/src/artwork.rs"]
 mod artwork;
 #[path = "../system/compositor/dock/src/identity.rs"]

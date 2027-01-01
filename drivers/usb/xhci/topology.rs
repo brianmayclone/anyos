@@ -67,6 +67,8 @@ pub(super) enum RootPort {
     Empty,
     Pending(u8),
     Bound,
+    /// Bound before the controller was started anew, which knows no device yet
+    Stale,
 }
 
 impl RootPort {
@@ -78,7 +80,9 @@ impl RootPort {
         changed: bool,
         enabled: bool,
     ) -> (bool, bool) {
-        let bound = matches!(self, Self::Bound);
+        let bound = matches!(self, Self::Bound | Self::Stale);
+        // The port may look as if nothing had happened.
+        let changed = changed || matches!(self, Self::Stale);
         if !connected {
             *self = Self::Empty;
             return (bound, false);
@@ -99,6 +103,11 @@ impl RootPort {
             return (bound, matches!(*attempts, 1..=3 | 10 | 20 | 40));
         }
         (bound, false)
+    }
+
+    /// The controller was started anew. Its devices have to be set up again.
+    pub fn restarted(&mut self) {
+        *self = if matches!(self, Self::Bound | Self::Stale) { Self::Stale } else { Self::Empty };
     }
 
     /// Once all attempts are used up
@@ -140,4 +149,23 @@ fn debounce_retry_and_replacement() {
     assert_eq!(p.scan(false, true, false, true), (false, true));
     p = RootPort::Bound;
     assert_eq!(p.scan(false, true, false, false), (true, false));
+}
+
+#[test]
+fn devices_come_back_after_a_restart_even_on_quiet_ports() {
+    let mut p = RootPort::Bound;
+    p.restarted();
+    p.restarted();
+    assert_eq!(p.scan(false, true, false, true), (true, false));
+    assert_eq!(p.scan(false, true, false, true), (false, true));
+    // One that is gone is removed as well.
+    p = RootPort::Bound;
+    p.restarted();
+    assert_eq!(p.scan(false, false, false, false), (true, false));
+    assert_eq!(p.scan(false, false, false, false), (false, false));
+    // One that was given up gets new attempts.
+    p = RootPort::Pending(40);
+    p.restarted();
+    assert_eq!(p.scan(false, true, false, true), (false, false));
+    assert_eq!(p.scan(false, true, false, true), (false, true));
 }

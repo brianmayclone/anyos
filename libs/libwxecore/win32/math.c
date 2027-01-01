@@ -292,6 +292,10 @@ CRT short _dclass(double x) {
     return magnitude == INF ? 1 : 2;
 }
 CRT short _dtest(const double *x) { return _dclass(*x); }
+#ifdef _M_IX86
+// Microsoft long double uses the same binary64 representation as double.
+CRT short _ldtest(const double *x) { return _dtest(x); }
+#endif
 CRT short _fdclass(float x) {
     u32 magnitude = (Single){.x = x}.bits & 0x7fffffffu;
     if (magnitude < 0x00800000u)

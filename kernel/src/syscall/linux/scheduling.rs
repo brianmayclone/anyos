@@ -79,6 +79,37 @@ fn attributes(pid: i32) -> Result<(u32, i32), u64> {
     Ok((if batch { BATCH } else { OTHER } as u32, nice(priority)))
 }
 
+/// The native scheduler considers rotating runnable threads every timer tick.
+/// This reports the nominal interval even for OTHER and BATCH.
+pub(super) fn interval(pid: i32, dest: u64, time32: bool) -> u64 {
+    if let Err(error) = attributes(pid) {
+        return error;
+    }
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let ns = 1_000_000_000u64.div_ceil(hz);
+    let mut bytes = [0u8; 16];
+    let width = if time32 { 4 } else { 8 };
+    bytes[..width].copy_from_slice(&(ns / 1_000_000_000).to_ne_bytes()[..width]);
+    bytes[width..2 * width].copy_from_slice(&(ns % 1_000_000_000).to_ne_bytes()[..width]);
+    if handlers::helpers::copy_to_user_bytes(dest, &bytes[..2 * width], 16) {
+        0
+    } else {
+        linux_err(EFAULT)
+    }
+}
+
+/// LXE has no per-thread I/O priority override. A live Linux task therefore
+/// reports IOPRIO_CLASS_NONE with data zero, independent of CPU nice values.
+pub(super) fn ioprio_get(which: i32, who: i32) -> u64 {
+    match which {
+        1 if who < 0 => linux_err(ESRCH),
+        1 => attributes(who).map_or_else(|error| error, |_| 0),
+        // Process groups and users require aggregation across tasks.
+        2 | 3 => linux_err(ENOSYS),
+        _ => linux_err(EINVAL),
+    }
+}
+
 /// The raw call returns 1 to 40, as a value below 0 would be an error.
 pub(super) fn getpriority(which: u64, who: i32) -> u64 {
     match which {

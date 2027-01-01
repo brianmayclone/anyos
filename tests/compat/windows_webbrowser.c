@@ -32,6 +32,19 @@ API U SafeArrayDestroy(void *);
 #define CALL(o, slot, ...) ((U (*)(void *, ##__VA_ARGS__))(*(void ***)(o))[slot])
 
 static int seen[64], count, references = 1;
+static enum { REPORT, CANCEL, REPLACE } on_error;
+static int equal_url(const W *url, const W *expected) {
+    U n = SysStringLen(url);
+    for (U i = 0; i < n; ++i)
+        if (!expected[i] || url[i] != expected[i]) return 0;
+    return !expected[n];
+}
+static int event_url(const Variant *ref, const W *expected) {
+    if (ref->type != 0x400c || !ref->p) return 0; // VT_BYREF | VT_VARIANT
+    const Variant *value = ref->p;
+    if (value->type != 8 || !value->p) return 0;
+    return equal_url(value->p, expected);
+}
 static const U events2[4] = {0x34a715a0, 0x11d06587, 0x20004a92, 0x4dacc7af};
 static U sink_query(void *o, const U *id, void **out) {
     static const U unknown[4] = {0, 0, 0xc0, 0x46000000}, dispatch[4] = {0x20400, 0, 0xc0, 0x46000000};
@@ -53,9 +66,23 @@ static U sink_names(void *o, const void *id, W **names, U n, U locale, int *ids)
     return (void)o, (void)id, (void)names, (void)n, (void)locale, (void)ids, 0x80004001;
 }
 static U sink_invoke(void *o, int id, const void *none, U locale, W flags, Params *p, Variant *result, void *error, U *arg) {
-    (void)o, (void)none, (void)locale, (void)flags, (void)p, (void)result, (void)error, (void)arg;
+    (void)o, (void)none, (void)locale, (void)flags, (void)result, (void)error, (void)arg;
     // The main events of a navigation, not status texts and button states.
     if ((id == 250 || id == 252 || id == 259 || id == 271) && count < 64) seen[count++] = id;
+    if (id == 271 && on_error != REPORT) {
+        if (!p || p->count != 5 || !p->args || p->args[0].type != 0x400b || !p->args[0].p ||
+            !event_url(&p->args[3], L"wxe-unknown:page") || p->args[4].type != 9 || !p->args[4].p) ExitProcess(27);
+        *(int16_t *)p->args[0].p = -1; // Cancel is VT_BYREF | VT_BOOL.
+        if (on_error == REPLACE) {
+            void *browser = p->args[4].p;
+            W *blank = SysAllocString(L"about:blank");
+            if (!blank || CALL(browser, 11, W *, void *, void *, void *, void *)(browser, blank, 0, 0, 0, 0))
+                ExitProcess(28);
+            SysFreeString(blank);
+        }
+    }
+    if (on_error == REPLACE && (id == 252 || id == 259) &&
+        (!p || p->count != 2 || !p->args || !event_url(&p->args[0], L"about:blank"))) ExitProcess(29);
     return 0;
 }
 static void *const table[] = {sink_query, sink_retain, sink_release, sink_count, sink_type, sink_names, sink_invoke};
@@ -90,7 +117,7 @@ void CDECL mainCRTStartup(void) {
     if (!wait_for(259)) ExitProcess(5);
     if (count != 3 || seen[0] != 250 || seen[1] != 252) ExitProcess(6);
     if (CALL(b, 56, int *)(b, &state) || state != 4) ExitProcess(7);
-    if (CALL(b, 30, W **)(b, &text) || SysStringLen(text) != 11 || text[6] != 'b') ExitProcess(8);
+    if (CALL(b, 30, W **)(b, &text) || !equal_url(text, L"about:blank")) ExitProcess(8);
     SysFreeString(text);
     SysFreeString(address);
 
@@ -113,9 +140,39 @@ void CDECL mainCRTStartup(void) {
     SafeArrayDestroy(values);
     CALL(document, 2)(document);
 
+    // Cancelling the error keeps the existing blank document and its markup.
+    address = SysAllocString(L"wxe-unknown:page");
+    int16_t busy = -1;
+    void *kept = 0;
+    count = 0;
+    on_error = CANCEL;
+    if (CALL(b, 11, W *, void *, void *, void *, void *)(b, address, 0, 0, 0, 0) ||
+        !wait_for(271) || count != 2 || seen[0] != 250) ExitProcess(30);
+    if (CALL(b, 31, int16_t *)(b, &busy) || busy || CALL(b, 18, void **)(b, &kept) || kept != page) ExitProcess(31);
+    CALL(kept, 2)(kept);
+    if (CALL(b, 29, W **)(b, &text) || SysStringLen(text) != 4 || text[0] != 'W') ExitProcess(32);
+    SysFreeString(text);
+
+    if (CALL(b, 30, W **)(b, &text) || !equal_url(text, L"about:blank")) ExitProcess(35);
+    SysFreeString(text);
+    if (!CALL(b, 7)(b)) ExitProcess(36); // no failed entry behind the current page
+
+    // Re-enter Navigate from NavigateError. Only the replacement can complete.
+    count = 0;
+    on_error = REPLACE;
+    if (CALL(b, 11, W *, void *, void *, void *, void *)(b, address, 0, 0, 0, 0) ||
+        !wait_for(259) || count != 5 || seen[0] != 250 || seen[1] != 271 ||
+        seen[2] != 250 || seen[3] != 252 || seen[4] != 259) ExitProcess(33);
+    busy = -1;
+    if (CALL(b, 31, int16_t *)(b, &busy) || busy) ExitProcess(34);
+
+    count = 0;
+    if (CALL(b, 7)(b) || !wait_for(259) || count != 3 || seen[1] != 252) ExitProcess(37);
+    if (!CALL(b, 7)(b)) ExitProcess(38);
+
     // An address without a handler is reported, it does not fail the caller.
     count = 0;
-    address = SysAllocString(L"wxe-unknown:page");
+    on_error = REPORT;
     if (CALL(b, 11, W *, void *, void *, void *, void *)(b, address, 0, 0, 0, 0)) ExitProcess(9);
     int failed = 0;
     if (!wait_for(259) && !wait_for(271)) ExitProcess(10);

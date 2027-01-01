@@ -5,7 +5,18 @@
 //! driver callbacks arrive on the worker.
 #[path = "../iwl_wifi/softmac.rs"]
 mod softmac;
+mod binding;
+mod cache;
+mod events;
+mod recovery;
+use events::LOST;
+mod scan;
+mod slot;
 mod startup;
+mod transition;
+mod tx;
+use tx::send;
+use transition::Step;
 use startup::{policy, Startup};
 
 use super::dma_domain::Remappers;
@@ -28,6 +39,12 @@ use zeroize::Zeroizing;
 
 const DMA_BYTES: usize = 8 << 20;
 const QUEUE: usize = 256;
+
+/// There is a built-in driver for this adapter, even if it waits for a choice.
+pub fn recognized(p: &pci::PciDevice) -> bool {
+    policy(p.vendor_id, p.device_id) != Startup::Disabled
+}
+
 /// Frames handed to the radio and not yet reported back.
 const IN_FLIGHT: u32 = 64;
 /// Consecutive unacknowledged frames, each already retried by the radio.
@@ -87,6 +104,7 @@ struct Join {
 }
 struct Control {
     scan: Option<u64>,
+    scan_cancelled: bool,
     join: Option<Join>,
     /// Generation that owns the station until it is cancelled or ends.
     active: Option<u64>,
@@ -101,6 +119,7 @@ static RADIO: Adapter = Adapter(Spinlock::new(Control {
     join: None,
     active: None,
     enabled: true,
+    scan_cancelled: false,
     online: false,
     rx: VecDeque::new(),
     tx: VecDeque::new(),
@@ -109,14 +128,20 @@ static RADIO: Adapter = Adapter(Spinlock::new(Control {
 impl wifi::Radio for Adapter {
     fn scan(&self, id: u64) -> bool {
         let mut q = self.0.lock();
-        if q.scan.is_some() || q.active.is_some() {
+        if !q.enabled || q.scan.is_some() || q.active.is_some() || !events::accepting() {
             return false;
         }
-        q.scan = Some(id);
+        q.queue_scan(id);
         true
     }
     fn supports(&self, security: WifiSecurity) -> bool {
-        matches!(security, WifiSecurity::Open | WifiSecurity::Wpa2Personal)
+        matches!(
+            security,
+            WifiSecurity::Open
+                | WifiSecurity::Wpa2Personal
+                | WifiSecurity::Transition
+                | WifiSecurity::Wpa3Personal
+        )
     }
     fn join(&self, id: u64, bss: &wifi::BssInfo, credential: &[u8]) -> bool {
         if !bss.security.accepts(credential)
@@ -126,7 +151,7 @@ impl wifi::Radio for Adapter {
             return false;
         }
         let mut q = self.0.lock();
-        if !q.enabled || q.scan.is_some() || q.active.is_some() {
+        if !q.enabled || q.scan.is_some() || q.active.is_some() || !events::accepting() {
             return false;
         }
         q.active = Some(id);
@@ -190,7 +215,7 @@ impl network::NetworkDriver for Card {
     }
     fn set_enabled(&mut self, on: bool) {
         let mut q = RADIO.0.lock();
-        q.enabled = on;
+        q.set_scan_enabled(on);
         if !on {
             q.online = false;
             q.active = None;
@@ -207,7 +232,6 @@ struct Frame {
 /// Filled and drained on the worker only. The lock keeps it safe to share.
 static FRAMES: Spinlock<VecDeque<Frame>> = Spinlock::new(VecDeque::new());
 static SCANNED: AtomicBool = AtomicBool::new(false);
-static LOST: AtomicBool = AtomicBool::new(false);
 static PENDING: AtomicU32 = AtomicU32::new(0);
 static FAILED: AtomicU32 = AtomicU32::new(0);
 static LOCATION: Spinlock<Option<pci::PciDevice>> = Spinlock::new(None);
@@ -352,20 +376,6 @@ unsafe extern "C" fn host_frame(p: *const u8, n: u32, mhz: u16, dbm: i8, _decryp
 extern "C" fn host_scan_done(_aborted: bool) {
     SCANNED.store(true, Ordering::Release);
 }
-#[no_mangle]
-extern "C" fn host_sent(_cookie: u32, acknowledged: bool) {
-    let _ = PENDING.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1));
-    if acknowledged {
-        FAILED.store(0, Ordering::Release);
-    } else {
-        FAILED.fetch_add(1, Ordering::AcqRel);
-    }
-}
-#[no_mangle]
-extern "C" fn host_link_lost() {
-    LOST.store(true, Ordering::Release);
-}
-
 // ---- adapter setup -------------------------------------------------------
 fn describe(p: &pci::PciDevice) -> Device {
     let [vendor, device] = p.subsystem.unwrap_or([0; 2]);
@@ -443,11 +453,13 @@ struct Area {
 impl Area {
     fn allocate() -> Option<Self> {
         let pages = DMA_BYTES / FRAME_SIZE;
-        let base = physical::alloc_contiguous_with(pages, physical::FrameAllocPolicy::Any)?;
+        // The adapters form 32-bit addresses.
+        let base = physical::alloc_contiguous_below_4g(pages)?;
         let last = PhysAddr::new(base.as_u64() + DMA_BYTES as u64 - 1);
         let ptr = physmap::phys_to_virt(last).and_then(|_| physmap::phys_to_virt(base));
+        // Dropping an unsuitable area gives its memory back.
         let area = Self { base, ptr: ptr.unwrap_or(core::ptr::null_mut()) };
-        if area.ptr.is_null() {
+        if area.ptr.is_null() || last.as_u64() > u64::from(u32::MAX) {
             return None;
         }
         unsafe { area.ptr.write_bytes(0, DMA_BYTES) };
@@ -494,51 +506,31 @@ pub(crate) fn inspect_installed(acpi: Option<&AcpiInfo>) {
         return;
     }
     let units = Remappers::new(acpi).map(Remappers::into_owned);
-    start_on(device, name, units);
+    binding::start(device, name, units);
 }
 /// The built-in driver was started for this device.
 pub(crate) fn uses(p: &pci::PciDevice) -> bool {
-    LOCATION.lock().as_ref().is_some_and(|l| {
-        (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
-    })
+    LOCATION.lock().as_ref().is_some_and(|l| same_device(l, p))
 }
+
+fn same_device(l: &pci::PciDevice, p: &pci::PciDevice) -> bool {
+    (l.bus, l.device, l.function) == (p.bus, p.device, p.function)
+}
+/// It has the radio under control, connected or not.
+pub(crate) fn runs(p: &pci::PciDevice) -> bool {
+    uses(p) && RUNS.load(Ordering::Acquire)
+}
+static RUNS: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
-/// End the built-in driver so that another one can have the device.
-pub(crate) fn stop(p: &pci::PciDevice) -> bool {
-    if !uses(p) {
-        return true;
-    }
-    STOP.store(true, Ordering::Release);
-    for _ in 0..150 {
-        if !uses(p) {
-            break;
-        }
-        pause(100);
-    }
-    STOP.store(false, Ordering::Release);
-    !uses(p)
-}
-/// Device to serve again after a sleep without power
-static RESTING: Spinlock<Option<pci::PciDevice>> = Spinlock::new(None);
-pub(crate) fn rest() {
-    let device = LOCATION.lock().clone();
-    if let Some(p) = device {
-        stop(&p);
-        *RESTING.lock() = Some(p);
-    }
-}
+pub(crate) use binding::stop;
+type SleepState = (pci::PciDevice, Remappers<'static>);
+static RESTING: Spinlock<Option<SleepState>> = Spinlock::new(None);
+pub(crate) use binding::{rest, wake};
 pub(crate) fn serves(at: (u8, u8, u8)) -> bool {
     LOCATION.lock().as_ref().is_some_and(|p| (p.bus, p.device, p.function) == at)
 }
 pub(crate) fn rested() -> bool {
     LOCATION.lock().is_none()
-}
-pub(crate) fn wake() {
-    let device = RESTING.lock().take();
-    if let Some(p) = device.filter(|_| rested()) {
-        let units = UNITS.lock().clone();
-        resume(&p, units);
-    }
 }
 /// Serve the device after a Windows driver gave it up.
 pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>) -> bool {
@@ -547,23 +539,7 @@ pub(crate) fn resume(device: &pci::PciDevice, units: Option<Remappers<'static>>)
     if name.is_null() {
         return false;
     }
-    start_on(device.clone(), unsafe { CStr::from_ptr(name) }, units);
-    true
-}
-fn start_on(device: pci::PciDevice, name: &'static CStr, units: Option<Remappers<'static>>) {
-    *STATUS.lock() = (name.to_str().unwrap_or("WLAN"), "starting");
-    let Some(units) = units else {
-        return status("DMA topology unavailable");
-    };
-    *UNITS.lock() = Some(units);
-    *LOCATION.lock() = Some(device.clone());
-    hal::register_pci_binding(
-        alloc::boxed::Box::new(Bound(name.to_str().unwrap_or("WLAN"))),
-        device,
-    );
-    if scheduler::spawn_worker(worker, 50, "wlan") == 0 {
-        status("worker allocation failed");
-    }
+    binding::start(device.clone(), unsafe { CStr::from_ptr(name) }, units)
 }
 
 /// Shows which driver serves the device.
@@ -595,54 +571,18 @@ extern "C" fn worker() {
         return;
     };
     scheduler::affinity::avoid_first_cpu();
-    let mut faults = 0;
-    loop {
-        let started = microseconds();
-        let why = session(&units);
-        status(why);
-        crate::serial_println!("WLAN: {}", why);
-        if microseconds().wrapping_sub(started) > 60_000_000 {
-            faults = 0;
-        }
-        faults += 1;
-        if STOP.load(Ordering::Acquire) || matches!(why, FINAL | "firmware missing") {
-            break;
-        }
-        // The device may hang since an earlier system or driver.
-        let device = LOCATION.lock().clone();
-        let reset = device.is_some_and(|p| pci::reset(&p, pause));
-        crate::serial_println!("WLAN: adapter {}", if reset { "was reset" } else { "has no reset" });
-        if faults > 3 {
-            status("adapter does not work");
-            break;
-        }
-        // Longer pauses each time, up to a minute
-        for _ in 0..[1, 10, 60][faults.min(3) as usize - 1] * 10 {
-            if STOP.load(Ordering::Acquire) {
-                break;
-            }
-            pause(100);
-        }
-    }
+    recovery::run(&units);
+    slot::handover();
     // The registers belong to the next driver.
     *REGISTERS.lock() = None;
-    let device = LOCATION.lock().take();
-    if let Some(device) = device {
-        hal::unregister_pci_binding(&device);
-    }
+    binding::release();
     scheduler::exit_current(0);
 }
 const FINAL: &str = "device cannot be stopped, DMA memory kept";
 
 /// One driver life from a cold start to a clean stop.
-fn session(units: &Remappers<'_>) -> &'static str {
+fn session() -> &'static str {
     let Some(p) = LOCATION.lock().clone() else { return "device missing" };
-    if !units.idle() {
-        return "DMA remapping is active";
-    }
-    if wifi::available() {
-        return "another radio is in use";
-    }
     if !power_on(&p) || !command(&p, false) {
         return "device does not leave its sleep state";
     }
@@ -652,6 +592,7 @@ fn session(units: &Remappers<'_>) -> &'static str {
     }
     let mut mac = [0; 6];
     unsafe { wlan_memory(area.ptr, area.base.as_u64(), DMA_BYTES) };
+    events::reset();
     let result = unsafe { wlan_open(&describe(&p), core::ptr::null(), mac.as_mut_ptr()) };
     let why = match result {
         0 => {
@@ -676,26 +617,25 @@ fn session(units: &Remappers<'_>) -> &'static str {
 }
 
 fn serve(mac: [u8; 6]) -> &'static str {
-    LOST.store(false, Ordering::Release);
     if !wifi::attach(&RADIO) {
         return "another radio is in use";
     }
+    RUNS.store(true, Ordering::Release);
     status("ready");
     crate::serial_println!("WLAN: ready");
     // Latest beacon of each network from the last scan.
     let mut heard: Vec<Frame> = Vec::new();
     let why = loop {
-        unsafe { wlan_poll() };
-        if LOST.swap(false, Ordering::AcqRel) {
-            break "driver requested a restart";
+        if let Err(why) = events::poll() {
+            break why;
         }
         if STOP.load(Ordering::Acquire) {
             break "stopped";
         }
         FRAMES.lock().clear();
-        let (scan, join) = {
+        let (scan, join, enabled) = {
             let mut q = RADIO.0.lock();
-            (q.scan, q.join.take())
+            (q.scan, q.join.take(), q.enabled)
         };
         if let Some(join) = join {
             let id = join.id;
@@ -707,7 +647,7 @@ fn serve(mac: [u8; 6]) -> &'static str {
                 break why;
             }
         } else if let Some(id) = scan {
-            let done = sweep(id, &mut heard);
+            let done = scan::sweep(id, &mut heard);
             {
                 let mut q = RADIO.0.lock();
                 if q.scan == Some(id) {
@@ -719,9 +659,14 @@ fn serve(mac: [u8; 6]) -> &'static str {
                 break "scan failed";
             }
         } else {
+            // Network settings take the interface lock before RADIO.
+            if !enabled {
+                slot::restore_disabled(mac);
+            }
             pause(10);
         }
     };
+    RUNS.store(false, Ordering::Release);
     wifi::detach(&RADIO);
     let mut q = RADIO.0.lock();
     q.scan = None;
@@ -731,51 +676,14 @@ fn serve(mac: [u8; 6]) -> &'static str {
     why
 }
 
-fn sweep(id: u64, heard: &mut Vec<Frame>) -> bool {
-    SCANNED.store(false, Ordering::Release);
-    heard.clear();
-    if unsafe { wlan_scan() } != 0 {
-        return false;
-    }
-    let start = microseconds();
-    let mut stopped = false;
-    while !SCANNED.load(Ordering::Acquire) {
-        unsafe { wlan_poll() };
-        collect(id, heard);
-        let late = microseconds().wrapping_sub(start);
-        if !stopped && (late > 8_000_000 || RADIO.0.lock().scan != Some(id)) {
-            stopped = true;
-            unsafe { wlan_scan_cancel() };
-        }
-        if late > 10_000_000 {
-            return false;
-        }
-        pause(2);
-    }
-    collect(id, heard);
-    true
-}
 fn collect(id: u64, heard: &mut Vec<Frame>) {
     loop {
         let Some(f) = FRAMES.lock().pop_front() else { return };
         if f.mpdu.len() < 36 || !matches!(f.mpdu[0], 0x80 | 0x50) {
             continue;
         }
-        let Some(channel) = channel(f.mhz) else { continue };
-        wifi::report_bss(id, &f.mpdu, f.dbm, channel);
-        match heard.iter().position(|h| h.mpdu[16..22] == f.mpdu[16..22]) {
-            Some(i) => heard[i] = f,
-            None if heard.len() < SCAN_LIMIT => heard.push(f),
-            None => {}
-        }
-    }
-}
-fn channel(mhz: u16) -> Option<u8> {
-    match mhz {
-        2484 => Some(14),
-        2412..=2472 => Some(((mhz - 2407) / 5) as u8),
-        5180..=5885 => Some(((mhz - 5000) / 5) as u8),
-        _ => None,
+        let Some(channel) = cache::channel(f.mhz) else { continue };
+        cache::remember(id, heard, f, channel);
     }
 }
 
@@ -815,7 +723,7 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
     let Join { id, bss, credential } = join;
     let name = &bss.ssid[..bss.ssid_len];
     let Some(beacon) = heard.iter().find(|h| {
-        h.mpdu[16..22] == bss.bssid && channel(h.mhz) == Some(bss.channel)
+        h.mpdu[16..22] == bss.bssid && cache::channel(h.mhz) == Some(bss.channel)
     }) else {
         return Ok("selected network is no longer known");
     };
@@ -836,14 +744,16 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
         rates: all,
     };
     target.ssid[..name.len()].copy_from_slice(name);
+    // Retry removal if the last disconnect ran out of time under RX load.
+    slot::release();
     if !network::try_register_wifi(Box::new(Card(mac))) {
         return Ok("data slot occupied");
     }
-    LOST.store(false, Ordering::Release);
-    FAILED.store(0, Ordering::Release);
-    PENDING.store(0, Ordering::Release);
-    if unsafe { wlan_join(&target) } != 0 {
-        return Ok("channel or network not permitted");
+    tx::begin();
+    match transition::join(id, &target) {
+        Step::Accepted => {}
+        Step::Refused => return Ok("channel or network not permitted"),
+        Step::Cancelled => return Ok("disconnected"),
     }
     let now = || microseconds() / 1000;
     let Some(mut station) =
@@ -855,11 +765,14 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
     let start = now();
     let mut online = false;
     let end = loop {
-        unsafe { wlan_poll() };
+        let lost = match events::poll() {
+            Ok(lost) => lost,
+            Err(why) => break Err(why),
+        };
         if RADIO.0.lock().active != Some(id) {
             break Ok("disconnected");
         }
-        if LOST.swap(false, Ordering::AcqRel) || STOP.load(Ordering::Acquire) {
+        if lost || STOP.load(Ordering::Acquire) {
             break Ok("access point is gone");
         }
         if !online && now() - start > 15_000 {
@@ -899,37 +812,32 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
             // Like a receive interrupt of a wired card. No lock is held.
             crate::net::poll_rx();
         }
-        let mut refused = false;
+        let mut step = Step::Accepted;
         while let Some(event) = station.next() {
             busy = true;
-            refused |= match event {
-                Event::Associate(frame) => !send(&frame),
-                Event::Associated(aid) => {
-                    let failed = unsafe { wlan_associated(aid) } != 0;
-                    wifi::associated(id, bss.bssid);
-                    failed
-                }
-                _ => false,
+            step = match event {
+                Event::Associate(frame) => transition::request(id, &frame),
+                Event::Associated(aid) => transition::associate(id, bss.bssid, aid),
+                _ => Step::Accepted,
             };
-        }
-        if refused {
-            break Err("driver refused a station step");
-        }
-        if !online && station.ready() {
-            {
-                let mut q = RADIO.0.lock();
-                if q.active != Some(id) {
-                    break Ok("disconnected");
-                }
-                q.online = true;
+            if step != Step::Accepted {
+                break;
             }
-            if unsafe { wlan_authorized() } != 0 {
-                break Err("driver refused a station step");
-            }
-            let limit = now() + 500;
-            while !network::select_wifi_primary(true) && now() < limit {
-                unsafe { wlan_poll() };
-                pause(1);
+        }
+        let ready = step == Step::Accepted && !online && station.ready();
+        if ready {
+            step = transition::authorize(id);
+        }
+        match step {
+            Step::Cancelled => break Ok("disconnected"),
+            Step::Refused => break Err("driver refused a station step"),
+            Step::Accepted => {}
+        }
+        if ready {
+            match transition::select(id) {
+                Step::Accepted => {}
+                Step::Cancelled => break Ok("disconnected"),
+                Step::Refused => break Ok("network interface busy"),
             }
             wifi::port_authorized(id, bss.bssid, bss.security);
             if !wifi::is_connected() {
@@ -938,11 +846,12 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
             status("connected");
             online = true;
         }
-        while online && PENDING.load(Ordering::Acquire) < IN_FLIGHT {
-            let Some(packet) = RADIO.0.lock().tx.pop_front() else { break };
-            busy = true;
-            if let Some(frame) = station.transmit(&packet) {
-                send(&frame);
+        if online {
+            while let Some(packet) = tx::next(id) {
+                busy = true;
+                if let Some(frame) = station.transmit(&packet) {
+                    send(&frame);
+                }
             }
         }
         if !busy {
@@ -955,15 +864,6 @@ fn connect(join: Join, mac: [u8; 6], heard: &[Frame]) -> Result<&'static str, &'
     }
     end
 }
-fn send(mpdu: &[u8]) -> bool {
-    PENDING.fetch_add(1, Ordering::AcqRel);
-    let ok = unsafe { wlan_send(mpdu.as_ptr(), mpdu.len() as u32, 1) } == 0;
-    if !ok {
-        host_sent(1, false);
-    }
-    ok
-}
-
 /// Return the interface to the system after any end of a connection.
 fn finish(id: u64) {
     unsafe { wlan_leave() };
@@ -975,14 +875,7 @@ fn finish(id: u64) {
         }
     }
     wifi::link_down(id);
-    let limit = microseconds() + 500_000;
-    while crate::net::physical_wifi()
-        && !network::select_wifi_primary(false)
-        && microseconds() < limit
-    {
-        pause(1);
-    }
-    network::unregister_wifi(NAME);
+    slot::release();
     let mut q = RADIO.0.lock();
     q.rx.clear();
     q.tx.clear();

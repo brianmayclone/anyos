@@ -50,7 +50,10 @@ pub(super) fn apply_loaded(
         if page & 0xfff != 0
             || page >= image_size
             || size < 8
-            || size % 4 != 0
+            // Some AMD64 linkers omit the trailing ABSOLUTE padding word.
+            // Headers are read as bytes, so a complete WORD is sufficient.
+            || size % 2 != 0
+            || (i386 && size % 4 != 0)
             || size > directory.end - pos
         {
             return Err(INVALID);
@@ -84,4 +87,23 @@ pub(super) fn apply_loaded(
         pos += size;
     }
     Ok(())
+}
+
+#[cfg(all(feature = "kunit", target_arch = "x86_64"))]
+pub(crate) fn test(ctx: &mut crate::kunit::TestContext) {
+    let mut image = [0u8; 40];
+    image[..20].copy_from_slice(&[
+        0, 0, 0, 0, 10, 0, 0, 0, 24, 0xa0,
+        0, 0, 0, 0, 10, 0, 0, 0, 32, 0xa0,
+    ]);
+    let run = |data: &mut [u8]| apply(data, 0..20, 7, 40, |_, rva, _| Some(rva as usize));
+    ctx.expect_true(run(&mut image).is_ok() && image[24] == 7 && image[32] == 7,
+        "both DIR64 entries applied across an unaligned header");
+    image[14] = 9;
+    ctx.expect_true(run(&mut image).is_err(), "partial relocation word rejected");
+    image[14] = 10;
+    image[18] = 33;
+    ctx.expect_true(run(&mut image).is_err(), "target extending beyond image rejected");
+    image[18] = 18;
+    ctx.expect_true(run(&mut image).is_err(), "self-modifying directory rejected");
 }

@@ -56,8 +56,8 @@ impl Sheet {
     }
 
     fn far(world: &crate::world::World, middle: [i32; 2]) -> Self {
-        let mut sheet = Self::blank(world.lines.of, middle, WIDE);
-        sheet.atlas = Some(Atlas::new(world.seed, middle, WIDE, SIDE));
+        let mut sheet = Self::blank(world, middle, WIDE);
+        sheet.atlas = Some(Atlas::new(&world.lines, middle, WIDE, SIDE));
         let stops = (0..2).filter_map(|k| world.lines.village(k)).chain(world.lines.north().and_then(|s| s.village).map(|v| v.pos));
         sheet.villages = stops.map(|[x, _, z]| ([x, z], world.lines.called([x, z]).unwrap_or_default())).filter(|(at, _)| sheet.holds(*at)).collect();
         sheet
@@ -68,13 +68,14 @@ impl Sheet {
         (0..2).all(|i| (at[i] - self.middle[i]).abs() < half)
     }
 
-    fn blank(of: Origin, middle: [i32; 2], scale: i32) -> Self {
-        Self { middle, scale, of, map: land::Map::new(of), colors: alloc::vec![0; (SIDE * SIDE) as usize], pixels: alloc::vec![0; (SIZE * SIZE) as usize], above: alloc::vec![f32::MAX; SIDE as usize], rows: 0, atlas: None, villages: Vec::new() }
+    fn blank(world: &crate::world::World, middle: [i32; 2], scale: i32) -> Self {
+        let of = world.lines.of;
+        Self { middle, scale, of, map: land::Map::new(of, world.lake()), colors: alloc::vec![0; (SIDE * SIDE) as usize], pixels: alloc::vec![0; (SIZE * SIZE) as usize], above: alloc::vec![f32::MAX; SIDE as usize], rows: 0, atlas: None, villages: Vec::new() }
     }
 
     fn new(world: &crate::world::World, pos: V3) -> Self {
         let middle = [pos[0] as i32 / SCALE * SCALE, pos[2] as i32 / SCALE * SCALE];
-        let mut sheet = Self::blank(world.lines.of, middle, SCALE);
+        let mut sheet = Self::blank(world, middle, SCALE);
         for i in 0..121 {
             let at = [middle[0] + (i % 11 - 5) * 192, middle[1] + (i / 11 - 5) * 192];
             let Some(v) = world.village(at[0], at[1]) else { continue };
@@ -104,7 +105,7 @@ impl Sheet {
             let mut left = f32::MAX;
             for col in 0..SIDE {
                 let (x, z) = (self.middle[0] + (col - SIDE / 2) * self.scale, self.middle[1] + (row - SIDE / 2) * self.scale);
-                let look = if self.of.land == 0 { land::first_outlook(self.of.seed, x, z) } else { self.map.outlook(x, z) };
+                let look = self.map.outlook(x, z);
                 let above = self.above[col as usize];
                 let water = look.kind == 1.0;
                 let slope = |other: f32| if other == f32::MAX { 0.0 } else { (look.height - other).clamp(-14.0, 14.0) };

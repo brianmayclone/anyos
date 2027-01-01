@@ -92,7 +92,7 @@ fn note(label: &ui::Label, text: &str) {
 
 /// The command of a task without how it reaches the Linux environment.
 fn plain(command: &str) -> &str {
-    let command = command.strip_prefix("LXE · ").unwrap_or(command);
+    let command = command.strip_prefix("Linux · ").unwrap_or(command);
     command.strip_prefix("env ").unwrap_or(command)
 }
 
@@ -680,9 +680,7 @@ fn plain_icon_button(icon: &str, color: u32, tooltip: &str) -> ui::PlainButton {
 }
 
 fn set_node_icon(tree: &ui::TreeView, node: u32, icon: &str, color: u32) {
-    if let Some(icon) = ui::Icon::system(icon, IconType::Outline, color, 16) {
-        tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-    }
+    tree.set_node_symbol(node, icon, color);
 }
 
 fn icon_for_task_category(category: TaskCategory) -> &'static str {

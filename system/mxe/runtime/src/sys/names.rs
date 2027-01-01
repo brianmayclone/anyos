@@ -58,10 +58,25 @@ fn foreign(path: &[u8]) -> Option<CString> {
     (below(b"/proc") || below(b"/sys")).then(|| CString::new([b"/.not-on-macos", path].concat()).ok()).flatten()
 }
 
+/// Whose folders this program uses. A changed `HOME` leads to no other account.
+fn account() -> Option<&'static libuserdirs::Account> {
+    static ACCOUNT: std::sync::OnceLock<Option<libuserdirs::Account>> = std::sync::OnceLock::new();
+    ACCOUNT.get_or_init(|| libuserdirs::Account::new(unsafe { libc::getuid() } as u16, &std::env::var("HOME").ok()?)).as_ref()
+}
+
+/// Some programs have `~/Movies` built in. The folder is called Videos here.
+fn movies(path: &CStr) -> Option<CString> {
+    CString::new(libuserdirs::mac::real(path.to_str().ok()?, account()?)?).ok()
+}
+
 /// The name under which this file exists, or the one for a new file.
 pub fn find(path: &CStr) -> Cow<'_, CStr> {
     if let Some(path) = foreign(path.to_bytes()) {
         return Cow::Owned(path);
+    }
+    if let Some(path) = movies(path) {
+        let found = find(&path).into_owned();
+        return Cow::Owned(found);
     }
     if path.to_bytes().is_ascii() {
         return Cow::Borrowed(path);
@@ -152,7 +167,7 @@ pub unsafe extern "C" fn readlink(path: *const c_char, out: *mut c_char, size: u
             return len as isize;
         }
     }
-    with(path, |path| libc::readlink(path, out, size))
+    super::place::with_companion(path, |path| libc::readlink(path, out, size))
 }
 pub unsafe extern "C" fn rename(from: *const c_char, to: *const c_char) -> i32 {
     with(from, |from| with(to, |to| libc::rename(from, to)))

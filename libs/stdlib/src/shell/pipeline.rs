@@ -5,6 +5,37 @@ use crate::{format, ipc, process, String, Vec};
 use super::redirect::{open_redirect, parse_stage, write_redirect};
 use super::{expand_command, join, program, resolve_cmd_path, FileOutput};
 
+/// Background commands cannot depend on the shell pumping stdin while
+/// another command is running. Keep their source open until spawn. Pipelines
+/// still run in the foreground and use their usual input feed.
+pub fn open_job_files(
+    background: bool, line: &str, input: &mut Option<super::InputRedirect>, redirect: &mut Option<Redirect>,
+) -> Result<Option<crate::fs::File>, String> {
+    let source = if background && !has_pipe(line) {
+        input.take().map(|from| crate::fs::File::open(&from.source).map_err(|_| from.source)).transpose()?
+    } else {
+        None
+    };
+    open_redirect(redirect)?;
+    Ok(source)
+}
+
+/// Give the child its own references before the shell releases the files.
+pub fn spawn_background(
+    path: &str, args: &str, mut redirect: Option<Redirect>, input: Option<crate::fs::File>,
+) -> u32 {
+    if input.is_none() && redirect.is_none() {
+        return process::spawn(path, args);
+    }
+    let slot = match input.as_ref() {
+        Some(file) if file.fd() < 0xffff => file.fd() + 1,
+        Some(_) => return u32::MAX,
+        None => 0,
+    };
+    let [output, errors] = redirect.as_mut().map_or([None; 2], Redirect::descriptors);
+    process::spawn_files(path, args, u32::MAX, slot, output, errors, false)
+}
+
 /// Result of spawning a pipeline.
 pub struct PipelineResult {
     /// TID of the last process in the pipeline.

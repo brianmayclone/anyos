@@ -27,6 +27,31 @@ void mainCRTStartup(void) {
     unsigned status = MsiOpenPackageW(PACKAGE, &package);
     if (status)
         ExitProcess(status);
+#ifdef WXE_MSI_PRIVILEGE
+    // Compare both identity properties before and after an attempted override.
+    // The guest harness checks the result against the account used to boot.
+    const Unit *names[] = {L"AdminUser", L"Privileged"};
+    unsigned elevated = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        for (unsigned i = 0; i < 2; ++i) {
+            Unit value[2] = {9, 9};
+            unsigned n = 2;
+            if (MsiGetPropertyW(package, names[i], value, &n) ||
+                n > 1 || value[n] || (n && value[0] != '1'))
+                ExitProcess(60);
+            if (!i && !pass) elevated = n;
+            if (n != elevated) ExitProcess(61);
+        }
+        if (MsiDoActionW(package, L"LaunchConditions") != (elevated ? 0u : 1603u))
+            ExitProcess(62 + pass);
+        if (!pass)
+            for (unsigned i = 0; i < 2; ++i)
+                if (MsiSetPropertyW(package, names[i], elevated ? L"" : L"1"))
+                    ExitProcess(64);
+    }
+    if (MsiCloseHandle(package)) ExitProcess(65);
+    ExitProcess(elevated ? 0 : 42);
+#endif
     if (MsiDoActionW(package, L"NoSuchAction") != 50)
         ExitProcess(10);
 #ifdef PROPERTY_ACTION

@@ -899,8 +899,7 @@ fn main() {
     // Message grid (top of right)
     columns::load(&base_dir);
     let msg_grid = columns::build_grid(colors.editor_bg, colors.text);
-    msg_grid.set_style(anyui::STYLE_ACTIVE_BG, ui::style::selection());
-    msg_grid.set_style(anyui::STYLE_ACTIVE_TEXT, colors.text);
+    ui::list::color_selection(&msg_grid);
     let list_panel = anyui::View::new();
     let filters = ui::filters::Filters::new(&list_panel, &base_dir);
     msg_grid.set_dock(anyui::DOCK_FILL);
@@ -1780,11 +1779,8 @@ fn poll_sync_state() {
         // Reload current folder from disk (final authoritative state)
         load_folder_messages();
         let (warns, errors) = applog::run_counts();
-        let mut text = format!(
-            "{} ({})",
-            anyos_std::i18n::t("Mail check complete"),
-            anyos_std::i18n::date_time(&anyos_std::timezone::now())
-        );
+        let now = anyos_std::timezone::now();
+        let mut text = anyos_std::i18n::tf("Updated at {}", &[&format!("{:02}:{:02}", now.hour, now.minute)]);
         if errors > 0 || warns > 0 {
             text.push_str(" - ");
             if errors > 0 {
@@ -2232,13 +2228,13 @@ fn open_account_dialog(first_run: bool, add_new: bool, convert: Option<usize>, p
 
     let provider_intro = anyui::Label::new(t("Mail provider"));
     provider_intro.set_position(4, 0);
-    provider_intro.set_size(160, 22);
+    provider_intro.set_size(560, 22);
     provider_intro.set_font_size(18);
     provider_intro.set_text_color(colors.text);
     page_provider.add(&provider_intro);
 
     let provider_help = anyui::Label::new(
-        t("Pick the provider you want to connect. You can still fine-tune server settings before saving."),
+        t("Pick your provider. You can adjust the servers before saving."),
     );
     provider_help.set_position(4, 28);
     provider_help.set_size(560, 22);

@@ -9,8 +9,14 @@ use alloc::vec::Vec;
 
 #[path = "textures/blocks.rs"]
 pub mod blocks;
+#[path = "textures/leaves.rs"]
+pub mod leaves;
+#[path = "textures/sprays.rs"]
+pub mod sprays;
 #[path = "textures/fine.rs"]
 mod fine;
+#[path = "textures/stuff.rs"]
+mod stuff;
 #[path = "textures/caverns.rs"]
 mod caverns;
 #[path = "textures/store.rs"]
@@ -47,7 +53,7 @@ fn simple_hash(px: usize, py: usize, id: block::Id) -> i8 {
 // Alternate faces are atlas tiles only, never persisted as world block IDs.
 // They count from here and follow the painted materials in the atlas.
 const EXTRA: block::Id = 1000;
-const GRASS_BANK: block::Id = EXTRA;
+pub const GRASS_BANK: block::Id = EXTRA;
 const CUT_LOG: block::Id = GRASS_BANK + 1;
 const CANOPY: block::Id = CUT_LOG + 1;
 const NEEDLE_TOP: block::Id = CANOPY + 1;
@@ -73,9 +79,14 @@ const BENCH_TOP: block::Id = LAMP_LIT + 1;
 /// Dry stalks, for hay and ropes.
 pub const STRAW: block::Id = BENCH_TOP + 1;
 /// Materials with numbers beyond the first ones follow the faces.
-const LATER: [block::Id; 30] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN];
+const LATER: [block::Id; 31] = [block::CONCRETE, block::CONCRETE_WET, block::RED_GLASS, block::GREEN_GLASS, block::AMBER_GLASS, block::CEMENT, block::SLAG, block::SANDBAG, block::EXPRESS, block::LIMESTONE, block::FLOWSTONE, block::MOSS, block::GUANO, block::CAVE_ICE, block::CRYSTAL, block::PAINTING, block::PAINTING + 1, block::PAINTING + 2, block::PAINTING + 3, block::WOOLS, block::WOOLS + 1, block::WOOLS + 2, block::WOOLS + 3, block::WOOLS + 4, block::WOOLS + 5, block::WOOLS + 6, block::WOOLS + 7, block::LAVA, block::BASALT, block::OBSIDIAN, PETAL];
 /// Gas that is hotter than the sun, seen through a window.
 pub const PLASMA: block::Id = STRAW + 1;
+/// Petals of sunflowers, a yellow that stays one in full sun.
+pub const PETAL: block::Id = PLASMA + 1;
+/// The player's own hands, seen from closer than any other skin. Nothing is
+/// drawn with a picture of air, so they have its place in the atlas.
+pub const HAND: block::Id = PETAL + 1;
 const LATER_FROM: usize = (PLASMA - EXTRA + block::PAINTED) as usize + 1;
 pub const TILE_COUNT: usize = LATER_FROM + LATER.len();
 
@@ -85,6 +96,8 @@ pub fn slot(id: block::Id) -> usize {
         return LATER_FROM + n;
     }
     match id {
+        HAND => block::AIR as usize,
+        block::AIR => slot(DARK),
         EXTRA.. => (id - EXTRA + block::PAINTED) as usize,
         ..block::PAINTED => id as usize,
         _ => slot(match block::item(id) {
@@ -112,6 +125,7 @@ pub fn slot(id: block::Id) -> usize {
             block::GRILLED => HAIR,
             block::HAY | block::ROPE | block::WHEAT => STRAW,
             block::SAPLING => block::LEAVES,
+            block::SEEDS => DARK,
             block::PINE_SAPLING => block::NEEDLES,
             block::BREAD => HAIR,
             block::WOOL | block::EGG | block::SAIL => WOOL,
@@ -144,6 +158,9 @@ fn tile_at(slot: usize) -> block::Id {
         return LATER[id];
     }
     let n = slot as block::Id;
+    if n == block::AIR {
+        return HAND;
+    }
     if n < block::PAINTED { n } else { n - block::PAINTED + EXTRA }
 }
 
@@ -176,7 +193,6 @@ fn base_color(id: block::Id, x: usize, y: usize) -> (u8, u8, u8, u8) {
     let grain = noise(x, y);
     let blotch = noise(x / 2, y / 2);
     match id {
-        block::AIR => (0, 0, 0, 0),
         block::STONE => shade(
             [143, 142, 145],
             grain / 3 + noise((x + y / 3) / 4, y / 2) / 2,
@@ -281,6 +297,7 @@ pub fn block_uv(id: block::Id) -> (f32, f32, f32, f32) {
 }
 
 pub struct Atlas {
+    pub sprays: Vec<u8>,
     pub color: Vec<u8>,
     pub normals: Vec<u8>,
 }
@@ -575,6 +592,11 @@ fn material(id: block::Id, x: usize, y: usize) -> (Color, i16) {
             let weave = if (x / 2 + y / 2) % 2 == 0 { 4 } else { -4 };
             (shade(base, weave + clump / 3 + grain / 8), weave / 2)
         }
+        PETAL => {
+            // Fine veins.
+            let vein = if x % 9 < 2 { -9 } else { 0 };
+            (shade([224, 164, 2], patch / 4 + clump / 3 + vein), vein / 3)
+        }
         METAL => {
             let seam = x % 32 < 2 || y % 32 < 2;
             (shade([178, 188, 196], patch / 3 + grain / 8 - seam as i16 * 34), -(seam as i16) * 6)
@@ -658,6 +680,16 @@ pub fn fine_tiles() -> impl Iterator<Item = ([usize; 2], [Vec<u8>; 2])> {
     (0..TILE_COUNT).map(move |id| ([id % ATLAS_COLS * step, id / ATLAS_COLS * step], fine::framed(tile_at(id), FINE, softness(tile_at(id)))))
 }
 
+/// Heights of a material, see `stuff::DEEP`.
+pub fn heights(id: block::Id, size: usize) -> Vec<f32> {
+    fine::heights(tile_at(id as usize), size)
+}
+
+/// Height, roughness, open air and metal of a layer.
+pub fn stuff(id: usize, size: usize) -> Vec<u8> {
+    stuff::picture(tile_at(id), size)
+}
+
 /// A material in any size: colours and slopes.
 pub fn layer(id: usize, size: usize) -> [Vec<u8>; 2] {
     fine::layer(tile_at(id), size, softness(tile_at(id)))
@@ -675,6 +707,7 @@ fn softness(id: block::Id) -> u8 {
 pub fn generate_atlas() -> Atlas {
     let bytes = ATLAS_W * ATLAS_H * 4;
     let mut atlas = Atlas {
+        sprays: sprays::image(),
         color: alloc::vec![0;bytes],
         normals: alloc::vec![0;bytes],
     };
@@ -684,10 +717,12 @@ pub fn generate_atlas() -> Atlas {
         let id = tile_at(id);
         match fine::reduced(id) {
             Some(picture) => tile = picture,
-            None => tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE)),
-        }
-        if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
-            foliage(&mut tile, id);
+            None => {
+                tile.iter_mut().enumerate().for_each(|(i, pixel)| *pixel = material(id, i % TEX_SIZE, i / TEX_SIZE));
+                if matches!(id, block::GRASS | block::LEAVES | CANOPY | block::NEEDLES | NEEDLE_TOP) {
+                    foliage(&mut tile, id);
+                }
+            }
         }
         let tint = softness(id);
         for y in 0..TEX_SIZE {

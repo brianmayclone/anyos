@@ -261,12 +261,12 @@ def check_file_dialogs(guest, app):
     # regardless of how many optional Unicode fixtures are installed.
     capture("picker-selection", ["end"])
     capture("picker-loaded", ["ret"])
-    check(b"[exfat-commit] path=/Desktop/zzx.txt " not in guest.log.read_bytes()[start:],
+    check(b"[exfat-commit] path=/Users/root/Desktop/zzx.txt " not in guest.log.read_bytes()[start:],
           f"{app} replaced the existing file despite default No")
     capture("picker-edited", ["end", "3", "ctrl-s"])
     close_window(guest)
-    verify_text(guest, app, "/Desktop/picked.txt", b"probe")
-    verify_text(guest, app, "/Desktop/zzx.txt", b"original text3")
+    verify_text(guest, app, "/Users/root/Desktop/picked.txt", b"probe")
+    verify_text(guest, app, "/Users/root/Desktop/zzx.txt", b"original text3")
     verify_text(guest, app, "/wxe.txt", b"original text")
     print(f"PASS {app} decline overwrite/save as/cancel open/open/edit/save", flush=True)
 

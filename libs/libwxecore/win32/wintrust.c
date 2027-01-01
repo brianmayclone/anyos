@@ -385,6 +385,8 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
     // Both sizes are minimums. The class library of .NET Framework declares
     // the two indexes with 64 bits, which makes its result larger.
+    // Go leaves the size of the result at 0, which Windows accepts.
+    if (out && !out->size) out->size = sizeof *out;
     // Some callers read only the result. Without an answer it is a failure.
     if (out && out->size >= sizeof *out && !out->extra) out->error = 0x800b010au;
     if (policy == 4 && out && out->size >= sizeof *out && !out->extra && chain && params &&
@@ -509,9 +511,13 @@ static int read_settings(const Settings *s, AuthChoice *choice, int *strong) {
 }
 // The checks cover the whole chain with its revocation lists, so flags that
 // ask for less, for no user interface or for cached lists change nothing. Only
-// the SHA-1 profile and that of other vendors have no such lists and refuse
-// callers that want them.
+// the SHA-1 profile has no such lists and refuses callers that want them.
 enum { TRUST_FLAGS = 0x1000 | 0x2000 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 };
+// The list that a certificate names, for files of other vendors than Microsoft
+static uint32_t vendor_revoked(const AuthCertificate *issuer, const AuthCertificate *subject) {
+    static const AuthStore none;
+    return chain_revocation(issuer, subject, &none, 5000, 0);
+}
 static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
         return 0x800b0002; // TRUST_E_ACTION_UNKNOWN
@@ -548,6 +554,7 @@ static u32 verify_trust(uintptr_t window, const void *action, Trust *data) {
         // WTD_CACHE_ONLY_URL_RETRIEVAL a list that is not there is no error
         // either: Windows allows that by default (WTPF_OFFLINEOK_IND and _COM).
         store.legacy = !strong && !data->revocation && (!(data->flags & (0x20 | 0x40 | 0x80)) || (data->flags & 0x1000));
+        if (!store.legacy && !strong) store.revoked = vendor_revoked;
         store.anchor = wxe_tls_root;
         store.choice = settings ? &choice : NULL;
         if (data->action == 1) {

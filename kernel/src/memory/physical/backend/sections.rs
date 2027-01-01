@@ -236,6 +236,12 @@ pub(super) fn allocate(count: usize) -> Option<usize> {
         .find_map(|i| take(i, count))
 }
 
+/// For devices that form 32-bit addresses: only sections that end by 4 GiB.
+pub(super) fn allocate_below_4g(count: usize) -> Option<usize> {
+    let end = ((1usize << 32) / buddy::MAX_MEMORY).min(LIMIT.load(Ordering::Relaxed));
+    (0..end).rev().find_map(|i| take(i, count))
+}
+
 impl Order {
     fn allocate(&self, cpu: usize, count: usize) -> Option<usize> {
         let (local, fallback) = self.indices.split_at(self.local);
@@ -250,6 +256,30 @@ impl Order {
             .chain(fallback)
             .find_map(|&i| take(i, count));
     }
+}
+
+/// A Wi-Fi adapter needs 8 MiB below 4 GiB, also on a computer whose memory
+/// lies mostly above. Run with KUNIT_MEMORY=8192 to see the difference.
+#[cfg(feature = "kunit")]
+pub(crate) fn test_below_4g(ctx: &mut crate::kunit::TestContext) {
+    const PAGES: usize = 2048;
+    let before = free_frame_count();
+    let give_back = |base: PhysAddr| {
+        for i in 0..PAGES {
+            free_frame(PhysAddr::new(base.as_u64() + (i * FRAME_SIZE) as u64));
+        }
+    };
+    let found = [(); 2].map(|_| alloc_contiguous_below_4g(PAGES));
+    for base in &found {
+        let fits = base.as_ref().is_some_and(|b| b.as_u64() + (PAGES * FRAME_SIZE) as u64 <= 1 << 32);
+        ctx.expect_true(fits, "8 MiB below 4 GiB");
+    }
+    found.into_iter().flatten().for_each(give_back);
+    let any = alloc_contiguous_with(PAGES, FrameAllocPolicy::Any);
+    let low = alloc_contiguous_with(PAGES, FrameAllocPolicy::LowIdentity);
+    crate::serial_println!("[dma-test] any={:#x?} low={:#x?}", any.as_ref().map(|b| b.as_u64()), low.as_ref().map(|b| b.as_u64()));
+    any.into_iter().chain(low).for_each(give_back);
+    ctx.expect_eq(free_frame_count(), before, "all pages returned");
 }
 
 #[cfg(feature = "kunit")]

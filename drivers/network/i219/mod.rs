@@ -1,7 +1,9 @@
-//! Intel 82579, I217, I218 and I219, single-queue polled Ethernet.
+//! Intel 82562, 82566, 82567, 82577 to 82579, I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
+mod desktop;
+mod older;
 mod pch;
-use super::{dma::Ring, NetworkDriver};
+use super::{dma::Ring, watch::{self, Sign}, NetworkDriver};
 use crate::{
     arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit},
     drivers::{pci::{self, PciDevice}, pci_msi},
@@ -116,6 +118,20 @@ impl NetworkDriver for Controller<Mmio> {
     fn get_stats(&self) -> Stats {
         self.stats
     }
+    fn tend(&mut self, now: u32) -> bool {
+        self.settle();
+        let sign = self.sign();
+        let due = self.watch.look(sign, now);
+        if due {
+            let why = if sign == Sign::Off { "had switched itself off" } else { "sent nothing for five seconds" };
+            crate::serial_println!("[WARN] i219: the chip {}", why);
+        }
+        due
+    }
+    fn restart(&mut self) {
+        let result = self.start_anew();
+        crate::serial_println!("[WARN] i219: started anew: {:?}", result);
+    }
     fn rest(&mut self) -> bool {
         match self.pause() {
             Ok(()) => true,
@@ -134,6 +150,11 @@ impl NetworkDriver for Controller<Mmio> {
             }
         }
     }
+}
+
+/// Whether an adapter of this name belongs to this driver
+pub(crate) fn named(name: &str) -> bool {
+    pch::NAMES.contains(&name)
 }
 
 fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {

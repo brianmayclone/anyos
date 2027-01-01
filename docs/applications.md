@@ -14,14 +14,14 @@ Native bundles in `/Applications/<AppName>.app/` contain an executable,
 |---|---|
 | **System** | Installer, Keyboard, Runner, Settings, Updater, App Store, FTP Settings, VNC Settings |
 | **Utilities** | Activity Monitor, Calculator, Clipboard Manager, Clock, Font Viewer, Icon Browser, Notifications, Web Manager |
-| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), Notepad, Diff, Markdown Viewer |
+| **Productivity** | [Assistant](ai-inferenz.md), [Contacts](contacts.md#implementierungsstand), [anyCal](anycal.md), Notepad, [anyPage](anypage.md), Diff, Markdown Viewer |
 | **Internet** | Surf (Browser), anyMail, anyzilla (FTP) |
 | **Graphics** | Paint, Image Viewer |
 | **Development** | anyOS Studio, anyUI Demo, GL Demo |
-| **Games** | Minesweeper, Forger |
+| **Games** | Minesweeper, Solitaire, Sudoku, Forger |
 | **Media** | Video Player |
 | **Benchmark** | anyBench |
-| **Diagnostics** | Diagnostics, Screenshot |
+| **Diagnostics** | Diagnostics, [Event Viewer](services.md#event-viewer), Screenshot |
 | **Virtualization** | [AVM](avm-control-center.md) |
 
 ---
@@ -392,6 +392,11 @@ An endless land with villages, weather and seasons, drawn through libgl
 - Levels of detail: beyond the exact view the land up to about 600 m is made of the same
   blocks with the same materials, changes of players included. Its shape gets coarser in
   steps, and every step moves smoothly into the next. A thread of its own prepares it.
+- Antialiasing: the settings show only what the graphics card can do, with a line about the
+  effect. "Auto" takes TAA with a 3D graphics card and DLSS on NVIDIA RTX,
+  and changes to FSR if the card stays below 40 pictures per second. In anyOS there
+  are FXAA, TAA and FSR 1, which draws a smaller picture and makes it larger. On other
+  systems and in browsers there are also SMAA and MSAA with 2, 4 or 8 samples
 - Depth of field: the distance is a little soft, more so behind something close (with a
   3D graphics card, can be switched off)
 - Fishing: shoals of trout, perch and pike in lakes, a rod that bends, a line that
@@ -578,6 +583,20 @@ Browse the system icon pack (`ico.pak`):
 
 ---
 
+### anyPage
+**Writes documents, and reads and edits PDF files**
+
+| | |
+|---|---|
+| ID | `com.anyos.anypage` |
+| Category | Productivity |
+
+Opens and saves DOCX, ODT, RTF and text files, opens DOC and Pages files, opens and changes PDF files. A double
+click on such a file starts anyPage, only plain text opens in Notepad. Formats, features and limits:
+[anypage.md](anypage.md).
+
+---
+
 ### Image Viewer
 **Multi-format image viewer**
 
@@ -654,6 +673,20 @@ Renders Markdown files with:
 
 ---
 
+### anyCal
+**Tables with formulas and charts**
+
+| | |
+|---|---|
+| ID | `com.anyos.anycal` |
+| Category | Productivity |
+| Capabilities | filesystem, dll, event, thread, pipe, shm |
+
+Opens XLSX, ODS, CSV and XLS files, saves XLSX, ODS and CSV. Keys, results and
+limits: [anyCal](anycal.md).
+
+---
+
 ### Minesweeper
 **Classic puzzle game**
 
@@ -672,6 +705,40 @@ Standard Minesweeper implementation:
 
 ---
 
+### Solitaire
+**Klondike card game**
+
+| | |
+|---|---|
+| ID | `com.anyos.solitaire` |
+| Category | Games |
+
+- Draw one or three cards, drag with the mouse, double-click puts a card away
+- Only games that can be won, if you want. A solver tries every deal before it is dealt, in a thread of its own
+- Undo without limit, a hint, and Finish once all cards are open
+- Time, moves, points and statistics. A game stays when you close the window
+- Keyboard: arrow keys and Enter move cards, Space draws, H shows a hint, F puts a card away
+- The rules (`game.rs`) and the solver (`solver.rs`) know no window: `tests/solitaire.rs`
+
+---
+
+### Sudoku
+**Number puzzle**
+
+| | |
+|---|---|
+| ID | `com.anyos.sudoku` |
+| Category | Games |
+
+- Four levels. The level says which ways of solving a puzzle needs, not how many cells are free
+- Every puzzle has exactly one solution. Puzzles are made on the computer, in a thread of their own
+- Hints give the reason and show the cells that it is about
+- Notes, mistakes on request, equal digits highlighted, undo, pause and statistics per level
+- Keyboard: arrow keys, 1 to 9, Delete, N for notes, H for a hint, P for a pause
+- The logic (`logic.rs`) and the maker (`puzzle.rs`) know no window: `tests/sudoku.rs`
+
+---
+
 ### Notepad
 **Text editor**
 
@@ -685,6 +752,7 @@ Simple, lightweight text editor:
 - Toolbar with New, Open, Save, Save As
 - Status bar showing filename, cursor position (Ln/Col), encoding
 - File open/save dialogs
+- Reads UTF-8, UTF-16 and Windows-1252. Saving keeps the encoding and the line ends
 - Unsaved changes detection
 - Keyboard shortcuts (Ctrl+N, Ctrl+O, Ctrl+S)
 

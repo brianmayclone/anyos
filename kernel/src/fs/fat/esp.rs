@@ -3,19 +3,19 @@
 //! file, verifies it, then publishes it by changing one directory sector.
 //! This avoids delete-then-create and leaves the block-cache guard intact.
 
-use super::{FatFs, FatType};
+use super::{dir::FoundEntry, FatFs, FatType};
 #[cfg(target_arch = "x86_64")]
 use crate::drivers::storage;
-use crate::fs::file::{FileFlags, FileType};
+use crate::fs::file::{DirEntry, FileFlags, FileType};
 use crate::fs::vfs::{FsError, StatFs};
-use alloc::{vec, vec::Vec};
+use alloc::{format, vec, vec::Vec};
 
 pub(crate) struct Esp {
     fs: FatFs,
     sectors: u32,
     system: u32,
     efi_boot: u32,
-    // Only the offline, validated installer target may rotate BOOTX64.EFI.
+    // Offline, the kernel changes in one step like the boot loader.
     update_device: Option<u8>,
     writable: bool,
     next_free: u32,
@@ -29,6 +29,111 @@ const LOADER: &str = "BOOTX64.EFI";
 const LOADER_BACKUP: &str = "bootx64.bak";
 const LOADER_STAGING: &str = "bootx64.new";
 
+const KERNELS: [&str; 3] = [ACTIVE, BACKUP, STAGING];
+const LOADERS: [&str; 3] = [LOADER, LOADER_BACKUP, LOADER_STAGING];
+
+/// Whether a path, relative to the volume, belongs to anyOS.
+fn ours(path: &str) -> bool {
+    let is = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    match path.trim_matches('/').rsplit_once('/') {
+        None => ["", "EFI", "System"].iter().any(|name| is(path.trim_matches('/'), name)),
+        Some((dir, name)) => {
+            (is(dir, "EFI") && is(name, "BOOT"))
+                || (is(dir, "EFI/BOOT") && LOADERS.iter().any(|n| is(n, name)))
+                || (is(dir, "System") && KERNELS.iter().any(|n| is(n, name)))
+        }
+    }
+}
+
+/// Checks what belongs to anyOS before anything follows it in the FAT.
+struct Own<'a> {
+    fs: &'a FatFs,
+    seen: Vec<bool>,
+}
+
+impl Own<'_> {
+    /// Take the next cluster of a chain. No cluster belongs to two files.
+    fn take(&mut self, c: u32) -> Result<u32, FsError> {
+        if c < 2 || self.seen.get(c as usize) != Some(&false) {
+            return Err(FsError::IoError);
+        }
+        self.seen[c as usize] = true;
+        self.fs.read_fat_entry(c)
+    }
+
+    /// The entry with this name. Two of them, also with a short name or in
+    /// other letters, would leave open which one the firmware starts.
+    fn entry(&self, raw: &[u8], name: &str) -> Result<Option<FoundEntry>, FsError> {
+        let found = self.fs.find_entry_in_buf(raw, name);
+        if let Some(entry) = &found {
+            let mut rest = raw.to_vec();
+            rest[entry.offset] = 0xe5;
+            if self.fs.find_entry_in_buf(&rest, name).is_some() {
+                return Err(FsError::NotSupported);
+            }
+        }
+        Ok(found)
+    }
+
+    fn directory(&mut self, raw: &[u8], name: &str) -> Result<(usize, u32), FsError> {
+        let entry = self.entry(raw, name)?.ok_or(FsError::NotFound)?;
+        if !entry.is_dir {
+            return Err(FsError::NotADirectory);
+        }
+        let mut c = self.take(entry.cluster)?;
+        while !self.fs.is_eoc(c) {
+            c = self.take(c)?;
+        }
+        Ok((entry.offset, entry.cluster))
+    }
+
+    /// Where the entries of these files are. `backup`: the second one can
+    /// start the computer, too.
+    fn files(&mut self, raw: &[u8], names: [&str; 3], backup: bool) -> Result<Vec<usize>, FsError> {
+        let unit = self.fs.sectors_per_cluster * 512;
+        let mut at = Vec::new();
+        let mut bootable = false;
+        for (index, name) in names.into_iter().enumerate() {
+            let Some(entry) = self.entry(raw, name)? else { continue };
+            // An update changes one sector of the directory.
+            if entry.is_dir || entry.offset >= 512 {
+                return Err(FsError::NotSupported);
+            }
+            let mut c = entry.cluster;
+            for _ in 0..entry.size.div_ceil(unit) {
+                c = self.take(c)?;
+            }
+            if if entry.size == 0 { c != 0 } else { !self.fs.is_eoc(c) } {
+                return Err(FsError::IoError);
+            }
+            bootable |= entry.size > 0 && (index == 0 || (backup && index == 1));
+            at.push(entry.offset);
+        }
+        if bootable { Ok(at) } else { Err(FsError::NotFound) }
+    }
+
+    /// No other entry of this directory starts in a cluster of ours.
+    fn apart_from(&self, raw: &[u8], own: &[usize]) -> Result<(), FsError> {
+        for (i, slot) in raw.chunks_exact(32).enumerate().take_while(|(_, slot)| slot[0] != 0) {
+            let skip = matches!(slot[0], 0xe5 | b'.') || slot[11] & 8 != 0 || own.contains(&(i * 32));
+            let first = u16::from_le_bytes([slot[26], slot[27]]);
+            if !skip && self.seen.get(first as usize) == Some(&true) {
+                return Err(FsError::IoError);
+            }
+        }
+        Ok(())
+    }
+
+    fn no_chain_from_outside(&self) -> Result<(), FsError> {
+        for c in (2..self.seen.len()).filter(|&c| !self.seen[c]) {
+            if self.seen.get(self.fs.read_fat_entry(c as u32)? as usize) == Some(&true) {
+                return Err(FsError::IoError);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Esp {
     fn update_name<'a>(&self, path: &'a str) -> Result<(u32, &'a str), FsError> {
         if !crate::task::scheduler::current_thread_is_root() {
@@ -37,12 +142,8 @@ impl Esp {
         if let Some(name @ (ACTIVE | BACKUP | STAGING)) = path.strip_prefix("/System/") {
             return Ok((self.system, name));
         }
-        if self.update_device.is_some() {
-            if let Some(name @ (LOADER | LOADER_BACKUP | LOADER_STAGING)) =
-                path.strip_prefix("/EFI/BOOT/")
-            {
-                return Ok((self.efi_boot, name));
-            }
+        if let Some(name @ (LOADER | LOADER_BACKUP | LOADER_STAGING)) = path.strip_prefix("/EFI/BOOT/") {
+            return Ok((self.efi_boot, name));
         }
         Err(FsError::PermissionDenied)
     }
@@ -69,7 +170,7 @@ impl Esp {
             return Err(FsError::IoError);
         }
         // Exact mkimage geometry, including the hidden-sector offset, volume
-        // label and OEM. Do not mount an arbitrary PC's shared ESP.
+        // label and OEM. The boot volume of another system is never mounted.
         let word = |i| u16::from_le_bytes([b[i], b[i + 1]]) as u32;
         let long = |i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
         let fat = word(22);
@@ -101,106 +202,26 @@ impl Esp {
         if fs.fat_type != FatType::Fat16 || fs.total_clusters != clusters {
             return Err(FsError::NotSupported);
         }
-        // Validate the directories before following chains in the FAT
-        // driver. mkimage only allocates one cluster per ESP directory.
-        let mut seen = vec![false; clusters as usize + 2];
-        let mut mark = |mut c: u32, n: u32| -> Result<(), FsError> {
-            if n == 0 {
-                return if c == 0 {
-                    Ok(())
-                } else {
-                    Err(FsError::IoError)
-                };
-            }
-            for _ in 0..n {
-                if c < 2 || c >= clusters + 2 || seen[c as usize] {
-                    return Err(FsError::IoError);
-                }
-                seen[c as usize] = true;
-                c = fs.read_fat_entry(c)?;
-            }
-            if !fs.is_eoc(c) {
-                return Err(FsError::IoError);
-            }
-            Ok(())
-        };
-        // Shared EFI partitions can contain unrelated operating systems.
-        // Fail closed on any other boot tree.
-        for (dir, allowed) in [
-            ("/", &["EFI", "System", "NvVars"][..]),
-            ("/EFI", &["BOOT"][..]),
-            ("/EFI/BOOT", &[LOADER, LOADER_BACKUP, LOADER_STAGING][..]),
-        ] {
-            let (inode, kind, _) = fs.lookup(dir)?;
-            if kind != FileType::Directory
-                || (inode != 0
-                    && (inode < 2
-                        || inode >= clusters + 2
-                        || !fs.is_eoc(fs.read_fat_entry(inode)?)))
-            {
-                return Err(FsError::NotSupported);
-            }
-            for entry in fs.read_dir(inode)? {
-                if !matches!(entry.name.as_str(), "." | "..")
-                    && !allowed
-                        .iter()
-                        .any(|name| name.eq_ignore_ascii_case(&entry.name))
-                {
-                    return Err(FsError::NotSupported);
-                }
-            }
-        }
-        // OVMF may store variables here when no separate VARS drive is
-        // supplied. Include this file in cross-link checks, never write it.
-        if let Ok((vars, kind, len)) = fs.lookup("/NvVars") {
-            if kind != FileType::Regular {
-                return Err(FsError::NotSupported);
-            }
-            mark(vars, len.div_ceil(spc * 512))?;
-        }
-        let mut system = 0;
-        for path in ["/EFI", "/EFI/BOOT", "/System"] {
-            let (c, kind, _) = fs.lookup(path)?;
-            if kind != FileType::Directory {
-                return Err(FsError::NotADirectory);
-            }
-            mark(c, 1)?;
-            system = c;
-        }
-        let efi_boot = fs.lookup("/EFI/BOOT")?.0;
-        for (dir, allowed) in [
-            (efi_boot, [LOADER, LOADER_BACKUP, LOADER_STAGING]),
-            (system, [ACTIVE, BACKUP, STAGING]),
-        ] {
-            let raw = fs.read_dir_raw(dir)?;
-            let mut found = [false; 3];
-            let mut bootable = false;
-            for entry in fs.read_dir(dir)? {
-                if entry.name == "." || entry.name == ".." {
-                    continue;
-                }
-                let index = allowed
-                    .iter()
-                    .position(|name| name.eq_ignore_ascii_case(&entry.name))
-                    .ok_or(FsError::NotSupported)?;
-                if core::mem::replace(&mut found[index], true) {
-                    return Err(FsError::NotSupported);
-                }
-                let rec = fs
-                    .find_entry_in_buf(&raw, &entry.name)
-                    .ok_or(FsError::IoError)?;
-                if rec.is_dir || rec.offset >= 512 {
-                    return Err(FsError::NotSupported);
-                }
-                mark(rec.cluster, rec.size.div_ceil(spc * 512))?;
-                if rec.size > 0 && (index == 0 || (dir == system && index == 1)) {
-                    bootable = true;
-                }
-            }
-            if !bootable {
-                return Err(FsError::NotFound);
-            }
-        }
+        // Clusters of the files and directories that belong to anyOS
+        let mut own = Own { fs: &fs, seen: vec![false; clusters as usize + 2] };
+        let root = fs.read_dir_raw(0)?;
+        let (efi_at, efi) = own.directory(&root, "EFI")?;
+        let efi_raw = fs.read_dir_raw(efi)?;
+        let (boot_at, efi_boot) = own.directory(&efi_raw, "BOOT")?;
+        let (system_at, system) = own.directory(&root, "System")?;
+        let (boot_raw, system_raw) = (fs.read_dir_raw(efi_boot)?, fs.read_dir_raw(system)?);
+        let loaders = own.files(&boot_raw, LOADERS, false)?;
+        let kernels = own.files(&system_raw, KERNELS, true)?;
+        // Windows and the firmware put their own files next to ours. They stay
+        // as they are, and nobody sees them here. But none next to ours may
+        // share clusters with a file that an update replaces. Deeper folders
+        // of others are not read: a damaged entry in there, or one that points
+        // to a free cluster, stays unnoticed.
+        own.apart_from(&root, &[efi_at, system_at])?;
+        own.apart_from(&efi_raw, &[boot_at])?;
+        own.apart_from(&boot_raw, &loaders)?;
+        own.apart_from(&system_raw, &kernels)?;
+        own.no_chain_from_outside()?;
         let mut mirror = vec![0u8; fat as usize * 512];
         fs.read_sectors(1 + fat, fat, &mut mirror)?;
         let writable = mirror == fs.fat_cache;
@@ -218,8 +239,26 @@ impl Esp {
         })
     }
 
-    pub(crate) fn reader(&self) -> &FatFs {
-        &self.fs
+    pub(crate) fn disk(&self) -> u8 {
+        self.fs.device_id as u8
+    }
+
+    /// To read one of our files or directories. Everything else on the volume
+    /// stays out of sight.
+    pub(crate) fn reader(&self, path: &str) -> Result<&FatFs, FsError> {
+        if ours(path) { Ok(&self.fs) } else { Err(FsError::NotFound) }
+    }
+
+    pub(crate) fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>, FsError> {
+        let fs = self.reader(path)?;
+        let (inode, kind, _) = fs.lookup(path)?;
+        if kind != FileType::Directory {
+            return Err(FsError::NotADirectory);
+        }
+        let mut entries = fs.read_dir(inode)?;
+        let path = path.trim_end_matches('/');
+        entries.retain(|e| matches!(e.name.as_str(), "." | "..") || ours(&format!("{path}/{}", e.name)));
+        Ok(entries)
     }
 
     pub(crate) fn stats(&self) -> StatFs {
@@ -351,7 +390,7 @@ impl Esp {
         flags: FileFlags,
     ) -> Result<(u32, FileType, u32), FsError> {
         if !flags.write && !flags.create && !flags.truncate && !flags.append {
-            return self.fs.lookup(path);
+            return self.reader(path)?.lookup(path);
         }
         let (directory, name) = self.update_name(path)?;
         if !matches!(name, STAGING | LOADER_STAGING) || !flags.write {
@@ -370,6 +409,16 @@ impl Esp {
                 .position(|slot| matches!(slot[0], 0 | 0xe5))
                 .ok_or(FsError::NoSpace)?
                 * 32;
+            // The first unused slot ends the directory, whatever is behind it.
+            if buf[at] == 0 {
+                match buf.get_mut(at + 32) {
+                    Some(next) => *next = 0,
+                    None if self.fs.read_dir_raw(directory)?.get(512).is_some_and(|&b| b != 0) => {
+                        return Err(FsError::NoSpace);
+                    }
+                    None => {}
+                }
+            }
             buf[at..at + 32].fill(0);
             Self::set_name(&mut buf[at..], name);
             (at, 0)
@@ -413,8 +462,10 @@ impl Esp {
         if directory != target {
             return Err(FsError::PermissionDenied);
         }
-        let offline = self.update_device.is_some();
-        let allowed = if offline {
+        // The firmware starts nothing but the loader, so its name is never
+        // without a file. The running system keeps two renames for the kernel.
+        let swap = self.update_device.is_some() || directory == self.efi_boot;
+        let allowed = if swap {
             matches!(
                 (old, new),
                 (BACKUP | STAGING, ACTIVE) | (LOADER_BACKUP | LOADER_STAGING, LOADER)
@@ -436,7 +487,7 @@ impl Esp {
         if src.size == 0 {
             return Err(FsError::InvalidPath);
         }
-        if offline {
+        if swap {
             // Publish both names in the same sector. Rolling back swaps the
             // backup with the current file, never removing the boot path.
             let backup = if new == ACTIVE { BACKUP } else { LOADER_BACKUP };

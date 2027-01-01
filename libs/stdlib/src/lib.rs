@@ -130,6 +130,8 @@ pub mod driver_visit;
 #[cfg(not(feature = "host"))]
 pub mod wifi_trial;
 #[cfg(not(feature = "host"))]
+pub mod wakeups;
+#[cfg(not(feature = "host"))]
 pub mod graphics_trial;
 #[cfg(not(feature = "host"))]
 pub mod power;
@@ -144,6 +146,7 @@ pub mod shell;
 pub mod ui;
 #[cfg(not(feature = "host"))]
 pub mod user_dirs;
+pub use libuserdirs::account_name;
 #[cfg(not(feature = "host"))]
 pub mod users;
 

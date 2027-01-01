@@ -48,7 +48,8 @@ impl World {
         let full = block::is_solid(id) && !block::is_transparent(id);
         // Hills are not roofs, only what somebody built.
         let built = self.natural(x, z) == 0 || self.modifications.contains_key(&(x, y, z));
-        let soil = matches!(id, block::DIRT | block::GRASS | block::SAND | block::GRAVEL | block::CLAY | block::SNOW);
+        // Nothing stays on what glows.
+        let soil = matches!(id, block::SLAG | block::LAVA | block::DIRT | block::GRASS | block::SAND | block::GRAVEL | block::CLAY | block::SNOW);
         // Somebody may have dug the old ground away.
         let ground = Some(self.height(x, z)).filter(|&g| self.is_solid(x, g, z) && !self.modifications.contains_key(&(x, g, z))).unwrap_or(0);
         (full && built && !soil && y >= ground + 2).then_some(y)

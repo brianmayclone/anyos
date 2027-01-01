@@ -403,10 +403,14 @@ static U end(Device *d) {
   d->scene = 0;
   return 0;
 }
+void *d3d9_card(U sdk);
 __declspec(dllexport) Factory *Direct3DCreate9(U sdk) {
   if (sdk != 32)
     return NULL;
-  Factory *f = alloc(sizeof *f);
+  Factory *f = d3d9_card(sdk);
+  if (f)
+    return f;
+  f = alloc(sizeof *f);
   if (!f)
     return NULL;
   f->base = (Object){factory_vt, 1};

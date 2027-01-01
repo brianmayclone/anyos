@@ -15,4 +15,6 @@ EXPORTS
     font_glyph_outline
     font_cut
     font_join
+    font_system_count
     font_measure_fine
+    font_arabic_shaping

@@ -69,6 +69,16 @@ answer the server is refused. BearSSL still proves that the server owns its key.
 
 `tests/compat/windows_server_certificates.c` compares these ways.
 
+Windows programs trust one more authority than all others: "Microsoft Root
+Certificate Authority 2011". Servers that deliver Windows software use it, for
+example for WebView2. It is part of Windows, but not of Mozilla's list. Only the
+native helper of WXE switches it on for its own process
+(`libs/libtls/src/windows_root.rs`), a Windows program cannot change that. The
+lists of anyOS and of Linux, Mac and Android programs stay as they were. Dates,
+names and revoked certificates count as for any other authority. The store
+`ROOT` contains the certificate, and Settings > Certificates names it. It cannot be switched off
+yet. A chain for another day than today does not use it.
+
 ## Mac programs
 
 `SecTrustEvaluateWithError` and its older forms in the framework `Security` ask
@@ -124,6 +134,4 @@ signature of every file.
 ## Limits
 
 - Authorities that offer no list of revoked certificates, only OCSP, are not asked.
-- Windows programs do not see own authorities, exceptions and revoked
-  certificates yet. `libtls::check_server` is there for them.
 - Keys below 2048 bits RSA and signatures with SHA-1 are refused.

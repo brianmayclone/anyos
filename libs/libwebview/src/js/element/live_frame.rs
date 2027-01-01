@@ -142,6 +142,7 @@ impl LayoutProjection {
         let width = page.viewport_width.max(1);
         let previous = previous.filter(|old| {
             alloc::sync::Arc::ptr_eq(&old.sheets, &sheets)
+                && old.view.scale_percent == page.scale_percent
                 && old.view.viewport_width == width
                 && old.view.viewport_height == page.viewport_height
                 && old.view.current_url == page.current_url
@@ -152,6 +153,7 @@ impl LayoutProjection {
             Some(old) => (old.view, old.ids),
             None => {
                 let mut view = Box::new(WebView::new_headless(width as u32, page.viewport_height));
+                view.resize_scaled(width as u32, page.viewport_height, page.scale_percent);
                 view.js_runtime.storages.session = page.js_runtime.storages.session.clone();
                 view.current_url = page.current_url.clone();
                 view.skip_progressive_layout = true;
@@ -164,6 +166,7 @@ impl LayoutProjection {
 
         let source = page.dom()?;
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
+        view.configure_dom(&mut dom);
         dom.has_doctype = source.has_doctype;
         dom.legacy_doctype = source.legacy_doctype;
         let mut ids = BTreeMap::new();
@@ -265,11 +268,17 @@ pub(super) fn descendant(dom: &Dom, mut node: usize, root: usize) -> bool {
 pub(super) fn valid_frame_target(dom: &Dom, id: usize, src: &str) -> bool {
     descendant(dom, id, 0)
         && dom.tag(id) == Some(Tag::Iframe)
-        && dom.attr(id, "src").map(str::trim) == Some(src)
+        && dom.attr(id, "src").unwrap_or("").trim() == src
         && dom.attr(id, "srcdoc").is_none()
 }
 
 impl WebView {
+    /// Hosts must check the live element before presenting pixels or offering
+    /// a file, even when no child document was produced.
+    pub fn accepts_frame_response(&self, id: usize, src: &str) -> bool {
+        self.dom().is_some_and(|dom| valid_frame_target(dom, id, src))
+    }
+
     /// Signal a completed network navigation. A foreign document remains
     /// isolated: its only interaction here is a load event on the parent node.
     pub fn complete_frame_navigation(
@@ -305,7 +314,9 @@ impl WebView {
         let Some(target) = self.frame_element(id) else { return false };
         self.js_runtime.live_frames.remove(&id);
         if child.js_runtime.parent_messages.is_some() {
+            let stale_density = child.scale_percent != self.scale_percent;
             self.install_isolated_frame(id, src, target.clone(), child);
+            if stale_density { self.update_child_pixels(); }
         }
         let document = target.get_property("contentDocument");
         self.queue_frame_load(target, document, src);
@@ -388,7 +399,9 @@ impl WebView {
         frame.expose_window_functions();
         frame.page.js_runtime.layout_owner = Some(super::super::forced::Owner::Frame(&mut *frame.page));
         frame.page.js_runtime.layout_stale = unfinished;
+        let stale_density = frame.page.scale_percent != self.scale_percent;
         self.js_runtime.live_frames.insert(id, frame);
+        if stale_density { self.update_child_pixels(); }
         self.queue_frame_load(target, document, src);
         true
     }
@@ -433,6 +446,15 @@ impl WebView {
         self.js_runtime.live_frames.retain(|&id, frame| frame.attached(dom, id));
         let busy = self.js_runtime.has_due_task();
         for (&id, frame) in &mut self.js_runtime.live_frames {
+            // A navigation or a script worker may have started on another
+            // display. Keep the child document and its network state alive.
+            if frame.page.scale_percent != self.scale_percent {
+                let (w, h) = (frame.page.viewport_width(), frame.page.viewport_height());
+                frame.page.resize_scaled(w, h, self.scale_percent);
+                frame.prepared = None;
+                frame.dirty = true;
+                frame.layout_pending = true;
+            }
             // Inline execution and edits newer than a staged image still
             // take the same rendering path exactly once.
             if frame.isolated || frame.projection.is_none() {
@@ -500,10 +522,7 @@ impl LiveFrame {
     }
 
     fn attached(&self, dom: &Dom, id: usize) -> bool {
-        descendant(dom, id, 0)
-            && dom.tag(id) == Some(Tag::Iframe)
-            && dom.attr(id, "src").map(str::trim) == Some(self.source.as_str())
-            && dom.attr(id, "srcdoc").is_none()
+        valid_frame_target(dom, id, &self.source)
             && crate::sandbox::runs_scripts(dom, id)
             && self.is_current()
     }
@@ -1164,6 +1183,25 @@ mod tests {
         let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
         assert!(!page.has_pending_js_work());
         (page, id)
+    }
+
+    #[test]
+    fn frame_response_requires_unchanged_source_and_attachment() {
+        let mut page = WebView::new(520, 360);
+        page.set_html_no_js("<body><iframe name=reply></iframe></body>");
+        let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
+        assert!(page.accepts_frame_response(id, ""));
+        page.dom_val.as_mut().unwrap().set_attr(id, "srcdoc", "");
+        assert!(!page.accepts_frame_response(id, ""));
+        let dom = page.dom_val.as_mut().unwrap();
+        dom.remove_attr(id, "srcdoc");
+        dom.set_attr(id, "src", " about:blank ");
+        assert!(!page.accepts_frame_response(id, ""));
+        assert!(page.accepts_frame_response(id, "about:blank"));
+        let dom = page.dom_val.as_mut().unwrap();
+        let parent = dom.get(id).parent.unwrap();
+        dom.remove_child(parent, id);
+        assert!(!page.accepts_frame_response(id, "about:blank"));
     }
 
     #[test]

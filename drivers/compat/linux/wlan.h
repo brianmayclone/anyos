@@ -4,6 +4,7 @@
  * local to anyOS and only shares names with the interface drivers expect. */
 #pragma once
 #include "device.h"
+#include "timer.h"
 
 #define ETH_ALEN 6
 #define ETH_P_PAE 0x888e
@@ -102,11 +103,14 @@ static inline u8 *ieee80211_get_qos_ctl(struct ieee80211_hdr *h) { return (u8 *)
 #define IEEE80211_CCMP_HDR_LEN 8
 #define IEEE80211_CCMP_MIC_LEN 8
 #define IEEE80211_MAX_SSID_LEN 32
+#define IEEE80211_MAX_DATA_LEN 2304
 #define IEEE80211_NUM_ACS 4
 #define IEEE80211_NUM_TIDS 16
 #define IEEE80211_WMM_IE_STA_QOSINFO_SP_ALL 0
 #define ieee80211_tu_to_usec(x) ((x) * 1024)
 #define WLAN_EID_SSID 0
+#define WLAN_EID_DS_PARAMS 3
+#define WLAN_EID_HT_OPERATION 61
 #define WLAN_EID_EXT_CAPABILITY 127
 #define WLAN_EID_VENDOR_SPECIFIC 221
 #define WLAN_EXT_CAPA10_OBSS_NARROW_BW_RU_TOLERANCE_SUPPORT BIT(7)
@@ -137,7 +141,19 @@ static inline const struct element *cfg80211_find_elem(u8 id, const u8 *p, int n
 #define cfg80211_find_ie(i, p, n) ((const u8 *)cfg80211_find_elem(i, p, n))
 
 /* ---- bands, channels, rates ---- */
+enum nl80211_dfs_regions { NL80211_DFS_UNSET, NL80211_DFS_FCC, NL80211_DFS_ETSI, NL80211_DFS_JP };
 enum nl80211_band { NL80211_BAND_2GHZ, NL80211_BAND_5GHZ, NL80211_BAND_60GHZ, NL80211_BAND_6GHZ, NUM_NL80211_BANDS };
+static inline int cfg80211_get_ies_channel_number(const u8 *ies, size_t len, enum nl80211_band band)
+{
+	if (!ies || len > __INT_MAX__ || (band != NL80211_BAND_2GHZ && band != NL80211_BAND_5GHZ))
+		return -1;
+	const struct element *e = cfg80211_find_elem(WLAN_EID_DS_PARAMS, ies, len);
+	if (e && e->datalen == 1)
+		return e->data[0];
+	/* HT Operation contains the primary channel, five parameter bytes and a 16-byte MCS set. */
+	e = cfg80211_find_elem(WLAN_EID_HT_OPERATION, ies, len);
+	return e && e->datalen >= 22 ? e->data[0] : -1;
+}
 enum nl80211_chan_width { NL80211_CHAN_WIDTH_20_NOHT, NL80211_CHAN_WIDTH_20, NL80211_CHAN_WIDTH_40, NL80211_CHAN_WIDTH_80, NL80211_CHAN_WIDTH_80P80, NL80211_CHAN_WIDTH_160, NL80211_CHAN_WIDTH_5, NL80211_CHAN_WIDTH_10, NL80211_CHAN_WIDTH_320 = 13 };
 enum nl80211_channel_type { NL80211_CHAN_NO_HT, NL80211_CHAN_HT20 };
 #define IEEE80211_CHAN_DISABLED BIT(0)
@@ -145,6 +161,7 @@ enum nl80211_channel_type { NL80211_CHAN_NO_HT, NL80211_CHAN_HT20 };
 #define IEEE80211_CHAN_RADAR BIT(3)
 #define IEEE80211_CHAN_NO_HT40PLUS BIT(4)
 #define IEEE80211_CHAN_NO_HT40MINUS BIT(5)
+#define IEEE80211_CHAN_NO_80MHZ BIT(7)
 #define IEEE80211_CHAN_PSD BIT(27)
 struct ieee80211_channel { enum nl80211_band band; u32 center_freq; u16 freq_offset, hw_value; u32 flags; int max_antenna_gain, max_power, max_reg_power; bool beacon_found; s8 psd; };
 struct ieee80211_rate { u32 flags; u16 bitrate, hw_value, hw_value_short; };
@@ -193,6 +210,8 @@ struct ieee80211_supported_band { struct ieee80211_channel *channels; struct iee
 #define IEEE80211_HT_MAX_AMPDU_FACTOR 13
 #define IEEE80211_HT_MAX_AMPDU_64K 3
 #define IEEE80211_HT_MPDU_DENSITY_NONE 0
+#define IEEE80211_HT_MPDU_DENSITY_2 4
+#define IEEE80211_HT_MPDU_DENSITY_16 7
 #define IEEE80211_VHT_MCS_SUPPORT_0_7 0
 #define IEEE80211_VHT_MCS_SUPPORT_0_8 1
 #define IEEE80211_VHT_MCS_SUPPORT_0_9 2
@@ -403,6 +422,7 @@ struct ieee80211_txq { struct ieee80211_vif *vif; struct ieee80211_sta *sta; u8 
 /* ---- keys ---- */
 enum set_key_cmd { SET_KEY, DISABLE_KEY };
 #define IEEE80211_KEY_FLAG_GENERATE_IV BIT(1)
+#define IEEE80211_KEY_FLAG_GENERATE_MMIC BIT(2)
 #define IEEE80211_KEY_FLAG_PAIRWISE BIT(3)
 #define IEEE80211_KEY_FLAG_SW_MGMT_TX BIT(4)
 struct ieee80211_key_conf { atomic64_t tx_pn; u32 cipher; u8 icv_len, iv_len, hw_key_idx; s8 keyidx; u16 flags; s8 link_id; u8 keylen; u8 key[]; };
@@ -419,7 +439,7 @@ struct ieee80211_key_conf { atomic64_t tx_pn; u32 cipher; u8 icv_len, iv_len, hw
 #define IEEE80211_TX_STAT_NOACK_TRANSMITTED BIT(28)
 #define IEEE80211_TX_CTRL_PORT_CTRL_PROTO BIT(0)
 struct ieee80211_tx_rate { s8 idx; u16 count, flags; };
-struct ieee80211_tx_info { u32 flags; u8 band; u8 hw_queue; union { struct { u32 flags; struct ieee80211_vif *vif; struct ieee80211_key_conf *hw_key; } control; struct { struct ieee80211_tx_rate rates[4]; s32 ack_signal; void *status_driver_data[3]; } status; u8 raw[48]; }; void *driver_data[2]; };
+struct ieee80211_tx_info { u32 flags; u8 band; u8 hw_queue; union { struct { u32 flags; struct ieee80211_vif *vif; struct ieee80211_key_conf *hw_key; bool use_rts; } control; struct { struct ieee80211_tx_rate rates[4]; s32 ack_signal; void *status_driver_data[3]; } status; u8 raw[48]; }; void *driver_data[2]; };
 _Static_assert(sizeof(struct ieee80211_tx_info) <= 80, "tx info");
 #define IEEE80211_SKB_CB(s) ((struct ieee80211_tx_info *)(s)->cb)
 static inline void ieee80211_tx_info_clear_status(struct ieee80211_tx_info *i) { memset(i->raw, 0, sizeof(i->raw)); }
@@ -429,6 +449,11 @@ struct ieee80211_tx_control { struct ieee80211_sta *sta; };
 #define NL80211_SCAN_FLAG_RANDOM_ADDR BIT(3)
 #define NL80211_SCAN_FLAG_RANDOM_SN BIT(12)
 struct cfg80211_ssid { u8 ssid[32], ssid_len; };
+static inline bool cfg80211_ssid_eq(const struct cfg80211_ssid *a, const struct cfg80211_ssid *b)
+{
+	return a && b && a->ssid_len == b->ssid_len && a->ssid_len <= sizeof(a->ssid) &&
+		!memcmp(a->ssid, b->ssid, a->ssid_len);
+}
 struct cfg80211_match_set { struct cfg80211_ssid ssid; u8 bssid[6]; s32 rssi_thold; };
 struct cfg80211_scan_6ghz_params { u32 short_ssid; u32 channel_idx; u8 bssid[6]; bool unsolicited_probe, short_ssid_valid, psc_no_listen; s8 psd_20; };
 struct cfg80211_scan_request { struct cfg80211_ssid *ssids; int n_ssids; u32 n_channels; const u8 *ie; size_t ie_len; u16 duration; bool duration_mandatory; u32 flags; u8 mac_addr[6], mac_addr_mask[6], bssid[6]; bool no_cck, scan_6ghz; u32 n_6ghz_params; struct cfg80211_scan_6ghz_params *scan_6ghz_params; struct ieee80211_channel *channels[]; };
@@ -514,6 +539,10 @@ struct ieee80211_ops {
 	int (*start_ap)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_bss_conf *); void (*stop_ap)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_bss_conf *);
 	int (*set_tim)(struct ieee80211_hw *, struct ieee80211_sta *, bool); int (*conf_tx)(struct ieee80211_hw *, struct ieee80211_vif *, unsigned, u16, const struct ieee80211_tx_queue_params *);
 	int (*sta_state)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_sta *, enum ieee80211_sta_state, enum ieee80211_sta_state);
+	/* Older pairs of the two calls above. A driver offers one or the other. */
+	void (*bss_info_changed)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_bss_conf *, u64);
+	int (*sta_add)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_sta *); int (*sta_remove)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_sta *);
+	bool (*can_aggregate_in_amsdu)(struct ieee80211_hw *, struct sk_buff *, struct sk_buff *);
 	int (*set_key)(struct ieee80211_hw *, enum set_key_cmd, struct ieee80211_vif *, struct ieee80211_sta *, struct ieee80211_key_conf *);
 	int (*ampdu_action)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_ampdu_params *); int (*get_survey)(struct ieee80211_hw *, int, void *); int (*set_rts_threshold)(struct ieee80211_hw *, u32);
 	void (*sta_statistics)(struct ieee80211_hw *, struct ieee80211_vif *, struct ieee80211_sta *, struct station_info *); void (*flush)(struct ieee80211_hw *, struct ieee80211_vif *, u32, bool); int (*set_bitrate_mask)(struct ieee80211_hw *, struct ieee80211_vif *, const struct cfg80211_bitrate_mask *);
@@ -540,6 +569,8 @@ int ieee80211_register_hw(struct ieee80211_hw *);
 void ieee80211_unregister_hw(struct ieee80211_hw *);
 void ieee80211_rx_napi(struct ieee80211_hw *, struct ieee80211_sta *, struct sk_buff *, struct napi_struct *);
 void ieee80211_tx_status_ni(struct ieee80211_hw *, struct sk_buff *);
+/* Both interrupt polling and status delivery run on the station worker. */
+#define ieee80211_tx_status_irqsafe ieee80211_tx_status_ni
 void ieee80211_free_txskb(struct ieee80211_hw *, struct sk_buff *);
 void ieee80211_scan_completed(struct ieee80211_hw *, struct cfg80211_scan_info *);
 void ieee80211_connection_loss(struct ieee80211_vif *);
@@ -551,6 +582,12 @@ void ieee80211_ready_on_channel(struct ieee80211_hw *);
 void ieee80211_remain_on_channel_expired(struct ieee80211_hw *);
 void ieee80211_stop_queues(struct ieee80211_hw *);
 void ieee80211_wake_queues(struct ieee80211_hw *);
+/* One stream at the basic rates needs no agreement about antennas. */
+#define ieee80211_request_smps(v, l, m) ((void)(v), (void)(m))
+/* The system keeps fewer frames in flight than any ring holds. */
+#define ieee80211_stop_queue(h, q) ((void)(h), (void)(q))
+#define ieee80211_wake_queue(h, q) ((void)(h), (void)(q))
+struct ieee80211_sta *ieee80211_find_sta_by_ifaddr(struct ieee80211_hw *, const u8 *, const u8 *);
 struct ieee80211_sta *ieee80211_find_sta(struct ieee80211_vif *, const u8 *);
 void ieee80211_iterate_active_interfaces_atomic(struct ieee80211_hw *, u32, void (*)(void *, u8 *, struct ieee80211_vif *), void *);
 #define ieee80211_iterate_active_interfaces ieee80211_iterate_active_interfaces_atomic

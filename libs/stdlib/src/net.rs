@@ -93,6 +93,10 @@ pub fn adapters() -> alloc::vec::Vec<Adapter> {
     .collect()
 }
 pub mod health;
+mod lease;
+mod interfaces;
+pub use interfaces::*;
+pub use lease::{keep_dhcp, set_name_server, set_router, Kept};
 pub use health::{health, Health};
 
 /// Switch one adapter on or off. For root and the desktop user.
@@ -125,7 +129,8 @@ pub fn dhcp_for_generation(generation: u64, result: &mut [u8; 16]) -> u32 {
     rc
 }
 
-/// Set network config. Takes 16 bytes: [ip:4, mask:4, gw:4, dns:4]
+/// Set network config by hand, an address from DHCP is not renewed any more.
+/// Takes 16 bytes: [ip:4, mask:4, gw:4, dns:4]
 pub fn set_config(buf: &[u8; 16]) -> u32 {
     syscall2(SYS_NET_CONFIG, 1, buf.as_ptr() as u64)
 }
@@ -276,38 +281,6 @@ pub fn net_trace_clear() -> u32 {
 
 pub fn net_trace_read(buf: &mut [u8]) -> u32 {
     syscall2(SYS_NET_CONFIG, 17, buf.as_mut_ptr() as u64)
-}
-
-/// Get interface configurations from the kernel.
-///
-/// Each interface entry is 128 bytes:
-///   - `[0]`:      method (0=dhcp, 1=static, 2=loopback)
-///   - `[1]`:      name length
-///   - `[2..18]`:  name (max 16 chars)
-///   - `[18..22]`: IPv4 address
-///   - `[22..26]`: IPv4 netmask
-///   - `[26..30]`: IPv4 gateway
-///   - `[30..34]`: IPv4 dns
-///   - `[34]`:     IPv6 prefix length
-///   - `[35..37]`: reserved
-///   - `[37..53]`: IPv6 address (16 bytes)
-///   - `[53..69]`: IPv6 gateway (16 bytes)
-///   - `[69..85]`: IPv6 dns (16 bytes)
-///   - `[85..128]`: reserved
-///
-/// Returns the number of interface entries written.
-pub fn get_interfaces(buf: &mut [u8; 1024]) -> u32 {
-    syscall2(SYS_NET_CONFIG, 7, buf.as_mut_ptr() as u64)
-}
-
-/// Save and apply interface configurations.
-///
-/// `buf` layout: `[count:u32, entries: count*128 bytes]` (same 128-byte format
-/// as returned by `get_interfaces`).
-///
-/// Returns 0 on success.
-pub fn set_interfaces(buf: &[u8]) -> u32 {
-    syscall2(SYS_NET_CONFIG, 8, buf.as_ptr() as u64)
 }
 
 /// Get the registered NIC driver name.
@@ -824,7 +797,7 @@ pub fn udp_set_opt(port: u16, opt: u32, val: u32) -> u32 {
 /// UDP binding info returned by `udp_list()`.
 pub struct UdpBindInfo {
     pub port: u16,
-    pub owner_tid: u16,
+    pub owner_tid: u32,
     pub recv_queue_len: u16,
 }
 
@@ -837,7 +810,10 @@ pub fn udp_list() -> alloc::vec::Vec<UdpBindInfo> {
         let off = i * 8;
         result.push(UdpBindInfo {
             port: u16::from_le_bytes([buf[off], buf[off + 1]]),
-            owner_tid: u16::from_le_bytes([buf[off + 2], buf[off + 3]]),
+            // Older kernels zeroed the high half as padding.
+            owner_tid: u32::from_le_bytes([
+                buf[off + 2], buf[off + 3], buf[off + 6], buf[off + 7],
+            ]),
             recv_queue_len: u16::from_le_bytes([buf[off + 4], buf[off + 5]]),
         });
     }
@@ -924,6 +900,13 @@ pub fn wifi_intel_status(index: u32) -> Option<(u16, bool, Option<bool>, u8, u16
     }, ((flags >> 19) & 7) as u8, ((flags >> 22) & 511) as u16))
 }
 
+/// Bus, device and function of the radio that [`wifi_intel_status`] describes
+pub fn wifi_intel_location(index: u32) -> Option<[u8; 3]> {
+    let at = syscall2(SYS_WIFI, 15, index as u64);
+    (at != u32::MAX && at & 1 << 16 != 0)
+        .then_some([(at >> 8) as u8, (at >> 3) as u8 & 31, at as u8 & 7])
+}
+
 /// True only if this boot explicitly requested the passive hardware test.
 pub fn wifi_ax201_test_requested() -> bool {
     syscall1(SYS_WIFI, 13) == 1
@@ -949,8 +932,10 @@ pub enum WifiRefusal {
     Unsupported,
     /// The access point did not let the computer in.
     Association,
-    /// It ended while the keys were exchanged, often because of the password.
+    /// The access point has another key, most likely from another password.
     Handshake,
+    /// It ended while the keys were exchanged. Nothing points to the password.
+    Interrupted,
 }
 
 /// `None` while an attempt runs, after success and after a disconnect
@@ -962,6 +947,7 @@ pub fn wifi_refusal() -> Option<WifiRefusal> {
         4 => WifiRefusal::Unsupported,
         5 => WifiRefusal::Association,
         6 => WifiRefusal::Handshake,
+        7 => WifiRefusal::Interrupted,
         _ => return None,
     })
 }
@@ -1254,6 +1240,12 @@ impl LxeStream {
     pub fn available(&self) -> Option<usize> {
         let n = syscall4(SYS_LXE_UNIX, 13, self.0 as u64, 0, 0) as i32;
         (n >= 0).then_some(n as usize)
+    }
+
+    /// Sleep until there is something to read or the peer has gone, at most for
+    /// `ms`, 1000 at most. False after the time and after a signal.
+    pub fn wait_readable(&self, ms: u32) -> bool {
+        syscall4(SYS_LXE_UNIX, 21, self.0 as u64, 0, ms as u64) == 1
     }
 
     /// Read bytes and the descriptors that came with the first of them.

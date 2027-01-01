@@ -85,10 +85,11 @@ impl<'a> Lexer<'a> {
         (digits > 0).then_some(value)
     }
     /// `12 0 R` and `12 0 obj` begin alike.
-    fn pair(&mut self, word: &[u8]) -> Option<usize> {
+    fn pair(&mut self, word: &[u8]) -> Option<(usize, u16)> {
         let start = self.at;
         let mut read = || {
             let number = self.whole()?;
+            let mut generation = 0;
             for last in [false, true] {
                 let before = self.at;
                 self.skip();
@@ -96,10 +97,10 @@ impl<'a> Lexer<'a> {
                     return None;
                 }
                 if !last {
-                    self.whole()?;
+                    generation = self.whole()?.min(65535) as u16;
                 }
             }
-            self.rest().starts_with(word).then_some(number)
+            self.rest().starts_with(word).then_some((number, generation))
         };
         let found = read();
         self.at = if found.is_some() { self.at + word.len() } else { start };
@@ -149,7 +150,7 @@ impl<'a> Lexer<'a> {
             }
             b'0'..=b'9' | b'+' | b'-' | b'.' => {
                 let start = self.at;
-                if let Some(number) = self.pair(b"R") {
+                if let Some((number, _)) = self.pair(b"R") {
                     if self.peek(0).is_none_or(|c| space(c) || mark(c)) {
                         return Some(Value::Reference(number));
                     }
@@ -260,10 +261,19 @@ pub fn find(data: &[u8], what: &[u8]) -> Option<usize> {
     data.windows(what.len()).position(|w| w == what)
 }
 
+/// Reads a JPEG picture of this width and height: `0xAARRGGBB` for each point.
+pub type Jpeg = fn(&[u8], usize, usize) -> Option<Vec<u32>>;
+
 pub struct File {
+    /// Set it before drawing. Without it these pictures are missing.
+    pub jpeg: Option<Jpeg>,
     pub data: Vec<u8>,
     objects: Vec<Option<Value>>,
+    /// Where each object begins in the file, and its generation. A later one wins.
+    places: Vec<(usize, u16)>,
     pub root: Value,
+    /// What the ends of the file say, the last one first in case of doubt.
+    pub trailer: Vec<(Vec<u8>, Value)>,
     pub locked: bool,
     spent: Cell<usize>,
 }
@@ -272,13 +282,14 @@ impl File {
     /// The table of the file is not used: all objects are searched, the last
     /// one of each number counts. That also reads files whose table is damaged.
     pub fn open(data: Vec<u8>) -> Self {
-        let mut file = File { data: Vec::new(), objects: Vec::new(), root: Value::Null, locked: false, spent: Cell::new(0) };
+        let mut file = File { jpeg: None, data: Vec::new(), objects: Vec::new(), places: Vec::new(), root: Value::Null, trailer: Vec::new(), locked: false, spent: Cell::new(0) };
         let mut packed = Vec::new();
         let mut l = Lexer::new(&data, 0);
         while let Some(c) = l.peek(0) {
+            let begin = l.at;
             let begins = l.at == 0 || space(data[l.at - 1]) || data[l.at - 1] == b'j';
             if begins && c.is_ascii_digit() {
-                if let Some(number) = l.pair(b"obj") {
+                if let Some((number, generation)) = l.pair(b"obj") {
                     let after = l.at;
                     let Some(mut value) = l.value(0) else {
                         l.at = after;
@@ -299,10 +310,10 @@ impl File {
                         if kind.is("XRef") {
                             file.trailer(&value);
                         } else if kind.is("ObjStm") {
-                            packed.push(number);
+                            packed.push((number, begin));
                         }
                     }
-                    file.keep(number, value);
+                    file.keep(number, value, (begin, generation));
                 } else {
                     while l.peek(0).is_some_and(|c| c.is_ascii_digit()) {
                         l.at += 1;
@@ -321,8 +332,8 @@ impl File {
         }
         file.data = data;
         if !file.locked {
-            for number in packed {
-                file.unfold(number);
+            for (number, begin) in packed {
+                file.unfold(number, begin);
             }
         }
         if *file.entry(&file.root, "Pages") == Value::Null {
@@ -351,17 +362,62 @@ impl File {
         l.at += len;
         (start, len)
     }
-    fn keep(&mut self, number: usize, value: Value) {
+    fn keep(&mut self, number: usize, value: Value, place: (usize, u16)) {
         if number < OBJECTS {
             if number >= self.objects.len() {
                 self.objects.resize(number + 1, None);
+                self.places.resize(number + 1, (0, 0));
             }
-            self.objects[number] = Some(value);
+            if self.objects[number].is_none() || place.0 >= self.places[number].0 {
+                self.objects[number] = Some(value);
+                self.places[number] = place;
+            }
         }
+    }
+    /// One more than the highest number of an object.
+    pub fn count(&self) -> usize {
+        self.objects.len().max(1)
+    }
+    pub fn object(&self, number: usize) -> Option<&Value> {
+        self.objects.get(number)?.as_ref()
+    }
+    pub fn generation(&self, number: usize) -> u16 {
+        self.places.get(number).map_or(0, |p| p.1)
+    }
+    /// Sets or removes an object and gives back what was there.
+    pub fn put(&mut self, number: usize, value: Option<Value>) -> Option<Value> {
+        if number >= OBJECTS {
+            return None;
+        }
+        if number >= self.objects.len() {
+            self.objects.resize(number + 1, None);
+            self.places.resize(number + 1, (0, 0));
+        }
+        core::mem::replace(&mut self.objects[number], value)
+    }
+    /// A number that no object has yet. Nothing if the file is full.
+    pub fn free_number(&mut self) -> Option<usize> {
+        let number = self.count();
+        if number + 1 >= OBJECTS {
+            return None;
+        }
+        self.put(number, Some(Value::Null));
+        Some(number)
+    }
+    /// Keeps the bytes of a new stream; the result belongs into its dictionary.
+    pub fn append(&mut self, bytes: &[u8]) -> (usize, usize) {
+        let start = self.data.len();
+        self.data.extend_from_slice(bytes);
+        (start, bytes.len())
     }
     fn trailer(&mut self, dictionary: &Value) {
         if let Value::Dictionary(pairs, _) = dictionary {
             for (key, value) in pairs {
+                if !matches!(key.as_slice(), b"Root" | b"Info" | b"ID" | b"Size" | b"Encrypt") {
+                    continue;
+                }
+                self.trailer.retain(|t| t.0 != *key);
+                self.trailer.push((key.clone(), value.clone()));
                 match key.as_slice() {
                     b"Root" => self.root = value.clone(),
                     b"Encrypt" => self.locked = true,
@@ -371,7 +427,7 @@ impl File {
         }
     }
     /// The objects in an object stream.
-    fn unfold(&mut self, number: usize) {
+    fn unfold(&mut self, number: usize, begin: usize) {
         let Some(Some(stream)) = self.objects.get(number) else { return };
         let Some((data, None)) = self.unpack(stream) else { return };
         let limit = |key| self.entry(stream, key).number().unwrap_or(0.) as usize;
@@ -383,7 +439,7 @@ impl File {
             l.skip();
             let Some(at) = l.whole() else { return };
             if let Some(value) = first.checked_add(at).and_then(|at| Lexer::new(&data, at).value(0)) {
-                self.keep(number, value);
+                self.keep(number, value, (begin, 0));
             }
         }
     }
@@ -397,6 +453,11 @@ impl File {
     pub fn named<'a>(&'a self, dictionary: &'a Value, key: &[u8]) -> &'a Value {
         let Value::Dictionary(pairs, _) = self.follow(dictionary) else { return &NULL };
         pairs.iter().find(|(k, _)| k == key).map_or(&NULL, |(_, v)| self.follow(v))
+    }
+    /// An entry as it is written, which may be a reference.
+    pub fn raw<'a>(&'a self, dictionary: &'a Value, key: &str) -> &'a Value {
+        let Value::Dictionary(pairs, _) = self.follow(dictionary) else { return &NULL };
+        pairs.iter().find(|(k, _)| k == key.as_bytes()).map_or(&NULL, |(_, v)| v)
     }
     pub fn entry<'a>(&'a self, dictionary: &'a Value, key: &str) -> &'a Value {
         self.named(dictionary, key.as_bytes())
@@ -412,21 +473,32 @@ impl File {
     pub fn unpack<'a>(&'a self, stream: &'a Value) -> Option<(Vec<u8>, Option<&'a Value>)> {
         let stream = self.follow(stream);
         let Value::Dictionary(_, Some((start, len))) = stream else { return None };
-        let mut data = self.data.get(*start..start.checked_add(*len)?)?.to_vec();
-        let each = |key| match self.entry(stream, key) {
-            Value::Array(a) => a.iter().map(|v| self.follow(v)).collect(),
-            Value::Null => Vec::new(),
-            one => vec![one],
+        self.unpack_bytes(stream, self.data.get(*start..start.checked_add(*len)?)?)
+    }
+    /// The same for bytes that lie elsewhere, as those of pictures within a page.
+    pub fn unpack_bytes<'a>(&'a self, stream: &'a Value, data: &[u8]) -> Option<(Vec<u8>, Option<&'a Value>)> {
+        let mut data = data.to_vec();
+        let each = |key, short| match (self.entry(stream, key), self.entry(stream, short)) {
+            (Value::Array(a), _) | (Value::Null, Value::Array(a)) => a.iter().map(|v| self.follow(v)).collect(),
+            (Value::Null, Value::Null) => Vec::new(),
+            (Value::Null, one) | (one, _) => vec![one],
         };
-        let (filters, parameters) = (each("Filter"), each("DecodeParms"));
+        // The file of an attachment also calls itself `F`, but is no name.
+        let (mut filters, parameters) = (each("Filter", "F"), each("DecodeParms", "DP"));
+        filters.retain(|f| matches!(f, Value::Name(_)));
         if filters.len() > 8 {
             return None;
         }
         for (i, how) in filters.iter().enumerate() {
             let left = UNPACKED.checked_sub(self.spent.get())?;
             data = match how {
-                Value::Name(n) if n == b"FlateDecode" || n == b"Fl" => {
-                    let raw = filter::inflate(&data, left)?;
+                Value::Name(n) if matches!(n.as_slice(), b"FlateDecode" | b"Fl" | b"LZWDecode" | b"LZW") => {
+                    let raw = if n[0] == b'F' {
+                        filter::inflate(&data, left)?
+                    } else {
+                        let early = parameters.get(i).and_then(|p| self.entry(p, "EarlyChange").number()) != Some(0.);
+                        filter::from_lzw(&data, early, left)?
+                    };
                     match parameters.get(i) {
                         Some(p) => {
                             let part = |key, high, other| self.limited(p, key, 1., high, other) as usize;
@@ -437,6 +509,7 @@ impl File {
                 }
                 Value::Name(n) if n == b"ASCIIHexDecode" || n == b"AHx" => filter::from_hex(&data),
                 Value::Name(n) if n == b"ASCII85Decode" || n == b"A85" => filter::from_85(&data),
+                Value::Name(n) if n == b"RunLengthDecode" || n == b"RL" => filter::from_runs(&data, left)?,
                 _ if i + 1 == filters.len() => return Some((data, Some(how))),
                 _ => return None,
             };

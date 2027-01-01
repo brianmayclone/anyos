@@ -124,7 +124,7 @@ impl ZipReader {
             let data_offset = if lh + 30 <= len {
                 let lh_name_len = read_u16(&data, lh + 26) as u32;
                 let lh_extra_len = read_u16(&data, lh + 28) as u32;
-                local_header_offset + 30 + lh_name_len + lh_extra_len
+                local_header_offset.saturating_add(30 + lh_name_len + lh_extra_len)
             } else {
                 0
             };
@@ -145,21 +145,28 @@ impl ZipReader {
         Some(ZipReader { data, entries })
     }
 
+    /// Whether the directory has all entries that it states, each with a name that can
+    /// be read. `parse` takes what it finds.
+    pub fn is_whole(&self) -> bool {
+        let from = self.data.len().saturating_sub(65557);
+        let end = (from..(self.data.len() + 1).saturating_sub(22)).rev().find(|at| read_u32(&self.data, *at) == END_CENTRAL_DIR_SIG);
+        let stated = end.map(|at| read_u16(&self.data, at + 10) as usize);
+        stated == Some(self.entries.len()) && self.entries.iter().all(|entry| !entry.name.is_empty())
+    }
+
     /// Extract an entry by index. Returns decompressed data or None.
     pub fn extract(&self, index: usize) -> Option<Vec<u8>> {
+        self.extract_with_limit(index, usize::MAX)
+    }
+
+    /// Extract an entry, but fail before more than `limit` bytes are stored.
+    pub fn extract_with_limit(&self, index: usize, limit: usize) -> Option<Vec<u8>> {
         let entry = self.entries.get(index)?;
-        let start = entry.data_offset as usize;
-        let end = start + entry.compressed_size as usize;
-
-        if end > self.data.len() {
-            return None;
-        }
-
-        let compressed = &self.data[start..end];
+        let compressed = self.packed(index)?;
 
         let decompressed = match entry.method {
-            METHOD_STORED => compressed.to_vec(),
-            METHOD_DEFLATE => inflate::inflate(compressed)?,
+            METHOD_STORED if compressed.len() <= limit => compressed.to_vec(),
+            METHOD_DEFLATE => inflate::inflate_with_limit(compressed, limit)?,
             _ => return None, // Unsupported method
         };
 
@@ -172,6 +179,18 @@ impl ZipReader {
         }
 
         Some(decompressed)
+    }
+
+    /// The bytes of an entry as they are in the archive, see [`ZipWriter::add_packed`].
+    pub fn packed(&self, index: usize) -> Option<&[u8]> {
+        let entry = self.entries.get(index)?;
+        let start = entry.data_offset as usize;
+        self.data.get(start..start.checked_add(entry.compressed_size as usize)?)
+    }
+
+    /// Whether an entry needs a password.
+    pub fn is_encrypted(&self, index: usize) -> bool {
+        self.entries.get(index).is_some_and(|e| read_u16(&self.data, e.local_header_offset as usize + 6) & 1 != 0)
     }
 
     /// Get entry count.
@@ -233,6 +252,22 @@ impl ZipWriter {
             local_header_offset: 0, // filled in during finalize
             compressed_data,
         });
+    }
+
+    /// Add an entry of another archive as it is, without packing it again.
+    /// Returns false when `from` has no such entry.
+    pub fn add_packed(&mut self, from: &ZipReader, index: usize) -> bool {
+        let (Some(entry), Some(data)) = (from.entries.get(index), from.packed(index)) else { return false };
+        self.entries.push(WriterEntry {
+            name: entry.name.clone(),
+            crc32: entry.crc32,
+            compressed_size: entry.compressed_size,
+            uncompressed_size: entry.uncompressed_size,
+            method: entry.method,
+            local_header_offset: 0,
+            compressed_data: data.to_vec(),
+        });
+        true
     }
 
     /// Add a directory entry (name should end with '/').

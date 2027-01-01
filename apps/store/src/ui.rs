@@ -1,10 +1,14 @@
 //! UI helpers — card creation, detail view population, category icons.
 
 use crate::catalog::Coverage;
-use crate::apkg::{format_size, PkgStatus};
+use crate::apkg::PkgStatus;
 use crate::{apkg, art, lxe, AppState};
 use alloc::vec::Vec;
-use core::cell::Cell;
+mod detail;
+mod market;
+mod terms;
+pub use market::settings;
+pub use detail::{detail, Page};
 use alloc::{format, string::String};
 use anyos_std::i18n::t;
 use libanyui_client as ui;
@@ -65,12 +69,8 @@ const LIST_TOP: i32 = 54;
 const M: u32 = 26;
 const NAV: &[(&str, &str, &[&str])] = &[
     ("Discover", "compass", &[]),
-    ("anyOS", "apps", &[]),
-    ("Debian", "package", &[]),
-    ("Android", "brand-android", &[]),
-    ("macOS", "device-laptop", &[]),
-    ("Installed", "circle-check", &[]),
     ("Updates", "refresh", &[]),
+    ("Installed", "circle-check", &[]),
     (
         "Creativity",
         "palette",
@@ -132,6 +132,7 @@ pub struct Sidebar {
     items: Vec<(ui::ImageView, ui::ImageView, ui::Label, ui::Label)>,
     refresh: ui::Label,
     refresh_icon: ui::ImageView,
+    settings:ui::IconButton,
 }
 
 impl Sidebar {
@@ -177,9 +178,15 @@ impl Sidebar {
             list.add(&hit);
             items.push((bg, icon, label, hit));
         }
+        let settings=ui::IconButton::new("");
+        settings.set_size(28,28);
+        settings.set_system_icon("settings",ui::IconType::Outline,tc.text_secondary,17);
+        settings.set_tooltip(t("Store settings"));
+        settings.on_click(|_|market::settings());
+        bar.add(&settings);
         let refresh_icon = glyph("refresh", 16, tc.text_secondary);
         bar.add(&refresh_icon);
-        let refresh = text(t("Refresh"), 46, 0, SIDE - 52, 13, tc.text_secondary, false);
+        let refresh = text(t("Refresh"), 46, 0, SIDE - 92, 13, tc.text_secondary, false);
         refresh.on_click(|_| crate::refresh());
         bar.add(&refresh);
         Self {
@@ -191,6 +198,7 @@ impl Sidebar {
             items,
             refresh,
             refresh_icon,
+            settings,
         }
     }
     pub fn position(&self, h: u32, tab: usize) {
@@ -198,12 +206,16 @@ impl Sidebar {
         self.bar.set_size(SIDE, h);
         let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(32, 38);
         self.scroll.set_position(0, LIST_TOP);
-        self.scroll.set_size(SIDE, h - LIST_TOP as u32 - 48);
+        // Keep the last visible row above the footer when the window is short.
+        let space=h-LIST_TOP as u32-48;
+        let step=stride as u32;
+        let full=if space>=4*step+42 { (space-42)/step*step+42 }else{ (space-6)/step*step+6 };
+        self.scroll.set_size(SIDE,if space>=step*NAV.len() as u32+42{space}else{full});
         // Next to it is room for the scroll bar.
         self.list.set_size(SIDE - 12, (stride * NAV.len() as i32 + 40) as u32);
-        self.header.set_position(22, 13 + stride * (crate::UPDATES as i32 + 1));
+        self.header.set_position(22, 13 + stride * (crate::INSTALLED as i32 + 1));
         for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
-            let y = 6 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
+            let y = 6 + stride * i as i32 + if i > crate::INSTALLED { 36 } else { 0 };
             bg.set_position(8, y);
             bg.set_visible(i == tab);
             icon.set_position(20, y + 5);
@@ -213,8 +225,19 @@ impl Sidebar {
             label.set_font(u32::from(i == tab));
         }
         self.refresh.set_position(46, h as i32 - 39);
+        self.settings.set_position(SIDE as i32-42,h as i32-44);
         self.refresh_icon.set_position(22, h as i32 - 38);
     }
+}
+
+// Match anyUI's theme::button_corner for actions drawn without a native button.
+fn action_background(view: &ui::View, x: i32, y: i32, w: u32, h: u32, color: u32) {
+    let shape = ui::View::new();
+    shape.set_position(x, y);
+    shape.set_size(w, h);
+    shape.set_style(ui::STYLE_RADIUS, 7);
+    shape.set_color(color);
+    view.add(&shape);
 }
 
 fn pill(
@@ -227,9 +250,7 @@ fn pill(
     fg: u32,
     click: impl FnMut(&ui::ClickEvent) + 'static,
 ) -> ui::Label {
-    let shape = art::rounded(w, 28, 14, bg);
-    shape.set_position(x, y);
-    view.add(&shape);
+    action_background(view, x, y, w, 28, bg);
     let button = text(name, x, y, w, 12, fg, true);
     button.set_size(w, 28);
     button.set_text_align(ui::TEXT_ALIGN_CENTER);
@@ -245,7 +266,7 @@ fn remove_pill(view: &ui::View, x: i32, y: i32, click: impl FnMut(&ui::ClickEven
     button.set_mark(ui::Mark::Delete);
 }
 
-fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
+fn activity(view: &ui::View, state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool {
     if !state
         .active
         .as_ref()
@@ -258,7 +279,7 @@ fn activity(state: &AppState, index: usize, x: i32, y: i32, color: u32) -> bool 
     ring.set_position(x, y);
     ring.set_spinner_color(color);
     ring.set_progress(crate::progress::read());
-    state.content.add(&ring);
+    view.add(&ring);
     state.rings.borrow_mut().push(ring);
     true
 }
@@ -307,7 +328,7 @@ fn feature(state: &AppState, x: i32, y: i32, w: u32, h: u32, blender: bool) {
         icon.set_position(x + (w - size) as i32 - 12, y + ((h - size) / 2) as i32);
     }
     view.add(&icon);
-    if activity(state, index, x + inset + 37, y + h as i32 - 46, 0xffffffff) {
+    if activity(view, state, index, x + inset + 37, y + h as i32 - 46, 0xffffffff) {
         return;
     }
     pill(
@@ -367,59 +388,39 @@ fn category_name(pkg: &apkg::PackageInfo) -> &'static str {
     })
 }
 
-fn badge(view: &ui::View, pkg: &apkg::PackageInfo, x: i32, y: i32, available: u32) {
-    let tc = ui::theme::colors();
-    let (platform, status) = if let Some(app) = &pkg.android {
-        ("AXE", if app.runnable { "Beta" } else { "Not supported yet" })
-    } else if let Some(entry) = &pkg.linux {
-        ("LXE", entry.coverage.label())
-    } else if let Some(mac) = &pkg.mac {
-        let coverage = if mac.tested { Coverage::Tested } else { Coverage::Limited };
-        ("MXE", if mac.offered.is_some() { coverage.label() } else { "" })
-    } else {
-        ("anyOS", "")
-    };
-    let label = if status.is_empty() { platform.into() } else { format!("{platform} · {}", t(status)) };
-    let label = fit(&label, available.saturating_sub(14), 10);
-    let width = (ui::measure_text(&label, 0, 10).0 + 14).min(available);
-    let bg = art::rounded(width, 17, 7, tc.control_bg);
-    bg.set_position(x, y);
-    view.add(&bg);
-    let tag = text(&label, x, y, width, 10, tc.text_secondary, false);
-    tag.set_size(width, 17);
-    tag.set_text_align(ui::TEXT_ALIGN_CENTER);
-    view.add(&tag);
-}
-
 fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
     let pkg = &state.packages[index];
     let status = apkg::get_status(pkg, &state.installed);
     let tc = ui::theme::colors();
     let view = &state.content;
+    let unsupported = pkg.unavailable();
+    let suffix = if unsupported { 0 } else { 92 };
+    // Keep the quick action outside the keyboard group of detail links.
+    let hit = ui::View::new();
+    hit.set_position(x, y);
+    hit.set_size(width - suffix, 64);
+    hit.set_color(0);
     let icon = state.artwork.icon(pkg, 48);
-    icon.set_position(x, y + 9);
-    view.add(&icon);
-    let label_width = width - 156;
-    let mut name = String::from(pkg.title());
+    icon.set_position(0, 9);
+    hit.add(&icon);
+    let label_width = width - 64 - suffix;
+    let mut name = String::from(pkg.product_title());
     if ui::measure_text(&name, 1, 14).0 > label_width {
         while ui::measure_text(&name, 1, 14).0 + 15 > label_width && !name.is_empty() {
             name.pop();
         }
         name.push('…');
     }
-    view.add(&text(&name, x + 60, y + 1, label_width, 14, tc.text, true));
-    let subtitle = fit(summary(pkg), label_width, 12);
-    view.add(&text(&subtitle, x + 60, y + 23, label_width, 12, tc.text_secondary, false));
-    badge(view, pkg, x + 60, y + 46, width - 65);
-    // Icon, name and description all lead to the details.
-    let hit = text("", x, y, width - 92, 12, tc.text, false);
-    hit.set_size(width - 92, 64);
+    hit.add(&text(&name, 60, 9, label_width, 14, tc.text, true));
+    let subtitle = fit(if unsupported { t("Not supported yet") } else { summary(pkg) }, label_width, 12);
+    hit.add(&text(&subtitle, 60, 31, label_width, 12, tc.text_secondary, false));
     hit.on_click(move |_| {
         let s = crate::app();
         s.detail = Some(index);
         s.render();
     });
     view.add(&hit);
+    if unsupported {return;}
     let action = if pkg.android.as_ref().is_some_and(|app| !app.runnable) {
         t("Details")
     } else if pkg.present && (pkg.bundle.is_some() || pkg.android.is_some()) && status != PkgStatus::Updatable {
@@ -431,7 +432,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
             PkgStatus::Updatable => t("Update"),
         }
     };
-    if !activity(state, index, x + width as i32 - 54, y + 16, link()) {
+    if !activity(view, state, index, x + width as i32 - 54, y + 16, link()) {
         pill(
             view,
             x + width as i32 - 84,
@@ -443,10 +444,7 @@ fn row(state: &AppState, index: usize, x: i32, y: i32, width: u32) {
             move |_| crate::action(index),
         );
     }
-    let divider = ui::Divider::new();
-    divider.set_size(width - 60, 1);
-    divider.set_position(x + 60, y + 66);
-    view.add(&divider);
+
 }
 
 /// Keep the loading indicator centered in the content pane on resize.
@@ -476,9 +474,9 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         t(NAV[state.tab].0)
     };
     view.add(&text(title, M as i32, 14, inner, 28, tc.text, true));
-    let rows = state.results();
+    let rows = &state.rows;
     let mut top = 68;
-    if state.tab == crate::ANDROID {
+    if !state.search.is_empty() {
         let label = t("Hide unsupported apps");
         let width = ui::measure_text(label, 0, 14).0 + 42;
         let filter = &state.android_filter;
@@ -489,13 +487,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         } else { 20 };
         filter.set_position((SIDE + w - M - width) as i32, y);
     }
-    if state.tab == crate::ANDROID && state.catalog_job.is_some()
-        && state.search.is_empty() && rows.is_empty()
-    {
-        loading(state, w, h, t("Loading Android apps…"));
-        return;
-    }
-    if discover {
+    if discover && h >= 450 {
         let hero_h = (h / 3).clamp(160, 208);
         if inner >= 635 {
             let first = (inner - 14) * 56 / 100;
@@ -513,6 +505,11 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         }
         top = hero_h + 80;
     }
+    let narrow_search = !state.search.is_empty() && state.market.enabled && inner<520;
+    if narrow_search{
+        market::search(state,M as i32,top as i32,inner);
+        top+=30;
+    }
     let cols = (inner / 326).clamp(1, 3);
     let height = 74;
     let page_size = ((h.saturating_sub(top + 74)) / height).max(1) * cols;
@@ -520,11 +517,6 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     state.page = state.page.min(pages - 1);
     let header = if discover {
         t("Editor’s picks").into()
-    } else if state.tab == crate::ANDROID {
-        match rows.len() {
-            1 => format!("Android  ·  {}", t("1 app")),
-            n => format!("Android  ·  {n} {}", t("apps")),
-        }
     } else if rows.len() == 1 {
         t("1 app").into()
     } else {
@@ -539,6 +531,11 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         tc.text,
         true,
     ));
+    if !state.search.is_empty() && !narrow_search{
+        let start = ui::measure_text(&header,1,18).0+16;
+        let space=inner.saturating_sub(start + if pages>1{172}else{0});
+        market::search(state,(M+start) as i32,top as i32,space.min(325));
+    }
     if pages > 1 {
         let right = (w - M) as i32;
         let count = text(
@@ -587,13 +584,15 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     }
     top += 36;
     let col_width = (inner + 26) / cols;
-    for (pos, &index) in rows
+    for (pos, group) in rows
         .iter()
         .skip(state.page * page_size as usize)
         .take(page_size as usize)
         .enumerate()
     {
         let i = pos as u32;
+        let index = state.active.as_ref().and_then(|key| group.variants.iter()
+            .copied().find(|&i| state.packages[i].key() == *key)).unwrap_or(group.selected);
         row(
             state,
             index,
@@ -603,10 +602,16 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         );
     }
     if rows.is_empty() {
-        let empty = if state.tab == crate::ANDROID && !state.hide_unsupported && state.search.is_empty() {
-            t("No verified Android apps available. Try Refresh.")
-        } else if state.tab == crate::UPDATES {
-            t("No updates available.")
+        let empty = if state.tab == crate::UPDATES && state.search.is_empty() {
+            if state.refresh_pid.is_some() {
+                t("Updating package index...")
+            } else if state.refresh_failed && !crate::connected() {
+                t("Check your internet connection and try again.")
+            } else if state.refresh_failed {
+                t("Failed to update index")
+            } else {
+                t("No updates available.")
+            }
         } else {
             t("No matching apps.")
         };
@@ -619,330 +624,5 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
             tc.text_secondary,
             false,
         ));
-    }
-}
-
-/// Places the parts of a page below each other. Each has its usual place and
-/// moves down if longer texts above it need the room.
-struct Flow {
-    x: i32,
-    width: u32,
-    /// A low window has no room for the usual gaps.
-    low: bool,
-    bottom: Cell<i32>,
-    /// Where the next button of the row begins
-    button: Cell<Option<(i32, i32)>>,
-}
-
-impl Flow {
-    fn at(&self, usual: i32) -> i32 {
-        if self.low { self.bottom.get() } else { self.bottom.get().max(usual) }
-    }
-
-    /// The next button, in a row of its own if this one is full.
-    fn button(&self, usual: i32, width: u32) -> (i32, i32) {
-        let (mut x, mut y) = self.button.get().unwrap_or_else(|| (self.x, self.at(usual).max(self.bottom.get() + 8)));
-        if x > self.x && x + width as i32 > self.x + self.width as i32 {
-            (x, y) = (self.x, y + 42);
-        }
-        self.button.set(Some((x + width as i32 + 16, y)));
-        self.bottom.set(y + 42);
-        (x, y)
-    }
-}
-
-pub fn detail(state: &AppState, index: usize, w: u32, h: u32) {
-    let view = &state.content;
-    let pkg = &state.packages[index];
-    let tc = ui::theme::colors();
-    let inner = w - 2 * M;
-    let x = M as i32;
-    pill(
-        view,
-        x,
-        24,
-        100,
-        t("Back"),
-        tc.control_hover,
-        link(),
-        |_| {
-            let s = crate::app();
-            s.detail = None;
-            s.render();
-        },
-    );
-    let icon = state.artwork.icon(pkg, 90);
-    icon.set_position(x, 86);
-    view.add(&icon);
-    view.add(&text(
-        pkg.title(),
-        x + 110,
-        89,
-        inner - 110,
-        24,
-        tc.text,
-        true,
-    ));
-    let width = inner - 110;
-    view.add(&text(&fit(summary(pkg), width, 14), x + 110, 123, width, 14, tc.text_secondary, false));
-    badge(view, pkg, x + 110, 154, width);
-    let metadata = if let Some(app) = &pkg.android {
-        let source = libaxe::source(app.source).map_or_else(|| t("Official release"), |s| s.name);
-        format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
-    } else if let Some(app) = &pkg.linux {
-        format!("{}  ·  {}", category_name(pkg), app.id)
-    } else if let Some(mac) = &pkg.mac {
-        let parts = [mac.source, pkg.version.as_str(), mac.bundle.as_str()];
-        parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("  ·  ")
-    } else {
-        format!("{}  ·  {}", pkg.version, category_name(pkg))
-    };
-    view.add(&text(&fit(&metadata, inner, 12), x, 185, inner, 12, tc.text_secondary, false));
-    let flow = Flow { x, width: inner, low: h < 480, bottom: Cell::new(213), button: Cell::new(None) };
-    let line = |s: &str, y: i32, sz: u32, color: u32| {
-        let y = flow.at(y);
-        let mut part = String::new();
-        let mut offset = y;
-        for word in s.split_whitespace() {
-            if ui::measure_text(&format!("{part} {word}"), 0, sz as u16).0 > inner {
-                view.add(&text(&part, x, offset, inner, sz, color, false));
-                offset += sz as i32 + 6;
-                part.clear();
-            }
-            if !part.is_empty() {
-                part.push(' ');
-            }
-            part.push_str(word);
-        }
-        let last = text(&part, x, offset, inner, sz, color, false);
-        view.add(&last);
-        flow.bottom.set(offset + sz as i32 + 12);
-        last
-    };
-    let body = pkg.description.trim();
-    let remaining = body.split_once(". ").map_or("", |(_, rest)| rest);
-    let notes = if ui::measure_text(summary(pkg), 0, 14).0 > width { body } else { remaining };
-    if !notes.is_empty() {
-        line(&fit(notes, inner * 2 - 60, 15), 213, 15, tc.text);
-    }
-    if activity(state, index, x, flow.at(311), link()) {
-        flow.bottom.set(flow.at(311) + 32);
-        line(
-            t(if state.removing {
-                "Removing"
-            } else {
-                "Installing"
-            }),
-            352,
-            15,
-            tc.text_secondary,
-        );
-        return;
-    }
-    if let Some(app) = &pkg.android {
-        let message = if app.runnable {
-            t("Your data stays on this computer until you remove the app.")
-        } else {
-            t("AXE cannot run this app yet.")
-        };
-        line(message, 310, 14, tc.text_secondary);
-        if state.catalog_job.is_some() {
-            line(t("Updating package index..."), 398, 14, tc.text_secondary);
-            return;
-        }
-        if app.runnable {
-            let (x, y) = flow.button(398, 122);
-            pill(view, x, y, 122, if pkg.present { t("Open") } else { t("Install") },
-                tc.accent, 0xffffffff, move |_| {
-                    if crate::app().packages[index].present { crate::action(index); }
-                    else { crate::install_package(index, false); }
-                });
-        }
-        if pkg.present {
-            let (x, y) = flow.button(398, 130);
-            remove_pill(view, x, y, move |_| crate::install_package(index, true));
-            if app.runnable && app.update {
-                let (x, y) = flow.button(398, 130);
-                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
-                    move |_| crate::install_package(index, false));
-            }
-        }
-    } else if let Some(entry) = &pkg.linux {
-        let note=match entry.id.as_str(){
-            "audacity"=>"A plug-in helper can close unexpectedly on exit.",
-            "teams-web"=>"Installs Firefox ESR and a Teams web shortcut. Firefox reports reduced protection on LXE. Avoid sensitive accounts.",
-            "chatgpt"|"claude-desktop"|"code"|"slack-desktop"=>"LXE downloads the official Linux package and verifies it before installation.",
-            "claude-code"=>"Opens in Terminal. LXE downloads the official Linux package and verifies it. Requires an Anthropic account.",
-            "geekbench"=>"Downloaded from Primate Labs. Use lxe geekbench in Terminal. Benchmarks may upload system details.",
-            "google-chrome-stable"=>"Select your original Linux x64 package. Use Chrome for local files in an isolated environment.",
-            "minecraft-launcher"=>"Choose the official Minecraft.deb package. Playing requires an account and a game license.",
-            "mosaic"=>"Select the Linux x86-64 executable built from the anyOS Mosaic example.",
-            "vulkan-tools"=>"Run lxe vulkan --cube to open the demo.",
-            "feh"|"xloadimage"=>"Open images with this viewer from the LXE shell.",
-            "default-jre"|"nodejs"|"gh"|"rustc"|"cargo"=>"Use this command-line tool in LXE Shell.",
-            _ if entry.coverage==Coverage::Experimental=>"This Debian package has not been tested on anyOS. It may fail to install or run.",
-            _=>"Desktop launchers appear directly in Applications.",
-        };
-        line(t(note), 213, 13, tc.text_secondary);
-        let config = liblxecore::config::LxeConfig::load();
-        let ready = lxe::ready(&config);
-        if pkg.present && ready {
-            if pkg.bundle.is_some() {
-                let (x, y) = flow.button(312, 124);
-                pill(
-                    view,
-                    x,
-                    y,
-                    124,
-                    t("Open"),
-                    tc.accent,
-                    0xffffffff,
-                    move |_| crate::action(index),
-                );
-            } else {
-                line(t("Installed"), 312, 15, tc.text).set_mark(ui::Mark::Success);
-                line(
-                    t("No desktop launcher is available."),
-                    346,
-                    13,
-                    tc.text_secondary,
-                );
-            }
-            if pkg.outdated {
-                let (x, y) = flow.button(398, 130);
-                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
-                    move |_| crate::install_linux(index, false));
-            }
-            if lxe::removable(&config, entry) {
-                let (x, y) = flow.button(398, 130);
-                remove_pill(view, x, y, move |_| crate::remove_linux(index));
-            }
-            return;
-        }
-        let choice = if !ready {
-            line(t("This app needs LXE. Set it up first?"), 310, 16, tc.text);
-            line(
-                t("The store will download the Linux environment, then install this app."),
-                340,
-                13,
-                tc.text_secondary,
-            );
-            t("Install LXE and app")
-        } else {
-            line(t("LXE is ready"), 310, 15, tc.text).set_mark(ui::Mark::Success);
-            line(
-                t("Installation may download additional packages."),
-                340,
-                13,
-                tc.text_secondary,
-            );
-            match entry.id.as_str() {
-                "google-chrome-stable" | "minecraft-launcher" | "mosaic" => t("Choose file"),
-                _ => t("Install"),
-            }
-        };
-        let confirm = ui::Button::new(choice);
-        let (left, top) = flow.button(399, 232);
-        confirm.set_position(left, top);
-        confirm.set_size(232, 34);
-        confirm.set_color(tc.accent);
-        confirm.set_enabled(state.install.is_none());
-        view.add(&confirm);
-        confirm.on_click(move |_| crate::install_linux(index, !ready));
-        let cancel = ui::Button::new(t("Cancel"));
-        let (left, top) = flow.button(399, 118);
-        cancel.set_position(left, top);
-        cancel.set_size(118, 34);
-        view.add(&cancel);
-        cancel.on_click(|_| {
-            let s = crate::app();
-            s.detail = None;
-            s.render();
-        });
-    } else if pkg.mac.is_some() {
-        mac_detail(state, index, &flow, &line);
-    } else {
-        let status = apkg::get_status(pkg, &state.installed);
-        if pkg.size != 0 {
-            line(
-                &format!("{}  ·  {}", pkg.pkg_type, format_size(pkg.size)),
-                260,
-                13,
-                tc.text_secondary,
-            );
-        }
-        if !pkg.depends.is_empty() {
-            line(&pkg.depends.join(", "), 290, 13, tc.text_secondary);
-        }
-        if status != PkgStatus::Installed {
-            let (x, y) = flow.button(312, 122);
-            pill(
-                view,
-                x,
-                y,
-                122,
-                if status == PkgStatus::Updatable {
-                    t("Update")
-                } else {
-                    t("Install")
-                },
-                tc.accent,
-                0xffffffff,
-                move |_| crate::install_package(index, false),
-            );
-        } else if pkg.bundle.is_some() {
-            let (x, y) = flow.button(312, 122);
-            pill(
-                view,
-                x,
-                y,
-                122,
-                t("Open"),
-                tc.accent,
-                0xffffffff,
-                move |_| crate::action(index),
-            );
-        }
-        if status == PkgStatus::Installed && pkg.bundle.is_none() {
-            line(t("Installed"), 312, 15, tc.text).set_mark(ui::Mark::Success);
-            line(
-                t("No desktop launcher is available."),
-                346,
-                13,
-                tc.text_secondary,
-            );
-        }
-        if state.installed.iter().any(|p| p.name == pkg.name) {
-            let (x, y) = flow.button(312, 130);
-            remove_pill(view, x, y, move |_| crate::install_package(index, true));
-        }
-    }
-}
-
-fn mac_detail(state: &AppState, index: usize, flow: &Flow, line: &dyn Fn(&str, i32, u32, u32) -> ui::Label) {
-    let view = &state.content;
-    let pkg = &state.packages[index];
-    let tc = ui::theme::colors();
-    let offered = pkg.mac.as_ref().is_some_and(|mac| mac.offered.is_some());
-    if offered {
-        line(t("anyOS downloads this app from its maker and checks it before installation. The first start takes longer."), 262, 13, tc.text_secondary);
-        line(&format!("{}: {}", t("Download"), format_size(pkg.size)), 316, 13, tc.text_secondary);
-    }
-    let first = if pkg.present { "Open" } else { "Install" };
-    let (x, y) = flow.button(398, 122);
-    pill(view, x, y, 122, t(first), tc.accent, 0xffffffff, move |_| {
-        let pkg = &crate::app().packages[index];
-        match &pkg.bundle {
-            Some(path) if pkg.present => crate::open_bundle(&path.clone()),
-            _ => crate::install_package(index, false),
-        }
-    });
-    if pkg.present {
-        let (x, y) = flow.button(398, 130);
-        remove_pill(view, x, y, move |_| crate::install_package(index, true));
-        if offered && pkg.outdated {
-            let (x, y) = flow.button(398, 130);
-            pill(view, x, y, 130, t("Update"), tc.control_hover, link(), move |_| crate::install_package(index, false));
-        }
     }
 }

@@ -34,6 +34,17 @@ class SequenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_discard(log.replace(b"4096", b"45060"), 61444)
 
+    def test_overtake_does_not_count_an_age_discard(self):
+        from hda_sequence import verify_discard
+        log = b"HDA discard elapsed=300 tail=53248 head=61440\nHDA pause frames=13312 elapsed=230 empty\n"
+        verify_discard(log, 73728, overtake=True)
+        for bad in (log.replace(b"300", b"301"), log.replace(b"61440", b"61444"),
+                    log.replace(b"53248", b"53252"), log + log):
+            with self.assertRaises(ValueError):
+                verify_discard(bad, 73728, overtake=True)
+        with self.assertRaises(ValueError):
+            verify_discard(log, 8192, overtake=True)
+
     def test_sign_and_counter_carries(self):
         import struct
         from hda_sequence import numbered_frames
@@ -221,6 +232,28 @@ class InputOnlyTest(unittest.TestCase):
                         verify_input_only(lines, guest_log=report, numbered_pause=True)
         with self.assertRaises(ValueError):
             verify_input_only(lines, guest_log=log, numbered_pause=True)
+
+    def test_overtake_needs_the_exact_gap_after_one_more_copy(self):
+        def trace(skip):
+            # At 49152 advance 36864 but copy only 4096. Another 40960
+            # then leaves 73728 unread bytes despite a wrapped cursor.
+            positions = [4096 * i for i in range(1, 13)] + [49152 + 36864]
+            positions += [4096 * i + skip for i in range(13, 60)]
+            return [self.start] + [f"read IN0 LPIB: {n % 65536:#x}" for n in positions] + [self.stop]
+
+        pause = b"HDA pause frames=13312 elapsed=230 empty\n"
+        gap = b"HDA source gap after=13312 missing=18432\n"
+        log = pause + gap + b"HDA synthetic frames=60416 edges=1259\n"
+        lines = trace(73728)
+        self.assertEqual(verify_input_only(lines, guest_log=log, overtake=True), 73728)
+        for bad in (log.replace(gap, b""), log.replace(b"18432", b"18431"),
+                    log.replace(b"18432", b"34816"), log.replace(b"after=13312", b"after=13311"),
+                    log.replace(pause, b""), log.replace(b"empty", b"bytes=4096"),
+                    log.replace(b"13312", b"12288"), log.replace(b"230", b"310")):
+            with self.subTest(report=bad), self.assertRaises(ValueError):
+                verify_input_only(lines, guest_log=bad, overtake=True)
+        with self.assertRaises(ValueError):
+            verify_input_only(trace(61440), guest_log=log.replace(b"18432", b"15360"), overtake=True)
 
     def test_brief_pause_resumes_at_copy_limit(self):
         log = b"HDA brief frames=12288 elapsed=100 bytes=4096\nHDA synthetic frames=60416 edges=1259\n"

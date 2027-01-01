@@ -121,7 +121,7 @@ void start(void) {
     CHECK(43, DeleteFileW(path));
 
     // Documents of the user become shortcuts named after the file.
-#define RECENT u"C:\\Users\\Default\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\"
+#define RECENT u"C:\\Users\\root\\AppData\\Roaming\\Microsoft\\Windows\\Recent\\"
     static const uint16_t document[] = u"C:\\Windows\\Temp\\recent test.txt", entry[] = RECENT u"recent test.txt.lnk";
     f = CreateFileW(document, 0x40000000, 0, 0, 2, 0, 0);
     CHECK(50, f != (usize)-1 && CloseHandle(f));

@@ -26,6 +26,9 @@ pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
 mod indexeddb_tests;
 pub(in crate::js) mod journal;
+pub(in crate::js) mod locks;
+#[cfg(all(test, feature = "host"))]
+mod locks_tests;
 mod wasm;
 #[cfg(all(test, feature = "host"))]
 mod wasm_tests;
@@ -107,7 +110,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLMapElement.prototype", "areas"),
         ("HTMLFormElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
         ("HTMLSelectElement.prototype", libjs::vm::native_symbol::WELL_KNOWN_ITERATOR),
-        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity action method enctype encoding"),
+        ("HTMLFormElement.prototype", "elements length checkValidity reportValidity \0validate action method enctype encoding"),
         ("HTMLInputElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLButtonElement.prototype", "formAction formMethod formEnctype"),
         ("HTMLInputElement.prototype", FIELD), ("HTMLTextAreaElement.prototype", FIELD),
@@ -166,6 +169,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLInputElement.prototype", "popoverTargetElement popoverTargetAction"),
     ]),
     (include_str!("broadcast.js"), &[("", "BroadcastChannel")]),
+    (include_str!("locks.js"), &[("", "LockManager Lock"), ("navigator", "locks")]),
     (include_str!("worker.js"), &[("", "Worker __workerCodec")]),
     (include_str!("indexeddb.js"), &[("", "indexedDB IDBFactory IDBDatabase IDBTransaction IDBObjectStore IDBIndex \
         IDBRequest IDBOpenDBRequest IDBKeyRange IDBCursor IDBCursorWithValue IDBVersionChangeEvent")]),

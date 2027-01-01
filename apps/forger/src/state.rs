@@ -102,7 +102,19 @@ pub struct GameState {
     pub night: crate::rest::Night,
     /// Last look at the rockets of a feast.
     pub feast: u32,
+    pub wakes: crate::wake::Wakes,
+    pub wake_luck: crate::math::Random,
+    /// When somebody last looked at the calendar.
+    pub almanac: u32,
+    pub terminal: crate::terminal::Terminal,
+    /// The open pages of the book in the hall.
+    pub tome: Option<usize>,
+    pub reader: crate::reader::Reader,
+    /// Its pages as a picture, made when they are first seen.
+    pub paper: core::cell::RefCell<crate::ui::tome::Paper>,
     pub caverns: crate::caverns::Caverns,
+    pub chimes: crate::chimes::Chimes,
+    pub treesnow: crate::treesnow::Treesnow,
     /// Fades from one after a blow.
     pub struck: f32,
     /// Until the next click of the reel.
@@ -167,6 +179,8 @@ pub struct GameState {
     pub in_world: bool,
     /// Height of the camera behind the start page, zero before the first picture.
     pub preview_height: f32,
+    /// When the last picture behind the menu began.
+    pub preview_ms: u32,
     pub mining_active: bool,
     pub mining_target: Option<MiningTarget>,
     pub mining_progress: f32,
@@ -240,7 +254,16 @@ impl GameState {
             abed: None,
             night: Default::default(),
             feast: 0,
+            wakes: Default::default(),
+            wake_luck: crate::math::Random(7),
+            almanac: 0,
+            terminal: Default::default(),
+            tome: None,
+            reader: Default::default(),
+            paper: Default::default(),
             caverns: Default::default(),
+            chimes: Default::default(),
+            treesnow: Default::default(),
             struck: 0.0,
             rattle: 0.0,
             hit_at: 0,
@@ -284,6 +307,7 @@ impl GameState {
             fullscreen: false,
             in_world: false,
             preview_height: 0.0,
+            preview_ms: anyos_std::sys::uptime_ms(),
             mining_active: false,
             mining_target: None,
             mining_progress: 0.0,
@@ -307,7 +331,7 @@ pub fn apply_settings(s: &mut GameState) {
     [s.fb_w, s.fb_h] = [s.canvas_w, s.canvas_h].map(|n| crate::touch::shrunk(n / s.render_divisor).max(1));
     s.renderer.set_reflections(set.reflections);
     s.renderer.set_rays(set.rays);
-    s.renderer.smoothing = set.smoothing;
+    s.renderer.set_smoothing(set.smoothing);
     s.renderer.blur = set.depth.blur();
     s.renderer.leaves = crate::touch::leaves();
     s.player.look_speed = set.look_speed();
@@ -325,8 +349,7 @@ pub fn apply_settings(s: &mut GameState) {
 }
 
 pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
-    let mut world = World::with_land(snapshot.summary.seed, snapshot.summary.land);
-    world.modifications = core::mem::take(&mut snapshot.modifications);
+    let mut world = snapshot.world();
     let (spawn_x, spawn_z) = if snapshot.player.new_spawn { world.start } else { (snapshot.player.x as i32, snapshot.player.z as i32) };
     world.ensure_chunks_around(spawn_x, spawn_z, 2);
 
@@ -358,6 +381,7 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
         (snapshot.player.x, snapshot.player.y, snapshot.player.z)
     };
     begin(s, snapshot.player.vitals, [x, y, z]);
+    s.reader.rested = Some(snapshot.player.rested);
     s.player.yaw = snapshot.player.yaw;
     s.player.pitch = snapshot.player.pitch;
     if let Some([sx, _, sz]) = s.sim.world.lines.home().filter(|_| snapshot.player.new_spawn) {
@@ -398,6 +422,9 @@ fn begin(s: &mut GameState, vitals: crate::survival::Vitals, [x, y, z]: crate::m
     s.deal = None;
     s.sheet = None;
     s.diary = None;
+    s.terminal = Default::default();
+    s.tome = None;
+    s.reader = Default::default();
     s.chat = None;
     s.talk.clear();
     s.struck = 0.0;
@@ -446,6 +473,9 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
             seed: s.sim.world.seed,
             land: s.sim.world.land,
         },
+        lake: None,
+        kept: Some(Vec::new()),
+        trodden: Some(Vec::new()),
         player: current_player_snapshot(s)?,
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),
@@ -499,6 +529,7 @@ pub fn current_player_snapshot(s: &GameState) -> Option<PlayerSnapshot> {
         yaw: s.player.yaw,
         pitch: s.player.pitch,
         flying: s.player.is_flying(),
+        rested: s.reader.rested == Some(true),
     })
 }
 

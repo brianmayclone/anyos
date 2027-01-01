@@ -8,7 +8,7 @@ use super::storport::{field, set};
 use alloc::string::String;
 use core::{
     fmt::Write,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicU32, AtomicU8, Ordering},
 };
 
 static LEVEL: AtomicU8 = AtomicU8::new(0);
@@ -17,6 +17,26 @@ pub(super) fn level(level: u8) {
 }
 pub(super) fn on() -> bool {
     LEVEL.load(Ordering::Relaxed) != 0
+}
+/// A call into the driver: its name and the start of what it gets, and later its answer
+pub(super) fn entering(name: &dyn core::fmt::Debug, handle: u64, argument: u64) {
+    // Memory of the kernel only, so a plain number is not read.
+    if on() && argument >= 0xffff_8000_0000_0000 {
+        let words: [u64; 8] = unsafe { (argument as *const [u64; 8]).read_unaligned() };
+        crate::serial_println!("NT enters {:?} of {:#x} with {:x?}", name, handle, words);
+    }
+}
+pub(super) fn left(name: &dyn core::fmt::Debug, status: u32) {
+    if on() {
+        crate::serial_println!("NT left {:?}: {:#x}", name, status);
+    }
+}
+/// Which of the work items never ends?
+pub(super) fn work(what: &str, argument: u64) {
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if on() && TOLD.fetch_add(1, Ordering::Relaxed) < 600 {
+        crate::serial_println!("NT work {:#x} {} on thread {}", argument, what, crate::task::scheduler::current_tid());
+    }
 }
 /// The provider hands over its control block: next block at 0x10, session at
 /// 0x18, level at 0x29, flags at 0x2c.
@@ -83,11 +103,27 @@ unsafe extern "win64" fn provider(id: u64, enable: u64, context: u64, handle: *m
     }
     0
 }
-unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
+/// Lines for each kind of event. Some drivers send thousands of the same one,
+/// and writing them takes longer than the work they tell about.
+const MOST: u32 = 200;
+static SENT: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
+pub(super) unsafe fn event(descriptor: *const u8, count: u32, data: *const u8) -> u32 {
+    let number: u16 = field(descriptor, 0);
+    let sent = SENT[number as usize % SENT.len()].fetch_add(1, Ordering::Relaxed);
+    if sent >= MOST {
+        if sent == MOST {
+            crate::serial_println!("NT event {}: no further ones are listed", number);
+        }
+        return 0;
+    }
     // The first parts describe the event and its fields.
     let parts = (0..count.min(24) as usize).map(|i| data.add(i * 16));
     let parts = parts.map(|p| (field::<u64>(p, 0), field::<u32>(p, 8).into()));
-    crate::serial_println!("NT event {}:{}", field::<u16>(descriptor, 0), describe(parts));
+    crate::serial_println!("NT event {}:{}", number, describe(parts));
+    // The first ones belong to the start of every card. Later ones tell of trouble.
+    if number == 10 && (45..85).contains(&sent) {
+        super::calls::latest();
+    }
     0
 }
 unsafe extern "win64" fn write(_: u64, d: *const u8, _: u64, count: u32, data: *const u8) -> u32 {

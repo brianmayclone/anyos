@@ -22,6 +22,10 @@ skipped. Two forms are special:
 - `*` stands for a program that takes every file. It is offered behind the
   programs that name the type and never opens a file without a question.
 
+A browser names `x-scheme-handler/http` and `x-scheme-handler/https`, another
+program its own scheme, such as `x-scheme-handler/claude`. See
+[Web addresses](#web-addresses).
+
 The list may have up to 16 KiB, the whole `Info.conf` up to 32 KiB.
 
 | Layer | Source of the entries |
@@ -98,6 +102,42 @@ first `/` to the end is the path. The starter of a layer hands it on to the
 program in the notation of that system. The layers take installers the same
 way: `/System/bin/wxe`, `mxe`, `lxe` and `axe` with one full path.
 
+The starter of a Linux program writes the path like an address
+(`anyos-file:/Users/anna/Mein%20Bild.png`), because the arguments of Linux programs are
+divided at their spaces. `lxe-user` turns it back into the real name and puts it where the
+`.desktop` file has `%f`, `%F`, `%u` or `%U`. An entry without such a place opens no files. A
+browser that already runs gets the file in its window. Linux programs see the files below
+`/Users` of their own account and their own system. For a file elsewhere, such as on a USB
+drive, a window asks the user to copy it.
+
+## Web addresses
+
+Links from programs open in the browser that the user chose under **Settings →
+File Types → Web browser**. Without a choice this is Surf. The choice is stored
+as `user/files/defaults/mime/x-scheme-handler/https`.
+
+```rust
+libopen::web::open(url) -> Opened           // the browser of the user, or the program for another scheme
+libopen::web::open_in(app, url) -> Opened   // this browser
+libopen::web::browsers()                    // Surf first
+libopen::web::default_browser()
+libopen::web::set_default_browser(app)
+```
+
+In Terminal, `open https://example.org` is enough.
+Programs that are not written in Rust run `/System/bin/open --address URL`. An
+address may have 3000 characters. Characters that could end an argument are
+written as `%XX`, control characters are refused, and `open` never prints it.
+
+Linux programs reach the browser through `xdg-open` and through the default
+applications of the desktop. Both end in `/usr/local/bin/xdg-open` of anyOS, which
+asks `lxegui` over the display of the program. Only `http` and `https` go this
+way, at most one page per second. A Linux program that already runs gets the
+address on its own display. So Firefox opens a tab instead of refusing to start twice.
+
+Known limit: there is no choice for other schemes such as `claude://`. If several
+programs name the same scheme, the first one found gets the address.
+
 ## The library
 
 ```rust
@@ -123,9 +163,10 @@ the MIME type that a server sent. The path is the rest of the line as it is. The
 caller detaches the process with `process::detach`, because it would end together
 with the caller otherwise.
 
-## Documents and Downloads
+## The folders of a user
 
-`anyos_std::user_dirs::ensure()` creates `Documents` and `Downloads` in the folder
-of the current user if they are missing. Only the user can read them. The desktop
+`anyos_std::user_dirs::ensure()` creates Desktop, Documents, Downloads, Music, Pictures
+and Videos in the folder of the current user if they are missing. All layers share
+them, see [The folders of a user](user-folders.md). Only the user can read them. The desktop
 calls it after signing in and about every 18 seconds, the Finder at its start and
 the file dialog when it opens. Existing folders stay as they are.

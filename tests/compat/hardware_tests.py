@@ -70,8 +70,10 @@ def validate(records, drivers):
             require(r["kind"] == "computer" or found <= {"fails", "no driver"}, "something works without a driver")
         require(r["owner"] in COMPUTERS and r["way"] in WAYS, "owner or way")
         require(date.fromisoformat(r["date"]) <= date.today(), "date")
-        require(re.fullmatch(r"\d+\.\d+\.\d+", r["version"]) and
-                re.fullmatch(r"[0-9a-f]{10,40}" + ("|" if r["way"] == "report" else ""), r["commit"]), "version or commit")
+        # Whoever reports something does not always know the version.
+        report = r["way"] == "report"
+        require(re.fullmatch(r"\d+\.\d+\.\d+" + ("|unknown" if report else ""), r["version"]) and
+                re.fullmatch(r"[0-9a-f]{10,40}" + ("|" if report else ""), r["commit"]), "version or commit")
         for what, pattern in PRIVATE.items():
             require(not re.search(pattern, json.dumps(r, ensure_ascii=False)), f"contains {what}")
         require(r["results"] and all(k in FUNCTIONS and v in RESULTS for k, v in r["results"].items()), "results")
@@ -80,7 +82,7 @@ def validate(records, drivers):
 
 
 def version(record):
-    return [int(part) for part in record["version"].split(".")]
+    return [int(part) for part in record["version"].split(".") if part.isdigit()]
 
 
 def title(r):
@@ -110,7 +112,7 @@ def render(records, windows=()):
              "[Driver compatibility](driver-compatibility.md) lists all drivers, with those that were only tested in "
              "virtual machines or against models.", "",
              "## How we test", "",
-             "1. Every test uses a build whose source is public. Its version and commit are in the list.",
+             "1. Every test uses a build whose source is public. Its version and commit are in the list, as far as a report names them.",
              "2. On rented computers a test runs without anybody there. It decides by itself whether the result is right, for "
              "example by comparing every pixel of a picture.",
              "3. A device in a rented computer is handed to anyOS in a virtual machine. The driver works with the real "

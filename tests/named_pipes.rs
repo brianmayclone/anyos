@@ -90,7 +90,8 @@ mod task {
         }
         pub fn wake_thread(tid: u32) {
             assert_eq!(tid, current_tid());
-            assert!(!crate::pipe::is_pipe_locked());
+            // Off the list and awake in one step, see `wake_readers`.
+            assert!(crate::pipe::is_pipe_locked());
             assert!(BLOCKED.replace(false));
         }
     }

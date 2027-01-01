@@ -305,7 +305,7 @@ pub fn run(chosen: Vec<Place>, how: How) {
                 let place = go_tests::place(folder);
                 let build = subsystem::linux_task(project, TaskCategory::Build, subsystem::GO_TOOL, &format!("test {place}"));
                 if let Some(mut build) = build {
-                    build.display_label = format!("LXE · go test -c {place}");
+                    build.display_label = format!("Linux · go test -c {place}");
                     steps.push(Step::Prepare(build));
                     steps.push(Step::Debug((g, cases[0])));
                 }
@@ -444,7 +444,7 @@ fn java_steps(project: &Project, tests: &Tests, chosen: &[Place], everything: bo
     let start = if super::gradle::is_android(&project.root) { "android " } else { "" };
     let command = format!("{start}{arguments}");
     let Some(mut task) = subsystem::linux_task(project, TaskCategory::Test, super::java::TOOL, &command) else { return };
-    task.display_label = format!("LXE · {} {}", super::java::builder_of(&project.root).command, arguments.replacen("cover", "test", 1));
+    task.display_label = format!("Linux · {} {}", super::java::builder_of(&project.root).command, arguments.replacen("cover", "test", 1));
     steps.push(Step::Follow(task));
     steps.push(Step::Results);
     if how == How::Coverage {
@@ -541,7 +541,7 @@ fn script_task(project: &Project, folder: &str, name: &str, script: &str, label:
     }
     fs::write_bytes(&path::join(&place, name), script.as_bytes()).ok()?;
     let mut task = subsystem::linux_task(project, TaskCategory::Test, "sh", &format!("{folder}/{name}"))?;
-    task.display_label = format!("LXE · {label}");
+    task.display_label = format!("Linux · {label}");
     Some(task)
 }
 

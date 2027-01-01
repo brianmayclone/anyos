@@ -54,7 +54,17 @@ static int fail(u32 e) {
     return 0;
 }
 
-#ifndef _M_IX86
+#ifdef _M_IX86
+u32 WxeSocketCompletionModes(uintptr_t, u32);
+u32 WxeBindCompletionPort(uintptr_t, uintptr_t, uintptr_t);
+int WIN(SetFileCompletionNotificationModes, 8)
+    SetFileCompletionNotificationModes(DispatchHandle file, uint8_t modes) {
+    if (modes & ~3u) return fail(87);
+    if ((file >> 24) != 0x4e) return fail(50);
+    u32 error = WxeSocketCompletionModes(file, modes);
+    return error ? fail(error) : 1;
+}
+#else
 static void *socket_provider(const char *entry) {
     uintptr_t module = GetModuleHandleW((const u16 *)L"ws2_32.dll");
     return module ? GetProcAddress(module, entry) : NULL;
@@ -84,13 +94,15 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     (void)concurrency; // This implementation does not throttle worker threads.
     if (file != UINTPTR_MAX) {
 #ifdef _M_IX86
-        // Named pipes and files complete at a port here.
-        if (!WxeNamedPipe(15, file, 0, NULL) && GetFileType(file) != 1) return fail(50);
+        // Sockets, named pipes and files complete at a port here.
+        int socket = (file >> 24) == 0x4e;
+        if (!socket && !WxeNamedPipe(15, file, 0, NULL) && GetFileType(file) != 1) return fail(50);
         DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
         if (!h) return 0;
         uint64_t binding[2] = {h, key};
         enter();
-        u32 error = ports[h % COUNT].handle == h ? WxeDescriptor(file, 3, U(binding)) : 6;
+        u32 error = ports[h % COUNT].handle != h ? 6 :
+                    socket ? WxeBindCompletionPort(file, h, key) : WxeDescriptor(file, 3, U(binding));
         leave();
         if (!error) return h;
         if (!existing) close_port(h);
@@ -179,9 +191,12 @@ int WIN(PostQueuedCompletionStatus, 16)
 }
 
 #ifndef _M_IX86
-__declspec(dllexport) int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key, uintptr_t ov, u32 error) {
+__declspec(dllexport)
+#endif
+int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key, uintptr_t ov, u32 error) {
     return post_packet(port, bytes, key, ov, error);
 }
+#ifndef _M_IX86
 DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
@@ -418,8 +433,17 @@ void wxe_end_reads(uintptr_t file) {
     SetLastError(before);
 }
 
+// Lets a consumer that sleeps without a watch look for this one.
+static void wake_port(DispatchHandle h) {
+    enter();
+    Port *p = &ports[h % COUNT];
+    if (p->handle == h && p->waiters) SetEvent(p->ready);
+    leave();
+}
 #ifndef _M_IX86
 #define cancel_reads wxe_cancel_reads
+#define U(p) ((uintptr_t)(p))
+#endif
 #include "directory_watch.h"
 int valid_job_port(DispatchHandle h) {
     enter();
@@ -427,7 +451,6 @@ int valid_job_port(DispatchHandle h) {
     leave();
     return valid;
 }
-#endif
 
 // The event is held until the last waiter has observed closure, even
 // when another thread reuses the same slot immediately afterwards.
@@ -463,11 +486,11 @@ int close_port(DispatchHandle h) {
 // buffers are processed after unlocking, independently of port lifetime.
 static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
     u32 start = GetTickCount();
+    int watched = poll_watches(h);
 #ifndef _M_IX86
     int afd = poll_afd(h);
-    poll_watches(h);
-    poll_jobs(h);
 #endif
+    poll_jobs(h);
     Port *p = &ports[h % COUNT];
     enter();
     if (!h || p->handle != h) {
@@ -485,22 +508,22 @@ static int dequeue(DispatchHandle h, u32 ms, u32 limit, Packet **batch) {
         leave();
         u32 interval = ms == UINT32_MAX ? ms : ms - elapsed;
 #ifndef _M_IX86
-        // A watch may be registered after the consumer has gone to sleep.
         if (afd && interval > 10) interval = 10;
-        if (interval > 100)
-            interval = 100;
 #endif
+        watched = 1; // jobs are looked at too
+        if (watched && interval > 100) interval = 100;
         u32 result = dispatch_wait(event, interval);
+        if (result == 258 || !result) {
+            watched = poll_watches(h);
 #ifndef _M_IX86
-        if (result == 258) {
             afd = poll_afd(h);
-            poll_watches(h);
+#endif
             poll_jobs(h);
             result = 0;
         }
-#endif
         enter();
         p->waiters--;
+        if (p->handle && !p->head) ResetEvent(p->ready); // it was only to wake
         if (!p->handle) {
             if (!p->waiters) {
                 dispatch_close(event);

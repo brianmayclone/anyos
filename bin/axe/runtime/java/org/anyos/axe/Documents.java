@@ -40,6 +40,8 @@ final class Documents extends ContentProvider {
         Entry(ParcelFileDescriptor f, String n, boolean w) { file = f; name = n; write = w; }
     }
     private static final class Wish {
+        /** One of the chosen files cannot be changed. Editors look for this. */
+        boolean readOnly;
         final Activities.Record source;
         final String who;
         final int request;
@@ -236,6 +238,7 @@ final class Documents extends ContentProvider {
                 key = parts[0] + ":" + parts[1];
                 files.put(key, new Entry(file, parts[1], w.save || writable));
             }
+            w.readOnly |= !w.save && !writable;
             w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
             return;
         }
@@ -257,7 +260,7 @@ final class Documents extends ContentProvider {
             ClipData clip = new ClipData("", new String[] {"*/*"}, new ClipData.Item(first));
             for (Uri u : w.chosen.subList(1, w.chosen.size())) clip.addItem(new ClipData.Item(u));
             data.setClipData(clip);
-            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.save || w.folder ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0)
+            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.readOnly ? 0 : Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                     | (w.folder ? Intent.FLAG_GRANT_PREFIX_URI_PERMISSION : 0));
         }
@@ -366,12 +369,23 @@ final class Documents extends ContentProvider {
                 case Document.COLUMN_MIME_TYPE: row.add(type(e.name)); break;
                 case Document.COLUMN_LAST_MODIFIED: row.add(stat.st_mtime * 1000); break;
                 case Document.COLUMN_FLAGS: row.add(e.write ? Document.FLAG_SUPPORTS_WRITE : 0); break;
+                case "_data": row.add(path(e, stat)); break;
                 default: row.add(null);
             }
         } catch (FileNotFoundException | ErrnoException e) {
             android.util.Log.w("AXE", "AXE_NO_FILE " + e.getMessage());
         }
         return c;
+    }
+    /**
+     * Music and videos have a path on Android, and players ask for it. Others go
+     * without: an app that has a path might try to save there. It works only in
+     * the process that holds the file.
+     */
+    private static String path(Entry e, android.system.StructStat stat) {
+        String type = type(e.name);
+        boolean plays = type.startsWith("audio/") || type.startsWith("video/");
+        return plays && android.os.Binder.getCallingPid() == android.os.Process.myPid() ? Gallery.path(e, stat) : null;
     }
     @Override public Uri insert(Uri uri, ContentValues v) { return null; }
     @Override public int delete(Uri uri, String s, String[] a) { return 0; }

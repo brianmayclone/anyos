@@ -85,6 +85,7 @@ pub(crate) fn handle_nav_done(
     let body_text = resources::decode_http_body(&response.body, &response.headers);
 
     // Determine base URL (post-redirect URL takes precedence).
+    let asked = ui::format_url(&original_url);
     let base_url = response.final_url.unwrap_or(original_url);
     let url_str = ui::format_url(&base_url);
     let body_text = plain_document::wrap(&mime, &body_text, &url_str).unwrap_or(body_text);
@@ -163,9 +164,11 @@ pub(crate) fn handle_nav_done(
     let revisit = st.tabs[tab_idx].load_state.revisit;
     st.tabs[tab_idx].show_place(revisit);
 
+    start_page::arrived(tab_idx, &asked, &url_str, &title, response.status, &response.headers);
     st.tabs[tab_idx].page_title = title;
     st.tabs[tab_idx].url_text = libwebview::url_privacy::display_url(&url_str);
     st.tabs[tab_idx].current_url = Some(base_url.clone());
+    other_browser::arrived(tab_idx, &asked, &base_url, response.status);
     st.tabs[tab_idx].status_text = status_text;
     st.tabs[tab_idx].is_loading = false;
 

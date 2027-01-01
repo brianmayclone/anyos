@@ -5,6 +5,18 @@ use super::{
 };
 use alloc::{sync::Arc, vec::Vec};
 
+mod placeholder;
+pub(crate) use placeholder::{
+    free_placeholder, map_placeholder, preserve_shared, replace_placeholder, reserve_placeholder,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Placeholder {
+    Ordinary,
+    Vacant,
+    Replaced,
+}
+
 /// Private reservation charge follows commitment, independently of residency.
 /// The scheduler supplies the working set estimate only when sampled.
 #[derive(Default)]
@@ -141,12 +153,26 @@ impl Pages {
             if core::mem::take(&mut self.fail_next_piece) {
                 return None;
             }
-            piece.try_reserve_exact(PIECE).ok()?;
+            // A small fixed view should pay only for its actual frame entries.
+            let length = PIECE.min(self.count - (index / PIECE) * PIECE);
+            piece.try_reserve_exact(length).ok()?;
             let committed = self.committed;
-            piece.resize_with(PIECE, || if committed { Page::Committed } else { Page::Reserved });
+            piece.resize_with(length, || if committed { Page::Committed } else { Page::Reserved });
         }
         piece.get_mut(index % PIECE)
     }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_piece_lengths(count: usize) -> Option<(usize, usize)> {
+    let section = SharedPages::new(count as u64 * 4096)?;
+    let mut pages = section.pages.lock();
+    pages.entry(count.checked_sub(1)?)?;
+    pages.entry(0)?;
+    if pages.entry(count).is_some() {
+        return None;
+    }
+    Some((pages.pieces.first()?.len(), pages.pieces.last()?.len()))
 }
 
 pub(crate) struct SharedPages {
@@ -227,6 +253,7 @@ pub(super) struct Region {
     discarding: Vec<(u64, u64)>,
     pub(super) initial: u32,
     shared: Option<SharedView>,
+    placeholder: Placeholder,
     // Sorted protection changes within private regions. Never allocate one
     // entry per page of a large, sparsely committed address reservation.
     changes: Vec<(u64, u32)>,
@@ -353,6 +380,7 @@ pub(crate) fn map_shared(
         if writable { 4 } else { 2 },
         false,
         Some(SharedView { pages, offset }),
+        Placeholder::Ordinary,
         narrow,
         false,
     )
@@ -367,7 +395,7 @@ pub(crate) fn reserve(
     narrow: bool,
     top_down: bool,
 ) -> Option<u64> {
-    reserve_region(pd, preferred, size, initial, commit, None, narrow, top_down)
+    reserve_region(pd, preferred, size, initial, commit, None, Placeholder::Ordinary, narrow, top_down)
 }
 
 /// End of the addresses a 64-bit program can ask for by name.
@@ -380,6 +408,7 @@ fn reserve_region(
     initial: u32,
     commit: bool,
     shared: Option<SharedView>,
+    placeholder: Placeholder,
     narrow: bool,
     top_down: bool,
 ) -> Option<u64> {
@@ -480,6 +509,7 @@ fn reserve_region(
             discarding: Vec::new(),
             initial,
             shared,
+            placeholder,
             changes: Vec::new(),
         },
     );
@@ -508,7 +538,9 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
     else {
         return false;
     };
-    if r.releasing || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
+    if r.placeholder == Placeholder::Vacant || r.releasing
+        || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi)
+    {
         return false;
     }
     if let Some(view) = &r.shared {
@@ -560,11 +592,22 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && end <= r.end)?;
-    if r.releasing || r.shared.is_some()
+    if r.releasing || start >= end
         || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi)
         || !matches!(protection, 1 | 2 | 4 | 0x10 | 0x20 | 0x40)
     {
         return None;
+    }
+    if let Some(view) = &r.shared {
+        // Section rights are fixed. An idempotent request still needs every
+        // page committed, including pages beyond a committed prefix.
+        if protection != r.initial {
+            return None;
+        }
+        let first = view.offset + ((start - r.base) / 4096) as usize;
+        let limit = view.offset + ((end - r.base) / 4096) as usize;
+        let pages = view.pages.pages.lock();
+        return (!pages.reserved(first) && pages.alike(first, limit) == limit).then_some(r.initial);
     }
     let (lo, hi) = r.committed.next(start)?;
     if lo > start || hi < end {
@@ -611,10 +654,20 @@ pub(crate) fn decommit(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)>
 }
 
 /// MEM_RESET releases resident frames without changing commit or protection.
-/// A later fault repopulates each page from the private zero-fill path.
+/// A later fault repopulates each page from the private zero-fill path. Pages
+/// that are only reserved hold nothing and are passed over: Chromium resets
+/// whole sparse cages of several GiB and stops if that fails.
 pub(crate) fn reset(pd: PhysAddr, base: u64, size: u64) -> Option<(u64, u64)> {
     if size == 0 { return None; }
     discard(pd, base, size, true)
+}
+
+/// The next committed pages from `at` on, up to `end`.
+fn committed_run(pd: PhysAddr, start: u64, at: u64, end: u64) -> Option<(u64, u64)> {
+    let reg = VMA_REGISTRY.lock();
+    let r = reg.iter().find(|p| p.pd == pd)?.reservations.iter().find(|r| r.base <= start && start < r.end)?;
+    let (lo, hi) = r.committed.next(at)?;
+    (at < end && lo < end).then_some((lo.max(at), hi.min(end)))
 }
 
 fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)> {
@@ -623,17 +676,16 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         let mut reg = VMA_REGISTRY.lock();
         let proc = reg.iter_mut().find(|p| p.pd == pd)?;
         let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;
-        if r.releasing || r.shared.is_some() || (size == 0 && base != r.base) {
+        if r.placeholder == Placeholder::Vacant || r.releasing || r.shared.is_some()
+            || (size == 0 && base != r.base)
+        {
             return None;
         }
         let end = if size == 0 { r.end } else { base.checked_add(size)?.checked_add(4095)? & !4095 };
         if end > r.end || r.discarding.iter().any(|&(lo, hi)| lo < end && start < hi) {
             return None;
         }
-        if reset {
-            let (lo, hi) = r.committed.next(start)?;
-            if lo > start || hi < end { return None; }
-        } else if !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
+        if !reset && !r.committed.next(start).is_some_and(|(lo, _)| lo < end) {
             return Some((start, end - start));
         }
         // Exclude overlapping range changes until shootdown completes.
@@ -647,7 +699,16 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         r.discarding.push((start, end));
         end
     };
-    discard_pages(pd, start, end);
+    if reset {
+        // Only what is committed, the rest can be very large.
+        let mut at = start;
+        while let Some((lo, hi)) = committed_run(pd, start, at, end) {
+            discard_pages(pd, lo, hi);
+            at = hi;
+        }
+    } else {
+        discard_pages(pd, start, end);
+    }
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;
@@ -656,26 +717,33 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
 }
 
 pub(crate) fn release(pd: PhysAddr, base: u64) -> bool {
-    release_inner(pd, base, false)
+    release_inner(pd, base, false, None)
 }
 
 pub(crate) fn unmap_shared(pd: PhysAddr, base: u64) -> bool {
-    release_inner(pd, base, true)
+    release_inner(pd, base, true, None)
 }
 
-fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
+fn release_inner(pd: PhysAddr, base: u64, shared: bool, preserve: Option<u64>) -> bool {
     let (end, ranges) = {
         let mut reg = VMA_REGISTRY.lock();
         let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {
             return false;
         };
-        let Some(r) = proc
-            .reservations
-            .iter_mut()
-            .find(|r| r.base == base && !r.releasing && r.discarding.is_empty() && r.shared.is_some() == shared)
-        else {
+        let i = proc.reservations.partition_point(|r| r.end <= base);
+        let Some(r) = proc.reservations.get_mut(i) else { return false };
+        if r.releasing || !r.discarding.is_empty() || r.shared.is_some() != shared {
             return false;
-        };
+        }
+        if let Some(size) = preserve {
+            if r.placeholder == Placeholder::Vacant {
+                return placeholder::split(&mut proc.reservations, i, base, size);
+            }
+            if r.placeholder != Placeholder::Replaced || (size != 0 && size != r.end - r.base) {
+                return false;
+            }
+        }
+        if r.base != base { return false; }
         r.releasing = true;
         proc.usage.forget(r);
         (r.end, core::mem::take(&mut r.committed))
@@ -686,7 +754,7 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
         discard_pages(pd, base, end);
     }
     #[cfg(target_arch = "x86_64")]
-    if !shared && !crate::memory::virtual_mem::foreign::is_foreign(pd)
+    if preserve.is_none() && !shared && !crate::memory::virtual_mem::foreign::is_foreign(pd)
         && super::released::small(end - base, ranges.0.iter().map(|range| range.1 - range.0).sum())
         && super::released::postpone(pd, base, end, &ranges.0)
     {
@@ -695,6 +763,7 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
     for (lo, hi) in ranges.0 {
         discard_pages(pd, lo, hi);
     }
+    if preserve.is_some() { return placeholder::restore(pd, base, end); }
     super::free_region64(pd, base, end - base);
     true
 }

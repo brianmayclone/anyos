@@ -72,7 +72,17 @@ pub fn make_storage(prototype: Option<Rc<RefCell<JsObject>>>) -> JsValue {
     storage.stores_text = true;
     // The filter only runs for objects with a hook.
     storage.set_hook = Some(|_, _, _| {});
-    storage.filter = Some(|_, _, value| Some(JsValue::String(value.to_js_string().into())));
+    storage.filter = Some(|storage, key, value| {
+        let value = JsValue::String(value.to_js_string().into());
+        if !is_hidden(key) {
+            return Some(value);
+        }
+        // `localStorage.getItem = ...` makes an item and leaves the method.
+        if let JsValue::Object(hidden) = hidden_items(storage) {
+            hidden.borrow_mut().set(hidden_key(key), value);
+        }
+        None
+    });
     JsValue::Object(Rc::new(RefCell::new(storage)))
 }
 
@@ -89,15 +99,20 @@ fn holder(storage: &Rc<RefCell<JsObject>>, key: &str) -> Option<Rc<RefCell<JsObj
     }
 }
 
+/// The object for items under inherited names, made at first use.
+fn hidden_items(storage: &mut JsObject) -> JsValue {
+    if !storage.properties.contains_key(HIDDEN_ITEMS) {
+        storage.set_hidden(HIDDEN_ITEMS.into(), JsValue::Object(Rc::new(RefCell::new(JsObject::new()))));
+    }
+    storage.properties.get(HIDDEN_ITEMS).map_or(JsValue::Null, |items| items.value.clone())
+}
+
 fn put(storage: &Rc<RefCell<JsObject>>, key: String, value: JsValue) {
     // Not under the name itself, as `__proto__` would replace the prototype.
-    let stored = if is_hidden(&key) { hidden_key(&key) } else { key.clone() };
-    if is_hidden(&key) && holder(storage, &key).is_none() {
-        let hidden = JsValue::Object(Rc::new(RefCell::new(JsObject::new())));
-        storage.borrow_mut().set_hidden(HIDDEN_ITEMS.into(), hidden);
-    }
-    if let Some(holder) = holder(storage, &key) {
-        holder.borrow_mut().set(stored, value);
+    if !is_hidden(&key) {
+        storage.borrow_mut().set(key, value);
+    } else if let JsValue::Object(hidden) = hidden_items(&mut storage.borrow_mut()) {
+        hidden.borrow_mut().set(hidden_key(&key), value);
     }
 }
 
@@ -441,5 +456,13 @@ mod tests {
         let script = "try { sessionStorage.setItem('big', 'x'.repeat(6e6)) } catch (e) { console.log(e.name, e.code) }
             console.log(sessionStorage.length)";
         assert_eq!(run(&mut runtime, script), "QuotaExceededError 22\n0");
+    }
+
+    #[test]
+    fn a_method_stays_when_an_item_takes_its_name() {
+        let mut runtime = JsRuntime::new();
+        assert_eq!(run(&mut runtime, "sessionStorage.getItem = () => 1; sessionStorage['key'] = 5;
+            console.log(typeof sessionStorage.getItem, sessionStorage.getItem('key'), sessionStorage.getItem('getItem'), sessionStorage.length)"),
+            "function 5 () => 1 2");
     }
 }

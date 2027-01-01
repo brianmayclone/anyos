@@ -8,6 +8,8 @@
 #![no_std]
 extern crate alloc;
 
+pub mod attempts;
+pub mod package;
 pub mod catalog;
 
 use libinf::signature::Crypto;

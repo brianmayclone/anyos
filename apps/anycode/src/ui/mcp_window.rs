@@ -320,9 +320,7 @@ impl Window {
             self.tree.clear();
             for tool in &tools {
                 let node = self.tree.add_root(&tool.name);
-                if let Some(icon) = ui::Icon::system("tool", ui::IconType::Outline, ui::theme::colors().accent, 16) {
-                    self.tree.set_node_icon(node, &icon.pixels, icon.width, icon.height);
-                }
+                self.tree.set_node_symbol(node, "tool", ui::theme::colors().accent);
             }
             self.drawn = tools;
             if !self.drawn.is_empty() {

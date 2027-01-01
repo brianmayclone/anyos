@@ -1,6 +1,13 @@
 // Grids, split views, scrolling, undo and what views tell about themselves.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+@interface NSToolbar (PreferenceWindow)
+- (NSInteger)_firstMoveableItemIndex;
+- (void)_setFirstMoveableItemIndex:(NSInteger)index;
+- (BOOL)_customizesAlwaysOnClickAndDrag;
+- (void)_setCustomizesAlwaysOnClickAndDrag:(BOOL)flag;
+@end
+
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("arrange: line %d: %s\n", __LINE__, #c); } } while (0)
 @interface Box : NSView @property NSSize want; @end
@@ -117,6 +124,23 @@ static void support(void) {
     f.accessibilityLabel = @"name";
     CHECK([f.accessibilityLabel isEqual:@"name"] && f.accessibilityEnabled && !f.accessibilityHidden);
     CHECK([NSAccessibilityRoleDescription(@"AXTextArea", nil) isEqual:@"text area"]);
+    NSTextField *typed = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+    typed.accessibilityFocused = YES; // no window yet
+    CHECK(!typed.accessibilityFocused);
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+    [w.contentView addSubview:text];
+    text.accessibilityFocused = YES;
+    CHECK(w.firstResponder == text && text.accessibilityFocused);
+    text.accessibilityFocused = NO;
+    CHECK(w.firstResponder != text);
+    text.needsDisplay = NO;
+    [(id)text setNeedsDisplay];
+    CHECK(text.needsDisplay);
+    NSView *plain = [NSView new];
+    plain.needsDisplay = NO;
+    CHECK([plain respondsToSelector:@selector(setNeedsDisplayInRect:)]);
+    [plain setNeedsDisplayInRect:NSMakeRect(0, 0, 1, 1)];
+    CHECK(plain.needsDisplay);
 
     NSFontDescriptor *d = [NSFont systemFontOfSize:12].fontDescriptor;
     CHECK([d fontDescriptorWithSize:20].pointSize == 20);
@@ -185,8 +209,47 @@ static void controllers(void) {
 - (void)resetCursorRects { resets++; }
 @end
 
+static void titles(void) {
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(50, 50, 300, 200) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:YES];
+    NSButton *close = [w standardWindowButton:NSWindowCloseButton], *zoom = [w standardWindowButton:NSWindowZoomButton];
+    CHECK(close && close == [w standardWindowButton:NSWindowCloseButton] && close.enabled && !zoom.enabled && zoom.frame.origin.x > close.frame.origin.x);
+    NSView *bar = close.superview, *mine = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 50, 20)];
+    const CGFloat plain = w.frame.size.height, up = NSMaxY(w.frame);
+    CHECK(bar && [w contentRectForFrameRect:w.frame].size.height == 200);
+    // With a view in it, the bar takes a row and leaves the content as it is.
+    mine.translatesAutoresizingMaskIntoConstraints = NO; [bar addSubview:mine];
+    for (int i = 0; i < 3; i++) { const NSLayoutAttribute a[] = {NSLayoutAttributeLeading, NSLayoutAttributeTrailing, NSLayoutAttributeHeight}; [bar addConstraint:[NSLayoutConstraint constraintWithItem:mine attribute:a[i] relatedBy:NSLayoutRelationEqual toItem:bar attribute:a[i] multiplier:1 constant:0]]; }
+    [bar addConstraint:[NSLayoutConstraint constraintWithItem:mine attribute:NSLayoutAttributeTop relatedBy:NSLayoutRelationEqual toItem:bar attribute:NSLayoutAttributeTop multiplier:1 constant:0]];
+    [bar layoutSubtreeIfNeeded];
+    CHECK(w.frame.size.height == plain + 28 && NSMaxY(w.frame) == up && w.contentView.frame.size.height == 200);
+    CHECK(mine.window == w && NSEqualRects(mine.frame, NSMakeRect(0, 0, 300, 28)));
+    // An empty toolbar shares the row, one with something in it gets its own.
+    w.toolbar = [[NSToolbar alloc] initWithIdentifier:@"none"]; CHECK(w.frame.size.height == plain + 40 && bar.frame.size.height == 40);
+    NSToolbar *other = [[NSToolbar alloc] initWithIdentifier:@"other"];
+    CHECK(![w.toolbar _customizesAlwaysOnClickAndDrag]);
+    w.toolbar.allowsUserCustomization = NO;
+    [w.toolbar _setCustomizesAlwaysOnClickAndDrag:YES];
+    CHECK([w.toolbar _customizesAlwaysOnClickAndDrag] && !w.toolbar.allowsUserCustomization);
+    CHECK(![other _customizesAlwaysOnClickAndDrag] && !w.toolbar.customizationPaletteIsRunning);
+    [w.toolbar _setFirstMoveableItemIndex:3];
+    CHECK([w.toolbar _firstMoveableItemIndex] == 3 && [w.toolbar _customizesAlwaysOnClickAndDrag]);
+    CHECK([other _firstMoveableItemIndex] == 0 && !w.toolbar.items.count);
+    w.toolbar.allowsUserCustomization = YES;
+    [w.toolbar _setCustomizesAlwaysOnClickAndDrag:NO];
+    CHECK(![w.toolbar _customizesAlwaysOnClickAndDrag] && w.toolbar.allowsUserCustomization);
+    CHECK([w.toolbar _firstMoveableItemIndex] == 3);
+    [w.toolbar _setFirstMoveableItemIndex:0];
+    CHECK([w.toolbar _firstMoveableItemIndex] == 0 && w.toolbar.allowsUserCustomization);
+    [mine addSubview:close]; CHECK([w standardWindowButton:NSWindowCloseButton] == close && close.superview == mine);
+    [mine removeFromSuperview]; CHECK(w.frame.size.height == plain + 40 && bar.hidden); w.toolbar = nil; CHECK(w.frame.size.height == plain);
+    __block int closed = 0; id seen = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:w queue:nil usingBlock:^(NSNotification *n) { closed++; }];
+    w.releasedWhenClosed = NO; [close performClick:nil]; CHECK(closed == 1); [[NSNotificationCenter defaultCenter] removeObserver:seen];
+    NSWindow *bare = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+    CHECK(![bare standardWindowButton:NSWindowCloseButton] && [NSWindow standardWindowButton:NSWindowZoomButton forStyleMask:NSWindowStyleMaskTitled].frame.size.width == 14);
+}
+
 int main(void) { @autoreleasepool {
-    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers();
+    [NSApplication sharedApplication]; grid(); split(); scrolling(); support(); ordering(); groups(); offers(); controllers(); titles();
     Strip *asked = [[Strip alloc] initWithFrame:NSMakeRect(0, 0, 9, 9)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 90, 90) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
     [w.contentView addSubview:asked]; [w resetCursorRects]; CHECK(asked->resets == 1);
     const CGFloat top = NSMaxY([[NSScreen mainScreen] visibleFrame]); CHECK(NSMaxY([w constrainFrameRect:NSMakeRect(5, top, 90, 90) toScreen:[NSScreen mainScreen]]) == top);

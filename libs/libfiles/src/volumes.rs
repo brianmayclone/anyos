@@ -2,7 +2,7 @@
 //! The device ID in list_mounts refers to a partition, not the physical disk.
 use alloc::{format, string::String, vec::Vec};
 #[cfg(not(test))]
-use anyos_std::{fs, ipc, process, sys};
+use anyos_std::{fs, ipc, sys};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Volume {
@@ -117,8 +117,39 @@ fn parse_mounts(mounts: &str, devices: &[u8]) -> Vec<Volume> {
     list
 }
 
-/// Optical media and the boot partition can be read, but not changed.
-fn is_read_only(mounts: &str, path: &str) -> bool {
+#[cfg(not(test))]
+const MOUNT_BUFFER: usize = 16384;
+
+/// Limit automatic reads to known local mounts.
+/// Consult the live mount table, even before the sidebar has been rebuilt.
+fn local_folder(mounts: &str, path: &str) -> bool {
+    if !mounts.ends_with('\n') || !path.starts_with('/') || path.contains("//")
+        || path.split('/').any(|part| matches!(part, "." | "..")) {
+        return false;
+    }
+    let mut local = false;
+    for line in mounts.lines() {
+        let Some((mount, rest)) = line.split_once('\t') else { return false };
+        let Some((kind, _)) = rest.split_once('\t') else { return false };
+        let mount = mount.trim_end_matches('/');
+        if path.get(..mount.len()).is_some_and(|p| p.eq_ignore_ascii_case(mount))
+            && matches!(path.as_bytes().get(mount.len()), None | Some(b'/')) {
+            if !matches!(kind, "exfat" | "fat16" | "iso9660" | "ntfs" | "devfs" | "overlay") {
+                return false;
+            }
+            local = true;
+        }
+    }
+    local
+}
+
+#[cfg(not(test))]
+pub fn local(path: &str) -> bool {
+    with_mounts(|mounts| Some(local_folder(mounts, path))).unwrap_or(false)
+}
+
+// Match the longest complete path component, in the same spelling as the VFS.
+fn mount_for<'a>(mounts: &'a str, path: &str) -> Option<(&'a str, &'a str)> {
     mounts
         .split_terminator('\n')
         .filter_map(|line| line.split_once('\t'))
@@ -127,7 +158,25 @@ fn is_read_only(mounts: &str, path: &str) -> bool {
             path.strip_prefix(mount).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
         .max_by_key(|(mount, _)| mount.len())
+}
+
+/// Optical media and the boot partition can be read, but not changed.
+fn is_read_only(mounts: &str, path: &str) -> bool {
+    mount_for(mounts, path)
         .is_some_and(|(mount, rest)| mount == "/boot" || rest.split('\t').next() == Some("iso9660"))
+}
+
+fn on_exfat(mounts: &str, path: &str) -> Option<bool> {
+    if !mounts.ends_with('\n') {
+        return None;
+    }
+    let (_, fields) = mount_for(mounts, path)?;
+    Some(fields.split_once('\t')?.0 == "exfat")
+}
+
+// Other filesystems can report Unix bits in the same stat field.
+pub(crate) fn native_copy(mounts: &str, src: &str, dst: &str) -> Option<bool> {
+    Some(on_exfat(mounts, src)? && on_exfat(mounts, dst)?)
 }
 
 /// A folder keeps its place while a drive is mounted in it.
@@ -140,11 +189,22 @@ fn has_mount(mounts: &str, path: &str) -> bool {
 
 #[cfg(not(test))]
 fn ask_mounts(check: impl Fn(&str) -> bool) -> bool {
-    let mut buf = [0; 16384];
+    read_mounts(check).unwrap_or(false)
+}
+
+#[cfg(not(test))]
+pub(crate) fn with_mounts<T>(check: impl FnOnce(&str) -> Option<T>) -> Option<T> {
+    // list_mounts reserves one byte for NUL. A full buffer may omit a mount.
+    read_mounts(|mounts| if mounts.len() < MOUNT_BUFFER - 1 { check(mounts) } else { None })?
+}
+
+#[cfg(not(test))]
+fn read_mounts<T>(check: impl FnOnce(&str) -> T) -> Option<T> {
+    let mut buf = [0; MOUNT_BUFFER];
     let n = fs::list_mounts(&mut buf) as usize;
     buf.get(..n)
         .and_then(|bytes| core::str::from_utf8(bytes).ok())
-        .is_some_and(check)
+        .map(check)
 }
 
 #[cfg(not(test))]
@@ -159,7 +219,7 @@ pub fn in_use(path: &str) -> bool {
 
 #[cfg(not(test))]
 pub fn discover_volumes() -> Vec<Volume> {
-    let mut buf = [0; 16384];
+    let mut buf = [0; MOUNT_BUFFER];
     let n = fs::list_mounts(&mut buf) as usize;
     let Some(bytes) = buf.get(..n) else {
         return Vec::new();
@@ -189,33 +249,45 @@ pub fn mounts_changed(subscription: u32) -> bool {
 
 #[cfg(not(test))]
 pub fn desktop_path() -> Option<String> {
-    fn path(bytes: &[u8], n: u32) -> Option<String> {
-        let home = core::str::from_utf8(bytes.get(..n as usize)?).ok()?;
-        home.starts_with('/')
-            .then(|| format!("{}/Desktop", home.trim_end_matches('/')))
-    }
-    let uid = process::getuid();
-    let mut buf = [0; 256];
-    let n = process::gethomedir(uid, &mut buf);
-    if let Some(dir) = path(&buf, n) {
-        return Some(dir);
-    }
-    // Compatibility with kernels predating gethomedir.
-    let n = anyos_std::env::get("HOME", &mut buf);
-    if let Some(dir) = path(&buf, n).filter(|dir| uid != 0 || dir != "/Users/root/Desktop") {
-        return Some(dir);
-    }
-    if uid == 0 {
-        return Some(String::from("/Desktop"));
-    }
-    let n = process::getusername(uid, &mut buf);
-    let username = core::str::from_utf8(buf.get(..n as usize)?).ok()?;
-    (!username.is_empty()).then(|| format!("/Users/{}/Desktop", username))
+    anyos_std::user_dirs::home().map(|home| format!("{home}/Desktop"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_copy_native_modes_between_exfat_volumes() {
+        let mounts = "/\texfat\t1\n/boot\tfat16\t2\n/mnt/usb\texfat\t3\n/share\tsmb\t4\n";
+        // ESP files report Unix 0644. It is not a native 0x1a4 mode.
+        assert_eq!(native_copy(mounts, "/boot/kernel", "/local/a"), Some(false));
+        assert_eq!(native_copy(mounts, "/share/a", "/local/a"), Some(false));
+        assert_eq!(native_copy(mounts, "/local/a", "/share/a"), Some(false));
+        assert_eq!(native_copy(mounts, "/mnt/usb/a", "/local/a"), Some(true));
+    }
+    #[test]
+    fn native_copy_volume() {
+        let mounts = "/mnt/files/usb\texfat\t2\n/\texfat\t1\n/mnt/files\tsmb\t0\n/remote\tfuse\t3\n";
+        assert_eq!(on_exfat(mounts, "/mnt/files/usb/a"), Some(true));
+        assert_eq!(on_exfat(mounts, "/mnt/files/a"), Some(false));
+        assert_eq!(on_exfat(mounts, "/MNT/files/a"), Some(true));
+        assert_eq!(on_exfat(mounts, "/mnt/files2/a"), Some(true));
+        assert_eq!(on_exfat(mounts, "/remote/a"), Some(false));
+        assert_eq!(on_exfat("/\texfat\t1\n/mnt", "/mnt/a"), None);
+    }
+    #[test]
+    fn focus_refresh_only_on_local_mounts() {
+        let mounts = "/\texfat\t1\n/Volumes/disk\tntfs\t2\n/Volumes/a\tsmb\t0\n/mnt/share\tsmb\t0\n/remote\tfuse\t0\n";
+        for path in ["/", "/Users/me/Downloads", "/Volumes/disk/a", "/Volumes/ab", "/mnt/shared"] {
+            assert!(local_folder(mounts, path), "{path}");
+        }
+        for path in ["/Volumes/a", "/Volumes/a/", "/Volumes/A/docs", "/mnt/share/a/b", "/remote",
+                     "/dir/../Volumes/a", "/Volumes//a", "relative"] {
+            assert!(!local_folder(mounts, path), "{path}");
+        }
+        assert!(!local_folder("", "/"));
+        assert!(!local_folder("/\texfat\t1\n/Volumes/a\tsm", "/Volumes/a"));
+    }
+
     #[test]
     fn folders_with_a_drive_in_them() {
         let mounts = "/\texfat\t1\n/Users/a/work/disk\texfat\t7\n";

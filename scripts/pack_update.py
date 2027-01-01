@@ -17,11 +17,15 @@ RETIRED_PROGRAMS = {"aslctl", "asld", "aslconsoled", "aslfsd", "aslnetd", "aslob
 # CMake leaves out parts whose tools are missing. A release needs them all.
 PARTS = (
     *(f"System/share/wxe/{name}.dll" for name in (
-        "d3d9", "d3d11", "vulkan", "vulkan_card", "d3d11_32", "dxgi_32", "vulkan_32", "d3d12", "d3d12core", "opengl32")),
+        "d3d9", "d3d9_64", "d3d11", "vulkan", "vulkan_card", "d3d11_32", "dxgi_32", "vulkan_32", "d3d12", "d3d12core",
+        "opengl32", "wxe_gallium_wgl", "opengl32_32", "wxe_gallium_wgl_32")),
+    "System/share/licenses/mesa/opengl.rst",
+    "System/share/licenses/mesa/opengl_32.rst",
     "System/share/lxe/vulkan/libvulkan_anyos.so",
     *(f"System/share/lxe/helpers/{name}" for name in (
-        "lxe-user", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets", "lxe-grid", "libnss_lxe.so.2",
-        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so")),
+        "lxe-user", "aos", "lxe-tray", "lxe-tray-session", "lxe-sound", "lxe-secrets", "lxe-grid", "libnss_lxe.so.2",
+        "org.freedesktop.secrets.service", "libasound_module_pcm_anyos.so", "52-anyos-fonts.conf",
+        "xdg-open", "anyos-browser.desktop", "anyos-installer.desktop", "mimeapps.list")),
     "System/bin/graphics-service",
     "System/mxe/bin/mxe-host",
     "System/share/axe/android.list",
@@ -37,6 +41,9 @@ PARTS = (
 KERNEL_LIMIT = 15 * 1024 * 1024
 
 
+LOADER = "System/Boot/bootx64.efi"
+
+
 def complete(root):
     """Stop instead of publishing a system without one of its parts."""
     missing = [name for name in PARTS if not (root / name).is_file() or not (root / name).stat().st_size]
@@ -44,7 +51,7 @@ def complete(root):
         raise SystemExit("The system lacks " + ", ".join(missing))
 
 
-def package(root, kernel, dest, version, *, manifest_only=False):
+def package(root, kernel, dest, version, *, loader=None, manifest_only=False):
     if not re.fullmatch(
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version
     ):
@@ -88,6 +95,9 @@ def package(root, kernel, dest, version, *, manifest_only=False):
     # The installer reads which release is on a disk. Its own medium has the file.
     if not (root / "System/version").exists():
         files.append(("/System/version", (version + "\n").encode("ascii")))
+    # init puts it on the boot volume (libs/libupdate/src/loader.rs).
+    if loader and not (root / LOADER).exists():
+        files.append((f"/{LOADER}", loader))
     files.sort(key=lambda file: file[0])
     files.append(("/System/krnl64", kernel))
     dest.mkdir(exist_ok=True, parents=True)
@@ -137,6 +147,10 @@ if __name__ == "__main__":
         parser.add_argument(name, type=Path)
     parser.add_argument("version")
     args = parser.parse_args()
+    # The build leaves the boot loader next to the system.
+    loader = args.root.resolve().parent / "bootx64.efi"
     if not args.incomplete:
         complete(args.root)
-    package(args.root, args.kernel, args.dest, args.version)
+        if not loader.is_file():
+            raise SystemExit(f"The boot loader {loader} is missing")
+    package(args.root, args.kernel, args.dest, args.version, loader=loader if loader.is_file() else None)

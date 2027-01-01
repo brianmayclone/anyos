@@ -11,7 +11,11 @@ AutoCloseWindow true
 SilentInstall silent
 !endif
 SilentUnInstall silent
+!ifdef PROGRAM_FOLDER
+InstallDir "$PROGRAMFILES${PROGRAM_FOLDER}\NsProbe"
+!else
 InstallDir "C:\NsProbe"
+!endif
 
 !ifdef BUFFER_MARKERS
 Var markers

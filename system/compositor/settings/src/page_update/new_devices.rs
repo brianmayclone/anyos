@@ -149,6 +149,10 @@ pub fn settled() -> Option<u32> {
     }
     Some(if s.devices.iter().all(|i| i.state == State::Done) { 2500 } else { 5000 })
 }
+/// Whether something is being searched for or installed right now
+pub fn working() -> bool {
+    setup().is_some_and(|s| s.stage != Stage::Connecting) && queue().is_some_and(|q| q.busy())
+}
 /// The introduction goes on. What runs already goes on without a page.
 pub fn detach() {
     if let Some(s) = setup() {
@@ -261,8 +265,11 @@ fn render() {
             layout::build_separator(&v.list);
         }
         let (row, texts) = row(&v.list, item, true);
+        // Without a network nothing is searched for.
+        let waits = s.offline && s.stage == Stage::Connecting && item.state == State::Looking;
+        let shown = if waits { State::Waiting } else { item.state };
         // The ring is at the right edge, a quiet word for it to its left.
-        let working = matches!(item.state, State::Looking | State::Searching | State::Installing);
+        let working = matches!(shown, State::Looking | State::Searching | State::Installing);
         if working {
             let ring = ui::Spinner::new();
             ring.set_dock(ui::DOCK_RIGHT);
@@ -271,7 +278,7 @@ fn render() {
             ring.set_progress(None);
             row.add(&ring);
         }
-        let state = state_label(item.state);
+        let state = state_label(shown);
         if working {
             state.set_text_color(layout::text_dim());
         }
@@ -287,9 +294,17 @@ fn render() {
         ),
         Stage::Connecting => ("Setting up your devices", "Connecting to the network…"),
         Stage::Searching => ("Setting up your devices", "Searching for drivers for your devices…"),
+        // Not every card can show the former picture again without a new start.
+        _ if q.busy() && s.devices.iter().any(tests_picture) => (
+            "Testing the graphics driver",
+            "If the screen stays dark, turn the computer off and on again.",
+        ),
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
         _ if has(State::Restart) => ("Almost done", "Restart your computer to finish the update."),
         _ if has(State::Done) => ("Your devices are ready", "You can use them right away."),
+        _ if has(State::Stored) => {
+            ("The graphics driver is stored", "anyOS does not use it yet. Your screen works without it.")
+        }
         _ if has(State::Reverted) => {
             ("The driver did not start", "anyOS undid the change. Your system is unchanged.")
         }
@@ -312,6 +327,11 @@ fn render() {
     if let Some(button) = &v.button {
         button.set_text(t(if working { "Continue in background" } else { "Done" }));
     }
+}
+
+/// A graphics driver is being installed and starts right after that.
+pub(super) fn tests_picture(item: &Item) -> bool {
+    item.state == State::Installing && matches!(&item.kind, Kind::Driver(d) if d.class[0] == 3 && libdevices::about::starts_at_once(&d.id))
 }
 
 fn open(rows: u32) -> View {

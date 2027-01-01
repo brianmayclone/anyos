@@ -424,3 +424,35 @@ measurement cannot be made there. The Surf source initializes
 `window.devicePixelRatio` to 1 in `libs/libwebview/src/js/window.rs`.
 Desktop scale and the value reported to script need separate measurements
 before attributing the difference to scaling.
+
+### Signed-out playback on 29 December 2026 (#771)
+
+In fresh profiles we chose “Alle ablehnen” and observed playback
+of the public Stanford commencement address (UF8uR6Z6KLc) in both
+browsers. Chrome had already received its first media response before
+that choice. Both players later displayed the same German playback
+error. Neither run demonstrated 40 seconds of continuous playback.
+
+* In the clean anyOS 0.6.8685 guest (5ba6077909), Surf showed 0:02 on
+  the player. The first timed screenshot followed 6.329 seconds later.
+  Relative to that screenshot, two different camera views showed the
+  speaker at +11 and +21 seconds. The error panel appeared in the
+  +31 second sample and was unchanged at +40 and +45 seconds. The AC97 capture held
+  1,607,816 stereo frames at 48 kHz (33.50 seconds of samples). The
+  recording length alone cannot establish uninterrupted sound or sync.
+  The Surf status bar still read “Playing video” on the error screen.
+  Surf sets this text when it creates the embedded player. The status
+  bar alone cannot establish that frames are advancing.
+* On the host, headless Chrome 159.0.8154.112 reported 5.478 seconds
+  of media time at the first sample. After 30 seconds it reported
+  35.481 seconds, 1,068 video frames and increasing decoded audio
+  bytes. Five seconds later the video element reported zero time,
+  paused and no data. At 60 seconds the error panel remained visible.
+  Chrome reported HTTP 200 on all 14 observed media responses. The
+  last ten transfers each measured 145 encoded bytes.
+
+The guest logged 17 media request starts without response status.
+Its last nine starts were 3.049 to 3.104 seconds apart. No comparison
+of response bodies was made. This failure also occurred outside Surf.
+These two signed-out runs do not establish a fixed viewing limit, a
+requirement to sign in or the cause of the interruption.

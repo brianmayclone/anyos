@@ -14,13 +14,14 @@ wxe init
 wxe init --bootstrap-ms --accept-microsoft-licenses
 wxe repair
 wxe bootstrap-ms --accept-microsoft-licenses
-wxe run [--status] [--env NAME=VALUE]... [--compat-build 17763|19041] <windows-pe> [args...]
+wxe run [--status] [--env NAME=VALUE]... [--compat-build 17763|19041|19045] <windows-pe> [args...]
 wxe gimp [--version]
 wxe libreoffice [--version | --writer | --calc | --draw | --impress]
 wxe geekbench [--sysinfo | --help | --cpu | --gpu-list | --gpu]
 wxe shell [--builtin]
 wxe install-powershell
 wxe apps
+wxe uninstall [--name] <shortcut below drive C>
 wxe package info|add <native-package-path>
 wxe package remove <full-name>
 wxe inspect <windows-pe>
@@ -33,7 +34,19 @@ wxe import-ms <source>
 `wxe run --compat-build 17763 application.exe` selects the Windows 10
 1809 build for this process and its Windows children. Use the option when
 checking software whose prerequisites vary by Windows build. The next
-ordinary launch uses 19041. WXE rejects other values before launching.
+ordinary launch uses 19045 (22H2), the last build of Windows 10. WXE also
+accepts 19041 and rejects other values before launching.
+
+An ordinary launch requests 19045. A launcher without permission to set
+variables can request the inherited build explicitly. If a parent set
+17763, pass `--compat-build 17763` to keep it. Missing and unrecognized
+values have the kernel default of 19045. Changing the build and passing explicit
+`--env` values require permission to set environment variables. WXE
+reports an error before starting the program if either change fails.
+When the launcher cannot list its full environment, Windows programs inherit
+the loader defaults and the `WXE_ENV_*` entries in the first 8192 bytes
+of the environment. The launcher
+then skips additional environment values from the registry.
 
 The selection changes the PEB build, Windows version APIs and the registry
 values `CurrentBuild` and `CurrentBuildNumber` in both Windows ABIs. Installed
@@ -45,7 +58,7 @@ lists the framework releases supplied by each Windows version.
 To check inheritance, build both probes with
 `tests/compat/build-pe-compat-profile.sh build/wxe-build-test`. Place both files at the
 root of drive C. Run `wxe run --compat-build 17763 C:\build64.exe` and then
-`wxe run C:\build64.exe`. The process should return 17763 and then 19041.
+`wxe run C:\build64.exe`. The process should return 17763 and then 19045.
 The 64-bit probe checks the 32-bit child even with a replacement environment.
 
 ### Optional applications
@@ -293,10 +306,33 @@ The source is [`cmd.c`](../../libs/libwxecore/win32/cmd.c).
 - Not available: pipes, `for /f`, `for /r`, `del /s`, `dir`. They end the batch
   file or set `ERRORLEVEL`, and say so. They are never skipped without a word.
 
+For cleanup scripts that run after an installer closes, the shell first looks
+for `timeout` on the normal command search path. If it finds no command,
+it handles finite waits such as `timeout /t 2 /nobreak >nul`. The fallback
+accepts 0 to 99,999 seconds and checks for Ctrl+C while waiting. Positive
+delays require `/nobreak`. The fallback does not implement a countdown,
+an indefinite wait or early return on an ordinary keypress.
+
+In a batch file, `(goto) 2>nul & del "%~f0"` stops reading new lines
+and executes the deletion on the already expanded line. A named jump,
+`goto :eof` and `exit /b` still skip the remaining commands on that line.
+
 A `cmd.exe` of Windows that you place in `System32` or `SysWOW64` stays there
 and is used instead.
-[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) checks all this and
-ends with 42.
+[`windows_batch.cmd`](../../tests/compat/windows_batch.cmd) runs five child commands
+and ends with 42. Run it under both command processors with a kernel and
+WXE built from the same revision. An older kernel can start a PE32 child
+without returning the process handle its parent expects ([#3165](https://github.com/brianmayclone/anyos/issues/3165)).
+
+```sh
+python3 tests/compat/windows_batch.py --base build/common-base/clean \
+  --kernel-elf build/kernel/x86_64-anyos/release/anyos_kernel.elf \
+  --wxe build/sysroot/System/bin/wxe --output build/batch-check
+```
+
+The runner records input hashes in `inputs.json` and saves a log for each
+architecture. It matches the five child exit codes (3010, 7, 7, 0, 9) to
+the parent before checking the final batch output and launcher status.
 
 Required built-ins:
 

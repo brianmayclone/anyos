@@ -4,12 +4,16 @@
 extern crate alloc;
 #[path = "../../drivers/network/bus.rs"]
 mod bus;
+#[path = "../../drivers/network/realtek/corrections.rs"]
+mod corrections;
 #[path = "../../drivers/network/realtek/gigabit.rs"]
 mod gigabit;
 #[path = "../../drivers/network/realtek/layout.rs"]
 mod layout;
 #[path = "../../drivers/network/realtek/multigig.rs"]
 mod multigig;
+#[path = "../../drivers/network/realtek/patch.rs"]
+mod patch;
 #[path = "../../drivers/network/realtek/registers.rs"]
 mod registers;
 #[path = "../../drivers/network/realtek/tables.rs"]
@@ -64,11 +68,17 @@ mod network {
                         assert!(!r.transmit(&data));
                         *status = last;
                     }
-                    assert!(r.transmit(&data));
+                    assert!(r.transmit(&data) && r.unsent());
                     assert_eq!(*status, layout::OWN | layout::TX_WHOLE | last | 60);
                     let address = *word(tx, i * l.tx_size + 8).cast::<u64>();
                     let sent = std::slice::from_raw_parts(address as *const u8, 60);
                     assert_eq!((&sent[..40], &sent[40..]), (&data[..], &[0; 20][..]));
+                    // The chip sends it. If the entry is used again, it waits for the check above.
+                    *status = last;
+                    assert!(!r.unsent());
+                    if turn + 128 < 300 {
+                        *status = layout::OWN | last;
+                    }
 
                     let status = word(rx, i * l.rx_size + l.rx_status);
                     let address = word(rx, i * l.rx_size + l.rx_address).cast::<u64>();
@@ -85,6 +95,25 @@ mod network {
                 }
             }
             assert!(!r.transmit(&[]) && !r.transmit(&[0; 1537]));
+
+            // Started anew in the middle: all entries as at the beginning.
+            unsafe {
+                (0..128).for_each(|i| *word(tx, i * l.tx_size) &= !layout::OWN);
+                assert_eq!(r.oldest(), None);
+                let next = 300 % 128;
+                assert!(r.transmit(&[1; 60]) && r.transmit(&[2; 60]));
+                assert_eq!(r.oldest(), Some(next));
+                *word(tx, next * l.tx_size) &= !layout::OWN;
+                assert_eq!(r.oldest(), Some(next + 1));
+                *word(rx, l.rx_status) = 0;
+                r.clear();
+                assert_eq!(r.oldest(), None);
+                assert_eq!(*word(rx, l.rx_status), layout::OWN | 2048);
+                assert!(r.transmit(&[3; 60]) && r.oldest() == Some(0));
+                let mut got = Vec::new();
+                r.poll(&mut got);
+                assert!(got.is_empty());
+            }
         }
     }
 }
@@ -189,8 +218,8 @@ impl Model {
         let data = (value >> 31 == 1).then_some(value & 0xffff);
         match (at, size, self.multigig) {
             (0xb0, 4, _) => return self.window(Space::MacCpu, at, (value >> 16 & 0x7fff) * 2, data, false),
-            (0xb8, 4, true) => return self.window(Space::Port, at, (value >> 16 & 0x7fff) * 2, data, true),
-            (0x80, 4, true) => return self.window(Space::Lanes, at, value >> 16 & 0x7f, data, true),
+            (0xb8, 4, _) => return self.window(Space::Port, at, (value >> 16 & 0x7fff) * 2, data, true),
+            (0x80, 4, _) => return self.window(Space::Lanes, at, value >> 16 & 0x7f, data, true),
             (0x60, 4, false) => return self.window(Space::Port, at, value >> 16 & 0x1f, data, true),
             (0x68, 4, true) => {
                 let key = value & 0xffc;
@@ -277,6 +306,8 @@ fn started(version: u32) -> (multigig::Chip, Model) {
     let mut m = Model::new(version, true);
     let chip = multigig::Chip::identify(m.read32(0x40)).unwrap();
     assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+    assert_eq!(m.read32(0x38), 0, "announces events before somebody listens");
+    multigig::Chip::listen(&mut m);
     (chip, m)
 }
 
@@ -306,6 +337,19 @@ fn multigig_receives_sends_and_reports() {
     }
     assert!(multigig::Chip::identify(0x5400_0000).is_none());
     assert!(multigig::Chip::identify(u32::MAX).is_none());
+}
+
+#[test]
+fn a_stopped_chip_starts_anew() {
+    for version in MULTIGIG {
+        let (chip, mut m) = started(version);
+        m.regs[0x37] = 0;
+        chip.stop(&mut m).unwrap();
+        assert_eq!(m.read32(0x38), 0);
+        assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok(ADDRESS));
+        assert_eq!((m.read8(0x37), m.read32(0x38)), (0x0c, 0), "{chip:?}");
+        assert_eq!(m.read32(RX_RING), RX as u32);
+    }
 }
 
 #[test]
@@ -349,6 +393,8 @@ fn gigabit_opens_the_gate_of_newer_chips() {
         let mut m = Model::new(version, false);
         let chip = gigabit::Chip::identify(m.read32(0x40));
         assert_eq!(chip.start(&mut m, RX, TX, 2048), Ok((ADDRESS, Default::default())));
+        assert_eq!(m.read16(0x3c), 0, "announces events before somebody listens");
+        gigabit::Chip::listen(&mut m);
         assert_eq!(m.read32(0xf0) & 1 << 19 == 0, gate, "{version:x}");
         assert_eq!(m.read32(0x44), 0xe70e | early);
         assert_eq!((m.read8(0x37), m.read16(0x3c), m.read16(0x3e)), (0x0c, 0x8023, 0));
@@ -419,6 +465,53 @@ fn a_working_link_is_left_alone() {
 }
 
 #[test]
+fn newer_gigabit_chips_save_no_power_while_they_work() {
+    for (version, h, managed) in [(0x5410_0000, true, false), (0x4c00_0000, false, false), (0x5010_0000, false, true)] {
+        let mut m = Model::new(version, false);
+        // A link that works, and all kinds of saving left on
+        m.behind.insert((Space::Port, 0), 0x1140);
+        for (reg, value) in [(0xa430, 0x9007), (0xa432, 0x0811), (0xa442, 0x0888), (0xa5d0, 0x0006), (0xc426, 0x4000 | 8000)] {
+            m.behind.insert((Space::Port, reg), value);
+        }
+        m.behind.insert((Space::MacCpu, 0xe092), 0x1204);
+        m.behind.insert((Space::MacCpu, 0xd412), 0x7123);
+        (m.regs[0xd0], m.regs[0xf2], m.regs[0x54]) = (0xc1, 0x41, 0x23);
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        let port = |reg| m.behind[&(Space::Port, reg)];
+        assert_eq!((port(0xa432), port(0xa5d0)), (0x0801, 0));
+        assert_eq!((port(0xa430), port(0xa442)), if h { (0x9002, 0x0808) } else { (0x9003, 0x0888) }, "{version:x}");
+        // The partner learns about it.
+        assert_eq!(port(0), 0x1200);
+        let mac = |reg| m.behind[&(Space::MacCpu, reg)];
+        assert_eq!((mac(0xe092), mac(0xd412)), if h { (0x1200, 0x7000 | 2000) } else { (0x1204, 0x7123) });
+        assert_eq!((m.regs[0xd0], m.regs[0xf2]), if h || managed { (1, 1) } else { (0xc1, 0x41) });
+        assert_eq!(m.regs[0x54], 0x20);
+        assert_eq!(m.behind.get(&(Space::Lanes, 5)).copied(), h.then_some(0x2089));
+        // The next start finds nothing to change, so the link stays.
+        m.behind.insert((Space::Port, 0), 0x1140);
+        m.writes.clear();
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        assert!(!m.writes.iter().any(|w| (w.0, w.1) == (Space::Port, 0)));
+    }
+    let mut m = Model::new(0x2c80_0000, false);
+    m.behind.insert((Space::Port, 0xa5d0), 6);
+    gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+    assert_eq!(m.behind[&(Space::Port, 0xa5d0)], 6, "older chips have no such window");
+}
+
+#[test]
+fn newer_gigabit_chips_do_not_sleep_on_the_link() {
+    for version in [0x4c00_0000, 0x5000_0000, 0x5400_0000, 0x5c80_0000] {
+        let mut m = Model::new(version, false);
+        (m.regs[0x53], m.regs[0x56]) = (0x90, 0x03);
+        gigabit::Chip::identify(m.read32(0x40)).start(&mut m, RX, TX, 2048).unwrap();
+        // Only these two bits, whatever else the chip has there
+        assert_eq!((m.read8(0x53) & 0xd0, m.read8(0x56)), (0x10, 0x02), "{version:x}");
+        assert_eq!(m.read8(0x50) & 0xc0, 0, "settings left open");
+    }
+}
+
+#[test]
 fn events_are_acknowledged_once() {
     let mut m = Model::new(0x5400_0000, false);
     m.put(0x3e, 2, 0x21);
@@ -480,5 +573,56 @@ fn a_dead_chip_or_a_missing_address_is_an_error() {
         let mut m = Model::new(0, multi);
         m.regs[if multi { 0x19e0 } else { 0 }..][..6].fill(0xff);
         assert!(fails(&mut m, multi).is_err());
+    }
+}
+
+fn patch_of(steps: &[u32]) -> patch::Patch {
+    patch::Patch::read(&steps.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<_>>()).unwrap()
+}
+#[test]
+fn corrections_reach_the_registers_of_port_and_mac() {
+    // Page 0xa43, register 0x13; common register 0x14; page 0xfc0 of the MAC
+    let steps = [0x801f_0a43, 0x8013_1234, 0x801f_0000, 0x8014_0005, 0x4000_0001, 0x801f_0fc0, 0x8026_0007, 0x4000_0000, 0x801f_0000];
+    let mut m = Model::new(0x5410_0000, false);
+    assert!(corrections::apply(&mut m, &patch_of(&steps)).is_ok());
+    assert_eq!(m.writes, [(Space::Port, 0xa436, 0x1234), (Space::Port, 0xa428, 5), (Space::MacCpu, 0xfc26, 7)]);
+    // A register below 16 on another page does not exist.
+    let mut m = Model::new(0x5410_0000, false);
+    assert!(corrections::apply(&mut m, &patch_of(&[0x801f_0a43, 0x8001_0001])).is_err());
+    assert_eq!(m.writes, [(Space::Port, 0xa400, 0x1200)], "the port is reset");
+}
+#[test]
+fn every_newer_chip_has_its_file_and_starts_after_it() {
+    for version in MULTIGIG {
+        assert!(corrections::file(version, false).is_some(), "{version:x}");
+        let (chip, mut m) = started(version);
+        chip.stop(&mut m).unwrap();
+        corrections::apply(&mut m, &patch_of(&[0x801f_0a43, 0x8013_1234])).unwrap();
+        chip.start(&mut m, 0x1000, 0x2000, 1536).unwrap();
+    }
+    for (version, slow, name) in [
+        (0x5410_0000, false, "rtl8168h-2.fw"), (0x5410_0000, true, "rtl8107e-2.fw"), (0x4c00_0000, false, "rtl8168g-2.fw"),
+        (0x5090_0000, false, "rtl8168g-3.fw"), (0x5090_0000, true, "rtl8106e-2.fw"), (0x5c80_0000, false, "rtl8411-2.fw"),
+    ] {
+        assert_eq!(corrections::file(version, slow), Some(name));
+    }
+    // Older ones, and those without a file
+    for version in [0x2810_0000, 0x2c80_0000, 0x4800_0000, 0x5020_0000, 0x54b0_0000, 0] {
+        assert_eq!(corrections::file(version, false), None, "{version:x}");
+    }
+}
+/// With PATCHES=FOLDER, where the unpacked files are
+#[test]
+fn no_file_goes_to_an_address_that_does_not_exist() {
+    let Ok(folder) = std::env::var("PATCHES") else {
+        return println!("PATCHES is not set");
+    };
+    let gigabit = [0x4c00_0000, 0x5090_0000, 0x5c80_0000, 0x5410_0000, 0x54a0_0000];
+    for (version, multigig) in gigabit.map(|v| (v, false)).into_iter().chain(MULTIGIG.map(|v| (v, true))) {
+        for slow in [false, true] {
+            let name = corrections::file(version, slow).unwrap();
+            let patch = patch::Patch::read(&std::fs::read(format!("{folder}/{name}")).unwrap()).unwrap();
+            assert_eq!(corrections::apply(&mut Model::new(version, multigig), &patch), Ok(()), "{name}");
+        }
     }
 }

@@ -82,6 +82,7 @@ pub(crate) struct Decoder {
     odd: bool,
     recent: [usize; 3],
     intel: i32,
+    begun: bool,
     main: Tree,
     length: Tree,
     align: Tree,
@@ -104,6 +105,7 @@ impl Decoder {
             odd: false,
             recent: [1; 3],
             intel: 0,
+            begun: false,
             main: Tree::default(),
             length: Tree::default(),
             align: Tree::default(),
@@ -171,7 +173,7 @@ impl Decoder {
     }
     pub(crate) fn frame(&mut self, data: &[u8], out: &mut Vec<u8>, bytes: usize) -> Option<()> {
         let mut b = Bits { data, at: 0, word: 0, left: 0 };
-        if out.is_empty() && b.take(1)? != 0 {
+        if !core::mem::replace(&mut self.begun, true) && b.take(1)? != 0 {
             let high = b.take(16)?;
             self.intel = i32::try_from(high << 16 | b.take(16)?).ok()?;
         }
@@ -213,12 +215,16 @@ impl Decoder {
         Some(())
     }
     /// Programs were stored with absolute call targets.
-    pub(crate) fn finish(&self, out: &mut [u8]) {
+    /// `start` is the place of `out` in its folder, a multiple of a frame.
+    pub(crate) fn finish(&self, out: &mut [u8], mut start: usize) {
         if self.intel == 0 {
             return;
         }
-        let mut start = 0;
         for frame in out.chunks_mut(32768) {
+            // Only the first 32768 frames have such targets.
+            if start >= 1 << 30 {
+                return;
+            }
             let mut i = 0;
             while i + 10 < frame.len() {
                 if frame[i] != 0xe8 {

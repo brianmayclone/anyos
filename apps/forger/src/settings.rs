@@ -20,23 +20,92 @@ pub enum ShadowQuality {
 }
 
 /// How edges get smooth.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Smoothing {
+    /// What suits the graphics card.
+    Auto,
     Off,
-    /// Along the edges of the finished picture.
+    /// FXAA: along the edges of the finished picture.
     Fast,
-    /// From several pictures in a row.
+    /// SMAA: knows the shapes of edges.
+    Shapes,
+    /// TAA: from several pictures in a row.
     Pictures,
-    /// The same by the graphics card, which on NVIDIA is DLSS. The first in
-    /// full size, the others draw smaller pictures and make them large.
+    /// MSAA: several samples for each point.
+    Samples2,
+    Samples4,
+    Samples8,
+    /// FSR: TAA of a smaller picture that is made larger.
+    Small,
+    Smaller,
+    /// DLSS: the same by the graphics card. The first in full size, the
+    /// others draw smaller pictures and make them large.
     Card,
     CardFine,
     CardFast,
 }
 
 impl Smoothing {
-    pub const ALL: [Self; 6] = [Self::Off, Self::Fast, Self::Pictures, Self::Card, Self::CardFine, Self::CardFast];
-    const KEYS: [&'static str; 6] = ["off", "fast", "pictures", "dlaa", "dlss", "dlss-fast"];
+    pub const ALL: [Self; 13] = [Self::Auto, Self::Off, Self::Fast, Self::Shapes, Self::Pictures, Self::Samples2, Self::Samples4, Self::Samples8, Self::Small, Self::Smaller, Self::Card, Self::CardFine, Self::CardFast];
+    const KEYS: [&'static str; 13] = ["auto", "off", "fast", "smaa", "pictures", "msaa2", "msaa4", "msaa8", "fsr", "fsr-fast", "dlaa", "dlss", "dlss-fast"];
+
+    pub fn named(key: &str) -> Option<Self> {
+        Self::KEYS.iter().position(|k| *k == key).map(|i| Self::ALL[i])
+    }
+
+    /// Its name for the player, to be translated.
+    pub fn name(self) -> &'static str {
+        ["Auto", "Off", "FXAA", "SMAA", "TAA", "MSAA 2x", "MSAA 4x", "MSAA 8x", "FSR Quality", "FSR Performance", "DLAA", "DLSS Quality", "DLSS Performance"][self as usize]
+    }
+
+    /// What the player gets from it, to be translated.
+    pub fn effect(self) -> &'static str {
+        match self {
+            Self::Auto => "Chosen for your graphics card",
+            Self::Off => "Sharp, with jagged edges",
+            Self::Fast => "Very fast, a little soft",
+            Self::Shapes => "Fast and sharp, fine edges may shimmer",
+            Self::Pictures => "Calm picture, also far away and in motion",
+            Self::Samples2 | Self::Samples4 | Self::Samples8 => "Sharp and clean edges, needs more power",
+            Self::Small => "More pictures per second, almost as sharp",
+            Self::Smaller => "Many more pictures per second, softer",
+            Self::Card => "Best picture on NVIDIA RTX",
+            Self::CardFine => "Very good picture and more speed on NVIDIA RTX",
+            Self::CardFast => "Most speed on NVIDIA RTX",
+        }
+    }
+
+    /// Whether it mixes several pictures and so needs to know where each
+    /// point was before.
+    pub fn mixes(self) -> bool {
+        self.gathers() || self.quality().is_some()
+    }
+
+    /// The same, if the game does it itself.
+    pub fn gathers(self) -> bool {
+        matches!(self, Self::Pictures | Self::Small | Self::Smaller)
+    }
+
+    /// How many steps finer the pictures of materials are taken. Where several
+    /// pictures are mixed each may be too sharp, smaller ones need it more.
+    pub fn finer(self) -> f32 {
+        match self {
+            Self::Pictures | Self::Card => -0.5,
+            Self::Small | Self::CardFine => -1.1,
+            Self::Smaller | Self::CardFast => -1.5,
+            _ => 0.0,
+        }
+    }
+
+    /// Samples for each point.
+    pub fn samples(self) -> u32 {
+        match self {
+            Self::Samples2 => 2,
+            Self::Samples4 => 4,
+            Self::Samples8 => 8,
+            _ => 1,
+        }
+    }
 
     /// How much smaller the picture is drawn, 0 for not at all. `None` if
     /// the graphics card does not make it larger.
@@ -99,7 +168,10 @@ pub struct GameSettings {
     pub mouse_speed: u32,
     /// Volume of the game, 0 to 100.
     pub volume: u32,
-    /// People of the story are heard, and how loud, 0 to 100.
+    /// Landscape music and its volume, 0 to 100.
+    pub music: bool,
+    pub music_volume: u32,
+    /// Spoken lines and their volume, 0 to 100.
     pub speech: bool,
     pub speech_volume: u32,
     pub show_fps: bool,
@@ -137,12 +209,14 @@ const FORGER_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_string("config/shadow_quality", "balanced"),
     default_string("config/reflections", "auto"),
     default_bool("config/rays", false),
-    default_string("config/smoothing", "fast"),
+    default_string("config/smoothing", "auto"),
     default_string("config/depth_blur", "light"),
     default_string("config/sight", "auto"),
     default_string("config/day_length", "normal"),
     default_int("config/mouse_speed", 50),
     default_int("config/volume", 70),
+    default_bool("config/music", true),
+    default_int("config/music_volume", 45),
     default_bool("config/speech", true),
     default_int("config/speech_volume", 90),
     default_bool("config/show_fps", false),
@@ -209,10 +283,7 @@ impl GameSettings {
                 _ => ShadowQuality::Balanced,
             },
             reflections: choice("config/reflections"),
-            smoothing: {
-                let key = text("config/smoothing");
-                Smoothing::KEYS.iter().position(|k| *k == key.as_str()).map_or(Smoothing::Fast, |i| Smoothing::ALL[i])
-            },
+            smoothing: Smoothing::named(&text("config/smoothing")).unwrap_or(Smoothing::Auto),
             depth: {
                 let key = text("config/depth_blur");
                 DepthBlur::KEYS.iter().position(|k| *k == key.as_str()).map_or(DepthBlur::Light, |i| DepthBlur::ALL[i])
@@ -229,6 +300,8 @@ impl GameSettings {
             },
             mouse_speed: schema().read_i64("config/mouse_speed").unwrap_or(50).clamp(0, 100) as u32,
             volume: schema().read_i64("config/volume").unwrap_or(70).clamp(0, 100) as u32,
+            music: schema().read_bool("config/music").unwrap_or(true),
+            music_volume: schema().read_i64("config/music_volume").unwrap_or(45).clamp(0, 100) as u32,
             speech: schema().read_bool("config/speech").unwrap_or(true),
             speech_volume: schema().read_i64("config/speech_volume").unwrap_or(90).clamp(0, 100) as u32,
             show_fps: schema().read_bool("config/show_fps").unwrap_or(false),
@@ -296,6 +369,12 @@ impl GameSettings {
         }
         if self.volume != old.volume {
             let _ = schema().write_i64("config/volume", self.volume as i64);
+        }
+        if self.music != old.music {
+            let _ = schema().write_bool("config/music", self.music);
+        }
+        if self.music_volume != old.music_volume {
+            let _ = schema().write_i64("config/music_volume", self.music_volume as i64);
         }
         if self.speech != old.speech {
             let _ = schema().write_bool("config/speech", self.speech);

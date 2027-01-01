@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32: the queries of devices WXE does not provide: waveform capture, MCI,
+// PE32: the queries of devices WXE does not provide: waveform capture, joysticks, MCI,
 // power schemes and counters. They report "no such device" so that programs use
 // their fallback.
 #include "runtime.h"
@@ -23,6 +23,21 @@ NO_WAVE(waveInReset)
 NO_BUFFER(waveInPrepareHeader)
 NO_BUFFER(waveInUnprepareHeader)
 NO_BUFFER(waveInAddBuffer)
+NO_BUFFER(waveInGetPosition)
+u32 WIN(waveInMessage, 16) waveInMessage(u32 h, u32 message, u32 a, u32 b) {
+    return (void)h, (void)message, (void)a, (void)b, BAD_HANDLE;
+}
+
+// Joysticks of the old kind. Windows has places for 16 of them, whether or not
+// one is there. Games read controllers through XInput.
+enum { JOYSTICKS = 16, JOY_PARAMETER = 165, UNPLUGGED = 167 };
+u32 WIN(joyGetNumDevs, 0) joyGetNumDevs(void) { return JOYSTICKS; }
+#define NO_JOY(name) u32 WIN(name, 8) name(u32 id, void *state) { return id < JOYSTICKS && state ? UNPLUGGED : JOY_PARAMETER; }
+NO_JOY(joyGetPos)
+NO_JOY(joyGetPosEx)
+#define NO_JOY_CAPS(name) u32 WIN(name, 12) name(u32 id, void *caps, u32 n) { return (void)id, (void)caps, (void)n, JOY_PARAMETER; }
+NO_JOY_CAPS(joyGetDevCapsA)
+NO_JOY_CAPS(joyGetDevCapsW)
 #define NO_MCI(name) u32 WIN(name, 16) name(u32 id, u32 msg, u32 flags, void *p) { return (void)id, (void)msg, (void)flags, (void)p, 266; }
 NO_MCI(mciSendCommandA) // MCIERR_CANNOT_LOAD_DRIVER
 NO_MCI(mciSendCommandW)
@@ -64,4 +79,3 @@ u32 WIN(InternetSetStatusCallback, 8) InternetSetStatusCallback(u32 h, void *rou
     return UINT32_MAX; // INTERNET_INVALID_STATUS_CALLBACK
 }
 u32 WIN(GetInterfaceInfo, 8) GetInterfaceInfo(void *out, u32 *bytes) { return (void)out, (void)bytes, 232; } // ERROR_NO_DATA
-u32 WIN(GetIfEntry, 4) GetIfEntry(void *row) { return row ? 50 : 87; }

@@ -35,9 +35,9 @@ pub fn position(area: WorkArea, owner_center: (i32, i32), size: (u32, u32)) -> (
     )
 }
 
-/// The file dialog ABI reserves 256 bytes plus a terminal NUL. Never display
-/// one name in the field and return a different, truncated path.
-pub fn join_path(base: &[u8], name: &[u8], out: &mut [u8; 257]) -> Option<usize> {
+/// `out` also holds a NUL at the end. Never display one name in the field and
+/// return a different, truncated path.
+pub fn join_path(base: &[u8], name: &[u8], out: &mut [u8]) -> Option<usize> {
     let slash = !base.is_empty() && !base.ends_with(b"/");
     let start = base.len() + usize::from(slash);
     if name.is_empty() || name.contains(&0) || start + name.len() >= out.len() {
@@ -263,6 +263,10 @@ mod tests {
         assert_eq!(path[256], 0);
         assert_eq!(join_path(b"/tmp", &[b'x'; 252], &mut path), None);
         assert_eq!(join_path(b"/tmp", b"abc\0d", &mut path), None);
+        let (folder, mut path) = ([b'/'; 900], [0; 1024]);
+        assert_eq!(join_path(&folder, &[b'x'; 123], &mut path), Some(1023));
+        assert_eq!(path[1023], 0);
+        assert_eq!(join_path(&folder, &[b'x'; 124], &mut path), None);
     }
 
     #[test]

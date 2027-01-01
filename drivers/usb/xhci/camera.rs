@@ -332,8 +332,8 @@ impl Camera {
     /// revocation and detach between transfers, even on a broken stream.
     /// Isochronous: the newest image, if there is one since the last call.
     pub(crate) fn next(&mut self) -> ResultHC<Option<&[u8]>> {
-        let (packet, dma, frames) = match &mut self.pipe {
-            Pipe::Bulk { packet, dma, frames } => (*packet, dma, frames),
+        let (dma, frames) = match &mut self.pipe {
+            Pipe::Bulk { dma, frames, .. } => (dma, frames),
             Pipe::Isochronous { id, image, .. } => {
                 let mut live = LIVE.lock();
                 let live = live
@@ -348,16 +348,11 @@ impl Camera {
                 return Ok(Some(&image[..bytes]));
             }
         };
-        let n = match super::bulk_for_slot(
-            Some(self.device.attachment),
-            self.device.addr,
-            self.device.speed,
-            self.device.mode[3],
-            packet,
-            &mut 0,
-            dma.0,
-            frames.transfer_size(),
-        ) {
+        let device = super::talk::Device::find(self.device.addr)?;
+        if device.attachment != self.device.attachment {
+            return Err("xHCI: attachment changed");
+        }
+        let n = match device.bulk(self.device.mode[3], dma.0, frames.transfer_size(), 1000, false) {
             Ok(n) => n,
             Err(e) => {
                 frames.discard();

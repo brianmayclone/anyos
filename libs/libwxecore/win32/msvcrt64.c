@@ -108,3 +108,24 @@ CRT int _wutime64(const u16 *path, const FileTimes *times) {
     if (file != UINTPTR_MAX) dispatch_close(file);
     return ok ? 0 : -1;
 }
+
+// The D3DX libraries of Microsoft look into the table of open files of the old
+// runtime for the kind of a handle. All handles are binary files here.
+typedef struct {
+    int64_t handle;
+    char state, peeked;
+    int locked;
+    uint64_t lock[5];
+    char kind, line_ends[2];
+} OpenFile;
+_Static_assert(sizeof(OpenFile) == 0x40, "ioinfo of msvcrt.dll");
+enum { FILES = 32, TABLES = 64 };
+static OpenFile binary[FILES];
+CRT OpenFile *__pioinfo[TABLES] = {[0 ... TABLES - 1] = binary};
+CRT OpenFile __badioinfo = {.handle = -1};
+CRT int isleadbyte(int c) { return (void)c, 0; } // The C locale has none.
+
+DISPATCH_IMPORT int GetDateFormatA(u32, u32, const void *, const char *, char *, int);
+DISPATCH_IMPORT int GetTimeFormatA(u32, u32, const void *, const char *, char *, int);
+CRT char *_strdate(char *out) { return GetDateFormatA(0x409, 0, NULL, "MM/dd/yy", out, 9) ? out : NULL; }
+CRT char *_strtime(char *out) { return GetTimeFormatA(0x409, 0, NULL, "HH:mm:ss", out, 9) ? out : NULL; }

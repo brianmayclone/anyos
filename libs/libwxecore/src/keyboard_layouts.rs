@@ -7,12 +7,13 @@ use alloc::vec::Vec;
 
 const KEY: &str = "800000026/KSYSTEM/KCurrentControlSet/KControl/KKeyboard~0020Layouts";
 /// Number, name and library of the layouts that anyOS has.
-const LAYOUTS: [(&str, &str, &str); 5] = [
+const LAYOUTS: [(&str, &str, &str); 6] = [
     ("00000409", "US", "KBDUS.DLL"),
     ("00000407", "German", "KBDGR.DLL"),
     ("00000807", "Swiss German", "KBDSG.DLL"),
     ("0000040C", "French", "KBDFR.DLL"),
     ("00000415", "Polish (Programmers)", "KBDPL1.DLL"),
+    ("0000040A", "Spanish", "KBDSP.DLL"),
 ];
 
 fn text(value: &str) -> Vec<u8> {

@@ -24,6 +24,7 @@ pub mod power;
 pub(crate) mod s3;
 pub mod smp;
 pub mod speculation;
+pub(crate) mod stolen;
 pub mod syscall_msr;
 pub mod threednow;
 pub mod tss;

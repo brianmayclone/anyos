@@ -1,7 +1,7 @@
 //! anyOS adapter. Never treat a physical disk number as a block device ID.
 use super::*;
 use anyos_std::{fs, ipc, process, sys};
-use table::{Edit, Table};
+use table::{Edit, Layout, Table};
 
 const CHANGED: &str = "The device changed. Refresh and try again.";
 const LIVE: &str = "Unmount every volume on this disk before editing.";
@@ -149,6 +149,25 @@ impl Disk for Raw {
         fs::sync();
         Ok(())
     }
+}
+
+/// The partitions of a disk, for every account. `None` if they cannot be edited.
+pub fn layout(disk: &Device) -> Option<Layout> {
+    if process::getuid() == 0 {
+        return Raw::from_disk(disk).and_then(|raw| Table::load(&raw)).ok().map(|t| t.layout());
+    }
+    let mut head = [0; 512];
+    if disk.index.is_some() || sys::disk_read(disk.id as u32, 0, 1, &mut head) != 1 || head[510..] != [0x55, 0xaa] {
+        return None;
+    }
+    let gpt = head[446..510].chunks_exact(16).any(|e| e[4] == 0xee);
+    let mut rows = vec![0; 32 * 128];
+    let count = sys::disk_partitions(disk.disk as u32, &mut rows) as usize;
+    // Without partitions only a GPT is surely a table and not a volume.
+    if count > 128 || count == 0 && !gpt {
+        return None;
+    }
+    Layout::listed(&rows[..count * 32], disk.sectors, gpt)
 }
 
 pub fn probe(dev: &Device) -> &'static str {

@@ -73,6 +73,17 @@ int main(int argc, char **argv) { @autoreleasepool {
   CHECK([r colorAtX:0 y:0].redComponent == 1 && [r colorAtX:0 y:0].greenComponent == 0); CHECK([r colorAtX:2 y:0].blueComponent == 1); CHECK(fabs([r colorAtX:0 y:1].alphaComponent - .5) < .01 && [r colorAtX:0 y:1].redComponent > .98); CHECK([r colorAtX:3 y:1].alphaComponent == 0); CHECK(![r colorAtX:4 y:0]);
   CHECK(![[NSImage alloc] initWithData:[NSData dataWithBytes:"nothing at all" length:14]]); CHECK(![[NSImage alloc] initWithData:[data subdataWithRange:NSMakeRange(0, 40)]]); CHECK(![[NSImage alloc] initWithContentsOfFile:@"/nowhere.png"]);
 
+  // Legacy representation caching preferences belong to the image.
+  CHECK(!i.isCachedSeparately);
+  [i setCachedSeparately:YES];
+  NSImage *separate = [i copy];
+  CHECK(i.isCachedSeparately && separate.isCachedSeparately);
+  i.cachedSeparately = NO;
+  [separate recache];
+  CHECK(!i.isCachedSeparately && separate.isCachedSeparately && separate.representations.count == 1);
+  NSBitmapImageRep *cached = drawn(4, 2, NO, ^{ [separate drawInRect:all]; });
+  CHECK(at(cached, 0, 0) == 0xff0000ff && at(cached, 3, 0) == 0xffffffff && at(cached, 3, 1) == 0);
+
   // Drawing: upright in both kinds of context
   NSBitmapImageRep *d = drawn(4, 2, NO, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 1, 0) == 0x00ff00ff && at(d, 3, 0) == 0xffffffff && at(d, 3, 1) == 0); CHECK((at(d, 0, 1) & 255) == 128);
   d = drawn(4, 2, YES, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 3, 1) == 0);
@@ -90,6 +101,15 @@ int main(int argc, char **argv) { @autoreleasepool {
   // The picture with the fitting number of pixels
   NSImage *many = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; for (NSNumber *n in @[@16, @64, @32]) { NSBitmapImageRep *b = memory(n.integerValue, n.integerValue); b.size = NSMakeSize(16, 16); [many addRepresentation:b]; }
   CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 16, 16) context:nil hints:nil].pixelsWide == 16); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 20, 20) context:nil hints:nil].pixelsWide == 32); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 500, 500) context:nil hints:nil].pixelsWide == 64);
+  NSImage *grown = [[NSImage alloc] initWithSize:NSZeroSize]; [grown addRepresentation:memory(16, 16)]; [grown addRepresentation:memory(32, 32)]; CHECK(NSEqualSizes(grown.size, NSMakeSize(16, 16)) && NSEqualSizes([[grown copy] size], NSMakeSize(16, 16)));
+  NSImage *both = [NSImage new]; [both addRepresentations:@[memory(16, 16), memory(32, 32)]]; CHECK(both.representations.count == 2 && NSEqualSizes(both.size, NSMakeSize(16, 16)));
+  grown.size = NSMakeSize(20, 10); CHECK(NSEqualSizes(grown.size, NSMakeSize(20, 10)));
+
+  // Pixels with a byte before the colors: without alpha it is only skipped, and it can become the alpha later.
+  { NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:2 pixelsHigh:1 bitsPerSample:8 samplesPerPixel:3 hasAlpha:NO isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaFirst | NSBitmapFormatAlphaNonpremultiplied bytesPerRow:8 bitsPerPixel:32];
+    NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:r]; [NSGraphicsContext saveGraphicsState]; NSGraphicsContext.currentContext = g; [[NSColor colorWithDeviceRed:1 green:.4 blue:.2 alpha:1] setFill]; NSRectFill(NSMakeRect(0, 0, 2, 1)); [NSGraphicsContext restoreGraphicsState];
+    CHECK((at(r, 0, 0) & 0xffffff) == 0xff6633); NSImage *m = [[NSImage alloc] initWithSize:NSMakeSize(2, 1)]; [m addRepresentation:r]; d = drawn(2, 1, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 2, 1)]; }); CHECK(at(d, 0, 0) == 0xff6633ff);
+    r.bitmapData[0] = 0; r.bitmapData[4] = 255; r.alpha = YES; d = drawn(2, 1, NO, ^{ [m drawInRect:NSMakeRect(0, 0, 2, 1)]; }); CHECK(at(d, 0, 0) == 0 && at(d, 1, 0) == 0xff6633ff); }
   NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString]; [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]; NSString *one = [folder stringByAppendingPathComponent:@"a.png"], *two = [folder stringByAppendingPathComponent:@"a@2x.png"]; [data writeToFile:one atomically:YES]; [data writeToFile:two atomically:YES];
   NSImage *f = [[NSImage alloc] initWithContentsOfFile:one]; CHECK(f.representations.count == 2 && f.size.width == 4); f = [[NSImage alloc] initWithContentsOfFile:two]; CHECK(f.size.width == 2); [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];
 

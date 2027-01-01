@@ -57,6 +57,11 @@ pub(crate) fn handle_net_worker_results_ready() {
     }
 }
 
+fn is_frame(result: &net_worker::FetchResult) -> bool {
+    matches!(result, net_worker::FetchResult::FrameFile { .. }
+        | net_worker::FetchResult::IframeSnapshotDone { .. })
+}
+
 /// Dispatch completed fetch results to their handlers.
 ///
 /// Image and font results usually set per-tab dirty flags instead of triggering
@@ -110,7 +115,16 @@ pub(crate) fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
         let mut script_results = Vec::new();
         let mut font_results = Vec::new();
         let mut images = Vec::new();
+        // Set frames aside before the image budget can wake us again for
+        // the same overflow while a script still owns the document.
+        let mut frames = Vec::new();
+        let Some(tab) = state().tabs.get(tab_index) else { continue };
+        let busy = tab.js_worker_busy;
         for result in batch {
+            if busy && is_frame(&result) {
+                frames.push(result);
+                continue;
+            }
             match result {
                 net_worker::FetchResult::NavDone { .. }
                 | net_worker::FetchResult::NavError { .. } => nav_results.push(result),
@@ -177,6 +191,17 @@ pub(crate) fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
         });
         while !urgent.is_empty() {
             let result = urgent.remove(0);
+            if is_frame(&result) {
+                let Some(tab) = state().tabs.get(tab_index) else { continue };
+                if !tab.load_state.generation_matches(result.page()) {
+                    continue;
+                }
+                // A preceding result in this batch may have started a script.
+                if tab.js_worker_busy {
+                    frames.push(result);
+                    continue;
+                }
+            }
             process_single_fetch_result(result);
             processed += 1;
             let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(batch_start_ms);
@@ -199,6 +224,10 @@ pub(crate) fn process_fetched_results(results: Vec<net_worker::FetchResult>) {
                 }
                 break;
             }
+        }
+        if !frames.is_empty() {
+            net_worker::defer_results(frames);
+            ensure_net_poll_timer();
         }
     }
 }
@@ -308,13 +337,22 @@ pub(crate) fn process_single_fetch_result(result: net_worker::FetchResult) {
                 request_image_refresh(tab_index);
             }
         }
-        net_worker::FetchResult::FrameFile { response, .. } => downloads::from_response(response, false),
+        net_worker::FetchResult::FrameFile { tab_index, node_id, revision, src, response, post, .. } => {
+            crate::surf_log!("[surf] received FrameFile: tab={} node={} revision={}", tab_index, node_id, revision);
+            let tab = &state().tabs[tab_index];
+            if tab.accepts_frame_response(node_id, revision, &src)
+                && tab.webview.dom().is_some_and(|dom| libwebview::sandbox::saves_files(dom, node_id))
+            {
+                downloads::from_response(response, post);
+            }
+        }
         net_worker::FetchResult::VideoDone { tab_index, node_id, src, url, response, generation } => {
             let (status, size) = response.as_ref().map_or((0, 0), |r| (r.status as u32, r.body.len() as u64));
             devtools::record_request_done(tab_index, &url.host, &url.path, status, size);
             media::received(tab_index, generation, node_id, &src, response);
         }
         net_worker::FetchResult::IframeSnapshotDone {
+            revision,
             tab_index,
             within,
             node_id,
@@ -359,6 +397,9 @@ pub(crate) fn process_single_fetch_result(result: net_worker::FetchResult) {
                 return;
             }
             let start_ms = anyos_std::sys::uptime_ms();
+            if !state().tabs[tab_index].accepts_frame_response(node_id, revision, &src) {
+                return;
+            }
             let changed = resources::add_iframe_snapshot_pixels(
                 tab_index,
                 node_id,

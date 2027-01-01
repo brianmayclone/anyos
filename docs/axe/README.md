@@ -4,15 +4,12 @@
 
 ## Published versions
 
-The published versions from 0.5.6893 up to the present one cannot install Android apps. They
-contain only the game Orbit, because the Android system files of earlier versions were made by
-Google. AXE now has Android system files of its own, compiled from the free sources of Android 14.
-The next version brings them, see [the recipe](../../scripts/android/README.md).
+Since 0.6.8798, anyOS on x86-64 includes [Android 14 built from source](../../scripts/android/README.md).
+Install apps from the Store or open a signed APK in Finder.
 
-Compared with the earlier files, one thing is missing for now: **web pages inside apps**
-(WebView). About one app in ten needs them. The App Store says so before you install such an app,
-and the [list of apps](apps.md) names those that were tested. anyOS will show these pages with the
-engine of its own browser.
+In 0.6.10009, **web pages inside Android apps** (WebView) are still unavailable.
+Wikipedia, AntennaPod and Joplin stay open and show a notice where the web content
+would appear. See the [app list](apps.md) for the tasks tested in each app.
 
 ## Play Orbit
 
@@ -39,10 +36,12 @@ nor an account.
 | Video | Apps show video that Android's software decoders play. |
 | Network | Apps use the network connection of anyOS and are told when it changes. |
 | Several processes | Apps can run activities and services in processes of their own, as the Godot editor and Firefox do. When such a process ends, the rest of the app stays open. Processes that an app declares as isolated see neither the app's data nor its other processes and have no network. |
-| Web pages in apps | Not yet. An app that needs them says so and ends, or leaves the place of the page empty. |
+| Text in web views | Descriptions, notes and licenses that an app brings itself are shown, and their links can be followed. Pictures from the network are missing, Chinese and Japanese letters appear as boxes, and on displays with a scale above 100 % the text is less sharp. |
+| Web pages in apps | Not yet. This includes pages of the app with scripts. The app stays open, and a notice takes the place of the page. The app is told that the page failed. |
 | Start | The window shows the icon of an app until it has drawn something. A start that takes longer than 12 seconds says so. |
 | Preparing apps | After you install or update an app, anyOS checks and unpacks its program code once in the background, and again after an update of anyOS that changes the Android system. The app starts without repeating this work. It can be opened before that is done. The result takes little space (0.4 MB for 2FAS Auth) and goes away with the app. If it is missing, damaged or does not fit, the app starts as before. Apps installed with an earlier version are prepared after you sign in. |
 | Files | When an app asks for a file, or wants to save one, the anyOS file dialog opens. The app receives only the files that you choose, not their location. It may keep access to such a file, also after a restart. When it asks for a folder, it can read, change, create and delete everything in the folder that you choose, and nothing outside of it. It may keep this access until you uninstall it. System folders cannot be chosen. |
+| Clipboard | Ctrl+C copies text to anyOS. Press Ctrl+V in the Android window to request plain text from anyOS. Switching windows leaves the Android clipboard unchanged. The Android touch menu only sees the local copy. Images, file access and formatting are outside this text transfer. |
 | Sharing | When you share files from an app, the anyOS file dialog asks where to save each of them. Shared text goes to the clipboard, and a notification says so. |
 | Music, pictures and videos | An app that looks for them asks through anyOS. After you agreed, it can read your files of this kind until it ends, and never change them. |
 | Notifications | Notifications of an app appear on the desktop with its name and icon. |

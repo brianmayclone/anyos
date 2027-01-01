@@ -58,6 +58,9 @@ pub const LXE_PIE_BASE: u64 = 0x1000_0000;
 pub const PE32_LOW: u64 = PROGRAM_LOAD_ADDR;
 pub const PE32_BASE: u64 = 0x4000_0000;
 pub const PE32_LIMIT: u64 = 0x7FFF_0000;
+/// The same for a large-address aware executable. As on 64-bit Windows it may
+/// use everything up to the last 64 KiB below 4 GiB.
+pub const PE32_LARGE_LIMIT: u64 = 0xFFFF_0000;
 
 /// Bottom of the 64-bit mmap region (above the historical 4 GiB ceiling).
 pub const MMAP64_BASE: u64 = 0x0000_0001_0000_0000;
@@ -67,6 +70,10 @@ pub const USER_STACK_PAGES: u64 = 2048;
 /// Top of the user stack (exclusive). The stack grows down from here.
 /// Top of canonical-low half minus one page (Linux x86_64 default).
 pub const USER_STACK_TOP: u64 = 0x0000_7FFF_FFFF_F000;
+
+/// The same for a 64-bit Windows program. Windows has nothing in the last 64 KiB, so
+/// drivers take an address there for a wrong one (`MmUserProbeAddress`).
+pub const WINDOWS_STACK_TOP: u64 = 0x0000_7FFF_FFFF_0000;
 
 /// Single-page kernel-written trampoline that ends a user signal handler.
 /// Layout: `mov eax, 246 ; syscall ; nop` (8 bytes, page-aligned).

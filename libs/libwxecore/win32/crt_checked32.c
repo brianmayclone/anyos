@@ -3,6 +3,7 @@
 // Visual C++ 2015 libraries import. The 64-bit counterparts are in crt64.c.
 #include "runtime.h"
 extern int *_errno(void);
+extern void _invalid_parameter_noinfo(void);
 extern void *malloc(size_t);
 extern void free(void *);
 extern int mbtowc(u16 *, const char *, size_t);
@@ -16,13 +17,73 @@ extern int _localtime64_s(int *, const int64_t *);
 void __stdcall GetSystemTimeAsFileTime(u32 *);
 u32 __stdcall GetTimeZoneInformation(u32 *);
 u32 __stdcall GetEnvironmentVariableA(const char *, char *, u32);
+u32 __stdcall GetEnvironmentVariableW(const u16 *, u16 *, u32);
+u32 __stdcall GetLastError(void);
+int _access(const char *, int);
+int _waccess(const u16 *, int);
 int _stat(const char *, void *);
 int _wstat(const u16 *, void *);
 
 enum { NO_MEMORY = 12, BAD_ARGUMENT = 22, OUT_OF_DOMAIN = 33, OUT_OF_RANGE = 34 };
 static int failed(int code) { return *_errno() = code; }
 
+CRT int _get_errno(int *value) {
+    if (!value) return BAD_ARGUMENT;
+    *value = *_errno();
+    return 0;
+}
+CRT int _set_errno(int value) {
+    *_errno() = value;
+    return 0;
+}
+
+CRT unsigned long _byteswap_ulong(unsigned long n) { return __builtin_bswap32(n); }
+CRT uint64_t _byteswap_uint64(uint64_t n) { return __builtin_bswap64(n); }
+CRT u16 _byteswap_ushort(u16 n) { return __builtin_bswap16(n); }
+
+static int invalid_argument(int code) {
+    failed(code);
+    _invalid_parameter_noinfo();
+    return code;
+}
+
+CRT int memcpy_s(void *out, size_t capacity, const void *src, size_t count) {
+    if (!count) return 0;
+    if (!out) return invalid_argument(BAD_ARGUMENT);
+    if (!src || count > capacity) {
+        __builtin_memset(out, 0, capacity);
+        return invalid_argument(src ? OUT_OF_RANGE : BAD_ARGUMENT);
+    }
+    __builtin_memcpy(out, src, count);
+    return 0;
+}
+
+CRT int wmemmove_s(u16 *out, size_t capacity, const u16 *src, size_t count) {
+    if (!count) return 0;
+    if (!out || !src) return invalid_argument(BAD_ARGUMENT);
+    if (count > capacity || count > SIZE_MAX / sizeof(u16)) return invalid_argument(OUT_OF_RANGE);
+    __builtin_memmove(out, src, count * sizeof(u16));
+    return 0;
+}
+
+// _access and _waccess validate the mode and set errno on failure.
+CRT int _access_s(const char *path, int mode) {
+    return _access(path, mode) ? *_errno() : 0;
+}
+CRT int _waccess_s(const u16 *path, int mode) {
+    return _waccess(path, mode) ? *_errno() : 0;
+}
+
 // Text
+extern int _wcsupr_s(u16 *, size_t);
+extern int _wcslwr_s(u16 *, size_t);
+CRT u16 *_wcsupr(u16 *text) { return _wcsupr_s(text, SIZE_MAX) ? NULL : text; }
+CRT u16 *_wcslwr(u16 *text) { return _wcslwr_s(text, SIZE_MAX) ? NULL : text; }
+CRT int _wcsicmp_l(const u16 *a, const u16 *b, const void *locale) {
+    (void)locale; // Only the C locale is available on PE32.
+    if (!a || !b) return invalid_argument(BAD_ARGUMENT), 0x7fffffff;
+    return _wcsnicmp(a, b, SIZE_MAX);
+}
 CRT size_t mbstowcs(u16 *out, const char *text, size_t limit) {
     if (!text) return failed(BAD_ARGUMENT), SIZE_MAX;
     for (size_t n = 0;; ++n) {
@@ -35,6 +96,8 @@ CRT size_t mbstowcs(u16 *out, const char *text, size_t limit) {
         text += width;
     }
 }
+// Counts characters, not bytes.
+CRT size_t _mbstrlen(const char *text) { return mbstowcs(NULL, text, 0); }
 CRT int wctomb_s(int *written, char *out, size_t size, u16 unit) {
     char bytes[8] = {0};
     const u16 text[2] = {unit, 0};
@@ -46,6 +109,20 @@ CRT int wctomb_s(int *written, char *out, size_t size, u16 unit) {
     for (size_t i = 0; i < n; ++i) out[i] = bytes[i];
     if (written) *written = (int)n;
     return 0;
+}
+CRT int _wcsset_s(u16 *text, size_t size, u16 value) {
+    size_t n = 0;
+    if (text) {
+        while (n < size && text[n]) ++n;
+        if (n < size) {
+            for (size_t i = 0; i < n; ++i) text[i] = value;
+            return 0;
+        }
+        if (size) *text = 0;
+    }
+    *_errno() = BAD_ARGUMENT;
+    _invalid_parameter_noinfo();
+    return BAD_ARGUMENT;
 }
 CRT int _strupr_s(char *text, size_t size) {
     size_t n = 0;
@@ -67,6 +144,35 @@ CRT const u16 *_wsetlocale(int category, const u16 *name) {
     if (name) *narrow = (char)*name;
     return setlocale(category, name ? narrow : NULL) ? L"C" : NULL;
 }
+// Use the length reported by the same Win32 call that fills the buffer.
+// Win32 includes the terminator only for size queries and short buffers.
+static int checked_env(size_t *need, void *out, size_t size, const void *name, int wide) {
+    if (out && size) {
+        if (wide) *(u16 *)out = 0;
+        else *(char *)out = 0;
+    }
+    if (need) *need = 0;
+    if (!need || !name || (!out && size) || (out && !size))
+        return invalid_argument(BAD_ARGUMENT);
+    u32 count = wide ? GetEnvironmentVariableW(name, out, size)
+                     : GetEnvironmentVariableA(name, out, size);
+    if (!count) {
+        u32 error = GetLastError();
+        if (error == 203) return 0; // Variable not present.
+        if (error || !size) return failed(error == 8 ? NO_MEMORY : BAD_ARGUMENT);
+    }
+    *need = count < size ? count + 1 : count;
+    return size && count >= size ? failed(OUT_OF_RANGE) : 0;
+}
+
+CRT int getenv_s(size_t *need, char *out, size_t size, const char *name) {
+    return checked_env(need, out, size, name, 0);
+}
+
+CRT int _wgetenv_s(size_t *need, u16 *out, size_t size, const u16 *name) {
+    return checked_env(need, out, size, name, 1);
+}
+
 CRT int _dupenv_s(char **out, size_t *size, const char *name) {
     if (size) *size = 0;
     if (!out) return failed(BAD_ARGUMENT);
@@ -184,6 +290,17 @@ CRT int _ftime64_s(Moment *out) {
     *out = (Moment){(int64_t)((uint64_t)upper << 32 | quotient) - 11644473600ll, (u16)(rest / TICKS_PER_MILLISECOND),
                     state == UINT32_MAX ? 0 : (int16_t)(int)zone[0], state == 2, 0};
     return 0;
+}
+// msvcrt.dll keeps times of 32 bits.
+typedef struct { int seconds; u16 milliseconds; int16_t zone, summer; } Moment32;
+CRT void _ftime(Moment32 *out) {
+    Moment now;
+    if (!_ftime64_s(out ? &now : NULL)) *out = (Moment32){(int)now.seconds, now.milliseconds, now.zone, now.summer};
+}
+CRT char *ctime(const int *seconds) {
+    static char text[TIME_TEXT];
+    const int64_t wide = seconds ? *seconds : -1;
+    return _ctime64_s(text, sizeof text, &wide) ? NULL : text;
 }
 
 // Mathematics

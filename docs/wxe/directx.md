@@ -70,6 +70,22 @@ textured triangle before swap, presentation and resource cleanup. Only
 report acceleration after checking the actual renderer string and the
 native VirGL context on the test machine.
 
+## Direct3D 9 for 64-bit programs on a graphics card
+
+With a graphics card that has Vulkan, `Direct3DCreate9` loads DXVK from
+`C:\Windows\System32\wxe-d3d9.dll`. It uses the same driver for the card as
+Direct3D 11. `scripts/wxe-mesa/stage-d3d9-64.sh` builds it. Without a card,
+or with `WXE_D3D9_PROVIDER=builtin`, programs get the device described above,
+which has no shaders. WPF always gets that one and draws its windows itself.
+`Direct3DCreate9Ex` is not offered to 64-bit programs yet.
+
+The 64-bit D3DX libraries of Microsoft also import `__pioinfo`, `new` and
+`delete` from `msvcrt.dll`. `tests/compat/build-pe-msvcrt-d3dx.sh` checks them.
+
+Build the probe with `bash tests/compat/build-pe-d3d9_shaders64.sh shaders.exe`.
+It asks for the abilities of the card, draws with shaders of version 3 and
+reads the picture back. Expect exit 0 with a card.
+
 ## Direct3D 9 for PE32 on VirGL
 
 The built-in PE32 device has no shaders. The x86-64 image also carries a
@@ -178,6 +194,96 @@ sources. The build needs `gcc-mingw-w64-x86-64-posix`, `gcc-mingw-w64-i686-posix
 `bash tests/graphics/build-d3dcompiler.sh` builds the probes. `tests/compat/build-pe-own-library.sh`
 builds one that brings its own copy.
 
+## Vulkan
+
+Programs that use Vulkan themselves load `vulkan-1.dll`. On Windows it comes with the
+graphics driver. Here it is the loader of Khronos, for programs with 64 and with 32 bits.
+It reads its drivers from `HKLM\SOFTWARE\Khronos\Vulkan\Drivers`, where
+`libs/libwxecore/src/vulkan_registry.rs` enters those of Direct3D 11 below. A `vulkan-1.dll`
+in the folder of a program or placed in System32 by someone else comes first. The loaders
+for 64 and for 32 bits are installed on their own, so another one replaces only its kind.
+
+`scripts/wxe-mesa/build-vulkan-loader.sh` names the version and the checksums of the
+sources. The build needs both MinGW compilers and CMake, and keeps its result in
+`~/.cache/anyos/wxe-vulkan-loader`. Set `-DANYOS_WXE_VULKAN_LOADER=OFF` to leave it out.
+The 32-bit loader cannot forward functions of extensions that are newer than itself.
+Test: `tests/compat/windows_vulkan_loader.c`.
+
+For a single-device control, build [windows_msaa.c](../../tests/graphics/windows_msaa.c)
+with the Vulkan headers and MinGW for each width. Run each with
+`loader formats` in a fresh process. This tests the public loader without
+a local DLL. It rejects a nonexistent layer, checks direct and dynamic
+device queries against each other and probes three color and two depth formats.
+The QEMU VGA guest based on 0.6.9171 with the development Khronos loader
+reported 15 instance extensions, zero layers and sample mask 5 for each
+format. PE32 used Venus through the graphics service and PE32+ used
+llvmpipe. Both surface probes also passed. Steam and physical GPUs were
+outside this test.
+
+### The driver of a card maker
+
+Status: with NVIDIA's unmodified driver 621.47, Windows programs draw with Vulkan, OpenGL and
+Direct3D 11 on a physical GeForce RTX 5090. Direct3D 12 does not run on the card yet (#3105).
+
+The official Windows driver of a card brings its own Vulkan driver, which runs in the program.
+It reaches its half in the kernel through the `D3DKMT` functions of `gdi32.dll`. Direct3D
+is meant to use the same Vulkan driver, through the translations described below.
+
+| Part | Where |
+|---|---|
+| Functions of gdi32, both widths | `libs/libwxecore/win32/display_driver.c` |
+| Service 0x0343, memory of the program | `kernel/src/syscall/windows/display_driver.rs` |
+| Registry values of a card, for the Vulkan loader | `libs/libwxecore/win32/display_registry.c` |
+| Structures and checks, knows no card | `drivers/nt/wddm/user.rs` |
+| Handles of each program, answers from the bus | `drivers/nt/wddm/client.rs` |
+| Way to the running card | `drivers/nt/wddm/programs.rs` |
+
+A driver only ever sees copies of what the program passes. Private data may have 1 MiB. The
+table has the 105 functions with a structure of their own that the Vulkan drivers of NVIDIA
+621.47 and Intel 31.0.101.2146 name. Seven are connected: open by LUID, close, three lists,
+query and escape. The others refuse, with or without a driver. Escape is off, it only checks
+the handle. A query is answered for the place on the bus, the kind of card, the number of cards
+and their PCI numbers. The kind for private data goes to the driver. The program needs the
+capability `display`. Without a driver the lists are empty and nothing else works. The Vulkan loader asks these functions first (`D3DKMTEnumAdapters2`,
+then `D3DKMTQueryAdapterInfo` for the registry value `VulkanDriverName` of each card). If the list is
+empty it asks `cfgmgr32.dll`, then the registry key named above. For the value, the library looks
+below `Enum\PCI` for the device whose `LocationInformation` is `PCI bus B, device D, function F`,
+and follows its `Driver` to the key of the class.
+
+```sh
+rustc --edition 2021 --test tests/drivers/nt/wddm_user.rs -o build/wddm_user && build/wddm_user
+tests/drivers/nt/wddm_sizes.sh LIBDXG       # sizes against Microsoft's headers
+python3 tests/compat/windows_display_driver.py --disk build/anyos-uefi.img --output build/run
+# the same with --driver viogpudo.sys: a second, virtual card with its Windows driver
+```
+
+### Which card draws for a program
+
+`tests/graphics/card_proof` has one program each for Direct3D 11, Direct3D 12 and Vulkan.
+They draw the same 3D scene in a window and compare every pixel with rays that are
+calculated on the processor, then let the card calculate a chain of whole numbers.
+Each names its card and its speed. `PASS` only says that everything was right. Whether a
+real card did it is in the line `card`. The folder also has a scene for
+[Godot 4](https://godotengine.org), as a program that others have written.
+
+```sh
+tests/graphics/card_proof/build.sh VULKAN_HEADERS build/proof
+# on a card, or on the model of one, see tests/drivers/nt/card.py
+python3 tests/drivers/nt/card.py ... --vulkan probe64.exe --service graphics-service.exe \
+    --file build/proof/proof-d3d11.exe=/System/bin/proof-d3d11.exe --run "wxe run /system/bin/proof-d3d11.exe 5 2"
+```
+
+A third number lets the scene turn for that many seconds after the test, to be watched on
+a screen. Godot fills the whole screen for it (`-- SECONDS HOLD DRIVER SHOW`).
+
+With `--expect VENDOR:DEVICE` the test fails if another card has drawn. Direct3D 12 chooses
+its card on its own, so that program reads the notes of vkd3d about it. That case, a card
+that DXGI names and vkd3d does not find, has not occurred in a test yet. Godot begins to count
+after three pictures, so its speed is without the translation of the shaders.
+
+On 2027-01-01 the three programs and Godot 4.8 with Vulkan and Direct3D 12 passed on the
+model of a card, with lavapipe as its Vulkan driver. That was the processor, not a card.
+
 ## Direct3D 11 for PE32+
 
 `D3D11CreateDevice` loads a provider on first use: DXVK translates Direct3D 11
@@ -199,6 +305,9 @@ DirectComposition stay with WXE and work on the textures of the provider, so
 windows, swap chains and composition behave the same with either device.
 `tests/graphics/windows_d3d11_card.c` lists the adapters, draws on each of them and tests a
 card that cannot be used.
+It also checks the driver version. `CheckInterfaceSupport` reports the highest one for a
+card, because its Vulkan driver has no version in the numbers of Windows. Chromium refuses
+a card of a known maker with an old driver.
 `tests/graphics/windows_card_query.c` checks that asking only for a card does not start the graphics service.
 
 Without the provider, and for programs that ask for level 9_1 before all other
@@ -410,10 +519,20 @@ usable client login window.
 `CLSID_FilterGraph` plays MPEG audio and PCM WAV files through DirectSound.
 `RenderFile`, `IMediaControl`, `IMediaEventEx`, `IMediaSeeking`,
 `IMediaPosition` and `IBasicAudio` are available. A graph holds one file.
-There are no pins, custom filters, video renderers or type information. The
+There are no video renderers, filters of other makers or type information. The
 decoder is [minimp3](../../third_party/minimp3), built into the PE32 runtime,
 because a 32-bit process cannot load the [native codecs](../video-codecs.md).
 `tests/compat/build-pe-quartz32.sh` builds the probe.
+
+A program can also join the filters itself: File Source (Async.), MPEG-1 Stream
+Splitter, Wave Parser, DMO Wrapper Filter and the DirectSound output. The
+wrapper offers one media object, the MP3 decoder of Windows Media
+(`CLSID_CMP3DecMediaObject`). The filters have pins, media types and
+enumerators, but no samples pass through them: once the way from a file to the
+sound output is complete, the graph plays that file. Age of Empires III needs
+this and ends with an access violation when the wrapper is missing, but only on
+a computer with a sound card. `tests/compat/build-pe-sound-filters32.sh` builds
+the probe.
 
 ## DirectSound (PE32)
 

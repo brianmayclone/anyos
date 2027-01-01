@@ -31,6 +31,7 @@ struct Handle {
 }
 
 enum Object {
+    Pid(scheduler::pidfd::Target, core::sync::atomic::AtomicBool),
     Inotify(inotify::Notify),
     Signal(signalfd::SignalFd),
     Timer(timerfd::Timer),
@@ -115,12 +116,42 @@ pub(crate) fn event_decref(id: u32) {
 
 pub(super) fn name(id: u32) -> &'static str {
     match lookup(id).as_deref() {
+        Some(Object::Pid(..)) => "anon_inode:[pidfd]",
         Some(Object::Epoll(_)) => "anon_inode:[eventpoll]",
         Some(Object::Inotify(_)) => "anon_inode:inotify",
         Some(Object::Signal(_)) => "anon_inode:[signalfd]",
         Some(Object::Timer(_)) => "anon_inode:[timerfd]",
         _ => "anon_inode:[eventfd]",
     }
+}
+
+const PIDFD_THREAD: u32 = 0x80;
+
+pub(super) fn pidfd_open(pid: i32, flags: u32) -> u64 {
+    if pid <= 0 || flags & !(NONBLOCK | PIDFD_THREAD) != 0 {
+        return linux_err(EINVAL);
+    }
+    use scheduler::pidfd::Error;
+    let target = match scheduler::pidfd::open(pid as u32, flags & PIDFD_THREAD != 0) {
+        Ok(target) => target,
+        Err(Error::Missing) => return linux_err(ESRCH),
+        Err(Error::NotLeader) => return linux_err(ENOENT),
+    };
+    let nonblock = core::sync::atomic::AtomicBool::new(flags & NONBLOCK != 0);
+    install(Arc::new(Object::Pid(target, nonblock)), flags | CLOEXEC)
+}
+
+/// Snapshot identity and status flags before entering the scheduler wait.
+/// Closing or reusing the descriptor cannot change the selected child.
+pub(super) fn pidfd_wait(fd: u32) -> Result<(scheduler::LinuxChildren, bool), i32> {
+    let FdKind::LinuxEvent { id } = scheduler::current_fd_get(fd).ok_or(EBADF)?.kind else {
+        return Err(EBADF);
+    };
+    let object = lookup(id).ok_or(EBADF)?;
+    let Object::Pid(target, flag) = &*object else {
+        return Err(EBADF);
+    };
+    Ok((scheduler::LinuxChildren::PidFd(*target), flag.load(Ordering::Acquire)))
 }
 
 pub(super) fn legacy_create(size: i32) -> u64 {
@@ -186,6 +217,7 @@ impl Object {
     // O_NONBLOCK belongs to the open file description, FD_CLOEXEC to the FD.
     fn nonblock(&self) -> Option<&core::sync::atomic::AtomicBool> {
         match self {
+            Object::Pid(_, flag) => Some(flag),
             Object::Signal(signal) => Some(&signal.nonblock),
             Object::Timer(timer) => Some(&timer.nonblock),
             _ => None,
@@ -196,7 +228,11 @@ impl Object {
 pub(super) fn status(id: u32) -> Option<u64> {
     let obj = lookup(id)?;
     let nonblock = obj.nonblock()?.load(Ordering::Acquire);
-    Some(2 | if nonblock { NONBLOCK as u64 } else { 0 })
+    let thread = matches!(&*obj, Object::Pid(target, _) if target.thread_only);
+    let mut flags = 2; // O_RDWR
+    if thread { flags |= PIDFD_THREAD; }
+    if nonblock { flags |= NONBLOCK; }
+    Some(flags as u64)
 }
 
 pub(super) fn set_nonblock(fd: u32, enabled: bool) {
@@ -323,6 +359,15 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
             }
             (0, 0)
         }
+        Some(Object::Pid(target, _)) => {
+            use scheduler::pidfd::State;
+            let readable = events & 0x41; // POLLIN | POLLRDNORM
+            match target.state() {
+                State::Live => (0, 0),
+                State::Exited => (readable, 1),
+                State::Reaped => (readable | 0x10, 2), // POLLHUP even if not requested
+            }
+        }
         Some(Object::Inotify(notify)) => notify.ready(events),
         Some(Object::Timer(timer)) => timer.ready(events),
         Some(Object::Signal(signal)) => signal.ready(events),
@@ -340,20 +385,27 @@ fn object_ready(id: u32, events: i16, depth: u8) -> (i16, u64) {
 
 /// What can wake a thread that waits for an object.
 pub(super) enum Kind {
-    Counter,
+    /// Whoever changes it wakes the thread.
+    Notifies,
+    /// The arrival of one of these signals
+    Signals(u64),
     Timer,
+    /// Process exit does not notify the event handle. Check it each tick.
+    Polled,
     /// The active watches with their events.
     Epoll(Vec<(FdKind, i16)>),
-    /// Nothing does.
-    Other,
+    /// It is gone.
+    Gone,
 }
 
 pub(super) fn kind(id: u32) -> Kind {
     match lookup(id).as_deref() {
-        Some(Object::Counter { .. }) => Kind::Counter,
+        Some(Object::Counter { .. } | Object::Inotify(_)) => Kind::Notifies,
+        Some(Object::Signal(signal)) => Kind::Signals(signal.mask()),
         Some(Object::Timer(_)) => Kind::Timer,
+        Some(Object::Pid(..)) => Kind::Polled,
         Some(Object::Epoll(list)) => Kind::Epoll(active(&list.lock()).collect()),
-        _ => Kind::Other,
+        None => Kind::Gone,
     }
 }
 
@@ -484,7 +536,26 @@ pub(super) fn pwait(fd: u32, ptr: u64, max: i32, ms: i32, mask: u64, len: u64) -
     masked_wait(mask, len, || wait(fd, ptr, max, ms))
 }
 
+/// epoll_pwait2: the limit is a time instead of milliseconds.
+pub(super) fn pwait2(fd: u32, ptr: u64, max: i32, time: u64, mask: u64, len: u64) -> u64 {
+    let limit = if time == 0 {
+        None
+    } else {
+        match read_timespec(time, false) {
+            Ok([s, ns]) => Some(io::ms_to_ticks((s as u64).saturating_mul(1000)
+                .saturating_add((ns as u64).div_ceil(1_000_000)))),
+            Err(errno) => return linux_err(errno),
+        }
+    };
+    masked_wait(mask, len, || wait_ticks(fd, ptr, max, limit))
+}
+
 pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
+    wait_ticks(fd, ptr, max, (ms >= 0).then(|| io::ms_to_ticks(ms as u64)))
+}
+
+/// Without a limit it waits until something happens.
+fn wait_ticks(fd: u32, ptr: u64, max: i32, ticks: Option<u32>) -> u64 {
     let obj = match epoll(fd) {
         Ok(obj) => obj,
         Err(e) => return linux_err(e),
@@ -500,7 +571,6 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
         return linux_err(EFAULT);
     }
     let start = io::wait_start();
-    let timeout = io::ms_to_ticks(ms.max(0) as u64);
     // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
     let watches = list.lock().len();
     let mut snapshot = Vec::with_capacity(watches);
@@ -562,9 +632,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
                 break;
             }
         }
-        if count > 0
-            || (ms >= 0 && io::waited_ticks(start) >= timeout)
-        {
+        if count > 0 || ticks.is_some_and(|ticks| io::waited_ticks(start) >= ticks) {
             return count as u64;
         }
         if scheduler::current_has_pending_signal() {
@@ -578,6 +646,6 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             }
             data.add_instance(id);
         }
-        data.sleep((ms >= 0).then(|| timeout.saturating_sub(io::waited_ticks(start))));
+        data.sleep(ticks.map(|ticks| ticks.saturating_sub(io::waited_ticks(start))));
     }
 }

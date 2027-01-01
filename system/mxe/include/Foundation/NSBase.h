@@ -88,6 +88,9 @@ FOUNDATION_EXPORT id NSAllocateObject(Class c, NSUInteger extra, NSZone *zone);
 FOUNDATION_EXPORT void NSDeallocateObject(id object);
 #endif
 FOUNDATION_EXPORT NSZone *NSDefaultMallocZone(void);
+FOUNDATION_EXPORT void *NSZoneMalloc(NSZone *z, NSUInteger n), *NSZoneCalloc(NSZone *z, NSUInteger n, NSUInteger each), *NSZoneRealloc(NSZone *z, void *p, NSUInteger n);
+FOUNDATION_EXPORT void NSZoneFree(NSZone *z, void *p);
+FOUNDATION_EXPORT NSZone *NSZoneFromPointer(void *p);
 FOUNDATION_EXPORT NSString *NSStringFromClass(Class c);
 FOUNDATION_EXPORT Class NSClassFromString(NSString *name);
 FOUNDATION_EXPORT NSString *NSStringFromSelector(SEL s);

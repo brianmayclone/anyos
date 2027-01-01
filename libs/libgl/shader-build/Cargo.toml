@@ -1,0 +1,8 @@
+[package]
+name = "gpu_shader_build"
+version = "0.1.0"
+edition = "2021"
+workspace = "../../.."
+
+[lib]
+path = "../src/compile_shaders.rs"

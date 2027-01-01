@@ -96,13 +96,15 @@ pub struct Bodies {
     pub heard: Vec<(block::Id, V3, usize)>,
     /// Water that breaks up, for the picture: place, amount and force.
     pub sprays: Vec<(V3, usize, f32)>,
+    /// What has just gone to pieces, where, and how many: dust rises there.
+    pub clouds: Vec<(block::Id, V3, usize)>,
     heaps: Heaps,
     next: u32,
 }
 
 impl Bodies {
     pub fn new(seed: u32) -> Self {
-        Self { cubes: Vec::new(), bodies: Vec::new(), moored: Default::default(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), sprays: Vec::new(), heaps: Heaps::default(), next: 1 }
+        Self { cubes: Vec::new(), bodies: Vec::new(), moored: Default::default(), impacts: Vec::new(), random: Random(seed), bursts: Vec::new(), heard: Vec::new(), sprays: Vec::new(), clouds: Vec::new(), heaps: Heaps::default(), next: 1 }
     }
 
     /// A number for a new body.
@@ -165,6 +167,9 @@ impl Bodies {
                 self.sprays.push((pos, amount, force));
             }
             return;
+        }
+        if self.clouds.len() < 16 {
+            self.clouds.push((id, pos, amount));
         }
         let room = CHIPS.saturating_sub(self.count(Kind::Chip));
         for _ in 0..amount.min(room) {
@@ -512,9 +517,9 @@ impl Cube {
         let low = cell(sub(pos, [r; 3]));
         let high = cell(add(pos, [r; 3]));
         // Grown ground does not catch the edges, the middle rests on it.
-        let skin = |x, y, z| match relief::Slope::of(world, x, z) {
+        let skin = |x, y, z| match relief::slope(world, [x, y, z]) {
             Some(s) => y <= s.cell && y as f32 >= s.lowest() - 2.0,
-            None => y as f32 + 1.0 < pos[1] - r + SINK && relief::Column::of(world, x, z).cell() == Some(y),
+            None => y as f32 + 1.0 < pos[1] - r + SINK && relief::floor_of(world, [x, y, z]) == Some(y),
         };
         (low[1]..=high[1]).any(|y| {
             (low[2]..=high[2]).any(|z| (low[0]..=high[0]).any(|x| relief::blocks(world, x, y, z) && !skin(x, y, z)))
@@ -527,8 +532,8 @@ impl Cube {
         let foot = sub(self.pos, [0.0, self.half * 0.94, 0.0]);
         let [x, y, z] = cell(foot);
         let (deep, n) = match relief::depth(world, foot) {
-            Some(deep) => (deep, relief::normal(world, foot[0], foot[2])?),
-            None if relief::Column::of(world, x, z).cell() == Some(y) => (y as f32 + 1.0 - foot[1], [0.0, 1.0, 0.0]),
+            Some(deep) => (deep, relief::normal(world, foot)?),
+            None if relief::floor_of(world, [x, y, z]) == Some(y) => (y as f32 + 1.0 - foot[1], [0.0, 1.0, 0.0]),
             None => return None,
         };
         let towards = -dot(self.vel, n);
@@ -621,7 +626,7 @@ impl Cube {
             }
             if length(self.vel) < CALM {
                 self.spin = [0.0; 3];
-                let slope = if on_land { relief::normal(world, self.pos[0], self.pos[2]) } else { None };
+                let slope = if on_land { relief::normal(world, self.pos) } else { None };
                 self.lie(slope.unwrap_or([0.0, 1.0, 0.0]), dt);
             }
         }

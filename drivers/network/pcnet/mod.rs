@@ -148,6 +148,9 @@ impl NetworkDriver for Adapter {
     fn driver_name(&self) -> &str {
         "pcnet"
     }
+    fn place(&self) -> Option<(u8, u8, u8)> {
+        Some(self.bdf)
+    }
     fn get_mac(&self) -> [u8; 6] {
         self.mac
     }

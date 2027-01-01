@@ -23,7 +23,7 @@ use mount_table::{linux_proc_mountinfo, linux_proc_mounts};
 pub(super) use open::{anonymous_executable, executable_path, linux_open_proc_fd_entry, linux_open_proc_file};
 use open::{open_proc_file_on, stat_anonymous_exe};
 use process_files::{linux_proc_auxv, linux_proc_maps, linux_proc_pid_cmdline, linux_proc_pid_comm, linux_proc_pid_stat, linux_proc_pid_statm, linux_proc_pid_status, same_address_space};
-use system::{linux_blockdev_name, linux_proc_cpuinfo, linux_proc_loadavg, linux_proc_meminfo, linux_proc_partitions, linux_proc_system_stat, linux_proc_uptime};
+use system::{linux_blockdev_name, linux_proc_cpuinfo, linux_proc_loadavg, linux_proc_meminfo, linux_proc_partitions, linux_proc_system_stat, linux_proc_uptime, network_devices, vmstat};
 
 const LINUX_PROC_SELF_LINK: u16 = 130;
 const LINUX_PROC_SYS_KERNEL_DIR: u16 = 131;
@@ -38,6 +38,11 @@ const LINUX_PROC_PID_ROOT_TARGET: u16 = 137;
 const LINUX_PROC_NET: u16 = 138;
 const LINUX_PROC_NET_TCP: u16 = 139;
 const LINUX_PROC_NET_TCP6: u16 = 140;
+const NET_DEV: u16 = 170;
+const VMSTAT: u16 = 171;
+// 172 is the target of a descriptor.
+const SYS_USER_DIR: u16 = 173;
+const USER_NAMESPACES: u16 = 174;
 const LINUX_PROC_RANDOM_DIR: u16 = 141;
 const LINUX_PROC_BOOT_ID: u16 = 142;
 pub(super) const LINUX_PROC_NS_NET: u16 = 143;
@@ -191,8 +196,11 @@ const DT_DIR: u8 = 4;
 #[cfg(target_arch = "x86_64")]
 const DT_CHR: u8 = 2;
 const DT_LNK: u8 = 10;
-const PROC_FD_PACK_SHIFT: u32 = 16;
-const PROC_FD_PACK_MASK: u32 = 0xffff;
+/// Bits of the descriptor in a packed number. The highest bit chooses: programs
+/// that raise their limit have more, and the process number gets the rest.
+const PROC_FD_BITS: [u32; 2] = [10, 13];
+const PROC_FD_MANY: u32 = 1 << 31;
+const _: () = assert!(crate::fs::fd_table::HARD_MAX_FDS == 1 << PROC_FD_BITS[1]);
 
 pub(super) fn linux_read_proc_file(
     fd: u32,
@@ -456,6 +464,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "net" | "self/net" => Some((LINUX_PROC_NET, 0)),
         "net/tcp" | "self/net/tcp" => Some((LINUX_PROC_NET_TCP, 0)),
         "net/tcp6" | "self/net/tcp6" => Some((LINUX_PROC_NET_TCP6, 0)),
+        "net/dev" | "self/net/dev" => Some((NET_DEV, 0)),
+        "vmstat" => Some((VMSTAT, 0)),
         "filesystems" => Some((LINUX_PROC_FILESYSTEMS, 0)),
         "mounts" => Some((LINUX_PROC_MOUNTS, 0)),
         "partitions" => Some((LINUX_PROC_PARTITIONS, 0)),
@@ -477,6 +487,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         "sys/kernel/overflowuid" => Some((LINUX_PROC_OVERFLOWUID, 0)),
         "sys/kernel/overflowgid" => Some((LINUX_PROC_OVERFLOWGID, 0)),
         "sys/fs/inotify/max_user_watches" => Some((LINUX_PROC_WATCHES, 0)),
+        "sys/user" => Some((SYS_USER_DIR, 0)),
+        "sys/user/max_user_namespaces" => Some((USER_NAMESPACES, 0)),
         "sys/crypto" => Some((LINUX_PROC_SYS_CRYPTO_DIR, 0)),
         "sys/crypto/fips_enabled" => Some((LINUX_PROC_FIPS_ENABLED, 0)),
         "self" => Some((LINUX_PROC_SELF_DIR, crate::task::scheduler::current_tid())),
@@ -516,6 +528,7 @@ pub(super) fn linux_proc_stat_node(path: &str, nofollow: bool) -> Option<(u16, u
         Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && proc_socket_inode(packed).is_some() => {
             Some((LINUX_PROC_PID_SOCKET_TARGET, packed))
         }
+        Some((LINUX_PROC_PID_FD_ENTRY, packed)) if !nofollow && own_descriptor(packed).is_some() => Some((FD_TARGET, packed)),
         node => node,
     }
 }
@@ -599,7 +612,7 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     if devices::mounted(file) && mode & 2 != 0 && mounts::proc_mount_id(path) != 0 {
         return linux_err(30); // EROFS
     }
-    if mode & 2 != 0 && matches!(file, PING_RANGE | IP_FORWARD) && mounts::readonly_sysctls(path) {
+    if mode & 2 != 0 && !proc_is_link(file) && mounts::readonly_proc(mounts::proc_mount_id(path)) {
         return linux_err(30);
     }
     let renames = file == LINUX_PROC_PID_COMM && visible_proc_node(path).is_some_and(|(_, tid)| can_rename(tid));
@@ -674,6 +687,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_NET => Some(String::from("/proc/net")),
         LINUX_PROC_NET_TCP => Some(String::from("/proc/net/tcp")),
         LINUX_PROC_NET_TCP6 => Some(String::from("/proc/net/tcp6")),
+        NET_DEV => Some(String::from("/proc/net/dev")),
         LINUX_PROC_SELF_DIR => Some(String::from("/proc/self")),
         LINUX_PROC_PID_DIR => Some(format!("/proc/{}", crate::task::scheduler::linux_pid_translate(pid, false)?)),
         LINUX_PROC_THREAD_DIR => {
@@ -696,6 +710,7 @@ pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
         LINUX_PROC_SYS_DIR => Some(String::from("/proc/sys")),
         SYS_NET_DIR => Some(String::from("/proc/sys/net")),
         SYS_IPV4_DIR => Some(String::from("/proc/sys/net/ipv4")),
+        SYS_USER_DIR => Some(String::from("/proc/sys/user")),
         OOM_ADJ => Some(format!("/proc/{}/oom_score_adj", crate::task::scheduler::linux_pid_translate(pid, false)?)),
         PING_RANGE => Some(String::from("/proc/sys/net/ipv4/ping_group_range")),
         IP_FORWARD => Some(String::from("/proc/sys/net/ipv4/ip_forward")),
@@ -732,7 +747,7 @@ pub(super) fn linux_proc_is_dir(file: u16) -> bool {
             | LINUX_PROC_PID_NS
             | fdinfo::DIR
             | LINUX_PROC_PID_FD_DIR
-            | SYS_NET_DIR | SYS_IPV4_DIR
+            | SYS_NET_DIR | SYS_IPV4_DIR | SYS_USER_DIR
             | LINUX_PROC_SYS_DIR
             | LINUX_PROC_SYS_KERNEL_DIR
             | LINUX_PROC_RANDOM_DIR
@@ -881,6 +896,8 @@ fuseblk\n"
         LINUX_PROC_STAT => linux_proc_system_stat().into_bytes(),
         LINUX_PROC_UPTIME => linux_proc_uptime().into_bytes(),
         LINUX_PROC_MEMINFO => linux_proc_meminfo().into_bytes(),
+        VMSTAT => vmstat().into_bytes(),
+        NET_DEV => network_devices().into_bytes(),
         LINUX_PROC_CPUINFO => linux_proc_cpuinfo().into_bytes(),
         LINUX_PROC_LOADAVG => linux_proc_loadavg().into_bytes(),
         LINUX_PROC_VERSION => alloc::format!("Linux version {} (anyOS)\n", super::process::RELEASE).into_bytes(),
@@ -889,6 +906,7 @@ fuseblk\n"
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
         LINUX_PROC_FIPS_ENABLED => b"0\n".to_vec(),
         CAP_LAST_CAP => format!("{}\n", crate::task::linux_identity::CAP_LAST).into_bytes(),
+        USER_NAMESPACES => format!("{}\n", namespace::most_users()).into_bytes(),
         LINUX_PROC_OVERFLOWUID | LINUX_PROC_OVERFLOWGID => {
             format!("{}\n", crate::task::linux_identity::OVERFLOW).into_bytes()
         }
@@ -915,6 +933,7 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         fifo::stat(info, stat_ptr, false);
         return 0;
     }
+    if file == FD_TARGET { return own_descriptor(pid).map_or(linux_err(ENOENT), |fd| linux_fstat(fd, stat_ptr)); }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(stat_ptr, ino, false));
     }
@@ -993,6 +1012,7 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         fifo::stat(info, statx_ptr, true);
         return 0;
     }
+    if file == FD_TARGET { return own_descriptor(pid).map_or(linux_err(ENOENT), |fd| fs::linux_fstatx(fd, statx_ptr)); }
     if file == LINUX_PROC_PID_SOCKET_TARGET {
         return proc_socket_inode(pid).map_or_else(|| linux_err(ENOENT), |ino| fs::socket_stat(statx_ptr, ino, true));
     }
@@ -1187,14 +1207,30 @@ fn proc_inode(file: u16, pid: u32) -> u64 {
 }
 
 fn pack_proc_fd(pid: u32, fd: u32) -> Option<u32> {
-    if pid > PROC_FD_PACK_MASK || fd > PROC_FD_PACK_MASK {
+    let many = fd >> PROC_FD_BITS[0] != 0;
+    let bits = PROC_FD_BITS[many as usize];
+    if pid >= PROC_FD_MANY >> bits || fd >> bits != 0 {
         return None;
     }
-    Some((pid << PROC_FD_PACK_SHIFT) | fd)
+    Some((many as u32) << 31 | pid << bits | fd)
 }
 
 fn unpack_proc_fd(packed: u32) -> (u32, u32) {
-    (packed >> PROC_FD_PACK_SHIFT, packed & PROC_FD_PACK_MASK)
+    let bits = PROC_FD_BITS[(packed >> 31) as usize];
+    let rest = packed & !PROC_FD_MANY;
+    (rest >> bits, rest & ((1 << bits) - 1))
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn descriptor_names(ctx: &mut crate::kunit::TestContext) {
+    let last = crate::fs::fd_table::HARD_MAX_FDS as u32 - 1;
+    let kept = |pid, fd| pack_proc_fd(pid, fd).map(unpack_proc_fd) == Some((pid, fd));
+    for pid in [1, 65535, 65536, 86591, 262_143] {
+        ctx.expect_true([0, 3, 1023, 1024, last].iter().all(|&fd| kept(pid, fd)), "process and descriptor");
+    }
+    ctx.expect_true(kept(2_097_151, 0) && kept(2_097_151, 1023), "the last process");
+    ctx.expect_true(pack_proc_fd(2_097_152, 0).is_none() && pack_proc_fd(262_144, 1024).is_none(), "no such process");
+    ctx.expect_true(pack_proc_fd(1, last + 1).is_none(), "no such descriptor");
 }
 
 fn procfd_incref_kind(kind: crate::fs::fd_table::FdKind) {
@@ -1254,6 +1290,18 @@ pub(super) fn procfd_decref_kind(kind: crate::fs::fd_table::FdKind) {
 }
 
 const LINUX_PROC_PID_SOCKET_TARGET: u16 = 169;
+/// What is behind a name in /proc/self/fd, unless one of the above
+const FD_TARGET: u16 = 172;
+
+/// The number of a descriptor that the caller has open itself. Those of other
+/// processes are hidden, and a child of vfork may have others than its parent.
+fn own_descriptor(packed: u32) -> Option<u32> {
+    use crate::task::scheduler;
+    let (pid, fd) = unpack_proc_fd(packed);
+    let own = scheduler::linux_owns_fds(pid)
+        && scheduler::thread_fd_get(pid, fd)?.kind == scheduler::current_fd_get(fd)?.kind;
+    own.then_some(fd)
+}
 
 fn proc_fifo_info(packed: u32) -> Option<crate::ipc::anon_pipe::FifoInfo> {
     use crate::{fs::fd_table::FdKind, ipc::anon_pipe, task::scheduler};
@@ -1327,6 +1375,9 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         | crate::fs::fd_table::FdKind::PipeWrite { pipe_id } => Some(format!("pipe:[{}]", pipe_id)),
         crate::fs::fd_table::FdKind::UnixPty { end } => {
             Some(if end.master { String::from("/dev/pts/ptmx") } else { format!("/dev/pts/{}", crate::ipc::pty::Endpoint::owner(end.id, false)?.3) })
+        }
+        crate::fs::fd_table::FdKind::PtySlave { pty_id } if crate::ipc::pty::has_window(pty_id) => {
+            Some(format!("/dev/pts/{pty_id}"))
         }
         crate::fs::fd_table::FdKind::Tty | crate::fs::fd_table::FdKind::PtySlave { .. } => {
             Some(String::from("/dev/tty"))

@@ -54,10 +54,13 @@ mod legacy {
     pub fn service() {}
 }
 fn note_use() {}
-#[path = "../../drivers/input/synaptics.rs"]
-pub mod synaptics;
+mod accent {
+    pub fn forget() {}
+}
+#[path = "../../drivers/input/ps2_pads.rs"]
+pub mod pads;
 mod ps2 {
-    pub use crate::synaptics;
+    pub use crate::pads;
 }
 #[path = "../../kernel/src/drivers/input/mouse.rs"]
 mod mouse;

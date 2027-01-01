@@ -10,7 +10,7 @@ typedef struct Session {
     u32 hwnd, done, closing, taken, opening;
     int result;
     DialogProc proc;
-    u32 default_id, focus, parent, owner;
+    u32 default_id, focus, parent, owner, font;
     int unit_x, unit_y;
 } Session;
 
@@ -70,6 +70,7 @@ int WIN(MapDialogRect, 8) MapDialogRect(u32 hwnd, int *rect) {
 }
 static u32 class_atom;
 #include "class_storage.h"
+#include "static_box.h"
 _Static_assert(sizeof(Extended) == 48, "WNDCLASSEXW");
 static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind, 0, 0); }
 static u16 WxeLookupClassW(const u16 *key, Handle instance) {
@@ -185,8 +186,15 @@ int wxe_focus_refused(u32, u32);
 // A child hears of its first size and place right after WM_CREATE. Panels lay
 // out their contents then.
 void wxe_first_shown(u32); // first_size32.h
+void wxe_child_layer(uintptr_t, int); // sibling_layer.h
+u32 wxe_make_carrier(u32 parent, u32 style); // carrier32.h
+void wxe_drop_carrier(u32), wxe_keep_carrier(u32 h, u32 carrier);
+u32 wxe_named_parent(u32);
+int wxe_peer_window(u32), wxe_peer_place(u32, const void *, u32); // foreign32.h
+u32 wxe_peer_parent(u32), wxe_foreign_container(u32);
 static void order_new(u32 h, u32 style) {
-    if (wxe_starts_behind(h, style)) wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0);
+    if (wxe_starts_behind(h, style) && wxe_call12(0x128, h, 1, 0, 0, 0, 0, 0x17 | SWP_BEHIND_SIBLINGS, 0, 0, 0, 0, 0))
+        wxe_child_layer(h, 0);
 }
 static u32 created(u32 h, u32 style, u32 x, u32 y) {
     int r[4];
@@ -204,7 +212,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     u16 key[256];
     if (cls == LISTBOX_ATOM) cls = wide ? U(L"ListBox") : U("ListBox");
     if (cls == SCROLLBAR_ATOM) cls = wide ? U(L"ScrollBar") : U("ScrollBar");
-    if (!(style & 0x40000000) && builtin_index(cls, wide) == 2) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
+    if (builtin_index(cls, wide) == 2 && own_static_box(style, PTR(title), wide)) cls = wide ? U(L"WxeStatic") : U("WxeStatic");
     int text = cls >= 65536 && copy_name(key, cls, wide);
     if (text) wxe_classic_class(key);
     u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
@@ -223,10 +231,12 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
             cls = U(wide ? (const void *)builtin_classes[base].name : builtin_classes[base].ansi);
         }
     }
-    u32 h =
-        wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
-    if (!h)
+    const u32 carrier = wxe_make_carrier(parent, style);
+    u32 h = wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, carrier ? carrier : parent, menu, instance, arg);
+    if (!h) {
+        wxe_drop_carrier(carrier);
         return 0;
+    }
     uint64_t native[10];
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
@@ -251,8 +261,10 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     if (!bind_window(h, binding)) {
         wxe_call(0x119, h, 0, 0, 0);
+        wxe_drop_carrier(carrier);
         return 0;
     }
+    wxe_keep_carrier(h, carrier);
     if (!proc) {
         if (style & 0x08000000)
             wxe_call(0x147, h, 0, 0, 0);
@@ -283,7 +295,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     }
     if (index < 128 && wxe_call(0x14f, h, 0, 0, 0))
         bind_class_icon(h, icon);
-    u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], (u32)native[3],
+    u32 info[12] = {(u32)native[0], (u32)native[1],         (u32)native[2], carrier ? parent : (u32)native[3],
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     if (wxe_creation_refused(h, info) || !(proc = window_proc(h))) {
@@ -353,6 +365,12 @@ static int placed(u32 h, const WindowPos *place) {
 #include "print_window.h"
 u32 __stdcall BeginPaint(u32, void *);
 int __stdcall EndPaint(u32, const void *);
+u32 __stdcall GetFocus(void);
+u32 __stdcall SetFocus(u32);
+uintptr_t __stdcall GetAncestor(uintptr_t, u32);
+int __stdcall ClientToScreen(u32, void *);
+short __stdcall GetKeyState(int);
+#include "default_input.h"
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x47) return placed(h, PTR(l));
     if (msg == 0x0c) return wxe_call(0x120, h, l, 0, 0); // SetWindowText would send it again
@@ -364,7 +382,13 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         if (BeginPaint(h, paint)) EndPaint(h, paint);
         return 0;
     }
+    if (msg == 0x06) { // An activated window gets the keyboard, unless a control has it
+        if (wxe_focus_activated((u16)w && !(w >> 16))) SetFocus(h);
+        return 0;
+    }
     if (msg == 0x14) return wxe_default_erase(h, w);
+    uintptr_t answer;
+    if (default_input(h, msg, w, l, &answer)) return (int)answer;
     if (msg == 0x317) return wxe_print_window(h, w, l), 0;
     if (msg == 0x7f || msg == 0x80)
         return icon_message(h, msg, w, l);
@@ -480,7 +504,7 @@ int __stdcall IsWindowEnabled(u32);
 int wxe_startup_show(u32 style, int mode);
 void wxe_apply_style(u32); // window_style32.h
 int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
-    if (hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
+    if ((hwnd >= 0x40000000 && wxe_elsewhere(hwnd)) || wxe_peer_window(hwnd)) return SendMessageW(hwnd, SHOW_WINDOW, show, 0);
     show = wxe_startup_show(GetWindowLongW(hwnd, -16), show);
     if (show && hwnd < 0x40000000) wxe_apply_style(hwnd);
     int before = wxe_call(0x117, hwnd, show, 0, 0);
@@ -488,7 +512,10 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     if (!before && show > 0 && show <= 10 && !(0xc5 >> show & 1)) wxe_first_shown(hwnd);
     return before;
 }
-u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
+u32 WIN(GetFocus, 0) GetFocus(void) {
+    const u32 control = wxe_call(0x156, 0, 0, 0, 0);
+    return control ? control : wxe_focus_root();
+}
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     const u32 before = GetFocus();
@@ -532,8 +559,10 @@ int WIN(AllowSetForegroundWindow, 4) AllowSetForegroundWindow(u32 pid) {
     return wxe_call(0x158, pid, 0, 0, 0);
 }
 int WIN(BringWindowToTop, 4) BringWindowToTop(u32 hwnd) {
-    if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0))
+    if (hwnd && wxe_call(0x151, hwnd, 0, 0, 0)) {
+        wxe_child_layer(hwnd, 1);
         return 1;
+    }
     SetLastError(1400);
     return 0;
 }
@@ -569,11 +598,15 @@ u32 WIN(FindWindowW, 8) FindWindowW(u32 cls, u32 title) { return wxe_call(0x167,
 u32 WIN(FindWindowA, 8) FindWindowA(u32 cls, u32 title) { return wxe_call(0x168, cls, title, 0, 0); }
 u32 WIN(GetTopWindow, 4) GetTopWindow(u32 hwnd) { return wxe_call(0x161, hwnd, 0, 0, 0); }
 int wxe_departing(uintptr_t);
+u32 wxe_key_root(u32);
 uintptr_t __stdcall GetAncestor(uintptr_t, u32);
 u32 WIN(GetParent, 4) GetParent(u32 hwnd) {
     Session *s = dialog_for(hwnd);
     if (s && s->owner) return s->owner;
-    u32 parent = wxe_call(0x12c, hwnd, 0, 0, 0);
+    u32 parent = wxe_foreign_container(hwnd);
+    if (!parent) parent = wxe_peer_parent(hwnd);
+    if (!parent) parent = wxe_named_parent(hwnd);
+    if (!parent) parent = wxe_call(0x12c, hwnd, 0, 0, 0);
     if (!parent && wxe_departing(hwnd)) {
         parent = GetAncestor(hwnd, 1); // GA_PARENT
         if (parent == 1) parent = 0; // the desktop
@@ -589,6 +622,8 @@ static int place_window(u32 hwnd, u32 after, int x, int y, int w, int h, u32 fla
     // The kernel checks the bounds, this private bit only names candidates.
     if (hwnd > 1 && hwnd < 0x40000000 && !(GetWindowLongW(hwnd, -16) & 0x40c00000)) flags |= 0x80000000u;
     int ok = wxe_call12(0x128, hwnd, after, x, y, w, h, flags, 0, 0, 0, 0, 0);
+    if (ok && flags & SWP_BEHIND_SIBLINGS) wxe_child_layer(hwnd, 0);
+    if (ok && flags & SWP_ABOVE_SIBLINGS) wxe_child_layer(hwnd, 1);
     if (ok && !(flags & 1))
         wxe_dc_resized(hwnd);
     return ok;
@@ -604,6 +639,7 @@ int WIN(SetWindowPos, 28) SetWindowPos(u32 hwnd, u32 after, int x, int y, int w,
     // The kernel moves top-level windows for every thread.
     if ((hwnd >= 0x40000000 || !(flags & 1)) && wxe_elsewhere(hwnd))
         return SendMessageW(hwnd, PLACE_WINDOW, 0, U(&p));
+    if (wxe_peer_window(hwnd)) return wxe_peer_place(hwnd, &p, flags);
     DialogProc proc = wxe_own_proc(hwnd);
     if (proc && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         proc(hwnd, 0x46, 0, U(&p));
@@ -649,6 +685,7 @@ typedef struct {
 _Static_assert(sizeof(Placement32) == 44, "WINDOWPLACEMENT");
 
 #include "placement.h"
+#include "dialog_center.h"
 int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placement) {
     if (!placement || placement->length != sizeof(*placement)) {
         SetLastError(87);
@@ -752,8 +789,10 @@ int WIN(CheckDlgButton, 12) CheckDlgButton(u32 hwnd, int id, u32 state) {
     SendMessageW(child, 0xf1, state, 0);
     return IsDlgButtonChecked(hwnd, id) == state;
 }
+extern int wxe_end_task_dialog(uintptr_t, int);
 int WIN(EndDialog, 8) EndDialog(u32 hwnd, int result) {
     Session *s = dialog_for(hwnd);
+    if (!s && wxe_end_task_dialog(hwnd, result)) return 1;
     if (!s || s->parent || s->done) {
         SetLastError(1400);
         return 0;
@@ -885,20 +924,12 @@ static void first_shown(Session *s, u32 window, u32 x, u32 y) {
     if (!s->done) tell(window, 3, 0, (u16)x | (u32)(u16)y << 16);
 }
 
+#include "dialog_units.h"
+
 static int modal(Template *t, Session *s, u32 instance, u32 param) {
-    int dpi = GetDpiForSystem();
-    if (!dpi) dpi = 96;
-    // Keep eighths on both axes. Legacy MS Sans Serif at 8 pt has a
-    // 6 x 13 dialog base, unlike the default 8 x 16 fixed-width face.
-    int ux = MulDiv(t->font * 2, dpi, 96), uy = ux;
-    if (t->face && t->font == 8) {
-        const u16 *face = t->face, *name = L"ms sans serif";
-        while (*name && (*face | 32) == *name) { ++face; ++name; }
-        if (!*face && !*name) {
-            ux = 2 * MulDiv(6, dpi, 96);
-            uy = MulDiv(13, dpi, 96);
-        }
-    }
+    int ux, uy;
+    s->font = dialog_units(t, s->parent, &ux, &uy);
+    if ((t->frame.style & 0x40) && !s->font) return -1;
     s->unit_x = ux;
     s->unit_y = uy;
     Item *f = &t->frame;
@@ -925,6 +956,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
             height = r[3] - r[1];
         }
     }
+    int left, top;
+    if (dialog_center(f->style, width, height, &left, &top)) x = (u32)left, y = (u32)top;
     u32 window = wxe_call12(0x112, f->extended, class_atom, U(f->title), f->style, x, y,
                             width, height, parent, 0, instance, 0);
     if (!window)
@@ -944,7 +977,8 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
         entry(window, 0x81, 0, U(info));
         if (!(entry = window_proc(window)) || entry(window, 1, 0, U(info)) == -1) return -1;
     }
-    u32 focus = 0, def = 0;
+    if (s->font) wxe_bind_font(window, s->font);
+    u32 focus = 0, def = 0, custom[128], ncustom = 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
         int width = MulDiv(i->w, ux, 8), height = MulDiv(i->h, uy, 8);
@@ -955,6 +989,11 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
                                   window, i->id, instance, 0);
         if (!child)
             return -1;
+        if (s->font) {
+            // As on Win64, native widgets keep their desktop rendering.
+            if (window_proc(child)) custom[ncustom++] = child;
+            else wxe_bind_font(child, s->font);
+        }
         if (i->image_id && (i->style & 31) == 3)
             wxe_static_icon(child, instance, i->image_id);
         else if (i->image_id) {
@@ -971,6 +1010,12 @@ static int modal(Template *t, Session *s, u32 instance, u32 param) {
     if (!s->parent) {
         s->below = active;
         active = s;
+    }
+    // A custom control can close the dialog synchronously in WM_SETFONT.
+    // Dispatch only once dialog_for can find this session.
+    for (u32 j = 0; j < ncustom; ++j) {
+        if (GetParent(custom[j]) == window) SendMessageW(custom[j], 0x30, s->font, 0);
+        if (!s->hwnd || s->done) return is_kept(s) ? -1 : s->result;
     }
     if (tell(window, 0x110, focus, param) && focus && !s->done)
         SetFocus(focus);
@@ -1057,6 +1102,11 @@ static void close_session(Session *s) {
         wxe_call(0x119, s->hwnd, 0, 0, 0);
         wxe_end_done(tree, windows);
         s->hwnd = 0;
+    }
+    // Window teardown releases the selected fonts before their owner.
+    if (s->font) {
+        wxe_release_dialog_font(s->font);
+        s->font = 0;
     }
     // open_template still looks at a dialog that ends while it opens.
     if (!s->opening) __atomic_store_n(&s->taken, 0, __ATOMIC_RELEASE);
@@ -1248,9 +1298,15 @@ int WIN(DispatchMessageW, 4) DispatchMessageW(const u32 *msg) {
     return result;
 }
 int WIN(TranslateMessage, 4) TranslateMessage(const u32 *msg) {
-    if (!msg || msg[1] != 0x100)
+    if (!msg || (msg[1] != 0x100 && msg[1] != 0x104))
         return 0;
     uint64_t wide[6] = {msg[0], msg[1], msg[2], msg[3], 0, 0};
+    if (wxe_call(0x12e, U(wide), 0, 0, 0)) return 1;
+    // key_target.h passed the key on to a field. Its character is waiting under
+    // the address of the top-level window.
+    const u32 root = wxe_key_root(msg[0]);
+    if (!root) return 0;
+    wide[0] = root;
     return wxe_call(0x12e, U(wide), 0, 0, 0);
 }
 

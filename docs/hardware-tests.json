@@ -22,6 +22,27 @@
     ]
   },
   {
+    "id": "p15s-ax201-builtin-20261229",
+    "device": "Intel Wi-Fi 6 AX201",
+    "kind": "network",
+    "bus": "pci",
+    "hwid": "8086:02F0",
+    "driver": "net.ax201",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "report",
+    "date": "2026-12-29",
+    "version": "unknown",
+    "commit": "",
+    "results": {
+      "start": "fails"
+    },
+    "notes": "Photo of the Device Manager after the anyOS driver was chosen for one start. It refused the adapter, because message interrupts were still on from before anyOS started. The Windows driver ran instead. The version is not in the photo. A change that ends this state first has not been tried on the notebook yet (#2555).",
+    "evidence": [
+      "tests/drivers/intel_wlan.rs"
+    ]
+  },
+  {
     "id": "rtl8922ae-builtin-0.4.3417",
     "device": "Realtek RTL8922AE",
     "kind": "network",
@@ -436,6 +457,29 @@
     ]
   },
   {
+    "id": "p15s-uhd-i915-0.6.8798",
+    "device": "Intel UHD Graphics (Comet Lake)",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "8086:9B41",
+    "driver": "gpu.intel-gen9-comet",
+    "computer": "Lenovo ThinkPad P15s Gen 1",
+    "owner": "own",
+    "way": "direct",
+    "date": "2026-12-29",
+    "version": "0.6.8798",
+    "commit": "4952f96b2e3412800af162dbf5f070c691d0d51d",
+    "results": {
+      "start": "works",
+      "display": "works",
+      "2d": "works"
+    },
+    "notes": "With Intel's open driver i915, which is in the image but switched off, chosen for one start in the Device Manager. The desktop ran on the built-in screen at 1920x1080 for about 7 minutes. By then the card had copied 4096 areas, 8657 MiB, and the log excerpt shows no error of the driver apart from a missing firmware file. Without that file the driver saves less power. The Device Manager wrongly named the driver of the firmware picture. Not tried: 3D, brightness, a second monitor, sleep, long use.",
+    "evidence": [
+      "tests/graphics/i915-trial.md"
+    ]
+  },
+  {
     "id": "d3401-a12f-0.5.7515",
     "device": "Intel 100 Series USB 3.0 controller",
     "kind": "usb",
@@ -538,6 +582,53 @@
     "notes": "PCI discovery found this temperature sensor. Device Manager showed no driver on the physical machine over VNC. No temperature reading was tested (#1966).",
     "evidence": [
       "docs/hardware-lab.md"
+    ]
+  },
+  {
+    "id": "rtx5090-windows-driver-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.11604",
+    "commit": "d12921805c34a611d5f805515af0ec8694de954a",
+    "results": {
+      "start": "works",
+      "3d": "partly"
+    },
+    "notes": "Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. Windows programs drew with Vulkan, OpenGL and Direct3D 11, Linux programs with Vulkan and OpenGL. Every point of the test pictures was right. Three later runs failed: wrong points, a hang of the card, and a start without an answer of the card. The cause is open. Not checked: Direct3D 12, a monitor at the card, long use (#3105).",
+    "evidence": [
+      "docs/windows-drivers.md"
+    ]
+  },
+  {
+    "id": "rtx5090-mxe-metal-20270101",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-01",
+    "version": "0.7.11604",
+    "commit": "2d7537b7b739f884e1a7b93b308e91bb1856a331",
+    "results": {
+      "start": "works",
+      "3d": "works",
+      "compute": "works"
+    },
+    "notes": "MXE Metal on a physical RTX 5090 (subsystem 1458:4199) assigned to a VM. A diagnostic build of the graphics service recorded nvoglv64.dll on the first successful nonempty Vulkan submission for each of three clients. The x86_64 and ARM64 probes each read back four correct pixels and 32 correct compute results. Shotcut played a local clip. The Windows driver failed to stop within 46.8 seconds and the run ended with status 1 (#3105, #2224).",
+    "evidence": [
+      "docs/mxe/README.md",
+      "tests/compat/mxe_graphics_card.py",
+      "tests/mxe/metal.m"
     ]
   }
 ]
