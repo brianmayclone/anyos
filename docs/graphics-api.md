@@ -162,6 +162,12 @@ before. It may still read the public files of driver packages, because the drive
 them again for each such device. It cannot change them. It still reaches the
 graphics driver, so the checks of the `D3DKMT` functions protect the kernel.
 
+A driver may offer ray tracing and then make no device with it, as NVIDIA's 621.47 does on a
+GeForce RTX 5090 (-3, also in a process that is not locked in, cause unknown, #3105). Programs such as Direct3D 12 ask for all that is
+offered and would have no device at all. So the service tries it once when it starts and, if that
+works, once more in the locked worker. After a refusal it does not name the five `VK_KHR`
+extensions for ray tracing to programs. The log has the answers as `a device with ray tracing`.
+
 Programs of Android and macOS, 64-bit Direct3D 11 and libgl bring a renderer for the
 processor along, so they use the service only with such a driver.
 

@@ -222,8 +222,9 @@ outside this test.
 
 ### The driver of a card maker
 
-Status: with NVIDIA's unmodified driver 621.47, Windows programs draw with Vulkan, OpenGL and
-Direct3D 11 on a physical GeForce RTX 5090. Direct3D 12 does not run on the card yet (#3105).
+Status: with NVIDIA's unmodified driver 621.47, Windows programs draw with Vulkan, OpenGL,
+Direct3D 11 and Direct3D 12 on a physical GeForce RTX 5090. Direct3D 12 has no ray tracing there,
+because the driver makes no device with it ([details](../graphics-api.md), #3105).
 
 The official Windows driver of a card brings its own Vulkan driver, which runs in the program.
 It reaches its half in the kernel through the `D3DKMT` functions of `gdi32.dll`. Direct3D
@@ -280,6 +281,11 @@ With `--expect VENDOR:DEVICE` the test fails if another card has drawn. Direct3D
 its card on its own, so that program reads the notes of vkd3d about it. That case, a card
 that DXGI names and vkd3d does not find, has not occurred in a test yet. Godot begins to count
 after three pictures, so its speed is without the translation of the shaders.
+
+If vkd3d gets no device from a card, `device-parts.exe [SECONDS]` of the same folder names what the
+driver refuses. It steps in between vkd3d and the driver, repeats the real request with parts of it
+left out and then asks for a device without the extensions that it found. The search is tested with
+`test_device_search.c` on the host.
 
 On 2027-01-01 the three programs and Godot 4.8 with Vulkan and Direct3D 12 passed on the
 model of a card, with lavapipe as its Vulkan driver. That was the processor, not a card.

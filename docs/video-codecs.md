@@ -516,18 +516,18 @@ positiver Durchlauf auf einem Herstellertreiber steht aus.
 ### Clipprüfung im Windows-Grafikdienst
 
 `tests/graphics/video_decode.py --service --output ZIEL` baut zusätzlich
-eine Diagnosefassung des Grafikdienstes mit drei lokal erzeugten Clips
-und drei Einzelbildern. Diese Fassung darf nie ins Release-Abbild.
+eine Diagnosefassung des Grafikdienstes mit lokal erzeugten Clips
+und Einzelbildern. Diese Fassung darf nie ins Release-Abbild.
 Sie nutzt den ICD-Lader des Dienstes direkt. Venus bleibt unverändert.
 Der reguläre Dienst enthält weder Testdaten noch Videooptionen.
 `MINGW_CC` wählt den Compiler. Optional nennt `ANYOS_VIRGL_SOURCE`
 ein lokales Git-Repository mit dem festgelegten virglrenderer-Tag.
 
 Der Standard-VGA-Gast ruft `graphics-video.exe /video-check` mit einer
-lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft alle sechs Eingaben
+lokalen Vulkan-Funktionstabelle ohne Geräte auf. Er prüft die kleinen Modellbilder und die größeren HEVC-Eingaben
 sowie den Abbruch bei fehlendem AVC-Bild 15 vor der Geräteauswahl.
 Er prüft die Ablehnung unbekannter Profile und relativer Manifestpfade ohne Treiberzugriff.
-Anschließend lädt der Dienst für `avc`, `avcp` und `og10` über ein JSON-Manifest
+Anschließend lädt der Dienst für `avc`, `avcp`, `og10` und `hd8` über ein JSON-Manifest
 eine lokal gebaute Test-DLL. Sie meldet einen CPU-Adapter mit der angeforderten
 Kennung `1234:5678`. Der Test verlangt die Abfrage der Geräteart, die Ablehnung
 und die Freigabe der Instanz. Die DLL bleibt im temporären Gast.
@@ -537,12 +537,45 @@ Nur nach Freigabe im isolierten Test mit vertrauenswürdigem installiertem
 Herstellertreiber je Profil einen eigenen Prozess starten. Die Form ist
 `graphics-video.exe /video og8 VVVV:DDDD ABSOLUTER_JSON_PFAD`,
 für Main10 mit `og10`. Die Einzelbildvarianten `avc`, `hevc` und `main10`
-prüfen jeweils das erste IDR-Bild gegen FFmpeg. Bei Erfolg melden sie
-`matched=17766 decoded=1`. Die Kennungen haben je vier Hexziffern.
+prüfen jeweils das erste IDR-Bild gegen FFmpeg. Die neuen HEVC-Eingaben
+entstehen mit FFmpeg aus `testsrc2`. Die Tabelle gilt nur für `/video`.
+
+| Auswahl | Sichtbare Größe | matched | decoded |
+| --- | --- | ---: | ---: |
+| avc, dxva-avc | 126 × 94 | 17766 | 1 |
+| avcp | 128 × 96 | 350208 | 19 |
+| hevc, main10 | 320 × 192 | 92160 | 1 |
+| og8, og10 | 320 × 192 | 1198080 | 13 |
+| hd8 | 1920 × 1080 | 40435200 | 13 |
+
+Für HEVC nennt das Protokoll vor der Prüfung die angeforderte codierte
+Größe, die minimalen und maximalen Abmessungen sowie Bedarf und Grenzen
+für DPB-Plätze und aktive Referenzen. Bei den HEVC-Clips misst
+`verification_fps` Bilder pro Sekunde für den gesamten seriellen Prüflauf
+einschließlich Geräteauswahl, Einrichtung, Rücklesen und Vergleich.
+Der Wert enthält auch den Abbau der Sitzung. Die Kennungen haben je vier Hexziffern.
 Manifest und aufgelöster DLL-Pfad brauchen einen Windows-Laufwerksbuchstaben
 und einen absoluten Pfad. Der Manifestpfad steht zuletzt ohne Anführungszeichen.
 Ein positives Ergebnis belegt nur den Bildvergleich im Dienstprozess.
+Im Lauf `video-1` auf der RTX 5090 (10DE:2B85) stimmten beide AVC-Einzelbildläufe
+und alle 19 Bilder des AVC-Clips mit FFmpeg überein. Alle vier bisherigen
+HEVC-Proben mit 128 × 96 codierten Pixeln scheiterten vor der Dekodierung
+an der gemeinsamen Größen- und Referenzprüfung. Im Lauf `video-2` meldete
+die Karte für HEVC mindestens 144 × 144 Pixel. Bei 320 × 192 stimmten
+Main und Main10 für je ein Einzelbild mit allen 92 160 Referenzwerten überein.
+Bei `og8`, `og10` und `hd8` meldete die Statusabfrage einen abgelehnten
+Dekodierauftrag. Das betroffene Bild war im Protokoll nicht erkennbar.
+
+Der Dienst protokolliert jetzt jede HEVC-Statusabfrage in Dekodierreihenfolge.
+`frame` beginnt bei 1. `before` und `after` enthalten Paare aus DPB-Platz
+und POC. `setup=-1` bedeutet, dass der Rekonstruktionsplatz nicht als
+Referenz erhalten bleibt. `vk_result` ist der Rückgabewert der Abfrage.
+Nur bei Erfolg enthält `status` den vorzeichenbehafteten Dekodierstatus.
+
 Für Venus, Direct3D Video, Surf und Videoplayer steht der Nachweis aus.
+Bei abgelehnter GPU-Sitzung behält `libvideo` den bereits geöffneten
+Softwaredecoder ohne Fehlermeldung. Das Diagnoseprogramm meldet die
+Ablehnung ausdrücklich, damit ein Rückfall keinen Hardwareerfolg vortäuscht.
 
 ### Einzelbildprüfung für AVC High, HEVC Main und Main10
 
@@ -610,6 +643,62 @@ langen Slice-Einträgen benötigt einen eigenen Pfad. Der Diagnosedienst
 vergleicht unter `/video-check` die Bitströme und die zehn Byte je Eintrag
 für alle drei Schlüsselbilder mit den auf dem Host erzeugten Referenzen.
 
+In Gegenrichtung übernimmt `Packet::from_dxva` vollständig beschriebene,
+zusammenhängende Slices mit kurzen Einträgen. Die letzte Längenangabe
+schließt die DXVA-Füllbytes ein. Der Import erhält sie, erweitert jeden
+Startcode auf vier Byte und richtet den Puffer für Vulkan Video aus.
+`/video-check` vergleicht die Offsets und Nutzdaten aus den drei
+Host-Referenzen mit dem direkten MP4-Pfad.
+
+Für die Arbeit an DXVK baut `tests/graphics/video_dxvk.py --base BASIS
+--output ZIEL` eine eigene 64-Bit-DLL. Sie verwendet die vier lokal
+gespeicherten Quellarchive aus `build-d3d11.sh` mit denselben Prüfsummen
+und zusätzlich `dxvk-video.patch` sowie `dxvk-video-submit.patch`.
+Nur der private Testgast erhält diese
+DLL. Das reguläre Systemabbild bleibt unverändert.
+
+Der erste Test prüft `CreateVideoDecoderOutputView` für H.264 VLD ohne
+Film Grain auf einer NV12-Textur. Er wählt die zweite Ebene, prüft die
+COM-Identität und gibt die ursprünglichen Referenzen vor der Abfrage
+der Textur frei. Eine ungültige Ebene oder ein abweichendes Profil
+muss die Ausgabe auf null setzen. Die Profilzahl bleibt null. Der
+Testmarker `VIDEO DXVK output view PASS decoded=0` betrifft die
+Verwaltung der Ausgabeansicht, eine Bilddekodierung steht noch aus.
+
+Der zweite Test fordert in der privaten DLL ausdrücklich die unverschlüsselte
+AVC-Konfiguration mit kurzen Slice-Einträgen an. Für vier Bilder verwendet
+er denselben Decoder und übergibt die Puffer über `ID3D11VideoContext`.
+Jeder Puffer muss genau einmal angefordert und vor der Übergabe
+freigegeben werden. Ein doppelter Puffertyp scheitert vor dem Rust-Aufruf.
+Eine veränderte Matrix lehnt der Importer ab. Das gültige Bild muss vor
+und nach den beiden Fehlern den Importer erfolgreich durchlaufen.
+
+Die private DLL verknüpft `libvideo_gpu` für die Prüfung der Eingabedaten.
+Als Untergrenze für den AVC-Level dienen die Makroblockzahl, der
+Referenzbedarf und das DXVA-Flag `MinLumaBipredSize8x8`. Damit lässt sich
+die Bitrate des Films nicht bestimmen. Nach erfolgreicher Prüfung liefert
+`SubmitDecoderBuffers` weiterhin `E_NOTIMPL`, weil der Dienstauftrag fehlt.
+Die Ausgabeansicht bleibt unverändert. `DecoderEndFrame` gibt die Puffer
+und die Ansicht auch nach einem abgelehnten Auftrag frei.
+
+DXVK 2.7.1 und [3.2.1](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d11/d3d11_device.cpp)
+melden null Decoderprofile. Auch die
+[Pufferübergabe](https://github.com/doitsujin/dxvk/blob/v3.2.1/src/d3d11/d3d11_video.cpp)
+liefert dort `E_NOTIMPL`. Der Paketvergleich läuft im Diagnosedienst.
+Der Diagnoseaufruf `/video dxva-avc` übernimmt vier DXVA-Puffer für ein
+progressives AVC-High-IDR. Er prüft die flache Matrix, die Bildparameter
+und alle Slice-Köpfe. Der Level stammt aus dem FFmpeg-Headerprotokoll,
+die sichtbare Größe aus der Testbeschreibung. DXVA allein liefert diese
+Angaben nicht vollständig. Die Sitzung verwendet SPS 0 und die PPS-Nummer
+aus dem ersten Slice. Nur ein übereinstimmendes Bild mit POC und
+Bildnummer null erreicht die Geräteauswahl. Der Upload verwendet den
+geprüften Annex-B-Puffer mit der vom Gerät gemeldeten Ausrichtung.
+
+Der VGA-Gast prüft die Ablehnung eines CPU-Adapters. Für eine Dekodierung
+aus DXVK fehlen noch der Dienstaufruf aus den D3D11-Schnittstellen und
+die Rückgabe an die D3D11-Textur. Der Kartenbeleg für `avc` gilt nicht
+für `dxva-avc`.
+
 Das Modell prüft auch den Aufruf von `SubmitDecoderBuffers` für ein Bild.
 Es übergibt synthetische Bildparameter, optional eine Quantisierungsmatrix,
 Slice-Steuerdaten und einen Bitstrom. Nach jedem erfolgreichen
@@ -663,6 +752,14 @@ eine unvollständige Aufzählung oder ein Lesefehler führen zum Abbruch.
 Das WXE-Modell prüft die Auswahl und die Freigabe der Adapter. Der Test verlangt kurze
 Slice-Einträge und prüft ein einzelnes IDR ohne frühere Referenzbilder.
 Dieser Dienst gehört in kein Release-Abbild.
+
+Bei Fehlern meldet die D3D11-Diagnose den betroffenen Aufruf und dessen
+HRESULT in Hexadezimaldarstellung. Bei der Konfigurationssuche erscheint
+der letzte Treiberfehler erst, wenn kein Decoder erstellt werden konnte.
+Für Pufferfehler nennt sie den Puffertyp und die benötigte Bytezahl.
+Nach erfolgreichem `GetDecoderBuffer` gibt sie auch die verfügbare Größe
+an. Auch wenn anschließend `ReleaseDecoderBuffer` und `DecoderEndFrame`
+scheitern, bleiben alle drei Fehler im Protokoll. Die Bildzählung beginnt bei null.
 
 Der separate Aufruf `graphics-video.exe /video-d3d11 avcp 10de:2b85`
 prüft ein IDR und 18 P-Bilder. Alle 76 Puffer werden vor der Adapterwahl

@@ -2,6 +2,8 @@
 
 **Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
 
+**Forger for Windows (#3105)** · The [desktop probe](../tests/drivers/nt/test_forger_show.py) checks each turn for a named OpenGL renderer, median FPS, longest frame and clean proof exit. A replay of 13 software reports (1 FPS median, 657 ms maximum) passed only as a model run. Physical GPU operation remains unverified.
+
 **Drive for desktop setup ([#3019](https://github.com/brianmayclone/anyos/issues/3019))** · In an offline 1024×768 guest (base 5647ae911d), the Windows x64 135.0.1.0 setup title now appears above the first shortcut option. The **Install** and **Close** captions are readable before and after pointer movement. The check stopped at the initial dialog. Installation, drivers and sign-in were not tested.
 
 **anyOS Studio ([#2795](https://github.com/brianmayclone/anyos/issues/2795))** · On a fresh
