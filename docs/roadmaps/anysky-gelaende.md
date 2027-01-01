@@ -1,6 +1,7 @@
 # anySky: Hügel, Flüsse und Erdmaschinen
 
 Stand: 2026-12-31. Entschieden: weiche Hügel, alle sechs Nummern. **Fertig: 1 bis 6**, auf dem Host geprüft. Ergänzt [anysky.md](anysky.md).
+Der nächste Ausbau mit neuem Land, Quellen und Müllabfuhr ist in [anysky-landgewinnung.md](anysky-landgewinnung.md) geplant.
 Spielwerte sind Startwerte. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel

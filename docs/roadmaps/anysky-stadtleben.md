@@ -50,7 +50,7 @@ und erlaubt zwei verschiedene Vorhaben gleichzeitig. Weitere Büros vervielfache
 | --- | --- | --- |
 | Einwohnermeldeamt | Zeigt Kinder, Schulbedarf und freie Plätze je Viertel | Schulamt organisiert eine zweite Schicht mit vier zusätzlichen Plätzen an einer Schule |
 | Versorgungsamt | Meldet Engpässe pro Depot | Wärmestube halbiert den winterlichen Mehrbedarf im gewählten Depotgebiet |
-| Bauhof | Zeigt unversorgte Wohnhäuser auf der Karte | Baut mit Werkzeug einen mobilen Spielplatz für eine Gasse auf |
+| Bauhof | Zeigt unversorgte Wohnhäuser auf der Karte. Straßenkehrer räumen [Müllhaufen](anysky-landgewinnung.md#müll-und-verwaltung) | Baut mit Werkzeug einen mobilen Spielplatz für eine Gasse auf |
 | Gesundheitsamt | Zeigt Erkrankungen, Wartezeiten und freie Behandlungsplätze | Finanziert eine mobile Sprechstunde mit zwei zusätzlichen Plätzen in einem Depotgebiet |
 | Sicherheitsamt | Zeigt Vorfälle, unbeleuchtete Depots und die nächste Streife | Bezahlt eine zusätzliche Nachtstreife für ein Depotgebiet |
 | Stadtkasse | Zeigt laufende Kosten und den Saldo der letzten Saison | Bezahlt das gewählte Vorhaben aus dem vorhandenen Spielgeld |
