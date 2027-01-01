@@ -83,13 +83,59 @@ def words(args):
         shot("unsaved")
 
 
+def files(args):
+    """A picture on the slide, the PDF file as anyPage shows it, and the print dialog."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("files-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        guest.enter(f"cp {args.picture} /Users/root/Desktop/picture{Path(args.picture).suffix}")
+        time.sleep(1)
+        begin(guest)
+        time.sleep(5)
+        guest.key("esc")
+        mouse.drag(402, 117)
+        time.sleep(2)
+        mouse.drag(450, 241)
+        shot("choose")
+        guest.key("ret")
+        shot("picture", 3)
+        guest.key("ctrl-p")
+        shot("print", 4)
+        guest.key("esc")
+        time.sleep(1)
+        mouse.drag(160, 12)
+        time.sleep(.5)
+        mouse.drag(200, 157)
+        shot("export", 2)
+        guest.key("ret")
+        time.sleep(3)
+        guest.open_terminal()
+        guest.enter("ls -l /Users/root/Desktop")
+        shot("list", 2)
+        guest.enter("open /Users/root/Desktop/Untitled.pdf")
+        try:
+            guest.wait(rb"\[permdialog\] entering event loop", 8)
+            guest.allow()
+        except TimeoutError:
+            pass
+        shot("pdf", 6)
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
     parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
     parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
     parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
+    parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
+    parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
+    if args.files:
+        return files(args)
     if args.large:
         return large(args)
     if args.words:
