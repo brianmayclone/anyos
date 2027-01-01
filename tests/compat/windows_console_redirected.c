@@ -22,6 +22,7 @@ API(int) GetExitCodeProcess(H, U *);
 API(int) GetConsoleMode(H, U *);
 API(int) SetConsoleMode(H, U);
 API(int) GetConsoleScreenBufferInfo(H, void *);
+API(int) GetNumberOfConsoleInputEvents(H, U *);
 API(int) WriteConsoleW(H, const W *, U, U *, void *);
 API(__declspec(noreturn) void) ExitProcess(U);
 #define CHECK(x) if (!(x)) ExitProcess(__LINE__)
@@ -43,6 +44,9 @@ static void child(void) {
     CHECK(GetConsoleMode(in, &mode) && mode == 0x1f7);
     CHECK(GetConsoleScreenBufferInfo(con, screen) && screen[0] > 0 && screen[1] > 0);
     CHECK(!GetConsoleScreenBufferInfo(in, screen) && GetLastError() == 6);
+    // Keys come from the standard input only, which is no console here. A
+    // program that heard otherwise would wait for them without an end.
+    CHECK(!GetNumberOfConsoleInputEvents(in, &n) && GetLastError() == 6);
     // This text belongs to the console and must not get into the pipe.
     CHECK(WriteConsoleW(con, L"c\r\n", 3, &n, 0) && n == 3);
     CHECK(WriteFile(out, "pipe", 4, &n, 0) && n == 4);

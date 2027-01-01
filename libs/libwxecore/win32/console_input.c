@@ -5,12 +5,12 @@
 #include "console.h"
 typedef uint8_t u8;
 #ifdef _M_IX86
-#define IS_INPUT(h) (!(h))
+#define IS_FIRST(h) (!(h))
 #define INPUT_FILE 0
 static u32 WxeConsoleKeys(u32 on) { return wxe_call(0x219, on, 0, 0, 0); }
 static u32 WxeConsoleBytes(uintptr_t h, u32 *count) { return wxe_call(0x216, (u32)h, U(count), 0, 0); }
 #else
-#define IS_INPUT(h) ((h) == STANDARD_INPUT)
+#define IS_FIRST(h) ((h) == STANDARD_INPUT)
 #define INPUT_FILE STANDARD_INPUT
 DISPATCH_IMPORT u32 WxeConsoleKeys(u32 on);
 DISPATCH_IMPORT u32 WxeConsoleBytes(uintptr_t, u32 *count);
@@ -28,6 +28,7 @@ u32 __stdcall MapVirtualKeyW(u32, u32);
 DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 DISPATCH_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 
 static Input queue[LIMIT];
 static u32 first, used, busy, started;
@@ -116,7 +117,14 @@ static void collect(void) {
 
 int wxe_console_input(uintptr_t handle) {
     u32 count;
-    return IS_INPUT(handle) && WxeConsoleBytes(STANDARD_INPUT, &count);
+    if (IS_FIRST(handle)) return WxeConsoleBytes(STANDARD_INPUT, &count) != 0;
+    // Copies are descriptors. Other objects have larger numbers. The keys come
+    // from the standard input, so that has to be the console as well.
+    if (handle <= 2 || handle >= 0x10000) return 0;
+    const u32 error = GetLastError();
+    if (WxeConsoleBytes(STANDARD_INPUT, &count) && WxeConsoleBytes(handle, &count)) return 1;
+    SetLastError(error); // a wait for another object may still succeed
+    return 0;
 }
 #ifdef _M_IX86
 // A scan code or the rest of a UTF-8 character belongs to the CRT, not

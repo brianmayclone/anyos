@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel32=(CreateFileW:28 WriteFile:20 ReadFile:20 CloseHandle:4 CreatePipe:16 SetHandleInformation:12 GetStdHandle:4 GetFileType:4 GetLastError:0
     GetModuleFileNameW:12 GetCommandLineW:0 CreateProcessW:40 WaitForSingleObject:8 GetExitCodeProcess:8 GetConsoleMode:8 SetConsoleMode:8
-    GetConsoleScreenBufferInfo:8 WriteConsoleW:20 ExitProcess:4)
+    GetConsoleScreenBufferInfo:8 GetNumberOfConsoleInputEvents:8 WriteConsoleW:20 ExitProcess:4)
 build() {
     local triple=$1 machine=$2 link=$3 entry=$4 out=$5 dll item
     for dll in kernel32; do
