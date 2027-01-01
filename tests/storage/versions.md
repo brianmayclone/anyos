@@ -1,0 +1,58 @@
+# File version probes (#3203)
+
+Run the synthetic checks without a guest from the repository root.
+
+    python3 -m unittest discover -s tests/storage -p 'test_version*.py'
+
+These fixtures test the checkers. They do not measure performance or show that
+a kernel implements versioning.
+
+## Power loss
+
+Use an isolated save by rename over a regular file, a dedicated target folder,
+no hard links, and an initially empty version store. Start recording with the
+old bytes already synced. Reuse the QEMU blklogwrites setup from
+`tests/compat/linux_power_cut.py`. Supply the **partition** as it was before
+the run and its byte offset in the whole-disk log. For a small whole-file
+version run both ordered replay and the additional cache check.
+
+    python3 tests/storage/version_cuts.py partition.img writes.log /Users/root/cuts/a.txt old new --start "$OFFSET" --require-version --reorder
+
+The first bad sector stops the check. First inspect the raw volume, before
+any mount or repair. The cache check adds each pending sector individually
+to the durable state. It cannot cover arbitrary subsets. The ownership scan
+covers the target, its siblings, ancestor directories and version store.
+Run a separate filesystem check for unrelated trees. In-place multi-sector
+writes and truncate followed by write do not form one atomic rename.
+Deltas and recovery of open deltas need separate checks.
+
+## Space pressure
+
+Use a disposable, quiet test volume, never the active system disk. Read the
+allocation bitmap independently at each synchronized checkpoint. See
+`version_space.py` for operations and `test_version_space.py` for report fields.
+The report checker consumes measurements, it does not fill the disk itself.
+
+    python3 tests/storage/version_space.py report.json
+
+## Throughput
+
+Use a pinned common base and a flat kernel for each revision. With a shared
+base put its common-base/python directory on PYTHONPATH. Run one sample per
+fresh output directory, one VM at a time. Save the first probe and provide
+it via `--probe` on all subsequent runs.
+
+    python3 tests/storage/version_speed.py measure --base "$BASE" --kernel "$BEFORE" --role before --output build/b1
+    python3 tests/storage/version_speed.py measure --base "$BASE" --kernel "$AFTER" --role after --output build/a1 --probe build/b1/versionspeed
+
+Repeat in alternating order. Keep load and guest configuration constant.
+Record independent proof that the candidate has versions enabled and saved
+the first generation. A role label alone is insufficient. The guest times
+64 MiB sequentially and 1024 files of 4096 bytes, both initial creation and
+a second generation via truncation. Times include close and final sync.
+Readback is outside the timing and repeated after a cold boot.
+
+    python3 tests/storage/version_speed.py compare build/{b1,a1,a2,b2,b3,a3}/sample.json
+
+For each workload the median paired throughput must be at least 97% of
+baseline. These tests are separate from stress under competing writers.
