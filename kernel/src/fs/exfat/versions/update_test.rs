@@ -132,3 +132,62 @@ fn an_update_can_be_repeated_after_a_loss_of_power() {
     println!("{count} interrupted updates");
     assert!(count > 500);
 }
+
+/// Files without clusters, and files with several names
+#[test]
+fn empty_and_linked_files_can_be_repeated_as_well() {
+    let (mut count, mut both) = (0, 0);
+    for seed in 1..20u64 {
+        for linked in [false, true] {
+            let (id, mut fs) = new_volume(1500, seed);
+            let root = fs.root_cluster;
+            for filler in 0..seed { fs.create_file(root, &format!("filler{filler}")).unwrap(); }
+            if linked {
+                create(&mut fs, root, "a", &content(1, 0), 0);
+                fs.move_to_store(root, "a").unwrap();
+                fs.add_name(root, "a", root, "second").unwrap();
+            } else {
+                fs.create_file(root, "a").unwrap();
+            }
+            settle(&mut fs);
+            disk(id).as_mut().unwrap().cut_every = 1;
+            assert!(fs.keep_file(root, "a", GROUP, 0).unwrap());
+            assert!(!fs.keep_file(root, "a", GROUP, 0).unwrap());
+            drop(fs);
+            let cuts = std::mem::take(&mut disk(id).as_mut().unwrap().cuts);
+            host_disk::detach(id);
+            for (at, (_, image)) in cuts.into_iter().enumerate() {
+                for back in [false, true] {
+                    let context = format!("seed {seed}, linked {linked}, cut {at}, back {back}");
+                    let id = host_disk::attach(image.clone(), at as u64 + 1);
+                    let mut fs = mount(id);
+                    let there = |fs: &ExFatFs| fs.update_folder(GROUP).unwrap().is_some_and(|(folder, _)| fs.place(folder, "00000000").is_ok());
+                    both += usize::from(there(&fs) && fs.place(root, "a").is_ok());
+                    if back {
+                        match fs.put_back(root, "a", GROUP, 0) {
+                            Ok(()) | Err(FsError::NotFound) => {}
+                            Err(e) => panic!("{context}: {e:?}"),
+                        }
+                    } else {
+                        fs.keep_file(root, "a", GROUP, 0).unwrap_or_else(|e| panic!("{context}: {e:?}"));
+                    }
+                    assert_eq!((there(&fs), fs.place(root, "a").is_ok()), (!back, back), "{context}");
+                    if !back {
+                        // Another file is still refused.
+                        create(&mut fs, root, "a", &content(2, 0), 0);
+                        assert!(matches!(fs.keep_file(root, "a", GROUP, 0), Err(FsError::AlreadyExists)), "{context}");
+                    }
+                    settle(&mut fs);
+                    if linked {
+                        let Err(FsError::HardLink(object)) = fs.lookup_in_dir(root, "second") else { panic!("{context}") };
+                        let object = fs.object(object).unwrap();
+                        assert_eq!(which(&read(&fs, object.first_cluster, object.data_length)).unwrap(), (1, 0), "{context}");
+                    }
+                    host_disk::detach(id);
+                    count += 1;
+                }
+            }
+        }
+    }
+    assert!(count > 200 && both > 20, "{count} {both}");
+}

@@ -30,8 +30,10 @@ pub(crate) fn keep(path: &str, group: u32, index: u32, back: bool) -> Result<(),
     #[cfg(target_arch = "x86_64")]
     let _leaving = back.then(|| shm::content_leaves(path));
     let relative = path.strip_prefix(mount.as_str()).unwrap_or(path);
-    driver.keep_for_update(relative, group, index, back)?;
-    retarget_open_exfat_paths_after_rename(from, to);
+    // Files that are open have the new name already if it was done before.
+    if driver.keep_for_update(relative, group, index, back)? {
+        retarget_open_exfat_paths_after_rename(from, to);
+    }
     Ok(())
 }
 
