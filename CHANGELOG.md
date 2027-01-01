@@ -74,6 +74,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Android
 
+- Android setup uses a faster XZ decoder when unpacking the system files. (#3159)
 - Text that an Android app brings itself also shows a picture that it only uses as a background (#2901).
 
 ### Graphics

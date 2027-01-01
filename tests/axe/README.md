@@ -1007,3 +1007,34 @@ enter `sample`, press **Start**, wait for the counter to advance, press
 showed 00:00:05. In Lexica, **New Game** opened a 4 × 4 board. The
 countdown advanced from 2:54 to 2:52 and the word count stayed at 0/276.
 The test did not submit a word or verify scoring.
+
+## Android archive decoding (#3159)
+
+Run the host checks with Rust and the `xz` command on PATH. The optional
+last check needs the original Android archives from an x86-64 build.
+
+```sh
+rustc --edition 2021 -O --test tests/axe/xz.rs -o build/axe-xz
+build/axe-xz
+AXE_ARCHIVES=build/sysroot/System/share/axe build/axe-xz --ignored --nocapture android_parts
+```
+
+The last check streams each archive with AXE's 16 MiB dictionary limit,
+reads through the end of the stream and compares every byte with `xz -dc`.
+The timer includes copying the decoded bytes. It excludes reading the
+archive, running the reference decoder and comparing the results.
+
+In a fresh guest, record `AXE_UNPACKED` separately. It includes the
+parallel workers, package checks and filesystem writes. After that marker,
+use [axe_start.py](../compat/axe_start.py) with the serial receive times
+of a single Orbit launch. Verify motion, a hit and a clean exit with
+[axe_guest.py](../compat/axe_guest.py). The time to the first app window
+excludes preparing the environment.
+
+For #3159, an optimized host binary read all 23 compressed parts into
+memory before timing. Each pass consumed the stream in 1 MiB chunks
+without copying them to a second buffer. The original and revised decoders
+each returned 704,593,920 bytes per pass. The run order was old/new,
+new/old, old/new. The original took 10,509, 10,646 and 10,310 ms.
+The revision took 8,296, 8,256 and 8,279 ms. The median fell by 21%.
+These are decoder timings. They exclude the work of installing the files.
