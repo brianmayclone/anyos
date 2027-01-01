@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
-from firefox_address import ADDRESS, Keyboard, verify, verify_overlap
+from firefox_address import ADDRESS, Keyboard, verify, verify_load, verify_overlap
 
 
 class FirefoxAddress(TestCase):
@@ -91,3 +91,30 @@ class CopyOverlap(TestCase):
         del windows["weighted"]
         with self.assertRaises(RuntimeError):
             verify_overlap(log, windows, b"123")
+
+    @patch("firefox_address.COPY_COUNT", 4)
+    def test_load_between_streams(self):
+        def event(program, tid):
+            return (self.start.replace(b"cp", program) + self.end).replace(b"42", tid)
+
+        def cycle(cp, sleep):
+            return event(b"cp", cp) + event(b"sleep", sleep)
+
+        gap = cycle(b"45", b"46")
+        first = cycle(b"41", b"47")
+        second = cycle(b"42", b"43")
+        last = cycle(b"44", b"48")
+        log = first + gap + second + last
+        middle = len(first + gap)
+        windows = {"fixed": (0, len(first)), "weighted": (middle, middle + len(second)),
+                   "frames": (middle + len(second), len(log))}
+        self.assertEqual(verify_load(log, windows, b"123"),
+                         {"fixed": 1, "weighted": 1, "frames": 1})
+        for bad in (gap.replace(b"code=0", b"code=1", 1), gap.replace(b"45", b"46"),
+                    gap.replace(b"cp", b"sh"), gap.replace(b"parent=123", b"parent=321"),
+                    gap.replace(b"T45", b"T49"), gap.replace(b"sleep", b"other")):
+            with self.subTest(bad=bad):
+                changed = log.replace(gap, bad)
+                verify_overlap(changed, windows, b"123")
+                with self.assertRaises(RuntimeError):
+                    verify_load(changed, windows, b"123")

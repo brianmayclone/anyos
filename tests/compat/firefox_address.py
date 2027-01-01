@@ -7,7 +7,7 @@ boot installs Debian Firefox from the network. The second runs offline.
 Review the startup, address and saved frames for focus. Prefix images
 sample the display after HMP dispatch, before all keys necessarily render.
 Each JSON event records key, host monotonic start and HMP duration in ns.
-With --copy-load, also require a complete native cp during each key stream.
+With --copy-load, check all 150 copies and at least one per key stream.
 This is a bounded I/O control for the Finder and Store workload.
 """
 import json
@@ -28,6 +28,28 @@ CASES = ("fixed", "weighted", "frames")
 SOURCE = "/System/bin/address-input.bin"
 TARGET = "/Users/brian/Documents/address-copy.bin"
 SCRIPT = "/System/bin/address-load.sh"
+COPY_COUNT = 150
+
+
+def verify_load(log, windows, parent):
+    """Check the whole serial copy/sleep workload, including gaps between inputs."""
+    children = list(re.finditer(rb"lxe exit: tid=(\d+) parent=" + parent + rb" code=(-?\d+) ", log))
+    check(len(children) == COPY_COUNT * 2, "incomplete or unexpected copy script children")
+    starts = {}
+    for match in re.finditer(rb"spawn: '/System/bin/(cp|sleep)' -> T(\d+) ", log):
+        starts.setdefault(match[2], []).append((match[1], match.end()))
+    previous = 0
+    seen = set()
+    for i, child in enumerate(children):
+        tid, status = child.groups()
+        expected = b"sleep" if i % 2 else b"cp"
+        check(status == b"0" and tid not in seen and len(starts.get(tid, [])) == 1,
+              f"failed or ambiguous child at step {i + 1}")
+        seen.add(tid)
+        program, offset = starts[tid][0]
+        check(program == expected and previous < offset <= child.start(), f"unexpected launch at step {i + 1}")
+        previous = child.end()
+    return verify_overlap(log, windows, parent)
 
 
 def verify_overlap(log, windows, parent):
@@ -131,7 +153,7 @@ def exercise(guest, mouse, copy_load):
         check(re.findall(done, log) == [b"0"], "copy script failed")
         guest.log.with_name("copy-windows.json").write_text(json.dumps(
             {"parent": int(parent), "windows": windows}))
-        print("Copies during typing", verify_overlap(log, windows, parent))
+        print("Copies during typing", verify_load(log, windows, parent))
     guest.open_terminal()
     guest.command("sync", expected_status=0)
 
@@ -151,7 +173,7 @@ def install(args, disk):
         source.write_bytes(bytes(range(256)) * 4096)
         script = args.output / "load.sh"
         script.write_text((f"/System/bin/cp {SOURCE} {TARGET} || exit 1\n"
-                           "/System/bin/sleep 0.5\n") * 150)
+                           "/System/bin/sleep 0.5\n") * COPY_COUNT)
         files = [(source, SOURCE), (script, SCRIPT)]
     overlay(base, disk, files)
     with boot(args, disk, install=True, cpus=3) as guest:
