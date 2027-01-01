@@ -427,7 +427,7 @@ and anyOS goes back to its standard display.
 - The kernel gives the compositor a picture in memory, stops its own driver of
   the card and starts the new one. The desktop keeps its size if the driver
   offers it, and its windows in any case.
-- If no picture comes within six seconds, or the driver stops or hangs later,
+- If no picture comes within 30 seconds, six in a virtual machine, or the driver stops or hangs later,
   the driver of anyOS gets the card back and the desktop moves again. A message
   says so. If that driver shows nothing either, the screen stays dark and
   anyOS goes on: the power button shuts it down as usual. The computer never

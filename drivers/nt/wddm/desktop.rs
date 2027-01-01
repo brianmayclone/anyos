@@ -322,7 +322,10 @@ pub(in crate::drivers::nt) fn begin_again() {
 /// Wait for the first picture. True if it came.
 pub(in crate::drivers::nt) fn wait(p: &PciDevice) -> bool {
     let mut gone = 0;
-    let most = if from_firmware() { FIRST_MS } else { PATIENCE_MS };
+    // NVIDIA's driver needs 15 to 17 seconds until its card is started. Cards of virtual
+    // machines are there at once.
+    let real = matches!(p.vendor_id, 0x10de | 0x1002 | 0x8086);
+    let most = if real || from_firmware() { FIRST_MS } else { PATIENCE_MS };
     for _ in 0..most / 20 {
         // For a moment a new thread has its work but is not in the list yet.
         gone = if super::super::serves(p) { 0 } else { gone + 1 };
