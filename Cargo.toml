@@ -93,6 +93,8 @@ exclude = [
   "bin/aslfsd",
   "bin/aslnetd",
   "bin/aslobsd",
+  "bin/anyrc",
+  "bin/acargo",
   # Legacy per-program build output directories; the real daemons live under system/.
   "bin/crond",
   "bin/ftpd",

@@ -114,8 +114,11 @@ fn retire_link(path: &str, program: &str) -> Result<bool> {
         return Ok(false);
     }
     let folder = path.rfind('/').map_or("", |end| &path[..=end]);
-    if stat(&alloc::format!("{}{}", folder, program))?.is_some() {
-        return Ok(false);
+    match stat(&alloc::format!("{}{}", folder, program)) {
+        Ok(None) => {}
+        // A link under the name of our program is somebody's own, too.
+        Ok(Some(_)) | Err("unsupported") => return Ok(false),
+        Err(error) => return Err(error),
     }
     if fs::unlink(path) != 0 {
         return Err("storage");

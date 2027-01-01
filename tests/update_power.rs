@@ -532,3 +532,12 @@ fn files_of_earlier_releases_are_looked_for_once() {
     change(|disk| disk.insert("/System/sbin/old".into(), Some(b"second".to_vec())));
     assert_eq!(cut(0, retired::remove), Some(Ok(())));
 }
+
+#[test]
+fn a_link_in_place_of_an_earlier_program_stays() {
+    let (_, mut after) = with_earlier_files();
+    after.insert("/System/bin/ccargo".into(), Some([LINK, b"ls"].concat()));
+    STATE.with(|s| s.borrow_mut().disk = after.clone());
+    retired::remove().unwrap();
+    assert_eq!(without_mark(), after);
+}
