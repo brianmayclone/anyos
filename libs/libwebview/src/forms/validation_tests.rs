@@ -141,3 +141,60 @@ fn number_steps_start_at_the_default_value_without_min() {
     assert_eq!(view.js_console(), ["3"]);
     assert!(!view.dispatch_submit_for_node(button));
 }
+
+#[test]
+fn nested_requests_cannot_skip_the_active_submission() {
+    for native in [true, false] {
+        let mut view = page();
+        view.execute_js(&[alloc::format!(r#"{SETUP}
+            var other = document.createElement('button');
+            other.setAttribute('formnovalidate', '');
+            f.appendChild(other);
+            var count = 0;
+            function again() {{ if (++count < 3) f.requestSubmit(other); }}
+            i.addEventListener('invalid', again);
+            f.addEventListener('submit', again);
+        "#)]);
+        let button = view.find_node_by_id("b").unwrap();
+        for valid in [false, true] {
+            if valid {
+                view.execute_js(&["i.value='ready'; count=0".into()]);
+            }
+            if native {
+                assert_eq!(view.dispatch_submit_for_node(button), valid);
+                assert!(view.drain_form_submits().is_empty());
+            } else {
+                view.execute_js(&["f.requestSubmit(b)".into()]);
+                assert_eq!(view.drain_form_submits().len(), usize::from(valid));
+            }
+        }
+        assert_eq!(view.js_console(), ["invalid true false", "submit true"]);
+    }
+}
+
+#[test]
+fn ignore_pattern_for_numbers_and_minlength_for_initial_textareas() {
+    let mut view = WebView::new(500, 300);
+    view.set_html("<form><input type=number value=7 pattern='[0-9]{2}'><textarea minlength=10>x</textarea><button id=b>Go</button></form>");
+    let button = view.find_node_by_id("b").unwrap();
+    assert!(view.dispatch_submit_for_node(button));
+    view.set_html("<form><input type=text value=7 pattern='[0-9]{2}'><button id=b>Go</button></form>");
+    let button = view.find_node_by_id("b").unwrap();
+    assert!(!view.dispatch_submit_for_node(button));
+}
+
+#[test]
+fn length_limits_apply_to_user_edits_only() {
+    let mut view = WebView::new(500, 300);
+    view.set_html("<form><input id=i minlength=3 maxlength=5><button id=b>Go</button></form>");
+    let button = view.find_node_by_id("b").unwrap();
+    let field = view.find_node_by_id("i").unwrap();
+    for value in ["x", "abcdef"] {
+        view.execute_js(&[alloc::format!("var i=document.getElementById('i'); i.value='{value}'; i.dispatchEvent(new Event('input'))")]);
+        assert!(view.dispatch_submit_for_node(button));
+        view.dispatch_dom_event_and_apply(field, "input", &crate::js::EventData::Input {
+            data: None, input_type: "insertText".into(), is_composing: false,
+        });
+        assert!(!view.dispatch_submit_for_node(button));
+    }
+}

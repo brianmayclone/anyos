@@ -76,6 +76,26 @@ pub(super) fn valid_submitter(vm: &mut Vm, form: i64, id: i64) -> bool {
     true
 }
 
+/// HTML's "firing submission events" covers validation (including invalid
+/// listeners) and submit. Direct submit() does not fire either event.
+pub(in crate::js) struct Submission(JsValue);
+
+impl Submission {
+    pub(in crate::js) fn begin(form: &JsValue) -> Option<Self> {
+        if form.get_property("\0submitting").to_boolean() {
+            return None;
+        }
+        form.set_hidden_property("\0submitting".into(), JsValue::Bool(true));
+        Some(Self(form.clone()))
+    }
+}
+
+impl Drop for Submission {
+    fn drop(&mut self) {
+        self.0.set_hidden_property("\0submitting".into(), JsValue::Bool(false));
+    }
+}
+
 /// Interactive submissions use the same live controls and custom messages
 /// as reportValidity, even when a page replaces the public method.
 pub(in crate::js) fn validate(vm: &mut Vm, form: &JsValue, submitter: Option<i64>) -> bool {

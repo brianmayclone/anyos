@@ -278,6 +278,9 @@ pub(in crate::js) fn reflected_set(vm: &mut Vm, args: &[JsValue], mut name: Stri
         return el_replace_children(vm, &children);
     }
     let nid = this_node_id(vm);
+    if name == "value" {
+        vm.current_this.delete_property("\0userEdited");
+    }
     if name == "value" && has_own_value(vm, nid) {
         let default = crate::js::live_attribute(vm, nid, "value");
         let text = value.to_js_string();

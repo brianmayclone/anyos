@@ -37,7 +37,7 @@
   // Validation (HTML 4.10.20).
   class ValidityState {}
   w.ValidityState && Object.defineProperty(w, 'ValidityState', { value: ValidityState, writable: true, configurable: true, enumerable: false });
-  var messages = new WeakMap(), dirty = new WeakMap();
+  var messages = new WeakMap();
   function barred(node) {
     var type = node.type;
     var readOnly = node.readOnly && (node.localName === 'textarea' ||
@@ -47,7 +47,8 @@
   }
   function state(node) {
     var v = new ValidityState(), value = node.value === undefined || node.value === null ? '' : String(node.value), type = node.type, input = node.localName === 'input';
-    var pattern = input && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
+    var text = input && /^(text|search|url|tel|email|password)$/.test(type);
+    var pattern = text && node.getAttribute('pattern'), min = node.getAttribute('min'), max = node.getAttribute('max'), number = type === 'number' || type === 'range';
     v.valueMissing = false;
     if (node.hasAttribute('required')) {
       if (type === 'checkbox') v.valueMissing = !node.checked;
@@ -68,7 +69,9 @@
     v.patternMismatch = false;
     if (pattern && value !== '') { try { v.patternMismatch = !new RegExp('^(?:' + pattern + ')$', 'u').test(value); } catch (e) {} }
     var length = value.length, longest = parseInt(node.getAttribute('maxlength'), 10), shortest = parseInt(node.getAttribute('minlength'), 10);
-    v.tooLong = longest >= 0 && length > longest && !!dirty.get(node); v.tooShort = shortest >= 0 && length > 0 && length < shortest && value !== node.getAttribute('value');
+    var edited = (text || node.localName === 'textarea') && !!node['\0userEdited'];
+    v.tooLong = edited && longest >= 0 && length > longest;
+    v.tooShort = edited && shortest >= 0 && length > 0 && length < shortest;
     v.rangeUnderflow = value !== '' && min !== null && min !== '' && (number ? +value < +min : /^(date|month|week|time|datetime-local)$/.test(type) && value < min);
     v.rangeOverflow = value !== '' && max !== null && max !== '' && (number ? +value > +max : /^(date|month|week|time|datetime-local)$/.test(type) && value > max);
     var step = node.getAttribute('step'), size = step === null || !(+step > 0) ? 1 : +step;
@@ -163,12 +166,8 @@
   }
   method(form, 'checkValidity', function () { return validateForm(this, false); });
   method(form, 'reportValidity', function () { return validateForm(this, true); });
-  var validating = new WeakSet();
   Object.defineProperty(form, '\0validate', { value: function () {
-    if (validating.has(this)) return false;
-    validating.add(this);
-    try { return validateForm(this, true); }
-    finally { validating.delete(this); }
+    return validateForm(this, true);
   }});
 
   // Native selection and script selection both mark the option itself.

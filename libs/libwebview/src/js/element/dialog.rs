@@ -138,12 +138,12 @@ pub(super) fn script_submit(
     if dispatch {
         let saved = vm.current_this.clone();
         let target = make_element(vm, form);
-        if target.get_property("__submittingDialog").to_boolean()
-            || !form_owner::validate(vm, &target, submitter)
-        {
+        let Some(_submission) = form_owner::Submission::begin(&target) else {
+            return true;
+        };
+        if !form_owner::validate(vm, &target, submitter) {
             return true;
         }
-        target.set_hidden_property("__submittingDialog".into(), JsValue::Bool(true));
         vm.current_this = target.clone();
         let data = super::super::EventData::Submit { submitter };
         let evt = super::super::build_event_object(vm, "submit", &data, target.clone(), true, true);
@@ -153,7 +153,6 @@ pub(super) fn script_submit(
             "submit",
             Some(evt),
         );
-        target.set_hidden_property("__submittingDialog".into(), JsValue::Bool(false));
         vm.current_this = saved;
         if !allowed {
             return true;
