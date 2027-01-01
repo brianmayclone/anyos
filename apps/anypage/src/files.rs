@@ -322,5 +322,6 @@ pub fn export() {
 
 pub fn print() {
     let a = app();
-    libprint::print_with_completion(Some(&a.win), &a.file.name(), |options| pdf(options.range), || app().focus());
+    let folder = a.file.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    libprint::print_from(Some(&a.win), &a.file.name(), folder, |options| pdf(options.range), || app().focus());
 }

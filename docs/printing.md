@@ -156,6 +156,9 @@ The app needs `print` and `thread` in the `capabilities` of its `Info.conf`.
 `make` returns the PDF file, or nothing if the chosen range has no page. A program
 that ends right after printing calls `libprint::tend` until it returns `false`.
 
+`libprint::print_from` also takes the folder of the document, where the dialog for a
+PDF file then begins.
+
 ## Formats and limits
 
 The PDF driver forwards up to 8 MiB after checking the header and end

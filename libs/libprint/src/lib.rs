@@ -17,7 +17,7 @@ pub use queue::{submit, tend};
 #[cfg(not(feature = "host"))]
 use anyos_std::{format, fs, i18n::t, vec, String, Vec};
 #[cfg(not(feature = "host"))]
-use libanyui_client::{FileDialog, MessageBox, MessageBoxType, PrintDialog, PrintOptions, PrintTarget, Window};
+use libanyui_client::{FilePanel, MessageBox, MessageBoxType, PrintDialog, PrintOptions, PrintTarget, Widget, Window};
 use libpdfwrite::layout::{self, Glyph};
 #[cfg(not(feature = "host"))]
 use libpdfwrite::layout::Sheet;
@@ -42,8 +42,7 @@ pub fn print(owner: Option<&Window>, title: &str, make: impl FnOnce(&PrintOption
 /// Like [`print`], but the dialog begins with other paper than the usual one.
 #[cfg(not(feature = "host"))]
 pub fn print_on(owner: Option<&Window>, title: &str, first: PrintOptions, make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static) {
-    let name = String::from(title);
-    PrintDialog::show(owner, title, first, move |choice| handle_choice(&name, choice, make));
+    show(owner, title, "", first, make, || {});
 }
 
 /// Like [`print`], with one notification when the dialog and local work are
@@ -56,16 +55,44 @@ pub fn print_with_completion(
     make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static,
     done: impl FnOnce() + 'static,
 ) {
-    let name = String::from(title);
-    PrintDialog::show(owner, title, PrintOptions::default(), move |choice| {
-        handle_choice(&name, choice, make);
+    show(owner, title, "", PrintOptions::default(), make, done);
+}
+
+/// Like [`print_with_completion`] for a file that lies in `folder`. A PDF file
+/// is offered the same place.
+#[cfg(not(feature = "host"))]
+pub fn print_from(
+    owner: Option<&Window>,
+    title: &str,
+    folder: &str,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static,
+    done: impl FnOnce() + 'static,
+) {
+    show(owner, title, folder, PrintOptions::default(), make, done);
+}
+
+#[cfg(not(feature = "host"))]
+fn show(
+    owner: Option<&Window>,
+    title: &str,
+    folder: &str,
+    first: PrintOptions,
+    make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>> + 'static,
+    done: impl FnOnce() + 'static,
+) {
+    let (name, folder) = (String::from(title), String::from(folder));
+    let window = owner.map_or(0, |w| w.id());
+    PrintDialog::show(owner, title, first, move |choice| {
+        handle_choice(window, &name, &folder, choice, make);
         done();
     });
 }
 
 #[cfg(not(feature = "host"))]
 fn handle_choice(
+    owner: u32,
     name: &str,
+    folder: &str,
     choice: Option<(PrintTarget, PrintOptions)>,
     make: impl FnOnce(&PrintOptions) -> Option<Vec<u8>>,
 ) {
@@ -74,7 +101,12 @@ fn handle_choice(
         PrintTarget::Printer => None,
         PrintTarget::Pdf => {
             let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            match FileDialog::save_file(&format!("{stem}.pdf")) {
+            let name = format!("{stem}.pdf");
+            let panel = FilePanel {
+                owner, save: true, files: true, name: &name, folder,
+                types: &[("PDF", "pdf")], first_type: 1, complete: true, ..Default::default()
+            };
+            match panel.run().pop() {
                 Some(path) => Some(path),
                 None => return,
             }
