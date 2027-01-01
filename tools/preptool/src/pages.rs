@@ -30,6 +30,9 @@ macro_rules! art {
     };
 }
 
+#[path = "page_cards.rs"]
+mod cards_page;
+
 /// Calm background of the pages, after the welcome scene of anyOS
 const SCENE: &str = include_str!("../scene.svg");
 
@@ -102,6 +105,8 @@ pub enum Action {
     Class(Class),
     Open(Class),
     Chip(usize),
+    /// Driver of a graphics card of this computer
+    Card(usize),
     ToFile,
     Browse,
     Drive(usize),
@@ -130,6 +135,8 @@ enum List {
 enum News {
     Releases(Result<(Vec<Release>, bool), net::Error>),
     Drives(Vec<Drive>),
+    /// What Microsoft offers for the card with this number
+    Offers(usize, Result<Vec<libprep::graphics::Entry>, net::Error>),
     Chosen(Option<PathBuf>),
     /// From the run with this number
     Job(u32, Event),
@@ -148,6 +155,8 @@ pub struct Pages {
     kept: Vec<bool>,
     agreed: bool,
     chips: BTreeSet<usize>,
+    cards: Vec<cards_page::Row>,
+    looked: bool,
     drives: Vec<Drive>,
     /// Without one the target is a file
     drive: Option<Drive>,
@@ -160,7 +169,7 @@ pub struct Pages {
     part: f32,
     shown: f32,
     begin: Instant,
-    result: (usize, Vec<&'static str>),
+    result: (usize, Vec<String>),
     failure: Failure,
     stop: Stop,
     run: u32,
@@ -234,6 +243,8 @@ impl Pages {
             kept: Vec::new(),
             agreed: false,
             chips,
+            cards: Vec::new(),
+            looked: false,
             drives: Vec::new(),
             drive: None,
             to_file: true,
@@ -309,6 +320,7 @@ impl Pages {
                         self.drives = all;
                     }
                 }
+                News::Offers(i, found) => self.offered(i, found),
                 News::Chosen(path) => {
                     self.choosing = false;
                     if let Some(p) = path {
@@ -341,10 +353,13 @@ impl Pages {
         self.visit += 1;
         self.scroll = 0.0;
         self.focus = None;
+        if page == Page::Classes {
+            self.look_for_cards();
+        }
         if page == Page::Target {
             if !self.named {
                 let folder = dirs::download_dir().or_else(dirs::home_dir).unwrap_or_default();
-                let more = if self.chips.is_empty() { "" } else { t("-with-drivers", "-mit-Treibern") };
+                let more = if self.chips.is_empty() && self.wanted().is_empty() { "" } else { t("-with-drivers", "-mit-Treibern") };
                 self.file = folder.join(format!("anyOS-{}{more}.iso", self.releases[self.release].version));
             }
             let send = self.send();
@@ -368,6 +383,7 @@ impl Pages {
             cache: self.cache.clone(),
             release: self.releases[self.release].clone(),
             chips: self.chips.iter().map(|i| &CHIPS[*i]).collect(),
+            graphics: self.wanted(),
             target: match &self.drive {
                 Some(d) if !self.to_file => Target::Stick(d.clone()),
                 _ => Target::File(self.file.clone()),
@@ -452,6 +468,7 @@ impl Pages {
             }
             Action::Skip => {
                 self.chips.clear();
+                self.cards.iter_mut().for_each(|r| r.on = false);
                 self.forward(Page::Target);
             }
             Action::Cancel => {
@@ -488,6 +505,7 @@ impl Pages {
                     self.chips.insert(i);
                 }
             }
+            Action::Card(i) => self.cards[i].on ^= true,
             Action::ToFile => self.to_file = true,
             Action::Drive(i) => {
                 self.drive = self.drives.get(i).cloned();
@@ -794,8 +812,9 @@ impl Pages {
     }
     fn classes(&mut self, c: &mut Canvas) {
         self.heading(c, art!("files/package.svg"), t("Which drivers do you need?", "Welche Treiber brauchst du?"), t("If you are not sure, leave the selection as it is.", "Wenn du unsicher bist, lass die Auswahl einfach so."));
-        self.rows(c, BODY - 14.0, FOOT + 4.0, CLASSES.len(), 58.0, &mut |s, c, i, a| {
+        self.rows(c, BODY - 14.0, FOOT + 4.0, self.cards.len() + CLASSES.len(), 58.0, &mut |s, c, i, a| {
             let col = s.colors();
+            let Some(i) = i.checked_sub(s.cards.len()) else { return s.card(c, i, a) };
             let class = CLASSES[i];
             let (all, some) = (of(class).count(), of(class).filter(|i| s.chips.contains(i)).count());
             s.row(c, a, some > 0, Action::Class(class));
@@ -831,7 +850,7 @@ impl Pages {
     }
     fn target(&mut self, c: &mut Canvas) {
         self.heading(c, art!("devices/usb.svg"), t("Where should it go?", "Wohin damit?"), t("Write a stick now, or keep an ISO file for later.", "Gleich einen Stick schreiben oder eine ISO-Datei für später behalten."));
-        let need = self.releases[self.release].bytes;
+        let need = self.releases[self.release].bytes + self.wanted().iter().map(|w| w.grows()).sum::<u64>();
         let n = self.drives.len().max(1) + 1;
         self.rows(c, BODY - 14.0, FOOT, n, 66.0, &mut |s, c, i, a| {
             let col = s.colors();
@@ -1020,6 +1039,7 @@ impl Pages {
         self.result = (31, Vec::new());
         self.failure = if stick { Failure::Small(1_834_000_000) } else { Failure::Space(1_400_000_000, "/home/anna/Downloads".into()) };
         self.page = page;
+        self.sample_cards();
     }
     pub fn wait(&mut self) {
         while matches!(self.list, List::Loading) {
