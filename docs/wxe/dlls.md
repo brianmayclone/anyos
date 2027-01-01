@@ -189,8 +189,8 @@ group covers the explicit image base. The expected exit is zero (#2605).
 At capacity one the wide call returned one with only a NUL in the buffer.
 A caller retrying only on error 122 can therefore accept an empty path.
 
-The kernel's `module_filename_of` truncates and returns the smaller of
-length and capacity without setting the error. PE32 `ansi_kernel32.c`
+The kernel's `module_filename_of` truncated and returned the smaller of
+length and capacity without setting the error. Since then it sets 122. PE32 `ansi_kernel32.c`
 sets 122 in its own conversion path. The probe did not trace The Powder
 Toy (#2584), test arbitrary DLL handles or exercise shell activation.
 
@@ -1271,8 +1271,9 @@ independently of directory order. Mixed results, other time values,
 incorrect search termination and close failures have separate exits
 above 256. All PE32+ records lacked the write time. The combined run failed.
 
-In that build the Win64 CRT path in `files/crt_search.rs` filled bytes
-8–31 with FF even when the directory entry had a write time. The `times` mode scores only
+Until then the Win64 CRT path in `files/crt_search.rs` filled bytes 8–31
+with FF even when the directory entry had a write time. Now it reports the
+times of the entry, and −1 only for an unknown one. The `times` mode scores only
 the write field. The Win32 wildcard issue (#2628) concerns creation and
 access times. No application behavior was measured.
 

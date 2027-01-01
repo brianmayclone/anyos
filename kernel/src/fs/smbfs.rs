@@ -780,6 +780,7 @@ impl SmbFs {
                 };
 
                 entries.push(DirEntry {
+                    atime: 0,
                     mtime_nsec: 0,
                     mtime: written,
                     dos_attrs: file_attributes as u8 & 0x27,

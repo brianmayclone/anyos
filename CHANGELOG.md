@@ -187,7 +187,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
-- File searches in 64-bit Windows C programs now report available modification times. (#2629)
+- Windows programs that list a folder see when a file was created and last used, instead of the year 1601 or no date. (#2628, #2629)
+- A Windows program that asks for its own path with too little room is told so, and does not go on with a shortened path. (#2605)
 - Files that a 64-bit Windows program opens no longer stay open in the programs it starts, unless it asks for that. Opening a folder like a file fails as on Windows. (#2467)
 - Classic Windows dialogs use the same font measurements for layout and coordinate conversion. Lists, column headings and toolbar labels follow the window scale. (#3146)
 - Removing a Windows program now clears its launcher promptly even when anyOS kept a copy of its desktop shortcut. (#3164)

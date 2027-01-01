@@ -10,25 +10,13 @@ fn write_crt_entry(
 ) -> Option<()> {
     let mut buf = [0u8; 560];
     buf[0] = (flags(entry.file_type, entry.mode, entry.dos_attrs) & !FILE_ATTRIBUTE_NORMAL) as u8;
-    // As in FindFirstFile, a directory listing supplies only a write time.
-    // Exact queries use the write time as a substitute for creation.
-    let seconds = |s: u32, ns: u32| {
-        if s == 0 && ns == 0 {
-            -1i64
-        } else {
-            i64::from(s)
-        }
-    };
-    let (created, accessed, modified) = match exact {
-        Some(t) => {
-            let modified = seconds(t.mtime, t.mtime_nsec);
-            (modified, seconds(t.atime, 0), modified)
-        }
-        None => (-1, -1, seconds(entry.mtime, 0)),
-    };
-    buf[8..16].copy_from_slice(&created.to_le_bytes());
-    buf[16..24].copy_from_slice(&accessed.to_le_bytes());
-    buf[24..32].copy_from_slice(&modified.to_le_bytes());
+    // Creation, access and write. No file system reports when a file was
+    // created, so the write time stands in. -1 is a time that is not known.
+    let times = exact.unwrap_or_else(|| entry_times(entry));
+    for (field, seconds) in buf[8..32].chunks_exact_mut(8).zip([times.mtime, times.atime, times.mtime]) {
+        let value = if seconds == 0 { -1 } else { i64::from(seconds) };
+        field.copy_from_slice(&value.to_le_bytes());
+    }
     buf[32..40].copy_from_slice(&entry.size.to_le_bytes());
     let size = if wide {
         for (pair, unit) in buf[40..558]
