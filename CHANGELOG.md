@@ -36,6 +36,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
 
+### anyOS Studio
+
+- After tool installation, New Project no longer asks you to install the same tools again. (#3213)
+
 ### anyPage
 
 - anyPage is a new word processor with real pages: margins, page header and footer, page numbers, styles, lists, tables, pictures and footnotes, with an inspector that follows what is selected. It opens and saves Word documents (DOCX), OpenDocument texts (ODT), RTF and text files, opens older Word documents (DOC), opens and changes PDF files, and exports documents as PDF. Parts of a file that it cannot keep are named before it saves. (#3108)
