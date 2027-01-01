@@ -10422,5 +10422,22 @@
   "Custom list numbering": "Numérotation de liste personnalisée",
   "Presentation settings and metadata": "Réglages et informations de la présentation",
   "Slide effects and extensions": "Effets et extensions des diapositives",
-  "The name of a PDF file must end with .pdf.": "Le nom d’un fichier PDF doit se terminer par .pdf."
+  "The name of a PDF file must end with .pdf.": "Le nom d’un fichier PDF doit se terminer par .pdf.",
+  "Transition": "Transition",
+  "No transition": "Aucune transition",
+  "Fade over": "Fondu",
+  "Fade through black": "Fondu au noir",
+  "Push away": "Pousser",
+  "Wipe over": "Balayer",
+  "Slide over the old one": "Recouvrir",
+  "Pull the old one away": "Découvrir",
+  "Grow": "Agrandir",
+  "To the left": "Vers la gauche",
+  "To the right": "Vers la droite",
+  "Upwards": "Vers le haut",
+  "Downwards": "Vers le bas",
+  "Direction": "Direction",
+  "Next slide": "Diapositive suivante",
+  "With a click": "Par un clic",
+  "By itself": "Automatiquement"
 }

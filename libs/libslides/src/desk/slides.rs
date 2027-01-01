@@ -109,6 +109,16 @@ impl Desk {
         }
     }
 
+    /// How the slides at these places come in.
+    pub fn set_change(&mut self, places: &[usize], set: impl Fn(&mut crate::Transition)) {
+        self.begin();
+        for place in places {
+            if let Some(slide) = self.deck.slides.get_mut(*place) {
+                set(&mut Rc::make_mut(slide).change);
+            }
+        }
+    }
+
     pub fn set_layout(&mut self, places: &[usize], id: LayoutId) {
         self.stop_writing();
         self.begin();

@@ -10430,5 +10430,22 @@
   "Custom list numbering": "Własna numeracja list",
   "Presentation settings and metadata": "Ustawienia i dane prezentacji",
   "Slide effects and extensions": "Efekty i rozszerzenia slajdów",
-  "The name of a PDF file must end with .pdf.": "Nazwa pliku PDF musi kończyć się na .pdf."
+  "The name of a PDF file must end with .pdf.": "Nazwa pliku PDF musi kończyć się na .pdf.",
+  "Transition": "Przejście",
+  "No transition": "Bez przejścia",
+  "Fade over": "Przenikanie",
+  "Fade through black": "Przez czerń",
+  "Push away": "Wypychanie",
+  "Wipe over": "Wycieranie",
+  "Slide over the old one": "Nasunięcie",
+  "Pull the old one away": "Odsłonięcie",
+  "Grow": "Powiększanie",
+  "To the left": "W lewo",
+  "To the right": "W prawo",
+  "Upwards": "W górę",
+  "Downwards": "W dół",
+  "Direction": "Kierunek",
+  "Next slide": "Następny slajd",
+  "With a click": "Kliknięciem",
+  "By itself": "Automatycznie"
 }

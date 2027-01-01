@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use anyos_std::i18n::t;
 use libanyui_client as ui;
-use libslides::Desk;
+use libslides::{change, Desk, Transition};
 use libtypeset::slides::Slides;
 
 use crate::{app, changed, paint};
@@ -25,6 +25,15 @@ enum Seen {
     End,
 }
 
+/// A slide that is coming in.
+struct Coming {
+    how: Transition,
+    /// The display before it.
+    before: Vec<u32>,
+    after: Vec<u32>,
+    since: u32,
+}
+
 pub struct Show {
     win: ui::Window,
     canvas: ui::Canvas,
@@ -33,6 +42,13 @@ pub struct Show {
     at: usize,
     seen: Seen,
     drawn: Option<(Seen, usize, usize)>,
+    /// The display as it is now.
+    frame: Vec<u32>,
+    coming: Option<Coming>,
+    /// The next slide comes in with its effect. Going back never does.
+    forward: bool,
+    /// Since when this slide is seen completely.
+    rests: u32,
     /// Pictures of this slide and its neighbours.
     ready: BTreeMap<usize, (usize, usize, Vec<u32>)>,
     size: (usize, usize),
@@ -64,7 +80,11 @@ pub fn begin(from: usize) {
     canvas.set_interactive(true);
     win.add(&canvas);
     win.on_key_down(|e| key(e));
-    canvas.on_mouse_down(|_, _, button| with(|show| if button == 2 { show.go(-1) } else { show.go(1) }));
+    canvas.on_mouse_down(|_, _, button| with(|show| match button {
+        2 => show.go(-1),
+        _ if show.how().is_none_or(|how| how.on_click) => show.go(1),
+        _ => {}
+    }));
     canvas.on_mouse_move(|x, y| with(|show| {
         if (x, y) != (show.moved.0, show.moved.1) {
             let first = show.moved.2 == 0;
@@ -84,7 +104,8 @@ pub fn begin(from: usize) {
     win.set_cursor_visible(false);
     canvas.focus();
     a.show = Some(Show {
-        win, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(), size: (0, 0), number: 0,
+        win, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(),
+        frame: Vec::new(), coming: None, forward: false, rests: 0, size: (0, 0), number: 0,
         moved: (0, 0, 0), pointer: false, over: false,
     });
 }
@@ -144,7 +165,14 @@ fn key(e: &ui::KeyEvent) {
 }
 
 impl Show {
+    /// How the slide that is seen came in, and when it goes on.
+    fn how(&self) -> Option<Transition> {
+        let Seen::Slide(at) = self.seen else { return None };
+        Some(app().desk.deck().slides.get(self.order[at])?.change)
+    }
+
     fn turn_to(&mut self, at: usize) {
+        self.forward = false;
         self.at = at;
         self.seen = Seen::Slide(at);
     }
@@ -155,15 +183,44 @@ impl Show {
     }
 
     fn go(&mut self, by: i32) {
+        // The first key ends a movement, the slide itself is not left out.
+        if by > 0 && self.coming.is_some() {
+            return self.arrive();
+        }
         match self.seen {
             Seen::Even(_) => self.turn_to(self.at),
             Seen::End if by > 0 => self.over = true,
             Seen::End => self.turn_to(self.at),
             Seen::Slide(at) if by < 0 => self.turn_to(at.saturating_sub(1)),
-            Seen::Slide(at) if at + 1 < self.order.len() => self.turn_to(at + 1),
-            Seen::Slide(_) if app().desk.deck().repeat => self.turn_to(0),
+            Seen::Slide(at) if at + 1 < self.order.len() => self.turn_on(at + 1),
+            Seen::Slide(_) if app().desk.deck().repeat => self.turn_on(0),
             Seen::Slide(_) => self.seen = Seen::End,
         }
+    }
+
+    fn turn_on(&mut self, at: usize) {
+        self.turn_to(at);
+        self.forward = true;
+    }
+
+    /// Shows the slide that is coming in at once.
+    fn arrive(&mut self) {
+        if let Some(coming) = self.coming.take() {
+            self.frame = coming.after;
+            self.canvas.copy_pixels_from(&self.frame);
+            self.rests = anyos_std::sys::uptime_ms();
+        }
+    }
+
+    /// The next picture of a movement.
+    fn advance(&mut self) {
+        let Some(coming) = &self.coming else { return };
+        let step = change::step(anyos_std::sys::uptime_ms().wrapping_sub(coming.since), coming.how.time);
+        if step == change::WHOLE {
+            return self.arrive();
+        }
+        change::mix(coming.how.effect, step, &coming.before, &coming.after, &mut self.frame, self.size.0);
+        self.canvas.copy_pixels_from(&self.frame);
     }
 
     fn tick(&mut self, desk: &Desk, supply: &mut Slides) {
@@ -189,6 +246,9 @@ impl Show {
             self.present();
             return;
         }
+        if self.coming.is_some() {
+            return self.advance();
+        }
         // Nothing to do: the neighbours are made, so that they come at once.
         let (at, last) = (self.at, self.order.len() - 1);
         self.tidy();
@@ -196,6 +256,10 @@ impl Show {
             if self.make(near, desk, supply) {
                 return;
             }
+        }
+        let after = self.how().and_then(|how| how.after);
+        if after.is_some_and(|after| anyos_std::sys::uptime_ms().wrapping_sub(self.rests) >= after) {
+            self.go(1);
         }
     }
 
@@ -215,7 +279,7 @@ impl Show {
         true
     }
 
-    fn present(&self) {
+    fn present(&mut self) {
         let (w, h) = self.size;
         let ground = if let Seen::Even(colour) = self.seen { colour } else { BLACK };
         let mut frame = alloc::vec![ground; w * h];
@@ -224,7 +288,18 @@ impl Show {
                 libpages::pixels::copy(&mut frame, (w, h), pixels, *pw, *ph, (w - pw) as i32 / 2, (h - ph) as i32 / 2);
             }
         }
+        let now = anyos_std::sys::uptime_ms();
+        // A change that is not over yet starts from what is seen of it.
+        self.coming = None;
+        let forward = core::mem::take(&mut self.forward);
+        let how = self.how().filter(|how| forward && how.effect != libslides::Effect::None && how.time > 0);
+        if let Some(how) = how.filter(|_| self.frame.len() == frame.len()) {
+            self.coming = Some(Coming { how, before: self.frame.clone(), after: frame, since: now });
+            return;
+        }
         self.canvas.copy_pixels_from(&frame);
+        self.frame = frame;
+        self.rests = now;
         if self.seen == Seen::End {
             let text = t("End of the show. Click to leave it.");
             let wide = ui::measure_text(text, 0, 16).0 as i32;

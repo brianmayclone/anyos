@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod change;
 pub mod desk;
 pub mod draw;
 pub mod ink;
