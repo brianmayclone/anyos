@@ -126,6 +126,8 @@ no driver for the card, the next one is tried.
 
 `tests/compat/prepared_graphics.py` starts such an installer from a virtual USB stick
 and waits for the desktop on the driver, without a network and without a command.
+With `--base` it takes the package to an installed system in place of the stick. Versions up
+to 0.7.10701 do not start such a driver by themselves.
 
 ## How an ISO is changed
 
@@ -192,6 +194,7 @@ Without a window, for tests:
 | ISO file from the public anyOS 0.5.7339 with all 30 packages, made on Linux | Tested in a VM: checksum matches, it starts from a virtual USB stick, installs to NVMe with every driver file, and the installed system starts |
 | Start of such an ISO from a virtual USB stick, installation to NVMe | Tested in a VM with all 34 packages: every file arrived |
 | The same with a test build of anyOS 0.5, also started as a CD | Tested in a VM with 30 packages: every file arrived unchanged, and an emulated Bluetooth radio worked at the first start without internet |
+| Driver of a graphics card | Real packages for an Intel HD 530 and a GeForce RTX 2060: every file arrived in the ISO unchanged. In a VM with the card of QEMU an installed system put its desktop on the driver of such a package at the first start, without a command. The start from a stick and real cards were not tested |
 | Writing a drive | Tested with virtual drives on all three systems, not yet with a real stick |
 | Trouble with a stick: in use, too small, defective, pulled out | Tested on Linux with a virtual USB stick |
 | Mac with an Intel processor | Tested: window, virtual drive and ISO file |

@@ -11,22 +11,30 @@ The live system is needed for that, so the file must be newer than 0.7.10701.
 
 With --base the files go from the prepared file to the disk of an installed system, as
 the installer copies them, and that system starts for the first time. This needs no
-live system. A virtual card proves nothing about a real one.
+live system. Anything before a10622aaef does not start a graphics driver by itself: give
+such a base a --kernel. A virtual card proves nothing about a real one.
 """
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
-from common_base import overlay as with_files
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "drivers/nt"))
+from common_base import DISK, overlay as with_files
 from live_boot import Machine, overlay, usb
 import linux_gui
+from overlay_files import inject_esp_kernel
 from run import check
+from setup_handover import programs
 
 ON = rb"NT display: the desktop is on this card"
 FAILED = rb"NT display: the desktop is back on"
+PROGRAMS = {"driverctl": "/System/bin/driverctl", "svc": "/System/bin/svc", "notifyd": "/System/notifyd",
+            "wxe": "/System/bin/wxe", "compositor": "/System/compositor/compositor"}
 STORE = "/System/Drivers/nt/1af4-1050"
 
 
@@ -37,6 +45,7 @@ def main():
     parser.add_argument("--ovmf", default="/usr/share/OVMF/OVMF_CODE_4M.fd")
     parser.add_argument("--ovmf-vars", default="/usr/share/OVMF/OVMF_VARS_4M.fd")
     parser.add_argument("--base", type=Path, help="published image of anyOS in place of the stick")
+    parser.add_argument("--kernel", type=Path, help="with --base: this kernel, and the programs of this folder")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     return installed(args) if args.base else live(args)
@@ -72,11 +81,28 @@ def installed(args):
     with tempfile.TemporaryDirectory(dir=args.output) as work:
         disk = args.output / "vm.qcow2"
         disk.unlink(missing_ok=True)
-        with_files(args.base, disk, copied(args.iso, Path(work)))
+        work, files = Path(work), copied(args.iso, Path(work))
+        if args.kernel:
+            built = programs(work, args.base / "buildsystem/anyelf", PROGRAMS)
+            flat = work / "kernel.bin"
+            subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+            files += [(flat, "/System/kernel.bin"), *((built[name], place) for name, place in PROGRAMS.items())]
+        with_files(args.base, disk, files)
+        if args.kernel:
+            inject_esp_kernel(args.base / DISK, disk, flat)
+    # Without a size of its screen the VM gets another card.
+    os.environ["GUEST_SCREEN"] = "1024x768"
     boot = argparse.Namespace(output=args.output, qemu="qemu-system-x86_64", ovmf=args.ovmf, host_gpu=None,
                               persistent_overlay=True,
                               adjust_qemu=lambda c: [w + ",addr=8" if w.startswith("virtio-vga") else w for w in c]
                               + ["-machine", "q35"])
+    real = boot.adjust_qemu
+
+    def with_card(command):
+        check(any(w.startswith("virtio-vga") for w in command), "the VM has no card for this driver")
+        return real(command)
+
+    boot.adjust_qemu = with_card
     log = args.output / "verify.log"
     try:
         with linux_gui.boot(boot, disk, fresh=True, cpus=2) as guest:
