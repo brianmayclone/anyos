@@ -1005,6 +1005,28 @@ def taken(machine):
     print("PASS taken: after the second crash the system goes on", flush=True)
 
 
+def dark(machine):
+    """The only card, and the start of its driver waits for ever. Somebody presses the power
+    button in the dark. The next starts show the former display at once. Needs a kernel
+    with display-firmware-picture-test."""
+    with machine.start(fresh=True) as guest:
+        linux_gui.check(machine.count(b"firmware scanout"), "the card does not show the firmware's picture")
+        install(guest, "v")
+        guest.enter("live_start card /System/gfx/order")
+        machine.until(LOADED, 60)
+        begun = time.monotonic()
+        machine.until(b"NT display: the driver starts once more, nothing else can show a picture", 60)
+        print(f"   dark: given up after {time.monotonic() - begun:.0f} s", flush=True)
+        linux_gui.check(not machine.count(ON), "the driver showed a picture")
+        # The second try goes on for half a minute.
+        time.sleep(3)
+        guest.send("system_powerdown")
+        guest.process.wait(60)
+        linux_gui.check(not machine.count(b"NT display: no driver can show a picture"), "the second try was over already")
+        print("PASS dark: the power button works", flush=True)
+    machine.quiet_starts(b" failed", "live_start card /System/gfx/order")
+
+
 # Case: cards, what happens
 CASES = {
     "found": (SECOND, None), "taken": (DESKTOP, None),
@@ -1022,11 +1044,12 @@ CASES = {
     "aside": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "both": ([*SECOND, "-device", "virtio-gpu-pci,addr=9"], None),
     "loaded": (SECOND, None), "spins": (SECOND, None), "alone": (SECOND, None), "starts": (SECOND, None), "paused": (SECOND, None), "begins": (SECOND, None), "asked": (SECOND, None), "asked_hang": (SECOND, None), "named": (SECOND, None), "firmware": (SECOND, None),
+    "dark": (DESKTOP, None),
 }
 
 OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
-          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "taken": taken, "moved": moved}
+          "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "named": named, "firmware": firmware, "taken": taken, "moved": moved, "dark": dark}
 
 
 def run(args, work):
@@ -1076,7 +1099,7 @@ def run(args, work):
              (order, "/System/gfx/order"), (live, "/System/gfx/order-live"), (first, "/System/gfx/order-first"), (second, "/System/gfx/order-second"), (other, "/System/gfx/order9"), (other_live, "/System/gfx/order9-live"),
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "v": "Simv"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n")
         files.append((about, f"/System/gfx/{letter}.conf"))
@@ -1109,7 +1132,7 @@ if __name__ == "__main__":
     cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
     cli.add_argument("--compositor", default="/System/compositor/compositor", help="its place in the image")
     cli.add_argument("--output", type=Path, required=True)
-    cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone")], metavar="CASE", help=", ".join(CASES))
+    cli.add_argument("cases", nargs="*", default=[c for c in CASES if c not in ("held", "pointer", "guarded", "shared", "gone", "taken", "dark")], metavar="CASE", help=", ".join(CASES))
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)

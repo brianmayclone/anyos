@@ -22,6 +22,7 @@ enum { OK = 0, INVALID = 0xc000000d, FULL = 0xc01e0001, NO_MEMORY = 0xc000009a }
 // h = the card hangs for ever, r = its reset never ends either, c = the driver
 // crashes, w = nothing is drawn, s = it never stops its card,
 // l = it crashes while another thread of it is in a loop for ever,
+// v = its start waits for the card for ever,
 // f = the card does not start, z = nothing. These two leave a lock in their data behind.
 static u8 fault;
 static u8 *vram;
@@ -254,6 +255,9 @@ static u32 named(void) {
 #ifdef _WIN32
 __declspec(dllimport) void MmFreeContiguousMemory(void *address);
 static API void unload(void) { MmFreeContiguousMemory(vram); vram = 0; }
+#ifdef _WIN32
+__declspec(dllimport) u32 KeDelayExecutionThread(u8 mode, u8 alertable, long long *time);
+#endif
 #endif
 #ifdef _WIN32
 #include "gpusim_firmware.h"
@@ -267,6 +271,7 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	interface = copy;
 #ifdef _WIN32
 	if (fault == 'f') return 0xc0000001;
+	for (long long second = -10000000; fault == 'v';) KeDelayExecutionThread(0, 0, &second);
 #endif
 	*sources = *children = 0;
 #ifdef _WIN32
@@ -782,7 +787,6 @@ static u32 guarded(u8 *data) {
 }
 #endif
 #ifdef _WIN32
-__declspec(dllimport) u32 KeDelayExecutionThread(u8 mode, u8 alertable, long long *time);
 // The same, and the program may have ended before the driver reads, see
 // tests/compat/windows_display_visit.c
 static u32 late(u8 *data) {
