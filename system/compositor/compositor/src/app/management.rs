@@ -586,9 +586,11 @@ pub(crate) fn management_loop(
         }
 
         let had_ipc = handle_ipc_commands(compositor_channel, compositor_sub, &mut ipc_buf);
-        let (had_sys, resume) = handle_system_events(compositor_channel, sys_sub);
+        let (had_sys, resume, ended) = handle_system_events(compositor_channel, sys_sub);
         resume_system = resume;
-        let should_reap = now_ms.wrapping_sub(last_reap_ms) >= REAP_INTERVAL_MS;
+        // The kernel reports the end of a program once. A window can belong to
+        // another of its threads, and until it is gone it takes the keys.
+        let should_reap = ended || now_ms.wrapping_sub(last_reap_ms) >= REAP_INTERVAL_MS;
         let reaped_tids = if should_reap {
             last_reap_ms = now_ms;
             acquire_lock();
