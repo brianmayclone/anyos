@@ -389,7 +389,7 @@ run on physical hardware.
 | [Python Debugger 2026.6.0](anycode-extensions.md) | Linux · LXE | ✓ | ✓ | Debugged a program in anyOS Studio that ran in the terminal and took input. |
 | [python-lsp-server 1.7.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Suggestions and mistakes for Python in anyOS Studio. |
 | [ripgrep 13.0.0](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Found a matching file by searching a directory. |
-| [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
+| [Rust compiler](../tests/compat/README.md) | Linux · LXE | ✓ | ✓ | Compiled a project through Cargo and ran the result. In a fresh VM without the native Rust tools, anyOS Studio installed Rust through LXE, built and launched a new anyOS app and ran an older Cargo project in a writable shared folder. It marked a syntax error in the editor and rebuilt after correction. Version 1.98.0-nightly also built the anyOS kernel in anyOS Studio. |
 | [scikit-learn 1.2.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Trained a model that reads digits, saved it and used it in a program from anyOS Studio. |
 | [SQLite 3.40.1](anycode-roadmap.md) | Linux · LXE | ✓ | ✓ | Read a database while anyOS Studio changed it. Its own change was refused until Studio had finished, and the file passed the integrity check. |
 | [tmux 3.3a](https://github.com/brianmayclone/anyos/issues/2840) | Linux · LXE | ✓ | ✓ | Works in the Terminal: new sessions, split windows, changed sizes, leaving and attaching again, also with Claude Code in one part. A detached session was captured by a second client and stopped. |
