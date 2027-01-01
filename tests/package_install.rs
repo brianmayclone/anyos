@@ -6,6 +6,21 @@ extern crate self as anyos_std;
 extern crate self as libzip_client;
 
 pub use std::format;
+pub use package::plain_name;
+#[path = "../libs/stdlib/src/collections/mod.rs"]
+pub mod collections;
+#[path = "../libs/stdlib/src/hashmap.rs"]
+pub mod hashmap;
+#[path = "../libs/stdlib/src/json.rs"]
+pub mod json;
+#[path = "../libs/stdlib/src/timezone.rs"]
+mod timezone;
+mod sys {
+    pub fn uptime_ms() -> u32 { 0 }
+    pub fn time(_: &mut [u8; 8]) -> u32 { 0 }
+}
+#[path = "../libs/libinstall/src/catalog.rs"]
+mod catalog;
 #[path = "../libs/libzip/src/tar.rs"]
 mod tar;
 mod gzip {
@@ -171,4 +186,144 @@ fn waits_for_an_interrupted_update() {
     std::fs::write(r.at("/.anyos-upgrade/pending"), "").unwrap();
     assert!(r.install(pack(&[("p-1.0/files/System/bin/a", "x")])).unwrap_err().contains("restart"));
     assert_eq!(r.read("/System/bin/a"), None);
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::{catalog::acceptable, json::Value};
+
+    const INDEX: &str = include_str!("../sysroot/System/etc/apkg/index.json");
+    const ARCH: &str = "x86_64";
+    const NOW: u64 = 1_798_761_600; // 2027-01-01 00:00:00 UTC
+
+    fn dated(timestamp: &str) -> Value {
+        let mut index = Value::parse(INDEX).unwrap();
+        index.set("generated", Value::String(timestamp.into()));
+        index
+    }
+
+    fn candidate() -> Value {
+        dated("2026-12-31T23:59:59")
+    }
+
+    fn rows(index: &mut Value) -> &mut Vec<Value> {
+        index.as_object_mut().unwrap().get_mut("packages").unwrap().as_array_mut().unwrap()
+    }
+
+    fn accepts(index: &Value) -> bool {
+        acceptable(INDEX.as_bytes(), index.to_string().as_bytes(), ARCH, NOW)
+    }
+
+    #[test]
+    fn accepts_unchanged_and_newer_but_never_rolls_back() {
+        let original = INDEX.as_bytes();
+        let newer = candidate().to_string();
+        assert!(acceptable(original, original, ARCH, NOW));
+        assert!(acceptable(original, newer.as_bytes(), ARCH, NOW));
+        assert!(!acceptable(newer.as_bytes(), original, ARCH, NOW));
+        assert!(acceptable(original, newer.as_bytes(), ARCH, 0));
+        assert!(!acceptable(newer.as_bytes(), original, ARCH, 0));
+    }
+
+    #[test]
+    fn refuses_changed_content_with_the_same_generation() {
+        let mut edited = candidate();
+        let original = edited.to_string();
+        rows(&mut edited)[0].set("description", Value::String("Edited".into()));
+        assert!(!acceptable(original.as_bytes(), edited.to_string().as_bytes(), ARCH, NOW));
+    }
+
+    #[test]
+    fn rejects_invalid_and_future_dates() {
+        assert!(accepts(&dated("2027-01-02T00:00:00")));
+        assert!(!accepts(&dated("2027-01-02T00:00:01")));
+        for timestamp in [
+            "", "2026-12-31", "2026-11-31T12:00:00", "2026-12-31T24:00:00",
+            "2026-12-31T23:60:00", "2026-12-31T23:59:60", "2099-01-01T00:00:00",
+        ] {
+            assert!(!accepts(&dated(timestamp)), "{timestamp}");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_and_empty_catalogs() {
+        for data in [b"".as_slice(), b"\xff", b"[]", b"{}", b"null", INDEX.trim_end().strip_suffix('}').unwrap().as_bytes()] {
+            assert!(!acceptable(INDEX.as_bytes(), data, ARCH, NOW));
+        }
+        let mut index = candidate();
+        rows(&mut index).push(Value::Null);
+        assert!(!accepts(&index));
+        rows(&mut index).clear();
+        assert!(!accepts(&index));
+    }
+
+    #[test]
+    fn newer_catalog_cannot_downgrade_a_package_by_changing_case_or_order() {
+        let mut current = dated("2026-12-30T00:00:00");
+        let mut next = candidate();
+        let name = rows(&mut current)[0]["name"].as_str().unwrap().to_ascii_uppercase();
+        rows(&mut current)[0].set("version", Value::String("1.10.0".into()));
+        rows(&mut next)[0].set("name", Value::String(name));
+        rows(&mut next)[0].set("version", Value::String("1.9.9".into()));
+        rows(&mut next).reverse();
+        let old = current.to_string();
+        assert!(!acceptable(old.as_bytes(), next.to_string().as_bytes(), ARCH, NOW));
+        rows(&mut next).last_mut().unwrap().set("version", Value::String("1.11.0".into()));
+        assert!(acceptable(old.as_bytes(), next.to_string().as_bytes(), ARCH, NOW));
+    }
+
+    #[test]
+    fn rejects_duplicate_packages_and_bad_metadata() {
+        let mut index = candidate();
+        let mut duplicate = rows(&mut index)[0].clone();
+        let name = duplicate["name"].as_str().unwrap().to_ascii_uppercase();
+        duplicate.set("name", Value::String(name));
+        rows(&mut index).push(duplicate);
+        assert!(!accepts(&index));
+        for (key, value) in [
+            ("arch", "aarch64"), ("version", "1.2.3.4"), ("version", "2..1"),
+            ("md5", "short"), ("md5", "z7924f796851fbae1517ad0040420716"),
+            ("filename", "archive.zip"), ("size", "123"),
+        ] {
+            let mut index = candidate();
+            rows(&mut index)[0].set(key, Value::String(value.into()));
+            assert!(!accepts(&index), "{key}={value}");
+        }
+        let mut index = candidate();
+        rows(&mut index)[0].set("size", Value::parse("0").unwrap());
+        assert!(!accepts(&index));
+    }
+
+    #[test]
+    fn size_limit_applies_before_parsing() {
+        let mut bytes = candidate().to_string().into_bytes();
+        bytes.resize(super::catalog::MAX_BYTES, b' ');
+        assert!(acceptable(INDEX.as_bytes(), &bytes, ARCH, NOW));
+        bytes.push(b' ');
+        assert!(!acceptable(INDEX.as_bytes(), &bytes, ARCH, NOW));
+    }
+
+    #[test]
+    fn rejects_paths_in_any_package() {
+        for key in ["name", "filename"] {
+            for path in ["", "..", "../escape.tar.gz", "/tmp/file", r"folder\file"] {
+                let mut index = candidate();
+                rows(&mut index).last_mut().unwrap().set(key, Value::String(path.into()));
+                assert!(!accepts(&index), "{key}={path:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_excessive_nesting_even_in_optional_fields() {
+        let mut index = candidate();
+        index.set("extra", Value::String("[{".repeat(80)));
+        assert!(accepts(&index), "brackets inside strings do not increase depth");
+        let mut nested = Value::Null;
+        for _ in 0..80 {
+            nested = Value::Array(vec![nested]);
+        }
+        index.set("extra", nested);
+        assert!(!accepts(&index));
+    }
 }
