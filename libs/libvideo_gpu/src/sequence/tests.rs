@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! SPS prefixes only, ending at the last field inspected by parse().
+//! Synthetic parameter-set and slice prefixes, not decodable pictures.
 use super::parse;
+use crate::config::Config;
 use crate::Profile::{self, AvcHigh, HevcMain, HevcMain10};
-use alloc::vec::Vec;
+use alloc::{vec, vec::Vec};
 
 #[derive(Default)]
 struct Bits(Vec<u8>);
@@ -48,11 +49,15 @@ impl Bits {
 }
 
 fn avc(chroma: u32, depth: u32, right: u32) -> Vec<u8> {
+    avc_with_id(3, chroma, depth, right)
+}
+
+fn avc_with_id(id: u32, chroma: u32, depth: u32, right: u32) -> Vec<u8> {
     let mut b = Bits::default();
     b.put(100, 8); // High
     b.put(0, 8);
     b.put(31, 8);
-    b.ue(3); // SPS id
+    b.ue(id); // SPS id
     b.ue(chroma);
     b.ue(depth);
     b.ue(depth);
@@ -190,4 +195,200 @@ fn avc_scaling_list_and_signed_poc_offsets_before_crop() {
     }
     let seq = parse(AvcHigh, &b.nal(&[0x67])).unwrap();
     assert_eq!((seq.left, seq.top, seq.width, seq.height), (2, 6, 122, 82));
+}
+
+fn picture_set(profile: Profile, id: u32, sequence: u32) -> Vec<u8> {
+    let mut bits = Bits::default();
+    bits.ue(id);
+    bits.ue(sequence);
+    bits.nal(if profile == AvcHigh {
+        &[0x68]
+    } else {
+        &[0x44, 1]
+    })
+}
+
+fn avc_slice(first_mb: u32, slice_type: u32, pps: u32) -> Vec<u8> {
+    let mut bits = Bits::default();
+    bits.ue(first_mb);
+    bits.ue(slice_type);
+    bits.ue(pps);
+    bits.nal(&[0x65])
+}
+
+fn hevc_slice(kind: u8, first: bool, pps: u32) -> Vec<u8> {
+    let mut bits = Bits::default();
+    bits.put(first as u32, 1);
+    bits.put(1, 1); // no_output_of_prior_pics_flag
+    bits.ue(pps);
+    bits.nal(&[kind << 1, 1])
+}
+
+fn sample(nals: &[&[u8]]) -> Vec<u8> {
+    let mut sample = Vec::new();
+    for nal in nals {
+        sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+        sample.extend_from_slice(nal);
+    }
+    sample
+}
+
+#[test]
+fn avc_idr_selects_sets_by_id_and_preserves_a_large_slice() {
+    let other_sps = avc_with_id(1, 2, 0, 0); // unused 4:2:2 sequence
+    let sps = avc(1, 0, 1);
+    let other_pps = picture_set(AvcHigh, 0, 1);
+    let pps = picture_set(AvcHigh, 11, 3);
+    let config = Config {
+        profile: AvcHigh,
+        length_size: 4,
+        vps: vec![],
+        sps: vec![&other_sps, &sps],
+        pps: vec![&other_pps, &pps],
+    };
+    for kind in [2, 7] {
+        let mut first = avc_slice(0, kind, 11);
+        first.resize(70_000, 0x55);
+        let second = avc_slice(24, kind, 11);
+        let data = sample(&[&first, &second]);
+        let idr = config.idr(&data, 96).unwrap();
+        assert_eq!(
+            (idr.pps_id, idr.sequence.id, idr.sequence.width),
+            (11, 3, 126)
+        );
+        assert_eq!(idr.pps, pps.as_slice());
+        assert_eq!(idr.sps, sps.as_slice());
+        assert_eq!((idr.vps_id, idr.vps), (None, None));
+        assert_eq!(idr.packet.offsets.as_slice(), [0, 70_004]);
+        assert_eq!(idr.packet.payload_len, data.len());
+        assert_eq!(idr.packet.bytes.len(), data.len().next_multiple_of(96));
+        assert_eq!(&idr.packet.bytes[4..70_004], first.as_slice());
+    }
+}
+
+#[test]
+fn hevc_idr_selects_vps_and_both_idr_types() {
+    for profile in [HevcMain, HevcMain10] {
+        let mut sps = if profile == HevcMain {
+            hevc(1, 1, 0, 128, false)
+        } else {
+            hevc(2, 1, 2, 128, true)
+        };
+        sps[2] |= 6 << 4; // sps_video_parameter_set_id
+        let vps = [0x40, 1, 0x6c];
+        let other_pps = picture_set(profile, 0, 5);
+        let pps = picture_set(profile, 9, 5);
+        let mut config = Config {
+            profile,
+            length_size: 4,
+            vps: vec![&[0x40, 1, 0x0c], &vps],
+            sps: vec![&sps],
+            pps: vec![&other_pps, &pps],
+        };
+        for kind in [19, 20] {
+            let data = sample(&[&hevc_slice(kind, true, 9), &hevc_slice(kind, false, 9)]);
+            let idr = config.idr(&data, 128).unwrap();
+            assert_eq!((idr.pps_id, idr.sequence.id, idr.vps_id), (9, 5, Some(6)));
+            assert_eq!(idr.vps, Some(vps.as_slice()));
+            assert_eq!(idr.pps, pps.as_slice());
+            assert_eq!(idr.sps, sps.as_slice());
+            assert_eq!(idr.packet.offsets.len(), 2);
+            config.vps.push(&vps);
+            assert!(config.idr(&data, 128).is_err());
+            config.vps.pop();
+            config.vps.pop();
+            assert!(config.idr(&data, 128).is_err());
+            config.vps.push(&vps);
+        }
+    }
+}
+
+#[test]
+fn idr_rejects_missing_and_ambiguous_pps_and_sps() {
+    let sps = avc(1, 0, 1);
+    let other = avc_with_id(1, 1, 0, 0);
+    let pps = picture_set(AvcHigh, 4, 3);
+    let other_pps = picture_set(AvcHigh, 2, 1);
+    let data = sample(&[&avc_slice(0, 2, 4)]);
+    let mut config = Config {
+        profile: AvcHigh,
+        length_size: 4,
+        vps: vec![],
+        sps: vec![&other, &sps],
+        pps: vec![&other_pps],
+    };
+    assert!(config.idr(&data, 1).is_err()); // no PPS 4
+    config.pps.push(&pps);
+    assert!(config.idr(&data, 1).is_ok());
+    config.pps.push(&pps);
+    assert!(config.idr(&data, 1).is_err());
+    config.pps.pop();
+    config.sps.pop();
+    assert!(config.idr(&data, 1).is_err()); // no SPS 3
+    config.sps.extend([sps.as_slice(), sps.as_slice()]);
+    assert!(config.idr(&data, 1).is_err());
+}
+
+#[test]
+fn avc_idr_rejects_bad_headers_non_idr_and_mixed_slices() {
+    let sps = avc(1, 0, 1);
+    let a = picture_set(AvcHigh, 1, 3);
+    let b = picture_set(AvcHigh, 2, 3);
+    let config = Config {
+        profile: AvcHigh,
+        length_size: 4,
+        vps: vec![],
+        sps: vec![&sps],
+        pps: vec![&a, &b],
+    };
+    let first = avc_slice(0, 2, 1);
+    let mut non_idr = first.clone();
+    non_idr[0] = 0x61;
+    for data in [
+        sample(&[&[0x65, 0]]),
+        sample(&[&non_idr]),
+        sample(&[&avc_slice(0, 0, 1)]),
+        sample(&[&avc_slice(1, 2, 1)]),
+        sample(&[&first, &first]),
+        sample(&[&first, &avc_slice(8, 2, 2)]),
+        sample(&[&first, &avc_slice(48, 2, 1)]),
+        sample(&[&first, &avc_slice(9, 2, 1), &avc_slice(8, 2, 1)]),
+        sample(&[&first, &avc_slice(8, 1, 1)]),
+    ] {
+        assert!(config.idr(&data, 1).is_err(), "{data:?}");
+    }
+}
+
+#[test]
+fn hevc_idr_rejects_bad_headers_non_idr_and_mixed_slices() {
+    let sps = hevc(1, 1, 0, 128, false);
+    let a = picture_set(HevcMain, 1, 5);
+    let b = picture_set(HevcMain, 2, 5);
+    let config = Config {
+        profile: HevcMain,
+        length_size: 4,
+        vps: vec![&[0x40, 1, 0x0c]],
+        sps: vec![&sps],
+        pps: vec![&a, &b],
+    };
+    let first = hevc_slice(19, true, 1);
+    for data in [
+        sample(&[&[0x26, 1, 0x80]]),
+        sample(&[&hevc_slice(21, true, 1)]),
+        sample(&[&hevc_slice(19, false, 1)]),
+        sample(&[&first, &first]),
+        sample(&[&first, &hevc_slice(19, false, 2)]),
+        sample(&[&first, &hevc_slice(21, false, 1)]),
+        sample(&[&first, &hevc_slice(20, false, 1)]),
+    ] {
+        assert!(config.idr(&data, 1).is_err(), "{data:?}");
+    }
+}
+
+#[test]
+fn avc_reserved_constraint_bits_do_not_change_geometry() {
+    let mut nal = avc(1, 0, 1);
+    let original = parse(AvcHigh, &nal).unwrap();
+    nal[2] |= 3;
+    assert_eq!(parse(AvcHigh, &nal).unwrap(), original);
 }

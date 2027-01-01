@@ -211,7 +211,13 @@ Die Probe merkt sich noch keine Sequenzgrenzen. Für die spätere
 Bildausgabe muss ein HEVC-Sequenzende (Typ 36) dem Aufrufer gemeldet
 werden. Folgt ein CRA-Bild, beginnt damit eine neue Folge. Die zugehörigen
 RASL-Bilder dürfen dann nicht angezeigt werden (`NoRaslOutputFlag = 1`).
-Die Probe interpretiert keine Slice-Syntax. Sie lehnt eingebettete Parametersätze
+Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
+verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge
+im Konfigurationsblock spielt dabei keine Rolle. Fehlende oder mehrdeutige
+Verweise und wechselnde PPS-Kennungen im selben Bild führen zum Abbruch
+der Probe. Sie prüft nur den Beginn der Slice-Köpfe. Ob die Slices
+zusammen ein vollständiges Bild ergeben, ist damit noch offen.
+Die Probe lehnt eingebettete Parametersätze
 ab, bis die Sitzung entsprechend aktualisiert werden kann.
 
 Der Versuch kopiert synthetische Bytes an Offset null in einen CPU-seitig
@@ -270,8 +276,10 @@ ungültige Ausrichtungen und Fehler beim Abbilden und Synchronisieren.
 Acht Tests prüfen die Paketaufbereitung und ihre Grenzen. Sieben weitere
 Tests prüfen die Konfigurationsblöcke einschließlich abgeschnittener
 Felder, mehrerer Parametersätze und der Übergabe an die Paketaufbereitung.
-Sechs Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
-Beschnitt an allen vier Seiten und HEVC-Unterebenen.
+Sieben Tests prüfen die Sequenzparameter, darunter ungültige Farbtiefen,
+Beschnitt an allen vier Seiten und HEVC-Unterebenen. Fünf weitere Tests
+prüfen die IDR-Verweise, darunter von null verschiedene Kennungen,
+fehlende und doppelte Parametersätze sowie einen 70.000 Byte langen Slice.
 Ein eigener Test prüft Speichergrenzen und die Auswahl des Speichertyps.
 
 Die Standard-VGA-VM auf Basis `5647ae911dbe` bestätigte in allen drei
@@ -279,7 +287,9 @@ Profilen für je zwei synthetische Slices die Positionen, Bytefolge und
 Nullauffüllung auf 96 Byte. Beide Endmarkierungen ließen diese Slices
 unverändert. Der Gast lehnte abgeschnittene Pakete ab.
 Bei den drei erzeugten MP4-Dateien stimmte der erste IDR-Slice jeweils
-byteweise mit der Hostreferenz überein. Alle drei Sequenzen codierten
+byteweise mit der Hostreferenz überein. Die Bilder verwiesen jeweils auf
+PPS 0 und SPS 0, bei HEVC zusätzlich auf VPS 0. Ohne PPS lehnte der Gast
+alle drei Bilder ab. Alle drei Sequenzen codierten
 128 × 96 Pixel mit einem sichtbaren Ausschnitt von 126 × 94 Pixeln ab
 Position (0, 0). Sichtbare Größe und Farbtiefe stimmten mit `ffprobe`
 überein. Die gemessenen Paketgrößen hängen vom Encoder ab.

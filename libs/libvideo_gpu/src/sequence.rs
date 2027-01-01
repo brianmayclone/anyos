@@ -4,12 +4,16 @@
 use super::{config::Config, Profile, Result};
 use alloc::vec::Vec;
 
+mod idr;
+pub use idr::Idr;
+
 #[cfg(test)]
 mod tests;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Sequence {
     pub id: u32,
+    pub vps_id: Option<u32>,
     pub coded_width: u32,
     pub coded_height: u32,
     pub left: u32,
@@ -38,10 +42,16 @@ impl Bits {
         if data.len() > u16::MAX as usize {
             return Err("oversized SPS");
         }
+        Self::prefix(data, data.len())
+    }
+
+    // Stop after enough unescaped bytes to inspect a slice or PPS prefix.
+    // Avoid copying the full compressed picture or cutting an escape in half.
+    fn prefix(data: &[u8], limit: usize) -> Result<Self> {
         let mut bytes = Vec::new();
         bytes
-            .try_reserve_exact(data.len())
-            .map_err(|_| "SPS allocation failed")?;
+            .try_reserve_exact(data.len().min(limit))
+            .map_err(|_| "RBSP allocation failed")?;
         let mut zeros = 0;
         for (i, &byte) in data.iter().enumerate() {
             if zeros == 2 {
@@ -58,13 +68,16 @@ impl Bits {
             }
             zeros = if byte == 0 { zeros + 1 } else { 0 };
             bytes.push(byte);
+            if bytes.len() == limit {
+                break;
+            }
         }
         Ok(Self { bytes, at: 0 })
     }
 
     fn take(&mut self, n: usize) -> Result<u32> {
         if n > 32 || self.at + n > self.bytes.len() * 8 {
-            return Err("truncated SPS");
+            return Err("truncated bit field");
         }
         let mut value = 0;
         for _ in 0..n {
@@ -79,12 +92,12 @@ impl Bits {
         while self.take(1)? == 0 {
             leading += 1;
             if leading > 31 {
-                return Err("oversized SPS code");
+                return Err("oversized Exp-Golomb code");
             }
         }
         let value = ((1u32 << leading) - 1) + self.take(leading)?;
         if value > max {
-            return Err("SPS value out of range");
+            return Err("bitstream value out of range");
         }
         Ok(value)
     }
@@ -116,6 +129,7 @@ impl Bits {
         }
         Ok(Sequence {
             id,
+            vps_id: None,
             coded_width: width,
             coded_height: height,
             left,
@@ -145,10 +159,10 @@ fn parse(profile: Profile, nal: &[u8]) -> Result<Sequence> {
 }
 
 fn avc(mut b: Bits) -> Result<Sequence> {
-    if b.take(8)? != 100 || b.take(8)? & 3 != 0 {
+    if b.take(8)? != 100 {
         return Err("wrong AVC profile");
     }
-    b.take(8)?; // level_idc
+    b.take(16)?; // constraint flags, reserved bits and level_idc
     let id = b.ue(31)?;
     if b.ue(3)? != 1 || b.ue(6)? != 0 || b.ue(6)? != 0 {
         return Err("expected 8-bit AVC 4:2:0");
@@ -198,18 +212,14 @@ fn avc(mut b: Bits) -> Result<Sequence> {
     b.geometry(id, width, height, 8)
 }
 
-fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
-    b.take(4)?; // sps_video_parameter_set_id
+fn hevc_header(b: &mut Bits) -> Result<(u32, u32, u32)> {
+    let vps_id = b.take(4)?;
     let layers = b.take(3)? as usize;
     let nested = b.take(1)?;
     if layers > 6 || (layers == 0 && nested == 0) {
         return Err("invalid HEVC sublayers");
     }
     let general = b.take(8)?;
-    let ten = profile == Profile::HevcMain10;
-    if general & 0xc0 != 0 || general & 31 != if ten { 2 } else { 1 } {
-        return Err("wrong HEVC profile");
-    }
     // profile_tier_level: compatibility flags, constraint flags and level.
     b.take(32)?;
     b.take(32)?;
@@ -235,14 +245,23 @@ fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
             }
         }
     }
-    let id = b.ue(15)?;
+    Ok((vps_id, general, b.ue(15)?))
+}
+
+fn hevc(mut b: Bits, profile: Profile) -> Result<Sequence> {
+    let (vps_id, general, id) = hevc_header(&mut b)?;
+    let ten = profile == Profile::HevcMain10;
+    if general & 0xc0 != 0 || general & 31 != if ten { 2 } else { 1 } {
+        return Err("wrong HEVC profile");
+    }
     if b.ue(3)? != 1 {
         return Err("expected HEVC 4:2:0");
     }
     let width = b.ue(65535)?;
     let height = b.ue(65535)?;
     let depth = if ten { 10 } else { 8 };
-    let seq = b.geometry(id, width, height, depth)?;
+    let mut seq = b.geometry(id, width, height, depth)?;
+    seq.vps_id = Some(vps_id);
     if b.ue(8)? + 8 != depth || b.ue(8)? + 8 != depth {
         return Err("wrong HEVC bit depth");
     }

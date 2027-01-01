@@ -47,7 +47,7 @@ fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
         fs::read_to_vec(&format!("/System/bin/{name}.cfg")).map_err(|_| "missing configuration")?;
     let sample =
         fs::read_to_vec(&format!("/System/bin/{name}.nal")).map_err(|_| "missing sample")?;
-    let config = match expected {
+    let mut config = match expected {
         Profile::AvcHigh => Config::avcc(&record)?,
         _ => Config::hvcc(&record)?,
     };
@@ -59,10 +59,18 @@ fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
     {
         return Err("wrong profile or parameter sets");
     }
-    if config.sps.len() != 1 {
-        return Err("expected one sequence per fixture");
+    let idr = config.idr(&sample, 96)?;
+    let seq = idr.sequence;
+    println!(
+        "VIDEO IDR {} pps={} sps={} vps={:?}",
+        name, idr.pps_id, seq.id, idr.vps_id
+    );
+    // A real IDR sample must never silently use an unrelated or absent PPS.
+    let available = core::mem::take(&mut config.pps);
+    if config.idr(&sample, 96).is_ok() {
+        return Err("accepted missing PPS");
     }
-    let seq = config.sequence(0)?;
+    config.pps = available;
     println!(
         "VIDEO SPS {} id={} coded={}x{} left={} top={}",
         name, seq.id, seq.coded_width, seq.coded_height, seq.left, seq.top
@@ -73,7 +81,7 @@ fn sample(name: &str, expected: Profile) -> Result<(), &'static str> {
     );
     let reference = fs::read_to_vec(&format!("/System/bin/{name}.idr"))
         .map_err(|_| "missing reference slices")?;
-    let packet = config.packet(&sample, 96)?;
+    let packet = idr.packet;
     if packet.bytes.get(..packet.payload_len) != Some(reference.as_slice()) {
         return Err("IDR bytes differ from host reference");
     }
@@ -122,7 +130,7 @@ fn main() {
                 process::exit(1);
             }
         }
-        println!("VIDEO MP4 samples passed profiles=3");
+        println!("VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected");
     }
     if !packet_test() {
         println!("VIDEO packet test failed");

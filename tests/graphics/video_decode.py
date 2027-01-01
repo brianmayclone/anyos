@@ -41,7 +41,7 @@ def run(args, work):
         (args.output / "wxe.log").write_bytes(d3d)
     check(b"VIDEO packet test passed profiles=3 slices=2 aligned=96 end-markers=2" in inventory,
           "Guest did not verify AVC and HEVC packet layout")
-    check(b"VIDEO MP4 samples passed profiles=3" in inventory,
+    check(b"VIDEO MP4 samples passed profiles=3 linked=3 missing-pps=rejected" in inventory,
           "Guest did not verify generated AVC High, HEVC Main and Main 10 samples")
     for name, (visible, depth) in geometry.items():
         marker = f"VIDEO SPS {name} visible={visible} depth={depth}".encode("ascii")
