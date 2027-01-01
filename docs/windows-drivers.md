@@ -377,6 +377,10 @@ Where a maker has both kinds for a card, `image::before_wdi` makes the search
 take the older kind last, even if it is newer by date. No Broadcom card has been
 available to test this.
 
+Drivers of network cards start once all processors work, as those of graphics
+cards do. One that hangs in `DriverEntry` then keeps one processor and not the
+whole start (`nativehang.sys` of `tests/drivers/nt/build.sh`).
+
 `native.rs` runs native 802.11 drivers. It translates the messages of `wdi.rs`
 into requests of that time (`OID_DOT11_*`) and its reports back. Packets travel as
 with Ethernet drivers, with an 802.11 header. It offers WPA2 and open networks,
