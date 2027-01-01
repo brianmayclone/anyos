@@ -19,6 +19,22 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "KEYGUEST", 1) {
             Name (NUM, Zero)
             Method (_WED, 1) { Return (NUM) }
         }
+        Device (HKEY) { // Panasonic
+            Name (_HID, "MAT0019")
+            Name (NEXT, Zero)
+            Method (HINF) { Return (NEXT) }
+        }
+        Device (FUJI) { // Fujitsu, the microphone key as a flag
+            Name (_HID, "FUJ02E3")
+            Name (FLAG, Zero)
+            Method (FUNC, 4) {
+                If (LNotEqual (Arg0, 0x1000)) { Return (Zero) }
+                If (LEqual (Arg1, Zero)) { Return (0x20000000) }
+                Store (FLAG, Local0)
+                Store (Zero, FLAG)
+                Return (Local0)
+            }
+        }
         Device (BAT0) {
             Name (_HID, EisaId ("PNP0C0A"))
             Method (_STA, 0) { Return (0x1F) }
@@ -35,6 +51,8 @@ DefinitionBlock ("", "SSDT", 2, "ANYOS", "KEYGUEST", 1) {
                 If (LEqual (Local0, 3)) { Notify (VBTN, 0xC0) } // power button
                 If (LEqual (Local0, 4)) { Store (One, ARMD) Store (Zero, WOKE) }
                 If (LEqual (Local0, 5)) { Store (0x10030, \_SB.WMI0.NUM) Notify (WMI0, 0xFF) } // louder
+                If (LEqual (Local0, 6)) { Store (0x83, \_SB.HKEY.NEXT) Notify (HKEY, 0x80) } // display
+                If (LEqual (Local0, 7)) { Store (0x20000000, \_SB.FUJI.FLAG) Notify (FUJI, 0x80) } // microphone
                 // The first question after sleep: the button that woke it
                 If (LAnd (ARMD, WOKE)) { Store (Zero, ARMD) Notify (VBTN, 0xC0) }
                 Return (Package (4) { 2, 100, 2800, 11000 })

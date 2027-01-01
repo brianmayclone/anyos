@@ -54,18 +54,20 @@ the lid, adapter and battery changes, ACPI video brightness keys, ThinkPad
 keys (IBM0068, LEN0068, LEN0268), IdeaPad keys (VPC2004) and the keys of
 Intel's interfaces INT33D5 and INT33D6
 ([acpi_intel_buttons.h](../../drivers/platform/acpi_intel_buttons.h)). Events
-through WMI are known for Dell, HP, ASUS, Acer, MSI, Huawei and Lenovo
-([acpi_wmi_keys.h](../../drivers/platform/acpi_wmi_keys.h), test `wmi.c`). The desktop
+through WMI are known for Dell, HP, ASUS, Acer, MSI, Huawei, Lenovo, LG and Xiaomi
+([acpi_wmi_keys.h](../../drivers/platform/acpi_wmi_keys.h), test `wmi.c`), and
+devices of their own for Panasonic, Toshiba, Fujitsu and separate radio buttons
+([acpi_vendor_keys.h](../../drivers/platform/acpi_vendor_keys.h), test `vendor.c`). The desktop
 gets them as input type 7 and shows brightness and microphone at the top
 right. If two starts in a row do not last 30 seconds, one start leaves the
 events out.
 
 Brightness comes from a native graphics driver, the PWM of Intel chipsets
 with GPUs at 00:02.0, or _BCM, in this order. Panels on DisplayPort AUX
-brightness are not supported yet. The ThinkPad, IdeaPad, Intel and WMI keys and the
+brightness are not supported yet. The special keys and the
 Intel PWM have only been run against models, not on a notebook.
 
-`keys_guest.py` takes keys of INT33D6 and WMI up to the desktop in QEMU, and
+`keys_guest.py` takes keys of INT33D6, WMI, Panasonic and Fujitsu up to the desktop in QEMU, and
 checks that the button that wakes the computer does not turn it off.
 
 ## Sleep

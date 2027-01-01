@@ -20,6 +20,7 @@ struct pad_info {
     uacpi_u32 amd_base;
     uacpi_u8 arbitrated, active_high;
     uacpi_u8 poll; /* no usable interrupt, ask the touchpad at intervals */
+    uacpi_u8 elan; /* speaks the protocol of ELAN, not HID */
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -359,6 +360,29 @@ struct scan {
     struct initialization initialized;
 };
 
+/* Touchpads of ELAN with a protocol of their own. ELAN061B is left out: with
+   it, the one of a Legion Y7000 does not work. */
+static const char *const elan_ids[] = {
+    "ELAN0000", "ELAN0100", "ELAN0600", "ELAN0601", "ELAN0602", "ELAN0603", "ELAN0604", "ELAN0605",
+    "ELAN0606", "ELAN0607", "ELAN0608", "ELAN0609", "ELAN060B", "ELAN060C", "ELAN060F", "ELAN0610",
+    "ELAN0611", "ELAN0612", "ELAN0615", "ELAN0616", "ELAN0617", "ELAN0618", "ELAN0619", "ELAN061A",
+    "ELAN061C", "ELAN061D", "ELAN061E", "ELAN061F", "ELAN0620", "ELAN0621", "ELAN0622", "ELAN0623",
+    "ELAN0624", "ELAN0625", "ELAN0626", "ELAN0627", "ELAN0628", "ELAN0629", "ELAN062A", "ELAN062B",
+    "ELAN062C", "ELAN062D", "ELAN062E", "ELAN062F", "ELAN0631", "ELAN0632", "ELAN0633", "ELAN0634",
+    "ELAN0635", "ELAN0636", "ELAN0637", "ELAN1000", UACPI_NULL
+};
+static const char *const hid_ids[] = {"PNP0C50", "ACPI0C50", UACPI_NULL};
+/* HID goes first if the firmware names both. */
+static uacpi_bool input_device(uacpi_namespace_node *node, uacpi_u8 *elan)
+{
+    if (uacpi_device_matches_pnp_id(node, hid_ids)) {
+        *elan = 0;
+        return UACPI_TRUE;
+    }
+    *elan = 1;
+    return uacpi_device_matches_pnp_id(node, elan_ids);
+}
+
 static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node, uacpi_u32 depth)
 {
     (void)depth;
@@ -366,8 +390,7 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
     struct pad_info info = {0};
     uacpi_namespace_node *parent = uacpi_namespace_node_parent(node);
     uacpi_namespace_node *bus, *gpio = UACPI_NULL;
-    static const char *ids[] = {"PNP0C50", "ACPI0C50", UACPI_NULL};
-    if (!anyos_node_usable(node) || !uacpi_device_matches_pnp_id(node, ids))
+    if (!anyos_node_usable(node) || !input_device(node, &info.elan))
         return UACPI_ITERATION_DECISION_CONTINUE;
     uacpi_bool amd = amd_pad_bus(parent, &info.arbitrated);
     if (!amd && !supported_bus(parent, &info.slot, &info.function))
@@ -386,7 +409,7 @@ static uacpi_iteration_decision candidate(void *user, uacpi_namespace_node *node
         prepare_gpio(&scan->initialized, bridge);
     }
     if (!initialize_device(&scan->initialized, node) ||
-        !uacpi_device_matches_pnp_id(node, ids) ||
+        !input_device(node, &info.elan) ||
         !resources(&scan->initialized, node, &info, &bus, &gpio))
         return UACPI_ITERATION_DECISION_CONTINUE;
     /* Never have two workers send commands to the same target. */
@@ -528,7 +551,7 @@ static uacpi_status prepare(struct scan *scan, struct found_device *d, uacpi_boo
     st = power_once(&scan->initialized, d->pad);
     if (st != UACPI_STATUS_OK) return discovery_failure("I2C-HID: AML device power failed", st);
     /* Some devices can only report their HID descriptor register in D0. */
-    if (!descriptor(d->pad, &out->descriptor))
+    if (!out->elan && !descriptor(d->pad, &out->descriptor))
         return discovery_failure("I2C-HID: AML descriptor _DSM failed", UACPI_STATUS_AML_INVALID_RESOURCE);
     if (!recheck && !out->amd_base) return UACPI_STATUS_OK;
     // Dynamic _CRS methods can select a different bus or IRQ after D0.

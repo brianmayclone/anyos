@@ -72,11 +72,12 @@ iasl -p build/ci-tests/touchpad_dynamic_dsdt tests/drivers/touchpad_dynamic_dsdt
 iasl -p build/ci-tests/touchpad_amd tests/drivers/touchpad_amd.asl
 iasl -p build/ci-tests/i2c_several_ssdt tests/drivers/i2c_several_ssdt.asl
 iasl -p build/ci-tests/i2c_limit tests/drivers/i2c_limit.asl
+iasl -p build/ci-tests/elan_i2c tests/drivers/elan_i2c.asl
 iasl -p build/ci-tests/touchpad_dynamic_ssdt tests/drivers/touchpad_dynamic_ssdt.asl
 iasl -p build/ci-tests/ax201_board tests/drivers/ax201_board.asl
 cc -std=c11 -O2 -DUACPI_REDUCED_HARDWARE -Ithird_party/uacpi/include \
     tests/drivers/ax201_board.c third_party/uacpi/source/*.c -o build/ci-tests/touchpad_aml
-build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml
+build/ci-tests/touchpad_aml build/ci-tests/ax201_board.aml build/ci-tests/touchpad_dynamic_dsdt.aml build/ci-tests/touchpad_dynamic_ssdt.aml build/ci-tests/touchpad_amd.aml build/ci-tests/i2c_several_ssdt.aml build/ci-tests/i2c_limit.aml build/ci-tests/elan_i2c.aml
 rustc --edition 2021 --test tests/power/listed.rs -o build/ci-tests/listed
 build/ci-tests/listed
 rustc --edition 2021 --test tests/power/wakeups.rs -o build/ci-tests/wakeups
@@ -90,6 +91,9 @@ build/ci-tests/events build/ci-tests/events.aml
 iasl -p build/ci-tests/wmi tests/power/wmi.asl
 cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/wmi.c third_party/uacpi/source/*.c -o build/ci-tests/wmi
 build/ci-tests/wmi build/ci-tests/wmi.aml
+iasl -p build/ci-tests/vendor tests/power/vendor.asl
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/vendor.c third_party/uacpi/source/*.c -o build/ci-tests/vendor
+build/ci-tests/vendor build/ci-tests/vendor.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib

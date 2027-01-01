@@ -19,6 +19,8 @@ pub(crate) struct Device {
     pub address: u8,
     pub descriptor: u16,
     pub hz: u32,
+    /// Speaks the protocol of ELAN and has no HID descriptor
+    pub elan: bool,
     pub interrupt: Interrupt,
 }
 
@@ -40,6 +42,7 @@ struct PadInfo {
     arbitrated: u8,
     active_high: u8,
     poll: u8,
+    elan: u8,
 }
 
 extern "C" {
@@ -151,6 +154,7 @@ fn device(info: PadInfo) -> Device {
         address: info.address,
         descriptor: info.descriptor,
         hz: info.hz,
+        elan: info.elan != 0,
         interrupt,
     }
 }

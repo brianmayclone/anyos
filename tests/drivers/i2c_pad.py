@@ -151,6 +151,42 @@ class ElanPad(Pad):
         return struct.pack("<BBHH2xB3x", 4, flags, x, y, int(self.down))
 
 
+class ElanOwnPad(Pad):
+    """A touchpad with the protocol of ELAN instead of HID: product 0x31, chip 7,
+    3200 x 1800 units, old report format"""
+    REGISTERS = {0x100: b"\0\1", 0x101: b"\x31\0", 0x103: b"\0\7", 0x104: b"\x10\0",
+                 0x106: struct.pack("<H", 3200), 0x107: struct.pack("<H", 1800)}
+
+    def write(self, data):
+        register = int.from_bytes(data[:2], "little")
+        if len(data) == 2:
+            if register in (1, 2):
+                return bytes([30 if register == 1 else 158]) + bytes(157)
+            return self.REGISTERS[register]
+        value = int.from_bytes(data[2:4], "little")
+        if (register, value) == (5, 0x100):
+            log("pad reset")
+            self.queue, self.precision, self.awake = [b"\0\0"], False, False
+        elif (register, value) in ((5, 0x800), (5, 0x801)):
+            self.awake = value == 0x800
+            log("pad", "on" if self.awake else "asleep")
+        elif (register, value) == (0x300, 1):
+            self.precision = True
+            log("pad absolute")
+        else:
+            raise ValueError(f"unexpected ELAN write {data.hex()}")
+        return b""
+
+    def finger(self, confident=True):
+        if not self.precision or not self.awake:
+            log("pad is not started, nothing sent")
+            return
+        x, y = self.x * 3200 // 4095, 1800 - self.y * 1800 // 4095
+        info = int(self.button) | (8 if self.down else 0)
+        place = bytes([x >> 8 << 4 | y >> 8, x & 255, y & 255, 0x22, 40]) if self.down else b""
+        self.queue.append((b"\x22\0\x5d" + bytes([info]) + place).ljust(34, b"\0"))
+
+
 class Controller:
     """DesignWare core with its FIFOs"""
     DEPTH = 64
@@ -278,6 +314,7 @@ class Function:
                 self.config[a] = v
         base = struct.unpack_from("<I", self.config, 0x10)[0] & ~(BAR - 1) | (0 if self.plain else 4)
         if self.line:
+            self.config[4] &= ~4  # It never writes to memory, so the bit stays off.
             struct.pack_into("<Q", self.config, 0x10, 0)
         else:
             struct.pack_into("<I", self.config, 0x10, base)
@@ -385,8 +422,9 @@ def main():
     controls.add_argument("--control-socket", help="private Unix socket for model commands")
     p.add_argument("--plain", action="store_true", help="registers for a controller in ACPI")
     p.add_argument("--elan", action="store_true", help="use the 04F3:313A HID descriptor")
+    p.add_argument("--elan-own", action="store_true", help="speak the protocol of ELAN instead of HID")
     args = p.parse_args()
-    pad_type = ElanPad if args.elan else Pad
+    pad_type = ElanOwnPad if args.elan_own else ElanPad if args.elan else Pad
     listeners = {}
     for line in (False, True):
         path = args.socket + ".line" * line

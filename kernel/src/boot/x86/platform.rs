@@ -309,7 +309,7 @@ fn register_input_irqs(has_acpi: bool, dynamic: bool) {
                 mouse = mouse_registered;
                 serial_println!("[BOOT] PS/2 mouse initialized (IRQ12 registered={})", mouse);
                 if cfg!(feature = "ps2-synaptics") {
-                    serial_println!("[BOOT] PS/2 mouse {} answers {:02x?}", id, devices.answers);
+                    serial_println!("PS/2 port: mouse {} answers {:02x?}", id, devices.answers);
                 }
             } else {
                 serial_println!("[BOOT] PS/2 mouse unavailable, leaving IRQ12 masked");
@@ -430,6 +430,11 @@ impl drivers::input::ps2::Io for Ps2Io {
 
     fn computer(&self) -> Option<(&'static [u8], &'static [u8])> {
         arch::x86::smbios::computer()
+    }
+
+    #[cfg(feature = "smbus-touchpad")]
+    fn start_on_smbus(&mut self, clickpad: bool, stick_buttons: bool) -> bool {
+        drivers::input::smbus_pad::start(clickpad, stick_buttons)
     }
 
     fn config_read_delay(&mut self) {

@@ -13,6 +13,8 @@ pub(crate) mod pointer;
 pub(crate) mod ps2;
 #[cfg(target_arch = "x86_64")]
 mod ps2_led;
+#[cfg(all(target_arch = "x86_64", feature = "smbus-touchpad"))]
+pub(crate) mod smbus_pad;
 #[cfg(target_arch = "x86_64")]
 pub mod vmmouse;
 
@@ -94,9 +96,9 @@ pub(crate) mod legacy {
             | u32::from(seen & (0x0f | SETUP_MAKE))
             | (u32::from(super::keyboard::irq_seen()) << 4)
             | (u32::from(PORTS.load(Ordering::Acquire)) << 5)
-            | (u32::from(super::i2c_hid::found()) << 19)
-            | (u32::from(super::i2c_hid::is_available()) << 20)
-            | (u32::from(super::i2c_hid::moved()) << 21)
+            | (u32::from(super::i2c_hid::found() || super::mouse::ps2_pad()) << 19)
+            | (u32::from(super::i2c_hid::is_available() || super::mouse::ps2_pad()) << 20)
+            | (u32::from(super::i2c_hid::moved() || super::mouse::ps2_in_use()) << 21)
             | (crate::drivers::usb::hid::connected() << 22)
             | (u32::from(super::used(seen & SETUP_STARTED == 0)) << 24)
     }

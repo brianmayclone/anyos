@@ -11,6 +11,10 @@ for two AMDI0010 controllers with dedicated interrupts. Add --elan to
 use the 04F3:313A HID fixture on the second bus. For an AMDI0019 bus
 without a PSP, use -D AMD -D NO_PSP and --amd --no-psp instead.
 Add --recover to refuse one transfer on each active pad before motion.
+With -D ELAN_OWN and --elan-own both pads speak the protocol of ELAN instead
+of HID. They do not tell a palm from a finger, so that check is left out.
+With --sleep the computer suspends to RAM afterwards, and both pads have to
+move the pointer again. The emulated pads keep their power meanwhile.
 Use --held with --recover to keep contact ID 1 down across the abort.
 It proves nothing about real hardware. See i2c_pad.py for the emulation."""
 import argparse
@@ -74,6 +78,33 @@ def check_elan(trace):
     check(0 <= mode < switches, 'missing or misplaced ELAN mode or switches')
 
 
+def suspend(guest, log, controls, home_again, route, kind):
+    """Suspend to RAM, wake up and move the pointer with each pad."""
+    sys.path.insert(0, str(HERE.parent / 'power'))
+    from sleep_soak import SOURCE, put, until
+    started = log.read_bytes().count(kind + b' touchpad initialized')
+    put(guest, 's', SOURCE)
+    guest.enter('chmod 755 /tmp/s')
+    guest.enter('/tmp/s')
+    until('never asleep', lambda: b'suspended' in guest.send('info status'))
+    time.sleep(1)
+    guest.send('system_wakeup')
+    until('does not wake up', lambda: b'[sleep] awake after' in log.read_bytes())
+    route()
+    until('a touchpad did not start again',
+          lambda: log.read_bytes().count(kind + b' touchpad initialized') >= started + len(controls))
+    time.sleep(3)
+    order(controls[0], *home_again)
+    home = corner(guest, 'slept-home')
+    for i, control in enumerate(controls):
+        order(control, 'finger-cycle', 'lift')
+        check(corner(guest, 'slept-away') != home, f'touchpad {i} does not move the pointer after sleep')
+        order(control, *home_again)
+        check(corner(guest, 'slept-back') == home, f'touchpad {i} does not move the pointer back after sleep')
+    guest.screenshot('slept')
+    print('PASS both touchpads after suspend to RAM', flush=True)
+
+
 def stop(model):
     model.terminate()
     try:
@@ -98,6 +129,8 @@ def run(args, work, stack):
         options = ['--plain'] if args.amd else []
         if args.elan and i == 1:
             options.append('--elan')
+        if args.elan_own:
+            options.append('--elan-own')
         model = subprocess.Popen(
             [sys.executable, HERE / 'i2c_pad.py', '--id', ids[i],
              '--socket', path, '--control-socket', control, *options],
@@ -123,7 +156,7 @@ def run(args, work, stack):
         '-drive', f'if=pflash,readonly=on,format=raw,file={args.firmware}',
         '-drive', f'if=none,id=os,format={fmt},snapshot=on,file={args.disk.absolute()}',
         '-device', 'ide-hd,drive=os,bus=ide.0,bootindex=1',
-        '-acpitable', f'file={args.aml}',
+        '-acpitable', f'file={args.aml}', '-global', 'ICH9-LPC.disable_s3=0',
         '-audiodev', 'none,id=audio', '-device', 'intel-hda,addr=8.0',
         '-device', 'hda-duplex,audiodev=audio',
         '-serial', serial, '-monitor', f'unix:{monitor},server=on,wait=off', *devices,
@@ -146,8 +179,10 @@ def run(args, work, stack):
         guest.wait(rb'\[UEFI\] Framebuffer:')
         # QEMU sends the interrupt of a passed device to the old controller
         # until its route is off.
-        guest.send('o /4 0xcf8 0x8000f868')
-        guest.send('o /1 0xcfd 0x80')
+        def route():
+            guest.send('o /4 0xcf8 0x8000f868')
+            guest.send('o /1 0xcfd 0x80')
+        route()
         if args.amd:
             # Slot 6 uses the next Q35 route (PIRQ G, GSI 22).
             guest.send('o /1 0xcfe 0x80')
@@ -168,7 +203,8 @@ def run(args, work, stack):
             for base in (0xfedc3000, 0xfedc4000):
                 check(f'AMD FCH at {base:#x} address=0x2c'.encode() in log.read_bytes(),
                       f'missing ACPI controller at {base:#x}')
-        found = log.read_bytes().count(b'I2C-HID touchpad initialized')
+        kind = b'I2C-ELAN' if args.elan_own else b'I2C-HID'
+        found = log.read_bytes().count(kind + b' touchpad initialized')
         if args.no_psp:
             controls = controls[:1]
         check(found == len(controls), f'{found} touchpads instead of {len(controls)}')
@@ -191,8 +227,9 @@ def run(args, work, stack):
                 print(f'PASS touchpad {i} held contact across abort and subsequent motion', flush=True)
             elif args.recover:
                 order(control, 'fail 1')
-            order(control, 'palm-cycle')
-            check(corner(guest, 'resume') == home, f'touchpad {i} jumped across a palm')
+            if not args.elan_own:
+                order(control, 'palm-cycle')
+                check(corner(guest, 'resume') == home, f'touchpad {i} jumped across a palm')
             order(control, 'lift', 'finger-cycle', 'lift')
             check(corner(guest, 'away') != home, f'touchpad {i} does not move the pointer')
             order(control, *back)
@@ -208,7 +245,9 @@ def run(args, work, stack):
                     check_elan(trace[observed:motion])
                     print('PASS ELAN mode and switches after AMD transfer abort', flush=True)
                 print(f'PASS touchpad {i} transfer abort and recovery', flush=True)
-        print('PASS palm rejection, motion and return', flush=True)
+        print('PASS motion and return' if args.elan_own else 'PASS palm rejection, motion and return', flush=True)
+        if args.sleep:
+            suspend(guest, log, controls, back, route, kind)
         if args.amd:
             trace = log.read_bytes().splitlines()
             for irq in (21, 22):
@@ -231,6 +270,8 @@ if __name__ == '__main__':
     parser.add_argument('--held', action='store_true', help='hold a contact across transfer failure')
     parser.add_argument('--recover', action='store_true', help='fail one transfer per active pad')
     parser.add_argument('--elan', action='store_true', help='use 04F3:313A on the second bus')
+    parser.add_argument('--elan-own', action='store_true', help='both pads with the protocol of ELAN, SSDT built using -D ELAN_OWN')
+    parser.add_argument('--sleep', action='store_true', help='suspend to RAM and try both pads again')
     parser.add_argument('--no-psp', action='store_true', help='AMDI0019 on the second bus without a PSP')
     platform = parser.add_mutually_exclusive_group()
     platform.add_argument('--amd', action='store_true', help='two AMDI0010 buses with SSDT built using -D AMD')
@@ -245,5 +286,9 @@ if __name__ == '__main__':
         parser.error('--held requires --recover')
     if args.no_psp and (not args.amd or args.elan):
         parser.error('--no-psp requires --amd and excludes --elan')
+    if args.sleep and args.amd:
+        parser.error('--sleep needs the Intel controllers')
+    if args.elan_own and (args.elan or args.held):
+        parser.error('--elan-own excludes --elan and --held')
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         run(args, Path(directory), stack)

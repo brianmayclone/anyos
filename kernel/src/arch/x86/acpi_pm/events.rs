@@ -19,6 +19,7 @@ const ADAPTER: u32 = 4;
 const BATTERY: u32 = 5;
 const BRIGHTNESS_UP: u32 = 6;
 const BRIGHTNESS_DOWN: u32 = 7;
+const WIRELESS: u32 = 9;
 const UNKNOWN: u32 = 18;
 /// Only for the kernel
 const SPEEDS: u32 = 19;
@@ -39,7 +40,7 @@ static LIMIT: AtomicBool = AtomicBool::new(false);
 static PENDING: AtomicBool = AtomicBool::new(false);
 static WORKER: AtomicU32 = AtomicU32::new(0);
 static LID_STATE: AtomicU32 = AtomicU32::new(0);
-/// Direction and time of the last brightness key. Some computers report one
+/// The last brightness or radio key and its time. Some computers report one
 /// press in two ways.
 static LAST_KEY: Spinlock<(u32, u64)> = Spinlock::new((0, 0));
 /// The same for the power button. Without this, the second report would count
@@ -119,7 +120,7 @@ pub(crate) extern "C" fn anyos_power_event(kind: u32, value: u32) {
     match kind {
         ADAPTER | BATTERY => return SAMPLE.store(true, Ordering::Release),
         SPEEDS => return LIMIT.store(true, Ordering::Release),
-        BRIGHTNESS_UP | BRIGHTNESS_DOWN => {
+        BRIGHTNESS_UP | BRIGHTNESS_DOWN | WIRELESS => {
             let now = pit::elapsed_100ns() / 10_000;
             let before = core::mem::replace(&mut *LAST_KEY.lock(), (kind, now));
             if before.0 == kind && now.wrapping_sub(before.1) < 40 {
@@ -232,14 +233,15 @@ pub(super) fn start() -> bool {
         crate::boot::repeat_legacy_input();
     }
     crate::serial_println!(
-        "[ACPI] events {}: lid={} keys={} Intel={} WMI={} controller={} brightness levels={}",
+        "[ACPI] events {}: lid={} keys={} Intel={} WMI={} own={} controller={} brightness levels={}",
         if started { "on" } else { "unavailable" },
         ["none", "closed", "open"][lid.min(2) as usize],
         ["none", "ThinkPad", "IdeaPad", "both"][(found >> 1 & 3) as usize],
         ["none", "event filter", "buttons", "both"][(found >> 5 & 3) as usize],
         found >> 7 & 1,
+        found >> 16 & 1,
         found >> 4 & 1,
-        found >> 8,
+        found >> 8 & 0xff,
     );
     started
 }
