@@ -462,6 +462,15 @@ Fence-Frist bleibt der Auftrag offen und der Leseschritt entfällt.
 Scheitert das Lesen nach bestätigtem Abschluss, ist kein Auftrag mehr offen.
 In beiden Fällen bleibt die Folge für weitere Einreichungen gesperrt.
 
+Für den AVC-Vergleich erzeugt FFmpeg auf dem Host dieselben 19 Bilder
+als planares YUV420P und als NV12. Das Gastmodell kopiert NV12 in den
+Lesepuffer und prüft je Ausgabeart alle 350.208 Komponentenwerte gegen
+die planare Referenz. Ein dritter Durchlauf lässt beim Übergang von
+Bildnummer 15 auf 0 die Kopie aus und meldet den Auftrag als abgeschlossen.
+Der vorher gesetzte Füllwert muss dann einen Pixelfehler auslösen.
+Dieser Test prüft den Vergleich mit simulierten Übertragungen.
+Ein Bildnachweis über den Herstellertreiber steht aus.
+
 ### HEVC-Clipprüfung für Main und Main10
 
 `videodecode --verify-og8 VENDOR:DEVICE` und

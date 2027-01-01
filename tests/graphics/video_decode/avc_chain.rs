@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Cross-check the generated progressive AVC chain, including frame_num wrap.
-use crate::queue::AvcModel;
+use crate::queue::{self, AvcModel};
 use anyos_std::{fs, println};
 use libvideo_gpu::{
     config::Config,
     readback::Layout,
     sequence::{AvcChain, AvcFrame},
     vk::{self, Handle},
-    AvcRecorder, VideoResources,
+    AvcComparison, AvcRecorder, VideoResources,
 };
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -32,9 +32,28 @@ pub fn check() -> Result<()> {
         return Err("unexpected AVC IDR");
     }
     let layout = Layout::new(&config.sequence(0)?)?;
+    let planar = fs::read_to_vec("/System/bin/avcp.planar").map_err(|_| "missing avcp.planar")?;
+    let planes = fs::read_to_vec("/System/bin/avcp.planes").map_err(|_| "missing avcp.planes")?;
+    const BYTES: usize = 128 * 96 * 3 / 2;
+    if planes.len() != 19 * BYTES {
+        return Err("wrong NV12 clip size");
+    }
+    // ffprobe checked that display and packet order agree for this P-only chain.
+    let order: [u8; 19] = core::array::from_fn(|i| i as u8);
+    let (device, memory) = queue::comparison_device();
+    let make = || unsafe { AvcComparison::new(&device, &memory, &layout, &order, &planar) };
+    let mut staged = [make()?, make()?, make()?];
     let mut recorders = [AvcRecorder::new(), AvcRecorder::new()];
     let mut queues = [AvcModel::new(), AvcModel::new()];
-    check_scopes(&mut recorders, &mut queues, &layout, &first, 0)?;
+    check_scopes(
+        &mut recorders,
+        &mut queues,
+        &mut staged,
+        &planes[..BYTES],
+        &layout,
+        &first,
+        0,
+    )?;
     let mut wraps = 0;
     for i in 1..19u16 {
         let sample = take(&mut input)?;
@@ -46,7 +65,15 @@ pub fn check() -> Result<()> {
             }
         }
         let frame = chain.push(sample, 96)?;
-        check_scopes(&mut recorders, &mut queues, &layout, &frame, i)?;
+        check_scopes(
+            &mut recorders,
+            &mut queues,
+            &mut staged,
+            &planes[usize::from(i) * BYTES..][..BYTES],
+            &layout,
+            &frame,
+            i,
+        )?;
         let pic = frame.picture;
         let (slot, reference) = frame.previous.ok_or("missing AVC reference")?;
         if pic.frame_num != i % 16
@@ -67,6 +94,11 @@ pub fn check() -> Result<()> {
     if !input.is_empty() || wraps != 1 {
         return Err("wrong AVC sequence length or wrap count");
     }
+    let [shared, distinct, omitted] = staged;
+    if shared.finish()? != 19 || distinct.finish()? != 19 || omitted.finish().is_ok() {
+        return Err("wrong AVC comparison result");
+    }
+    println!("VIDEO AVC staging frames=19 modes=2 omitted=rejected decoded=0");
     println!("VIDEO AVC queue frames=19 modes=2 decoded=0");
     println!("VIDEO AVC chain frames=19 wraps={} decoded=0", wraps);
     Ok(())
@@ -179,6 +211,8 @@ fn check_barriers(
 fn check_scopes(
     recorders: &mut [AvcRecorder; 2],
     queues: &mut [AvcModel; 2],
+    staged: &mut [AvcComparison<'_, '_>; 3],
+    planes: &[u8],
     layout: &Layout,
     frame: &AvcFrame,
     i: u16,
@@ -304,6 +338,20 @@ fn check_scopes(
             },
         )?;
         queue.check(&resources, frame, layout, i)?;
+        // SAFETY: all comparisons belong to the same local mock dispatch.
+        unsafe {
+            let mode = usize::from(output != dpb);
+            queue::compare_avc(&mut staged[mode], &resources, frame, planes, i, false)?;
+            if mode == 0 && i < 16 {
+                queue::compare_avc(&mut staged[2], &resources, frame, planes, i, false)?;
+            } else if mode == 0 && i == 16 {
+                let omitted =
+                    queue::compare_avc(&mut staged[2], &resources, frame, planes, i, true);
+                if omitted != Err("readback pixel mismatch") || staged[2].pending() {
+                    return Err("AVC missing copy not detected at frame number wrap");
+                }
+            }
+        }
     }
     Ok(())
 }

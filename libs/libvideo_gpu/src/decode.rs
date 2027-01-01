@@ -13,7 +13,7 @@ pub use clip::verify_hevc_clip;
 #[cfg(target_os = "none")]
 pub use clip::verify_native_hevc_clip;
 mod comparison;
-pub use comparison::HevcComparison;
+pub use comparison::{AvcComparison, HevcComparison};
 mod queue;
 pub use queue::{AvcQueue, HevcQueue};
 mod record;

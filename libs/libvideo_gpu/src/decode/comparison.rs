@@ -1,21 +1,31 @@
 // SPDX-License-Identifier: MIT
 //! Feed completed Vulkan copies to the ordered clip comparator.
-use super::{serial::HevcResources, HevcQueue, Layout, Result, Staging};
-use crate::{readback::FrameComparison, sequence::HevcReferences};
+use super::{
+    queue::SerialQueue,
+    serial::{Plan, VideoResources},
+    Layout, Result, Staging,
+};
+use crate::{
+    readback::FrameComparison,
+    sequence::{AvcFrame, HevcReferences},
+};
 use ash::vk;
+
+pub type AvcComparison<'d, 'a> = Comparison<'d, 'a, AvcFrame>;
+pub type HevcComparison<'d, 'a> = Comparison<'d, 'a, HevcReferences>;
 
 /// Own one private staging buffer for an isolated, bounded diagnostic.
 /// Other device resources remain the responsibility of the caller.
-pub struct HevcComparison<'d, 'a> {
+pub struct Comparison<'d, 'a, P: Plan> {
     device: &'d ash::Device,
     layout: &'a Layout,
     comparison: FrameComparison<'a>,
     staging: Staging<'d>,
-    queue: HevcQueue,
+    queue: SerialQueue<P>,
     stopped: bool,
 }
 
-impl<'d, 'a> HevcComparison<'d, 'a> {
+impl<'d, 'a, P: Plan> Comparison<'d, 'a, P> {
     /// # Safety
     /// Supply the live device's memory properties. Keep the device valid
     /// through drop, or until process termination on unconfirmed completion.
@@ -32,7 +42,7 @@ impl<'d, 'a> HevcComparison<'d, 'a> {
             layout,
             comparison,
             staging: Staging::new(device, memory, layout)?,
-            queue: HevcQueue::new(),
+            queue: SerialQueue::new(),
             stopped: false,
         })
     }
@@ -42,7 +52,7 @@ impl<'d, 'a> HevcComparison<'d, 'a> {
     }
 
     /// # Safety
-    /// Follow [HevcQueue::execute] for all resources except the staging
+    /// Follow [SerialQueue::execute] for all resources except the staging
     /// buffer, which is supplied internally. On pending completion, exit the
     /// probe without destroying the device or any caller-owned resources.
     pub unsafe fn execute(
@@ -50,16 +60,16 @@ impl<'d, 'a> HevcComparison<'d, 'a> {
         instance: &ash::Instance,
         queue: vk::Queue,
         cmd: vk::CommandBuffer,
-        resources: &HevcResources,
-        plan: &HevcReferences,
+        resources: &VideoResources,
+        plan: &P,
     ) -> Result<()> {
         if self.stopped {
-            return Err("HEVC comparison stopped");
+            return Err("video comparison stopped");
         }
         self.stopped = true;
         let staging = &self.staging;
         staging.clear(self.comparison.fill_byte()?)?;
-        let resources = HevcResources {
+        let resources = VideoResources {
             staging: staging.buffer,
             ..*resources
         };
@@ -83,7 +93,7 @@ impl<'d, 'a> HevcComparison<'d, 'a> {
 
     pub fn finish(self) -> Result<usize> {
         if self.stopped {
-            return Err("HEVC comparison stopped");
+            return Err("video comparison stopped");
         }
         self.comparison.finish()
     }

@@ -12,7 +12,7 @@ use libvideo_gpu::{
 };
 use vk::{CommandBuffer as Cmd, Result as Status};
 mod buffer;
-pub use buffer::{compare_frame, comparison_device};
+pub use buffer::{compare_avc, compare_frame, comparison_device};
 
 unsafe extern "system" fn proc_addr(_: vk::Device, name: *const c_char) -> vk::PFN_vkVoidFunction {
     let p = load(CStr::from_ptr(name));

@@ -257,6 +257,18 @@ def reference_pocs(clip, order):
     return result
 
 
+def raw_frames(clip, fmt, count, frame_bytes):
+    """Decode all frames in presentation order, without frame duplication."""
+    raw = subprocess.check_output([
+        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
+        "-threads", "1", "-i", clip, "-map", "0:v:0", "-fps_mode", "passthrough",
+        "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
+    ])
+    if len(raw) != count * frame_bytes:
+        raise ValueError(f"Unexpected {fmt} frame count or size in {clip.name}")
+    return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
+
+
 def open_gop(work):
     """IDR through the packet preceding the second CRA, in decode order."""
     files = []
@@ -331,18 +343,11 @@ def open_gop(work):
         # a CRA need not correspond to the last displayed frame before it.
         frame_bytes = 128 * 96 * 3 // 2 * (2 if pixels == "yuv420p10le" else 1)
 
-        def raw_frames(fmt):
-            raw = subprocess.check_output([
-                "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1",
-                "-threads", "1", "-i", clip, "-map", "0:v:0", "-fps_mode", "passthrough",
-                "-pix_fmt", fmt, "-threads", "1", "-f", "rawvideo", "pipe:1",
-            ])
-            if len(frames) != 21 or len(raw) != len(frames) * frame_bytes:
-                raise ValueError(f"Unexpected {fmt} frame count or size in {clip.name}")
-            return [raw[i:i + frame_bytes] for i in range(0, len(raw), frame_bytes)]
-
-        visible = raw_frames(pixels)
-        converted = raw_frames("p010le" if pixels == "yuv420p10le" else "nv12")
+        if len(frames) != 21:
+            raise ValueError(f"Unexpected frame count in {clip.name}")
+        visible = raw_frames(clip, pixels, len(frames), frame_bytes)
+        converted = raw_frames(clip, "p010le" if pixels == "yuv420p10le" else "nv12",
+                               len(frames), frame_bytes)
         planar = b"".join(visible[display] for display, _ in selected)
         planes = b"".join(converted[display] for display, _ in sorted(selected, key=lambda p: p[1]))
         if len(planar) != 13 * frame_bytes or len(planes) != len(planar):
@@ -419,7 +424,12 @@ def avc_chain(work):
             gop.extend(struct.pack("<I", size))
             gop.extend(sample)
     files = []
-    for suffix, payload in (("cfg", cfg), ("gop", gop)):
+    # No B pictures. The packet positions above confirm that display and
+    # decode order coincide for both reference files.
+    frame_bytes = 128 * 96 * 3 // 2
+    planar = b"".join(raw_frames(clip, "yuv420p", 19, frame_bytes))
+    planes = b"".join(raw_frames(clip, "nv12", 19, frame_bytes))
+    for suffix, payload in (("cfg", cfg), ("gop", gop), ("planar", planar), ("planes", planes)):
         path = clip.with_suffix("." + suffix)
         path.write_bytes(payload)
         files.append((path, "/System/bin/" + path.name))
