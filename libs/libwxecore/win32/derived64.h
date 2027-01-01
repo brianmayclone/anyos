@@ -84,6 +84,7 @@ static void end_fronts_of(uintptr_t parent) {
 
 // Windows Forms draws its buttons and check boxes in WM_PAINT, although they
 // have BS_OWNERDRAW. Returns 0 if the procedure leaves that to the control.
+DISPATCH_IMPORT u32 GetSysColor(int);
 static int paint_front(uintptr_t h, uintptr_t dc) {
     enum { UNTOUCHED = 0x01fe02fd };
     int w, rows, pitch;
@@ -104,9 +105,15 @@ static int paint_front(uintptr_t h, uintptr_t dc) {
     // A procedure may also have painted past the DC that it was given.
     pixels = painted ? wxe_dc_pixels(dc, &w, &rows, &pitch) : NULL;
     if (!pixels || pitch * rows != count) return 0;
-    for (int i = 0; i < count; ++i)
-        if (pixels[i] != UNTOUCHED) return 1;
-    return 0;
+    int left = 0;
+    for (int i = 0; i < count; ++i) left += pixels[i] == UNTOUCHED;
+    if (left == count) return 0;
+    // What the program leaves out, such as round corners, has the color of a button.
+    const u32 face = GetSysColor(15); // COLOR_BTNFACE, 0x00bbggrr
+    const u32 color = 0xff000000u | (face & 0xff) << 16 | (face & 0xff00) | (face >> 16 & 0xff);
+    for (int i = 0; left && i < count; ++i)
+        if (pixels[i] == UNTOUCHED) pixels[i] = color, --left;
+    return 1;
 }
 
 // The control exists. Now the class of the program hears of its creation.
