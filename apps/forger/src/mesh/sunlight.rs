@@ -8,7 +8,8 @@ use crate::world::skyline::GRID;
 /// Steps up to `HIGHEST`, the sine of the height of the sun.
 const STEPS: f32 = 31.0;
 const HIGHEST: f32 = 0.75;
-/// No light value of a vertex is as large as this.
+/// No light value of a vertex is as large as this. Without a card for 3D the
+/// steps above it are the light of fire instead, see `firelight.rs`.
 pub const ABOVE: f32 = 8.0;
 
 /// Put the horizons of a chunk into the light values of its vertices.

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use super::{block, CHUNK_X, CHUNK_Z, FLOATS_PER_VERTEX};
 use crate::math::*;
-use crate::world::World;
+use crate::world::{Chunk, World};
 
 /// Cells that light gets across, and a straight and a diagonal step of it.
 const REACH: i32 = block::FIRELIGHT;
@@ -15,9 +15,15 @@ const STRAIGHT: u8 = 5;
 const ACROSS: u8 = 7;
 const LIMIT: u8 = REACH as u8 * STRAIGHT;
 const WIDE: i32 = CHUNK_X as i32 + 2 * REACH + 2;
+/// Cubes of four cells along a side, see `Firelight::lit`.
+const CUBES: i32 = WIDE / 4 + 1;
 const DARK: u8 = u8::MAX;
+const UNKNOWN: u8 = 0;
+const OPEN: u8 = 1;
+const SOLID: u8 = 2;
 /// Above the light of the sky stands that of fire in so many steps, see
-/// `VS_BLOCK`. No light of a corner is as large as the unit.
+/// `VS_BLOCK`. No light of a corner is as large as the unit. With a card for 3D
+/// the steps are the horizons of mountains, see `sunlight.rs`: never both.
 const STEPS: f32 = 60.0;
 const ABOVE: f32 = 8.0;
 
@@ -57,48 +63,67 @@ pub struct Firelight {
     high: i32,
     /// How far light has come to a cell, in fifths of a cell.
     way: Vec<u8>,
+    /// Cubes of four cells that have light in or right beside them.
+    lit: Vec<bool>,
 }
 
 impl Firelight {
     /// `None` where no fire is near.
     pub fn new(world: &World, cx: i32, cz: i32) -> Option<Self> {
         let (x0, z0) = (cx * CHUNK_X as i32 - REACH - 1, cz * CHUNK_Z as i32 - REACH - 1);
+        let near: [Option<&Chunk>; 9] = core::array::from_fn(|i| world.chunks.get(&(cx - 1 + i as i32 % 3, cz - 1 + i as i32 / 3)));
         let mut flames: Vec<[i32; 3]> = Vec::new();
-        for (x, z) in (0..WIDE * WIDE).map(|i| (x0 + i % WIDE, z0 + i / WIDE)) {
-            let Some(chunk) = world.chunks.get(&(x >> 4, z >> 4)) else { continue };
-            for y in 1..=chunk.max_y {
-                let id = chunk.get((x & 15) as usize, y, (z & 15) as usize);
-                // Most cells are of a kind that never shines.
-                if id == block::AIR || id == block::STONE {
-                    continue;
-                }
-                flames.extend(flame(world, id, [x, y as i32, z]).map(|p| p.map(floor)));
-                // Flames of a camp are drawn with the smoke, not with the land.
-                if block::item(id) == block::CAMPFIRE && block::is_light_source(id) {
-                    flames.push([x, y as i32, z]);
+        for (i, chunk) in near.iter().enumerate() {
+            let Some(chunk) = chunk else { continue };
+            let (ox, oz) = ((cx - 1 + i as i32 % 3) * CHUNK_X as i32, (cz - 1 + i as i32 / 3) * CHUNK_Z as i32);
+            let [xs, zs] = [x0 - ox, z0 - oz].map(|from| from.max(0) as usize..(from + WIDE).min(CHUNK_X as i32) as usize);
+            for (y, z) in (1..=chunk.max_y).flat_map(|y| zs.clone().map(move |z| (y, z))) {
+                let Some(row) = chunk.row(y, z).get(xs.clone()) else { continue };
+                for (x, &id) in xs.clone().zip(row) {
+                    // Most cells are of a kind that never shines.
+                    if id == block::AIR || id == block::STONE || !(block::is_light_source(id) || id == block::SLAG || block::fuel(id).is_some_and(|n| n > 0)) {
+                        continue;
+                    }
+                    let cell = [ox + x as i32, y as i32, oz + z as i32];
+                    flames.extend(flame(world, id, cell).map(|p| p.map(floor)));
+                    // Flames of a camp are drawn with the smoke, not with the land.
+                    if block::item(id) == block::CAMPFIRE {
+                        flames.push(cell);
+                    }
                 }
             }
         }
         let low = flames.iter().map(|f| f[1]).min()? - REACH;
         let high = flames.iter().map(|f| f[1]).max()? + REACH + 1 - low;
-        let mut this = Self { from: [x0, low, z0], high, way: alloc::vec![DARK; (WIDE * WIDE * high) as usize] };
+        let mut this = Self { from: [x0, low, z0], high, way: alloc::vec![DARK; (WIDE * WIDE * high) as usize], lit: alloc::vec![false; (CUBES * CUBES * (high / 4 + 1)) as usize] };
+        let mut state = alloc::vec![UNKNOWN; this.way.len()];
         let mut queues: Vec<Vec<[i32; 3]>> = alloc::vec![Vec::new(); (LIMIT + ACROSS) as usize + 1];
         for flame in flames {
             this.reach(flame, 0, &mut queues);
         }
-        let open = |c: [i32; 3]| {
-            let id = world.get_block(c[0], c[1], c[2]);
-            block::is_transparent(id) && (block::item(id) != block::DOOR || block::set(id).is_some_and(|s| s.open))
+        let mut open = |i: usize, c: [i32; 3]| {
+            if state[i] == UNKNOWN {
+                let (x, z) = (c[0] - (cx - 1) * CHUNK_X as i32, c[2] - (cz - 1) * CHUNK_Z as i32);
+                let chunk = near[(z / CHUNK_Z as i32 * 3 + x / CHUNK_X as i32) as usize];
+                let id = chunk.filter(|_| c[1] >= 0).map_or(block::AIR, |chunk| chunk.get(x as usize % CHUNK_X, c[1] as usize, z as usize % CHUNK_Z));
+                state[i] = if block::is_transparent(id) && (block::item(id) != block::DOOR || block::set(id).is_some_and(|s| s.open)) { OPEN } else { SOLID };
+            }
+            state[i] == OPEN
         };
         for way in 0..LIMIT {
             while let Some(c) = queues[way as usize].pop() {
                 if this.index(c).is_none_or(|i| this.way[i] != way) {
                     continue;
                 }
+                for i in 0..8 {
+                    if let Some(cube) = this.cube([c[0] + (i & 1) * 2 - 1, c[1] + (i >> 1 & 1) * 2 - 1, c[2] + (i >> 2) * 2 - 1]) {
+                        this.lit[cube] = true;
+                    }
+                }
                 for (axis, sign) in (0..6).map(|i| (i / 2, i as i32 % 2 * 2 - 1)) {
                     let mut ahead = c;
                     ahead[axis] += sign;
-                    if !open(ahead) {
+                    if !this.index(ahead).is_some_and(|i| open(i, ahead)) {
                         continue;
                     }
                     this.reach(ahead, way + STRAIGHT, &mut queues);
@@ -106,7 +131,9 @@ impl Firelight {
                         let (mut beside, mut both) = (c, ahead);
                         beside[(axis + 1) % 3] += turn;
                         both[(axis + 1) % 3] += turn;
-                        if open(beside) && open(both) {
+                        // Nothing to win if light is there already.
+                        let Some(i) = this.index(both).filter(|i| this.way[*i] > way + ACROSS) else { continue };
+                        if open(i, both) && this.index(beside).is_some_and(|i| open(i, beside)) {
                             this.reach(both, way + ACROSS, &mut queues);
                         }
                     }
@@ -120,6 +147,12 @@ impl Firelight {
         let [x, y, z] = [0, 1, 2].map(|k| c[k] - self.from[k]);
         let inside = (0..WIDE).contains(&x) && (0..WIDE).contains(&z) && (0..self.high).contains(&y);
         inside.then(|| ((y * WIDE + z) * WIDE + x) as usize)
+    }
+
+    fn cube(&self, c: [i32; 3]) -> Option<usize> {
+        self.index(c)?;
+        let [x, y, z] = [0, 1, 2].map(|k| (c[k] - self.from[k]) / 4);
+        Some(((y * CUBES + z) * CUBES + x) as usize)
     }
 
     fn reach(&mut self, c: [i32; 3], way: u8, queues: &mut [Vec<[i32; 3]>]) {
@@ -164,6 +197,9 @@ impl Firelight {
     /// Put it into the light values of all corners.
     pub fn mark(&self, vertices: &mut [f32]) {
         for v in vertices.chunks_exact_mut(FLOATS_PER_VERTEX).filter(|v| (0.0..ABOVE).contains(&v[5])) {
+            if !self.cube([v[0], v[1], v[2]].map(floor)).is_some_and(|i| self.lit[i]) {
+                continue;
+            }
             let light = self.at([v[0], v[1], v[2]], normalize([v[6], v[7], v[8]]));
             v[5] += ABOVE * floor(light * STEPS + 0.5) as f32;
         }
@@ -209,6 +245,22 @@ fn firelight_has_no_edge_between_chunks() {
         }
     }
     assert!(lit > 50);
+}
+
+#[test]
+fn firelight_misses_no_corner() {
+    let mut world = cave();
+    world.set_block(13, 21, 8, block::TORCH);
+    let fire = Firelight::new(&world, 0, 0).unwrap();
+    for p in (2..30).flat_map(|x| (20..29).flat_map(move |y| (2..15).map(move |z| [x as f32, y as f32, z as f32]))) {
+        for (k, sign) in (0..6).map(|i| (i / 2, i as f32 % 2.0 * 2.0 - 1.0)) {
+            let mut v = [p[0], p[1], p[2], 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0];
+            v[6 + k] = sign;
+            let light = fire.at(p, [v[6], v[7], v[8]]);
+            fire.mark(&mut v);
+            assert_eq!(floor(v[5] / ABOVE), floor(light * STEPS + 0.5), "{p:?}");
+        }
+    }
 }
 
 #[test]

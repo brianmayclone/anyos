@@ -245,6 +245,13 @@ impl Chunk {
         self.blocks.get(index(x, y, z)).copied().unwrap_or(block::AIR)
     }
 
+    /// Sixteen cells along x, empty above everything.
+    #[inline]
+    pub fn row(&self, y: usize, z: usize) -> &[block::Id] {
+        let at = index(0, y, z);
+        self.blocks.get(at..at + CHUNK_X).unwrap_or(&[])
+    }
+
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, id: block::Id) {
         let at = index(x, y, z);
