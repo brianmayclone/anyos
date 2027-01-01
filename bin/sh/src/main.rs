@@ -386,11 +386,17 @@ fn main() -> u32 {
         println!("Usage: sh [FILE [arguments] | -i | -t columns rows | -c command | -lc command]");
         return 2;
     }
+    // A foreground child can read the following bytes from the same stdin.
+    // Rewind unread file data before running a command. Pipes cannot rewind.
+    let mut stat = [0; 4];
+    let seekable = fs::fstat(0, &mut stat) == 0 && stat[0] == 0
+        && fs::lseek64(0, 0, fs::SEEK_CUR).is_some();
     let mut input = [0u8; 512];
+    let capacity = if seekable { input.len() } else { 1 };
     let mut line = Vec::new();
     let mut status = 0;
     loop {
-        let n = fs::read(0, &mut input);
+        let n = fs::read(0, &mut input[..capacity]);
         if n == u32::MAX {
             break;
         }
@@ -401,12 +407,29 @@ fn main() -> u32 {
             process::sleep(16);
             continue;
         }
-        for &c in &input[..n as usize] {
+        for (index, &c) in input[..n as usize].iter().enumerate() {
             match c {
                 b'\r' | b'\n' => {
                     if !line.is_empty() {
+                        // Consume both bytes of CRLF in a seekable script.
+                        let mut unread = n as usize - index - 1;
+                        if seekable && c == b'\r' {
+                            if unread == 0 {
+                                let mut next = [0];
+                                if fs::read(0, &mut next) == 1 && next[0] != b'\n' {
+                                    unread = 1;
+                                }
+                            } else if input[index + 1] == b'\n' {
+                                unread -= 1;
+                            }
+                        }
+                        if unread != 0 && fs::lseek64(0, -(unread as i64), fs::SEEK_CUR).is_none() {
+                            eprintln!("sh: cannot restore standard input position");
+                            return 1;
+                        }
                         status = run(&mut state, &String::from_utf8_lossy(&line));
                         line.clear();
+                        break;
                     }
                 }
                 4 => return status,

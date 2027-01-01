@@ -18,6 +18,12 @@ TERMINAL = "Applications/Terminal.app/Terminal"
 EXPECTED = {"/one": b"one", "/two": b"two", "/quoted": b"a&b"}
 BINARY = bytes(range(256)) * 257 + b"\x00\xffend"
 OLD = b"old contents must be truncated"
+# Echo must leave stdin untouched. dd consumes exactly one line that would
+# otherwise be a valid shell command. The shell resumes at the next echo.
+SCRIPT = (b"/System/bin/echo -n before > /before\n"
+          b"/System/bin/dd bs=5 count=1 status=none > /taken\n"
+          b"true\n"
+          b"/System/bin/echo -n after > /after\n")
 
 
 def overlap(guest, line, count):
@@ -116,6 +122,14 @@ def main():
         expected["/copy" + suffix] = BINARY
     if args.sh:
         files.append((args.sh.resolve(strict=True), "/System/bin/sh"))
+        script = args.output / "commands"
+        script.write_bytes(SCRIPT.replace(b"/taken\n", b"/taken\r\n"))
+        files.append((script, "/commands"))
+        foreground = args.output / "foreground"
+        foreground.write_bytes(SCRIPT.replace(b"> /", b"> /fg-"))
+        files.append((foreground, "/foreground"))
+        for prefix in ("/", "/fg-"):
+            expected.update({prefix + "before": b"before", prefix + "taken": b"true\n", prefix + "after": b"after"})
         expected["/script"] = b"script"
         expected["/value"] = b"one"
     disk = args.output / "test.qcow2"
@@ -141,6 +155,9 @@ def main():
             for suffix in suffixes:
                 redirected(guest, "echo", "-n neu > /out" + suffix, bool(suffix))
                 redirected(guest, "cat", "< /input > /copy" + suffix, bool(suffix))
+            if args.sh:
+                redirected(guest, "sh", "< /commands", False)
+                guest.command("sh < /foreground", expected_status=0)
             guest.command("sync", expected_status=0)
         saved = read(disk, expected)
         failed = [path for path, data in expected.items() if saved.get(path) != data]
