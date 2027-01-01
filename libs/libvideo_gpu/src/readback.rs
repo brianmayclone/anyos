@@ -25,7 +25,7 @@ pub enum Error {
 /// The reference contains only the visible pixels, in Y, U, V order.
 #[derive(Debug)]
 pub struct Layout {
-    seq: Sequence,
+    pub(crate) seq: Sequence,
     bytes: usize,
     luma: usize,
     total: usize,

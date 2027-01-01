@@ -186,6 +186,7 @@ impl<'a> HevcOrder<'a> {
             refs.command = Some(super::hevc_refs::Command {
                 kind,
                 ids,
+                profile: seq.profile,
                 extent: ash::vk::Extent2D {
                     width: seq.coded_width,
                     height: seq.coded_height,

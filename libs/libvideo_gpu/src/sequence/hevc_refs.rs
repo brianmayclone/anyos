@@ -15,6 +15,7 @@ pub(super) struct Dpb([Option<i32>; 16]);
 pub struct HevcReferences {
     pub(super) command: Option<Command>,
     active: [Option<i32>; 16],
+    pub(crate) retained: [Option<i32>; 16],
     reconstruction: Option<u8>,
     pub poc: i32,
     /// Retained reference slot. Temporary reconstructions do not occupy it.
@@ -39,6 +40,7 @@ impl Dpb {
         let mut refs = HevcReferences {
             command: None,
             active: [None; 16],
+            retained: [None; 16],
             reconstruction: None,
             poc,
             setup: None,
@@ -104,6 +106,7 @@ impl Dpb {
             next.0[slot] = Some(poc);
             refs.setup = Some(slot as u8);
         }
+        refs.retained = next.0;
         Ok((next, refs))
     }
 }

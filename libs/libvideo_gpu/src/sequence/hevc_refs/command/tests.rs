@@ -19,6 +19,7 @@ fn plan(dpb: Dpb, poc: i32, kind: u8, data: &str) -> (Dpb, HevcReferences) {
         .unwrap();
     refs.command = Some(super::Command {
         kind,
+        profile: crate::Profile::HevcMain,
         ids: [1, 2, 3],
         extent: EXTENT,
         range: 96,

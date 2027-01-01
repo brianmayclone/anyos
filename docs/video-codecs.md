@@ -335,8 +335,19 @@ Rekonstruktion beginnt ohne Zuordnung (Platz −1). Erst der Dekodierauftrag
 legt ihren Zielplatz fest. Der Aufrufer muss die vorangegangene Dekodierung
 abgeschlossen haben und die benötigten Bilder erhalten.
 Der Gast prüft die Beschreibungen vor und nach einem Sprung mit simulierten
-Handles. Er sendet keine Befehle an eine Karte. Die Synchronisation und
-Ausgabe mehrerer GPU-Bilder fehlen weiterhin.
+Handles. Er sendet keine Befehle an eine Karte.
+
+`HevcRecorder::record` zeichnet pro Bild die Speicherbarrieren, die
+Statusabfrage, die Dekodierung und die Kopie beider Ausgabeebenen auf.
+Nur das erste Bild setzt die Sitzung zurück. Die Referenzbilder bleiben
+im selben Layout. Der Hosttest prüft die Vulkan-Aufrufe für ein IDR und
+ein Folgebild über eine simulierte Funktionstabelle. Der VGA-Gast prüft
+mit `with_frame` die Barrieren und Referenzen für Main und Main10.
+Die Übergabe der Bildfolge an die Warteschlange fehlt noch. Vor jeder
+Wiederverwendung muss der Aufrufer den Abschluss mit Frist und den
+Dekodierstatus prüfen sowie die Kopie auslesen. Bei einem Fehler darf
+er den vorgemerkten Zustand nicht weiterverwenden. Hardwarewiedergabe
+ist damit weiterhin nicht belegt.
 
 Für IDR-Bilder liest `Config::idr` die PPS-Kennung aus jedem Slice und
 verfolgt die Verweise auf den SPS und bei HEVC den VPS. Die Reihenfolge

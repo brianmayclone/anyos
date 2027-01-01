@@ -4,9 +4,8 @@ use super::{Job, Picture};
 use ash::{khr, vk};
 use vk::{AccessFlags2 as Access, ImageLayout, PipelineStageFlags2 as Stage};
 
-fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
-    // Layer zero holds the only reconstructed picture. COLOR transitions
-    // both planes of our non-disjoint image together.
+pub(super) fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
+    // COLOR transitions both planes of a non-disjoint image together.
     vk::ImageMemoryBarrier2::default()
         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
@@ -19,7 +18,7 @@ fn image_barrier(image: vk::Image) -> vk::ImageMemoryBarrier2<'static> {
         )
 }
 
-fn buffer_barrier(buffer: vk::Buffer, size: u64) -> vk::BufferMemoryBarrier2<'static> {
+pub(super) fn buffer_barrier(buffer: vk::Buffer, size: u64) -> vk::BufferMemoryBarrier2<'static> {
     vk::BufferMemoryBarrier2::default()
         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
@@ -137,8 +136,26 @@ pub(super) unsafe fn record(
     device.cmd_end_query(cmd, job.query, 0);
     (video.fp().cmd_end_video_coding_khr)(cmd, &vk::VideoEndCodingInfoKHR::default());
 
+    copy_output(
+        device,
+        cmd,
+        job.output,
+        output_layout,
+        job.staging,
+        job.layout,
+    );
+}
+
+pub(super) unsafe fn copy_output(
+    device: &ash::Device,
+    cmd: vk::CommandBuffer,
+    image: vk::Image,
+    output_layout: ImageLayout,
+    staging: vk::Buffer,
+    layout: &super::Layout,
+) {
     let copy_layout = ImageLayout::TRANSFER_SRC_OPTIMAL;
-    let output = [image_barrier(job.output)
+    let output = [image_barrier(image)
         .old_layout(output_layout)
         .new_layout(copy_layout)
         .src_stage_mask(Stage::VIDEO_DECODE_KHR)
@@ -149,15 +166,9 @@ pub(super) unsafe fn record(
         cmd,
         &vk::DependencyInfo::default().image_memory_barriers(&output),
     );
-    device.cmd_copy_image_to_buffer(
-        cmd,
-        job.output,
-        copy_layout,
-        job.staging,
-        &job.layout.regions(0),
-    );
+    device.cmd_copy_image_to_buffer(cmd, image, copy_layout, staging, &layout.regions(0));
 
-    let host = [buffer_barrier(job.staging, job.layout.len() as u64)
+    let host = [buffer_barrier(staging, layout.len() as u64)
         .src_stage_mask(Stage::COPY)
         .src_access_mask(Access::TRANSFER_WRITE)
         .dst_stage_mask(Stage::HOST)

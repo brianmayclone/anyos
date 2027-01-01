@@ -8,6 +8,7 @@ use ash::vk;
 /// access unit and its session parameters. Never mix in a later packet.
 pub(in crate::sequence) struct Command {
     pub(in crate::sequence) kind: u8,
+    pub(in crate::sequence) profile: crate::Profile,
     pub(in crate::sequence) ids: [u8; 3],
     pub(in crate::sequence) extent: vk::Extent2D,
     pub(in crate::sequence) range: u64,
@@ -25,6 +26,20 @@ impl core::fmt::Debug for Command {
 }
 
 impl HevcReferences {
+    pub(crate) fn check_layout(&self, layout: &crate::readback::Layout, first: bool) -> Result<()> {
+        let cmd = self.command.as_ref().ok_or("missing HEVC command")?;
+        if first && cmd.kind < 16 {
+            return Err("HEVC recording must start at random access");
+        }
+        if cmd.profile != layout.seq.profile
+            || cmd.extent.width != layout.seq.coded_width
+            || cmd.extent.height != layout.seq.coded_height
+        {
+            return Err("HEVC readback layout mismatch");
+        }
+        Ok(())
+    }
+
     /// Describe a decode from the planned packet at buffer offset zero into
     /// a distinct output image. All nested pointers expire on callback return.
     /// This does not validate Vulkan handles or submit work to a queue.

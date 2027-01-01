@@ -69,6 +69,8 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         .map_err(|_| "missing HEVC reference sets")?;
     let mut refs = reference_bytes.as_slice();
     let mut slots = [None; 16];
+    let mut recorder = libvideo_gpu::HevcRecorder::new();
+    let layout = Layout::new(&params.sequence())?;
     let mut full_order = HevcOrder::new(&params);
     let mut seek_order = HevcOrder::new(&params);
     let mut eos_order = HevcOrder::new(&params);
@@ -178,15 +180,33 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
         let dpb = vk::ImageView::from_raw(1);
         let session = vk::VideoSessionKHR::from_raw(4);
         let parameters = vk::VideoSessionParametersKHR::from_raw(5);
-        let valid = plan.with_coding_scope(
+        let resources = libvideo_gpu::HevcResources {
+            query: vk::QueryPool::from_raw(6),
             session,
             parameters,
-            buffer,
-            output,
-            dpb,
+            input: buffer,
+            output_view: output,
+            dpb_view: dpb,
             layers,
-            |begin, info| {
-                begin.video_session == session
+            dpb: vk::Image::from_raw(7),
+            output: vk::Image::from_raw(8),
+            staging: vk::Buffer::from_raw(9),
+        };
+        recorder.with_frame(
+            &resources,
+            &plan,
+            &layout,
+            |first, images, input, begin, info| {
+                let previous = if tag == 0 {
+                    vk::ImageLayout::UNDEFINED
+                } else {
+                    vk::ImageLayout::VIDEO_DECODE_DPB_KHR
+                };
+                let valid = first == (tag == 0)
+                    && images[0].old_layout == previous
+                    && images[0].subresource_range.layer_count == layers
+                    && input.size == picture.packet.bytes.len() as u64
+                    && begin.video_session == session
                     && begin.video_session_parameters == parameters
                     && begin.reference_slot_count == u32::from(*count) + 1
                     && !begin.p_reference_slots.is_null()
@@ -194,12 +214,13 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
                     && info.dst_picture_resource.coded_extent == extent
                     && info.reference_slot_count == u32::from(*count)
                     && !info.p_setup_reference_slot.is_null()
-                    && !info.p_next.is_null()
+                    && !info.p_next.is_null();
+                if !valid {
+                    return Err("HEVC Vulkan serial model mismatch");
+                }
+                Ok(())
             },
         )?;
-        if !valid {
-            return Err("HEVC Vulkan decode description mismatch");
-        }
         let seek_plan = seek_order.plan(&after_seek, tag, |t| seek_tags.push(t))?;
         let described = seek_plan.with_coding_scope(
             session,
@@ -227,7 +248,7 @@ fn open_gop(name: &str, profile: Profile) -> Result<(), &'static str> {
     );
     println!("VIDEO slot model {} pictures={} decoded=0", name, tag);
     println!(
-        "VIDEO command model {} pictures={} skipped={} scope=checked decoded=0",
+        "VIDEO command model {} pictures={} skipped={} scope=checked serial=checked decoded=0",
         name, tag, suppressed
     );
     full_order.finish(|t| full_tags.push(t));

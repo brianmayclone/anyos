@@ -11,8 +11,8 @@ mod avc_vui;
 pub use avc_sps::AvcParameters;
 mod hevc;
 mod hevc_refs;
-pub use hevc_refs::HevcReferences;
 pub(crate) use hevc_refs::reference as hevc_reference;
+pub use hevc_refs::HevcReferences;
 mod hevc_order;
 pub use hevc_order::HevcOrder;
 mod hevc_stream;
@@ -188,4 +188,29 @@ fn parse(profile: Profile, nal: &[u8]) -> Result<Sequence> {
             hevc::prefix(&mut Bits::rbsp(&nal[2..])?, profile).map(|p| p.sequence)
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_plans() -> [HevcReferences; 2] {
+    let mut dpb = hevc_refs::Dpb::default();
+    [20, 1].map(|kind| {
+        let poc = i32::from(kind == 1);
+        let mut bits = Bits {
+            bytes: alloc::vec![0b00101110],
+            at: 0,
+        };
+        let (next, mut plan) = dpb.plan(&mut bits, poc, kind, 2, false).unwrap();
+        dpb = next;
+        plan.command = Some(hevc_refs::Command {
+            kind,
+            profile: Profile::HevcMain,
+            ids: [0, 5, 7],
+            extent: ash::vk::Extent2D {
+                width: 128,
+                height: 96,
+            },
+            range: 256,
+        });
+        plan
+    })
 }

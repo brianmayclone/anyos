@@ -9,6 +9,7 @@ use super::{
 use ash::vk;
 use core::cell::Cell;
 mod record;
+pub(crate) mod serial;
 #[cfg(test)]
 mod tests;
 

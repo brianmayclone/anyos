@@ -11,6 +11,7 @@ use core::{ffi::CStr, ptr};
 
 pub mod config;
 mod decode;
+pub use decode::serial::{HevcRecorder, HevcResources};
 pub use decode::{verify_avc, verify_idr, Proof};
 #[cfg(target_os = "none")]
 pub use decode::{verify_native_avc, verify_native_idr};

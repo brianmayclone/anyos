@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Route the real recording code through ash dispatch without a Vulkan driver.
 extern crate std;
+mod serial;
 use super::{record, Job, Picture};
 use crate::{readback::Layout, sequence::Sequence, Profile};
 use ash::vk::{
@@ -32,6 +33,7 @@ fn luma_bytes() -> u64 {
 type Cmd = vk::CommandBuffer;
 
 std::thread_local! {
+    static INTER: Cell<Option<bool>> = const { Cell::new(None) };
     static PROFILE: Cell<Profile> = const { Cell::new(Profile::AvcHigh) };
     static DEST: Cell<u64> = const { Cell::new(DPB) };
     static LOG: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -74,6 +76,9 @@ unsafe extern "system" fn barrier(cmd: Cmd, info: *const vk::DependencyInfo) {
                     && input.dst_access_mask == Access::VIDEO_DECODE_READ_KHR
                     && images.len() == if dst == DPB { 1 } else { 2 }
                     && images.iter().all(|i| {
+                        if let Some(inter) = INTER.with(Cell::get) {
+                            return serial::transition(i, inter);
+                        }
                         i.old_layout == LayoutVk::UNDEFINED
                             && i.dst_stage_mask == Stage::VIDEO_DECODE_KHR
                             && i.dst_access_mask == Access::VIDEO_DECODE_WRITE_KHR
@@ -147,6 +152,9 @@ fn picture(p: &vk::VideoPictureResourceInfoKHR, id: u64) -> bool {
 
 unsafe extern "system" fn begin(cmd: Cmd, info: *const vk::VideoBeginCodingInfoKHR) {
     let b = &*info;
+    if let Some(inter) = INTER.with(Cell::get) {
+        return event(cmd, "begin coding", serial::begin_valid(b, inter));
+    }
     event(
         cmd,
         "begin coding",
@@ -230,18 +238,21 @@ unsafe fn codec_info(slot: *const c_void, picture: *const c_void) -> bool {
 
 unsafe extern "system" fn decode(cmd: Cmd, info: *const vk::VideoDecodeInfoKHR) {
     let d = &*info;
-    let setup = d.p_setup_reference_slot.as_ref().is_some_and(|s| {
-        s.slot_index == 0
-            && s.p_picture_resource
-                .as_ref()
-                .is_some_and(|p| picture(p, DPB))
-            && codec_info(s.p_next, d.p_next)
-    });
+    let setup = if let Some(inter) = INTER.with(Cell::get) {
+        serial::decode_valid(d, inter)
+    } else {
+        d.p_setup_reference_slot.as_ref().is_some_and(|s| {
+            s.slot_index == 0
+                && s.p_picture_resource
+                    .as_ref()
+                    .is_some_and(|p| picture(p, DPB))
+                && codec_info(s.p_next, d.p_next)
+        }) && d.reference_slot_count == 0
+    };
     event(
         cmd,
         "decode",
         setup
-            && d.reference_slot_count == 0
             && d.src_buffer.as_raw() == INPUT
             && d.src_buffer_offset == 0
             && d.src_buffer_range == 256
