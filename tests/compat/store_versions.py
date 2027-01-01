@@ -48,6 +48,7 @@ def fixture(work):
 # Visually checked English 1024x768 guest. Match the label and number
 # independently, ignoring small differences in antialiasing and colour.
 LABELS = {
+    "Version": "7429d22eba61609c22583d1fe4af71661adcdb30aad945aa2725f32ff601e258",
     "Installed": "2bcce4efad77cb82c741871927cd0bf235d8ed2ceecbd5a1e3502a7854137f93",
     "Available": "40cb31b5ba2c864c2db9bbffcf80d7efaca2c9dfac0f0048610e64f0d652181f",
 }
@@ -145,14 +146,14 @@ def exercise(guest, mouse):
     print("PASS omitted, blank, explicit zero, older, equal and newer versions")
 
 
-def run_guest(description, fixture, exercise):
+def run_guest(description, fixture, exercise, *, case=""):
     cli = parser()
     cli.description = description
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
     cli.add_argument("--store", type=Path)
     cli.add_argument("--libanyui", type=Path)
     args = cli.parse_args()
-    args.output = args.output.resolve()
+    args.output = args.output.resolve() / case
     args.output.mkdir(parents=True, exist_ok=True)
     args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
     with tempfile.TemporaryDirectory() as folder:
