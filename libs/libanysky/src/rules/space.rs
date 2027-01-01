@@ -94,7 +94,7 @@ impl World {
             return;
         }
         let here = self.here;
-        self.isles.push(Isle { site: Site::Orbit, fields: Site::Orbit.ground(self.seed), hands: [250; 4], ..Isle::default() });
+        self.isles.push(Isle { site: Site::Orbit, fields: Site::Orbit.ground(self.seed), land: super::land::flat(), hands: [250; 4], ..Isle::default() });
         self.enter(self.isles.len() as u8 - 1);
         for (good, n) in [(Steel, 80), (Brass, 60), (Gear, 20), (Core, 4), (Glass, 20)] {
             self.stock[good as usize] = n;

@@ -428,7 +428,7 @@ Gemessen am 2026-12-29:
 | 500 Gebäude in höchstens 5 s | 419 Gebäude, 8 Stunden: 1,3 s auf dem Host |
 | Erste Bewohner in 20 Minuten | per Script: 30 Bewohner nach 4,5 Minuten. Mit einem Menschen noch nicht geprüft |
 
-**Gebaut** (2026-12-30), 25 Waren, 58 Gebäude, 5 Dekorationen, 30 Forschungen, 8 Inseln:
+**Gebaut** (2027-01-01), 26 Waren, 63 Gebäude, 5 Dekorationen, 36 Forschungen, 8 Inseln:
 
 - Energie: Dampf, Elektrokessel, Turbine, Wind, Sonne, Wasserrad, Fusion, dazu Druckkessel und Batterie.
 - Fahrzeuge: Karren, zwei Loks, Schlepper auf Äckern, Walze für schnelle Straßen, Drohnen, Omnibus, eigene Luftschiffe
@@ -436,7 +436,8 @@ Gemessen am 2026-12-29:
 - Bewohner in vier Stufen und Synths, mit Zufriedenheit, Wünschen, Festen und Erfindungen (Fenster „Bewohner“, Taste Z).
   Abends gehen sie aus, die Fenster leuchten je nach Zufriedenheit, die Signalansicht färbt die Häuser danach.
   Ein Klick auf „in 14 von 37 Häusern“ markiert die betroffenen Häuser auf der Insel und rückt sie ins Bild.
-- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern. `tests/saves.rs` prüft die Versionen 1 bis 8.
+- Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern, Version 10 Höhen, Erdarbeiten und Verbindungen. `tests/saves.rs` prüft die Versionen 1 bis 9.
+- Hügel, Baumaschinen und Wasserbau: [anysky-gelaende.md](anysky-gelaende.md).
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.
@@ -517,6 +518,7 @@ sind. Die Tüftelbank wurde vorgezogen. Der vollständige Spieltest durch einen 
 
 Oberflächen, Himmel und Rauch werden beim Start berechnet (`view/skin.rs`), es gibt keine Bilddateien.
 Schatten fallen auf alles, was fest steht; Fahrzeuge und Personen werfen nur einen weichen Fleck.
+An den Flanschen der Dampfrohre zischt ab und zu für ein paar Sekunden Dampf heraus, wenn das Rohr welchen führt. Verloren geht dabei nichts (`view/leaks.rs`).
 Klares Glas wird nach allem anderen gezeichnet, das fernste zuerst (`view/tanks.rs`). Die Tafeln und
 Fenster sind Schilder aus Messing mit Zeigern und Zahnrädern (`view/dress.rs`). Der Glaskessel darin ist einmal
 gemalt, Sud, Blasen und Glühfäden werden in jedem Bild neu dahinter gezeichnet (`view/vessel.rs`). Vorlagen dafür:

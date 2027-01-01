@@ -17,6 +17,7 @@ use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
 use crate::rules::island::{Ground, Top, CABLE, PIPE};
+use crate::rules::land::{Lie, BASE};
 use crate::rules::research::TOPICS;
 use crate::rules::sites::Site;
 use crate::rules::world::Note;
@@ -208,6 +209,8 @@ impl Session {
         let size = self.cam.size;
         self.cam = Camera::new();
         self.cam.size = size;
+        self.cam.follow(&self.world);
+        self.cam.at = self.cam.goal.0;
     }
 
     pub fn toast(&mut self, text: String, color: Color) {
@@ -231,12 +234,18 @@ impl Session {
 
     /// The field below the mouse.
     pub fn below(&self) -> Option<[i32; 2]> {
-        self.cam.ground(self.mouse[0], self.mouse[1]).map(|[x, y]| [floor(x) as i32, floor(y) as i32])
+        self.cam.below(&self.world, self.mouse[0], self.mouse[1]).map(|[x, y]| [floor(x) as i32, floor(y) as i32])
     }
 
     fn corner(&self, kind: crate::rules::Kind, [x, y]: [i32; 2]) -> [i32; 2] {
         let [w, h] = kind.size(self.turn);
         [x - (w - 1) / 2, y - (h - 1) / 2]
+    }
+
+    /// The height a building would have here.
+    fn floor(&self, kind: crate::rules::Kind, x: i32, y: i32) -> u8 {
+        let b = crate::rules::world::Building::new(kind, x, y, self.turn % 4);
+        b.fields().filter(|[x, y]| self.world.field(*x, *y).ground != Ground::Sky).flat_map(|[x, y]| self.world.corners(x, y)).max().unwrap_or(BASE)
     }
 
     pub fn ghost(&self) -> Option<Ghost> {
@@ -258,7 +267,7 @@ impl Session {
                 };
                 let goods = price.as_deref().unwrap_or(s.goods);
                 let fits = open(tool) && allowed.is_ok() && w.crowns >= s.crowns && goods.iter().all(|t| w.stock[t.0 as usize] >= i32::from(t.1));
-                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, level: self.floor(kind, x, y), fits, marks: Vec::new() }
             }
             Tool::Unload(ship, kind) => {
                 let [x, y] = self.corner(kind, at);
@@ -266,19 +275,23 @@ impl Session {
                     Some(i) => w.can_build_plan(i, x, y, self.turn),
                     None => w.can_build(kind, x, y, self.turn),
                 }.is_ok();
-                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, fits }
+                Ghost { kind: Some(kind), at: [x, y], size: kind.size(self.turn), turn: self.turn, level: self.floor(kind, x, y), fits, marks: Vec::new() }
             }
-            Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, fits: w.can_lay_platform(x, y).is_ok() },
+            Tool::Platform => Ghost { kind: None, at: World::piece(x, y), size: [4, 4], turn: 0, level: w.deck_level(x, y), fits: w.can_lay_platform(x, y).is_ok(), marks: Vec::new() },
             Tool::Clear => {
                 let (at, size) = w.covered(x, y);
-                Ghost { kind: None, at, size, turn: 0, fits: false }
+                Ghost { kind: None, at, size, turn: 0, level: w.corners(x, y)[0], fits: false, marks: Vec::new() }
+            }
+            tool if tool.draws() => {
+                let s = self.sketch()?;
+                Ghost { kind: None, at: s.at, size: s.size, turn: 0, level: s.level, fits: open(tool) && s.why.is_none(), marks: s.marks }
             }
             _ => {
                 let f = w.field(x, y);
                 let free = f.ground != Ground::Sky && f.building == 0;
                 let crosses = matches!((tool, f.top), (Tool::Rail, Top::Road) | (Tool::Road, Top::Rail));
-                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || f.top == Top::Free || crosses);
-                Ghost { kind: None, at, size: [1, 1], turn: 0, fits }
+                let fits = open(tool) && free && (matches!(tool, Tool::Pipe | Tool::Cable) || ((f.top == Top::Free || crosses) && !matches!(w.lie(x, y), Lie::Rough | Lie::Cliff)));
+                Ghost { kind: None, at, size: [1, 1], turn: 0, level: BASE, fits, marks: Vec::new() }
             }
         })
     }
@@ -334,6 +347,9 @@ impl Session {
                     self.back();
                 }
                 if button == Button::Left {
+                    if self.pulled.is_some() && self.tool.is_some_and(Tool::draws) {
+                        self.drawn();
+                    }
                     if self.tool.is_none() && self.pulled.is_some() && self.turned < 6.0 {
                         self.choose();
                     }
@@ -413,7 +429,7 @@ impl Session {
                 'c' => self.act(Act::Open(Window::Cards(0))),
                 'b' => self.act(Act::Open(Window::Log)),
                 '?' => self.act(Act::Open(Window::Help)),
-                '1'..='7' => self.act(Act::Group(c as usize - '1' as usize)),
+                '1'..='8' => self.act(Act::Group(c as usize - '1' as usize)),
                 _ => {}
             },
             _ => {}
@@ -422,6 +438,11 @@ impl Session {
 
     /// One step back: tool, window, choice, and then the menu.
     fn back(&mut self) {
+        if self.pulled.is_some() && self.tool.is_some_and(Tool::draws) {
+            // Only what was being drawn.
+            self.pulled = None;
+            return;
+        }
         if self.tool.take().is_some() {
             return;
         }
@@ -466,6 +487,8 @@ impl Session {
             Some(Tool::Splitter) => {
                 self.run(Command::Splitter { x, y, to: self.turn });
             }
+            // The rest follows when the button comes up.
+            Some(tool) if tool.draws() => {}
             Some(tool) => self.touch(tool, [x, y], None),
         }
     }
@@ -498,7 +521,7 @@ impl Session {
             Tool::Platform => Command::Platform { x, y },
             Tool::Clear => Command::Clear { x, y },
             Tool::Rail => Command::Rail { x, y },
-            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) => return,
+            Tool::Build(_) | Tool::Plan(..) | Tool::Splitter | Tool::Unload(..) | Tool::Shape(_) | Tool::Canal | Tool::Span(_) => return,
         };
         // Lines often begin where another one ends.
         let f = self.world.field(x, y);
@@ -562,6 +585,7 @@ impl Session {
                     let w = &WISHES[usize::from(what) % WISHES.len()];
                     self.toast(say!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
                 }
+                Note::Dug => self.toast(String::from("Im Gelände ist alles erledigt"), GREEN),
                 Note::Idea => self.toast(String::from("Im Makerspace ist eine Idee reif. Wähle sie unter Bewohner."), GREEN),
                 Note::Broke => self.toast(String::from("Die Kasse ist fast leer"), RED),
             }
@@ -620,6 +644,9 @@ impl Session {
         if self.sails() {
             self.fly(dt);
         } else {
+            if !self.title {
+                self.cam.follow(&self.world);
+            }
             self.cam.step(dt);
         }
         let goal = if if self.title { super::title::signals(self.clock) } else { self.signal } { 0.0 } else { 1.0 };

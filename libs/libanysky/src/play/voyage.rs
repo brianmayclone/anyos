@@ -60,7 +60,7 @@ impl Voyage {
             let dir = normalize([(b[0] - a[0]) as f32, 0.0, (b[1] - a[1]) as f32]);
             // The ship that serves this line, if there is one.
             let own = world.ships.iter().flatten().find(|s| s.class != Class::Ferry && !s.new && s.ends.contains(&world.here) && s.ends.contains(&to));
-            (Craft::Ship(own.map_or(0, ship::look)), dir, [mid, 7.0, mid], [atan2(-dir[0], -dir[2]) + 0.45, 0.20, 16.0])
+            (Craft::Ship(own.map_or(0, ship::look)), dir, [mid, 10.5, mid], [atan2(-dir[0], -dir[2]) + 0.45, 0.20, 16.0])
         };
         Voyage { to, site, craft, dir, base, behind, from: (cam.at, cam.turn, cam.tilt, cam.far), age: 0.0, mist: None }
     }
@@ -90,7 +90,8 @@ impl Voyage {
     fn place(&self, along: f32) -> V3 {
         add(self.base, scale(self.dir, along))
     }
-    fn look(&self, cam: &mut Camera) {
+    /// `home` is where the camera comes to rest over the new isle.
+    fn look(&self, cam: &mut Camera, home: (V3, f32, f32, f32)) {
         let (a, b) = self.parts();
         let [turn, tilt, far] = self.behind;
         let heart = if self.craft == Craft::Rocket { 0.0 } else { 1.4 };
@@ -99,7 +100,7 @@ impl Voyage {
         let goal = if b <= 0.0 {
             blend(self.from, (lift(self.place(self.along())), turn, tilt, far), smooth(0.0, if self.craft == Craft::Rocket { 0.45 } else { 0.75 }, a))
         } else {
-            blend((lift(self.place(self.led())), turn, tilt, far), Camera::new().goal, smooth(0.12, 1.0, b))
+            blend((lift(self.place(self.led())), turn, tilt, far), home, smooth(0.12, 1.0, b))
         };
         cam.goal = goal;
         (cam.at, cam.turn, cam.tilt, cam.far) = goal;
@@ -193,7 +194,9 @@ impl Session {
         // In space there are none, those of the way fade into black.
         let light = if self.world.site == Site::Orbit { scale(light, 0.15) } else { light };
         v.mist = Some(v.mist.map_or(light, |m| mix3(m, light, (dt * 5.0).min(1.0))));
-        v.look(&mut self.cam);
+        let mut home = Camera::new();
+        home.follow(&self.world);
+        v.look(&mut self.cam, home.goal);
         self.voyage = Some(v);
     }
 }

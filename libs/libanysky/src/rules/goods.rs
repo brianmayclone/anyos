@@ -1,18 +1,20 @@
 //! What the factory makes and moves.
 
-pub const COUNT: usize = 25;
+pub const COUNT: usize = 26;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
 pub enum Good {
     Water, Algae, Food, Briquette, Scrap, Steel, Alloy, Brass, Gear, Tool, Cloth, Quartz, Glass, Tube, Core,
     Grain, Bread, Radio, Herb, Medicine, Suit, Hull, Fuel, Iridium, Crystal,
+    /// Earth and rock from the excavators. Nobody buys it.
+    Spoil,
 }
 
 pub const ALL: [Good; COUNT] = [
     Good::Water, Good::Algae, Good::Food, Good::Briquette, Good::Scrap, Good::Steel, Good::Alloy, Good::Brass,
     Good::Gear, Good::Tool, Good::Cloth, Good::Quartz, Good::Glass, Good::Tube, Good::Core,
-    Good::Grain, Good::Bread, Good::Radio, Good::Herb, Good::Medicine, Good::Suit, Good::Hull, Good::Fuel, Good::Iridium, Good::Crystal,
+    Good::Grain, Good::Bread, Good::Radio, Good::Herb, Good::Medicine, Good::Suit, Good::Hull, Good::Fuel, Good::Iridium, Good::Crystal, Good::Spoil,
 ];
 
 /// Name and price in crowns when a trader takes one. Traders ask twice as much.
@@ -20,7 +22,7 @@ const TABLE: [(&str, i64); COUNT] = [
     ("Wasser", 1), ("Algen", 2), ("Nahrung", 5), ("Briketts", 5), ("Schrott", 1), ("Stahl", 4), ("Buntmetall", 4),
     ("Messing", 8), ("Getriebe", 18), ("Werkzeug", 16), ("Kleidung", 10), ("Quarz", 2), ("Glas", 9), ("Röhren", 26),
     ("Rechenkerne", 90), ("Getreide", 3), ("Brot", 7), ("Radios", 48), ("Kräuter", 5), ("Medizin", 34), ("Druckanzüge", 72),
-    ("Rumpfteile", 40), ("Treibstoff", 14), ("Iridium", 150), ("Kristalle", 320),
+    ("Rumpfteile", 40), ("Treibstoff", 14), ("Iridium", 150), ("Kristalle", 320), ("Abraum", 0),
 ];
 
 impl Good {

@@ -6,7 +6,7 @@ use libanysky::rules::research::TOPICS;
 use libanysky::rules::{Command, Kind, World};
 
 pub fn town() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     let mid = SIDE as f32 / 2.0;
     for (i, f) in w.fields.iter_mut().enumerate() {
         let (x, y) = ((i as i32 % SIDE) as f32 + 0.5 - mid, (i as i32 / SIDE) as f32 + 0.5 - mid);
@@ -145,6 +145,7 @@ pub fn cards() -> World {
     let mut isle = libanysky::rules::sites::Isle::default();
     isle.site = libanysky::rules::sites::Site::Spring;
     isle.fields = isle.site.ground(w.seed);
+    isle.land = libanysky::rules::land::flat();
     w.isles.push(isle);
     w.notes.clear();
     w
@@ -300,6 +301,149 @@ pub fn sky() -> World {
     }
     rich(&mut w);
     w.advance(60_000);
+    w.notes.clear();
+    w
+}
+
+/// A long slope with all that can climb it: roads, belts, a train and pipes.
+pub fn slope() -> World {
+    use libanysky::rules::land::BASE;
+    let mut w = World::plain(1);
+    (w.crowns, w.stock, w.known, w.anywhere) = (1_000_000, [180; COUNT], (1 << TOPICS.len()) - 1, true);
+    let m = SIDE / 2;
+    let row = SIDE + 1;
+    for i in 0..(SIDE * SIDE) as usize {
+        let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
+        if (m - 14..m + 18).contains(&x) && (m - 9..m + 12).contains(&y) {
+            w.fields[i].ground = Ground::Rock;
+        }
+    }
+    // A step in every fourth column, and a wall behind the last one.
+    for y in 0..row {
+        for x in 0..row {
+            let up = [m + 5, m + 8, m + 11].iter().filter(|s| x >= **s).count() as u8;
+            w.land[(y * row + x) as usize] = BASE + up + if y < m - 5 && x >= m + 11 { 3 } else { 0 };
+        }
+    }
+    for x in m - 12..m + 16 {
+        w.run(Command::Rail { x, y: m + 7 }).unwrap();
+        let _ = w.run(Command::Road { x, y: m + 2 });
+        let _ = w.run(Command::Belt { x, y: m + 5, to: 0 });
+        let _ = w.run(Command::Pipe { x, y: m + 2 });
+        let _ = w.run(Command::Cable { x, y: m + 2 });
+    }
+    use Kind::*;
+    for (kind, x, y) in [(Station, m - 9, m + 8), (Station, m + 11, m + 8), (Depot, m - 7, m + 10), (House, m + 4, m), (House, m + 7, m), (Wind, m + 12, m), (Boiler, m + 6, m + 3), (Tank, m + 9, m + 3), (Condenser, m + 11, m + 10), (Press, m + 9, m)] {
+        w.stock = [180; COUNT];
+        if let Err(e) = w.run(Command::Build { kind, x, y, turn: 0 }) {
+            println!("{kind:?} at {x},{y}: {e:?}");
+        }
+    }
+    w.stock = [180; COUNT];
+    let station = w.field(m - 9, m + 8).building - 1;
+    if let Err(e) = w.run(Command::Train { station, large: true }) {
+        println!("no train: {e:?}");
+    }
+    w.advance(100_000);
+    w.notes.clear();
+    w
+}
+
+/// Everything that shapes and opens up the ground, side by side: a plateau
+/// with a lift, a gorge with a viaduct, a hill with a tunnel, a stream with a
+/// weir and a screw, and the three machines at work.
+pub fn works() -> World {
+    use libanysky::rules::earth::Shaping;
+    use libanysky::rules::land::BASE;
+    use libanysky::rules::links::Span;
+    let mut w = World::plain(1);
+    (w.crowns, w.known, w.anywhere) = (1_000_000, (1 << TOPICS.len()) - 1, true);
+    let m = SIDE / 2;
+    let row = SIDE + 1;
+    for y in m - 17..m + 14 {
+        for x in m - 20..m + 20 {
+            w.fields[(y * SIDE + x) as usize].ground = Ground::Rock;
+        }
+    }
+    let height = |x: i32, y: i32| -> i32 {
+        if y <= -6 {
+            // Plateau on the right, a hill in the middle, a gorge on the left.
+            if x >= 9 { return 6; }
+            if (-3..=7).contains(&x) { return (x + 3).min(7 - x).min(4); }
+            return if (-15..=-9).contains(&x) { -3 } else { 0 };
+        }
+        if x >= 9 && y <= -3 { return (6 + (-6 - y) * 2).max(0); }
+        if y >= 8 { return 0; }
+        if x >= 8 && y < 4 { 1 } else { 0 }
+    };
+    for y in 0..row {
+        for x in 0..row {
+            w.land[(y * row + x) as usize] = (i32::from(BASE) + height(x - m, y - m)) as u8;
+        }
+    }
+    for y in m - 2..m + 14 {
+        let f = &mut w.fields[(y * SIDE + m + 13) as usize];
+        (f.ground, f.level) = (Ground::Water, BASE + u8::from(y < m + 4));
+    }
+    let mut run = |c: Command| {
+        w.stock = [190; COUNT];
+        if let Err(e) = w.run(c) {
+            println!("{c:?}: {e:?}");
+        }
+    };
+    // One road along all of it, joined by the links.
+    for x in (m - 19..=m - 17).chain(m - 8..=m - 4).chain([m + 7]).chain(m + 14..m + 19) {
+        run(Command::Road { x, y: m - 9 });
+    }
+    for y in m - 8..m + 2 {
+        run(Command::Road { x: m - 5, y });
+    }
+    for x in m - 12..m - 5 {
+        run(Command::Road { x, y: m + 2 });
+    }
+    let line = |a: i32, b: i32| ([m + a, m - 9], [m + b, m - 9]);
+    for (span, (from, to)) in [(Span::Viaduct, line(-17, -8)), (Span::Lift, line(7, 14))] {
+        run(Command::Span { span, from, to });
+    }
+    use Kind::*;
+    for (kind, x, y) in [(Miller, -7, 3), (Digger, -10, 0), (Dredger, 3, 3), (Boiler, -10, 3), (House, -19, -8), (House, -19, -11), (House, 15, -8), (House, 15, -11), (Kitchen, 17, -8), (House, -8, -8), (Screw, 11, 3), (Weir, 11, -1), (Battery, 6, 0)] {
+        run(Command::Build { kind, x: m + x, y: m + y, turn: 0 });
+    }
+    for x in m - 12..m {
+        run(Command::Pipe { x, y: m + 5 });
+    }
+    for x in m + 1..m + 11 {
+        run(Command::Cable { x, y: m + 2 });
+    }
+    let homes = |w: &mut World| {
+        for (i, b) in w.buildings.iter_mut().flatten().filter(|b| b.kind == House).enumerate() {
+            (b.level, b.people) = (1 + (i % 2) as u8, 14);
+        }
+        w.stock = [190; COUNT];
+    };
+    let (from, to) = line(-4, 7);
+    run(Command::Span { span: Span::Tunnel, from, to });
+    for _ in 0..400 {
+        homes(&mut w);
+        w.advance(3000);
+        if w.links.len() == 3 && w.storm == 0 && libanysky::view::light::Light::now(&w, false).night < 0.05 {
+            break;
+        }
+    }
+    let mut run = |c: Command| {
+        w.stock = [190; COUNT];
+        if let Err(e) = w.run(c) {
+            println!("{c:?}: {e:?}");
+        }
+    };
+    run(Command::Shape { how: Shaping::Raise, from: [m - 18, m + 3], to: [m - 14, m + 7] });
+    run(Command::Shape { how: Shaping::Lower, from: [m - 18, m - 4], to: [m - 13, m] });
+    run(Command::Canal { from: [m + 13, m + 9], to: [m + 5, m + 13] });
+    run(Command::Shape { how: Shaping::Level, from: [m + 7, m - 5], to: [m + 11, m - 3] });
+    for _ in 0..10 {
+        homes(&mut w);
+        w.advance(2000);
+    }
     w.notes.clear();
     w
 }

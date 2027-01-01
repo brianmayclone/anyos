@@ -61,7 +61,7 @@ impl World {
                     sum += i64::from(pieces) * good.price();
                 }
                 Deal::Buy if gap > 0 => {
-                    let pieces = i64::from(gap.min(HOLD)).min((self.crowns + sum).max(0) / (2 * good.price()));
+                    let pieces = i64::from(gap.min(HOLD)).min((self.crowns + sum).max(0) / (2 * good.price().max(1)));
                     *stock += pieces as i32;
                     sum -= pieces * 2 * good.price();
                 }

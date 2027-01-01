@@ -1,15 +1,17 @@
 //! Worlds that were saved long ago.
 
+use libanysky::rules::land::BASE;
 use libanysky::rules::{save, Kind};
 
 /// `v1.save` is from before the railway, `v2.save` from before the other isles,
 /// `v3.save` from before crane ships, `v4.save` from before moods and wishes,
 /// `v5.save` has a working makerspace and an ordinary gear shop before blueprints,
 /// `v6.save` has a lamp and three houses at different distances, `v7.save` is a
-/// town from before punched cards, `v8.save` from before rebuilding a house took time.
-const OLD: [&[u8]; 8] = [
+/// town from before punched cards, `v8.save` from before rebuilding a house took time,
+/// `v9.save` from before there were hills, `v8-large.save` a large town of that time.
+const OLD: [&[u8]; 10] = [
     include_bytes!("saves/v1.save"), include_bytes!("saves/v2.save"), include_bytes!("saves/v3.save"), include_bytes!("saves/v4.save"), include_bytes!("saves/v5.save"),
-    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"), include_bytes!("saves/v8.save"),
+    include_bytes!("saves/v6.save"), include_bytes!("saves/v7.save"), include_bytes!("saves/v8.save"), include_bytes!("saves/v9.save"), include_bytes!("saves/v8-large.save"),
 ];
 
 #[test]
@@ -31,7 +33,8 @@ fn an_old_lamp_reaches_farther_as_soon_as_the_town_opens() {
 #[test]
 fn worlds_of_older_versions_still_open() {
     for (n, bytes) in OLD.into_iter().enumerate() {
-        let mut w = save::read(bytes).unwrap_or_else(|| panic!("version {}", n + 1));
+        let mut w = save::read(bytes).unwrap_or_else(|| panic!("save {}", n + 1));
+        assert!(w.land.iter().all(|l| *l == BASE));
         assert!(w.plans.is_empty() && w.all().all(|(_, b)| b.plan.is_none()));
         let new = save::write(&mut w);
         let mut again = save::read(&new).expect("readable");
@@ -53,4 +56,17 @@ fn everything_in_an_old_town_is_still_there() {
     let earned = w.earned;
     w.advance(600_000);
     assert!(w.earned > earned && w.count(Kind::House) > 5);
+}
+
+/// Houses behind a scaffold came with version 9, before the hills.
+#[test]
+fn a_scaffold_outlives_the_coming_of_hills() {
+    let mut w = save::read(include_bytes!("saves/v9.save")).expect("version 9");
+    let begun: Vec<(u16, u8)> = w.all().filter(|(_, b)| b.raise.is_some()).map(|(n, b)| (n, b.level)).collect();
+    assert!(!begun.is_empty());
+    w.advance(180_000);
+    for (n, level) in begun {
+        let b = w.building(n).unwrap();
+        assert!(b.raise.is_none() && b.level == level + 1);
+    }
 }

@@ -346,7 +346,7 @@ impl Sign {
         let dim = if simple { 0.42 } else { 1.0 };
         let still = [0.0, LIFT, 0.0, 1.0];
         for (name, value) in [
-            ("uView", &view[..]), ("uEye", &eye), ("uPlace", &still), ("uTurn", &[1.0, 0.0]), ("uShade", &[0.0]), ("uLie", &[0.0]), ("uDim", &[1.0]),
+            ("uView", &view[..]), ("uEye", &eye), ("uPlace", &still), ("uTurn", &[1.0, 0.0]), ("uRise", &[0.0]), ("uShade", &[0.0]), ("uLie", &[0.0]), ("uDim", &[1.0]),
             ("uSun", &normalize([-0.42, 0.62, 0.66])), ("uSunColor", &scale([2.5, 1.95, 1.30], dim)), ("uNight", &[0.75]),
             ("uSky", &if simple { [0.50, 0.50, 0.52] } else { [0.27, 0.30, 0.31] }), ("uFog", &[0.150, 0.140, 0.125]), ("uTop", &[0.055, 0.085, 0.095]), ("uWet", &[0.0]),
             ("uFine", &[105.0 / k / FAR / 1.6]),

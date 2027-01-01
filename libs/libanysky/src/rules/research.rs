@@ -5,7 +5,7 @@ use super::time::Event;
 use super::world::World;
 use super::{Kind, Refused};
 
-pub const COUNT: usize = 30;
+pub const COUNT: usize = 36;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u8)]
@@ -13,6 +13,7 @@ pub enum Topic {
     Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine,
     Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion,
     Cards, SmallCards,
+    Earth, Mining, Hydraulics, Lifts, Bridges, Rack,
 }
 
 pub struct Entry {
@@ -59,16 +60,22 @@ pub static TOPICS: [Entry; COUNT] = [
     entry("Fusion", "1000 kW aus einer Kammer", 40000, &[(Iridium, 10), (Core, 16)], 600, Some(Topic::Orbitals)),
     entry("Lochkarten", "Regeln, die mit Dampf laufen, ohne LOTSE", 600, &[(Steel, 10), (Gear, 8)], 120, Some(Topic::Mechanics)),
     entry("Kleine Karten", "96 Spalten: zwei Bedingungen je Karte", 1800, &[(Gear, 16), (Tube, 6)], 180, Some(Topic::Signals)),
+    entry("Erdbau", "Der Dampfbagger ebnet Hänge und schüttet Rampen auf", 400, &[(Steel, 20), (Gear, 4)], 90, Some(Topic::Paving)),
+    entry("Bergbau", "Die Felsfräse schneidet Wände und bohrt Tunnel", 1600, &[(Tool, 16), (Gear, 16)], 180, Some(Topic::Earth)),
+    entry("Wasserbau", "Kanalbagger, Stauwerke und die Wasserschnecke", 1000, &[(Brass, 20), (Gear, 10)], 150, Some(Topic::Water)),
+    entry("Schrägaufzüge", "Ein Seil zieht Karren über jede Felswand", 600, &[(Steel, 20), (Gear, 8)], 120, Some(Topic::Earth)),
+    entry("Brückenbau", "Viadukte über Täler, Bäche und Straßen", 900, &[(Steel, 40), (Brass, 12)], 150, Some(Topic::Rails)),
+    entry("Zahnradbahn", "Züge klettern auch Rampen ohne Absatz hinauf", 1400, &[(Gear, 24), (Tool, 10)], 180, Some(Topic::LargeEngine)),
 ];
 
 pub fn topic(n: u8) -> Option<Topic> {
     use Topic::*;
-    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards].get(n as usize).copied()
+    [Belts, Workshops, Mechanics, Lift, BigCarts, ThirdCart, Turbines, Wind, Tubes, Solar, Shield, LongShift, Cores, Rails, LargeEngine, Storage, Water, Farming, Paving, Airships, Signals, Drones, Lotse, Healing, Rockets, Orbitals, Synths, Fusion, Cards, SmallCards, Earth, Mining, Hydraulics, Lifts, Bridges, Rack].get(n as usize).copied()
 }
 
 impl World {
     pub fn knows(&self, topic: Topic) -> bool {
-        self.known & (1 << topic as u32) != 0
+        self.known & (1u64 << topic as u32) != 0
     }
 
     pub(super) fn start_research(&mut self, topic: Topic) -> Result<(), Refused> {
@@ -93,7 +100,7 @@ impl World {
 
     pub(super) fn studied(&mut self) {
         if let Some((topic, _, _)) = self.studying.take() {
-            self.known |= 1 << topic as u32;
+            self.known |= 1u64 << topic as u32;
             self.say(super::world::Note::Studied(topic));
             // A third cart appears at every depot of every isle.
             self.everywhere(World::lay_out);

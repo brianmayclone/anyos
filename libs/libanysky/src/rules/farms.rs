@@ -73,6 +73,7 @@ impl World {
             }),
             Kind::TractorYard => b.near.iter().any(|a| self.building(*a).is_some_and(|a| a.on)),
             Kind::Paver => self.next_to_pave(n).is_some(),
+            k if k.digs() => self.next_dig(k).is_some(),
             _ => true,
         }
     }

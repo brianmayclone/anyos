@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use super::island::{index, inside, place, CABLE, PIPE};
 use super::kinds::Kind;
 use super::research::Topic;
+use super::water;
 use super::world::{Building, World};
 
 pub const BOILER: i32 = 100;
@@ -15,6 +16,9 @@ pub const BOILER: i32 = 100;
 pub const ELECTRIC: i32 = 80;
 pub const TURBINE: i32 = 60;
 pub const FUSION: i32 = 1000;
+/// A water wheel beside a calm stream, and more for every step of a fall.
+pub const WHEEL: i32 = 50;
+pub const FALL: i32 = 25;
 /// What a computer gives to the pipes at its walls.
 pub const WARMTH: i32 = 15;
 /// Pipes that lose one kilowatt together.
@@ -34,8 +38,9 @@ pub struct Net {
 }
 
 /// Kilojoules a store holds and the most it gives or takes at once.
-pub fn store(kind: Kind) -> Option<(u32, i32)> {
-    match kind {
+pub fn store(b: &Building) -> Option<(u32, i32)> {
+    match b.kind {
+        Kind::Screw => Some((u32::from(b.pool) * water::DEEP, water::SCREW)),
         Kind::SteamTank => Some((8000, 100)),
         Kind::Battery => Some((6000, 100)),
         _ => None,
@@ -100,7 +105,7 @@ impl World {
     fn balance(&self, net: &mut Net) {
         let (mut gives, mut takes) = (0, 0);
         for b in net.members.iter().filter_map(|n| self.building(*n)) {
-            let Some((most, limit)) = store(b.kind) else { continue };
+            let Some((most, limit)) = store(b) else { continue };
             gives += limit.min(b.charge as i32 / BEAT);
             takes += limit.min((most - b.charge) as i32 / BEAT);
         }
@@ -114,7 +119,7 @@ impl World {
             for i in 0..self.nets[k].members.len() {
                 let n = self.nets[k].members[i];
                 let Some(b) = self.building_mut(n) else { continue };
-                let Some((most, limit)) = store(b.kind) else { continue };
+                let Some((most, limit)) = store(b) else { continue };
                 let step = left.clamp(-(b.charge as i32).min(limit * BEAT), ((most - b.charge) as i32).min(limit * BEAT));
                 b.charge = (b.charge as i32 + step) as u32;
                 left -= step;
@@ -184,9 +189,9 @@ impl World {
                 let Some(b) = self.building(n).filter(|b| b.on) else { continue };
                 let gives = match b.kind {
                     Kind::Turbine if nets[k].demand > 0 => TURBINE * steam_for(&nets, n) / 1000,
-                    Kind::Wind => wind,
+                    Kind::Wind => wind * self.breeze(b) / 100,
                     Kind::Solar => 40 * sun / 1000,
-                    Kind::WaterWheel => 50,
+                    Kind::WaterWheel => WHEEL + FALL * i32::from(b.fall),
                     Kind::Fusion if b.work.is_some() => {
                         supply += FUSION * level(b) / 1000 * i32::from(mind) / 1000;
                         continue;

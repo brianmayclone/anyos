@@ -18,9 +18,10 @@ use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, buildings, bus, leisure, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, buildings, bus, diggers, ground, leisure, links, loco, rail, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, CABLE, PIPE, SIDE};
+use crate::rules::land::high;
 use crate::rules::sites::Site;
 use crate::rules::world::Building;
 use crate::rules::{belts, goals, weather, Kind, World};
@@ -31,7 +32,11 @@ pub struct Ghost {
     pub at: [i32; 2],
     pub size: [i32; 2],
     pub turn: u8,
+    /// The height of its floor.
+    pub level: u8,
     pub fits: bool,
+    /// Bars of light that show what is about to happen.
+    pub marks: Vec<(V3, V3, Paint)>,
 }
 
 /// What moves as a whole. Its body is built once, only wheels are built anew.
@@ -65,6 +70,10 @@ pub enum Craft {
 }
 
 impl Craft {
+    /// On wheels, so it leans on a slope.
+    fn drives(self) -> bool {
+        matches!(self, Craft::Omnibus | Craft::Tractor | Craft::Truck | Craft::Engine | Craft::Tender | Craft::Tram | Craft::Wagon(_))
+    }
     pub(super) fn shape(self, how: Detail) -> Shape {
         match self {
             Craft::Ship(look) => ship::airship(look, how),
@@ -140,6 +149,7 @@ pub struct Painter {
     sign: Sign,
     /// Who drives and walks on the roads.
     pub(super) street: Street,
+    fleet: diggers::Fleet,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -156,9 +166,24 @@ pub(super) fn look_of(b: &Building) -> u32 {
         _ => 0,
     }
 }
-pub(super) fn middle(b: &Building) -> V3 {
+pub(super) fn middle(world: &World, b: &Building) -> V3 {
     let [w, h] = b.size();
-    [b.x as f32 + w as f32 / 2.0, 0.0, b.y as f32 + h as f32 / 2.0]
+    [b.x as f32 + w as f32 / 2.0, high(world.floor(b)), b.y as f32 + h as f32 / 2.0]
+}
+/// How much the ground goes up along something that stands here, over so many
+/// fields ahead and back.
+pub(super) fn lean(world: &World, at: V3, turn: f32, half: f32) -> f32 {
+    let d = [cos(turn) * half, -sin(turn) * half];
+    if links::on_lift(world, at) {
+        return 0.0;
+    }
+    (world.surface(at[0] + d[0], at[1], at[2] + d[1]) - world.surface(at[0] - d[0], at[1], at[2] - d[1])) / (2.0 * half)
+}
+/// Put on wheels: on the ground, turned and leaning with it.
+pub(super) fn upon(world: &World, at: V3, turn: f32, half: f32) -> M4 {
+    let mut m = mul(&moved(at), &turned(1, turn));
+    m[1] += lean(world, at, turn, half);
+    m
 }
 /// Cosine and sine of a quarter turn, as the shaders use them.
 pub(super) fn quarter(turn: u8) -> [f32; 2] {
@@ -191,7 +216,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), letters, simple: false,
         }
     }
 
@@ -265,6 +290,7 @@ impl Painter {
             gl.bind(0, self.signs_page);
             gl.set(program, "uSigns", &[0.0]);
             gl.set(program, "uTime", &[t % 600.0]);
+            gl.set(program, "uLie", &[1.0]);
         } else {
             let page = if swift { self.grey_page } else { self.shade_page };
             gl.bind(0, page.unwrap_or(self.signs_page));
@@ -291,6 +317,7 @@ impl Painter {
         let still = [0.0, 0.0, 0.0, 1.0];
         gl.set(program, "uPlace", &still);
         gl.set(program, "uTurn", &[1.0, 0.0]);
+        gl.set(program, "uRise", &[0.0]);
         const CALM: [f32; 4] = [0.05, 0.55, 0.25, 0.25];
         gl.set(program, "uTint", &CALM);
         let mut glows: Vec<(V3, V3, f32)> = Vec::new();
@@ -302,10 +329,11 @@ impl Painter {
             }
         });
         gl.set(program, "uLie", &[0.0]);
+        gl.set(program, "uFoot", &[1.0]);
         // Clear glass is drawn later: which mesh, where and turned how.
-        let mut panes: Vec<(u32, i32, i32, V3, [f32; 2])> = Vec::new();
+        let mut panes: Vec<(u32, i32, i32, V3, [f32; 2], f32)> = Vec::new();
         for (n, b) in world.all() {
-            let m = middle(b);
+            let m = middle(world, b);
             let Some(dot) = by.dot(m, REACH) else { continue };
             let mesh = self.models.kind(gl, (b.kind, b.level, look_of(b)), dot);
             let [c, s] = quarter(b.turn);
@@ -320,12 +348,12 @@ impl Painter {
             } else {
                 gl.set(program, "uDim", &[bright]);
                 if !self.simple {
-                    glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + m[0], g[1], g[0] * s + g[2] * c + m[2]], *color, bright)));
+                    glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + m[0], g[1] + m[1], g[0] * s + g[2] * c + m[2]], *color, bright)));
                 }
             }
             gl.draw(program, mesh.id, 0, mesh.count);
             if mesh.clear > 0 {
-                panes.push((mesh.id, mesh.count, mesh.clear, m, [c, s]));
+                panes.push((mesh.id, mesh.count, mesh.clear, m, [c, s], 0.0));
             }
         }
 
@@ -345,12 +373,12 @@ impl Painter {
         }
         for (n, b) in world.all() {
             // Its smoke may be seen without it.
-            let Some(dot) = by.dot(add(middle(b), [0.0, 1.5, 0.0]), REACH + 1.5) else { continue };
+            let Some(dot) = by.dot(add(middle(world, b), [0.0, 1.5, 0.0]), REACH + 1.5) else { continue };
             s.dot = dot;
             // All street clocks show island time, including after loading a game.
             let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let light = if b.runs() { 1.0 } else { 0.0 };
-            let m = mul(&moved(middle(b)), &quarter_matrix(b.turn));
+            let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
             s.within(m, |s| buildings::moving(s, b.kind, b.level, phase, b.progress(world.now), light));
             if let Some(part) = b.raising(world.now) {
                 s.within(m, |s| super::scaffold::scaffold(s, part));
@@ -371,12 +399,15 @@ impl Painter {
             }
             if signs && b.kind != Kind::House && !b.kind.decoration() && light > 0.0 {
                 // What it makes rises from it.
-                let c = middle(b);
+                let c = middle(world, b);
                 for k in 0..3 {
                     let h = fract(phase * 0.3 + k as f32 / 3.0);
-                    signals.sign(face, [c[0] + (k as f32 - 1.0) * 0.3, 1.2 + h * 1.6, c[2]], 0.22, hash(u32::from(n) * 7 + k), [0.4, 1.0, 0.6, 1.0 - h]);
+                    signals.sign(face, [c[0] + (k as f32 - 1.0) * 0.3, c[1] + 1.2 + h * 1.6, c[2]], 0.22, hash(u32::from(n) * 7 + k), [0.4, 1.0, 0.6, 1.0 - h]);
                 }
             }
+        }
+        if !signs && !self.simple {
+            super::leaks::draw(world, &by, &mut smoke, face, t, steam);
         }
         self.goods_on_belts(world, &by, &mut s, &mut signals, face, signs);
         if signs {
@@ -390,22 +421,37 @@ impl Painter {
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
+        self.fleet.step(world, dt);
+        self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
+        links::moving(&mut s, world, t, |at| by.dot(at, 1.5));
         self.flights(world, &by, &mut s, [&mut smoke, &mut signals], &mut crafts, face, t, signs, steam);
         self.show(&by, &mut s, &mut smoke, &mut below, &mut crafts, face, t, signs, steam);
         self.voyage(eye, &mut s, [&mut smoke, &mut signals], &mut crafts, face, signs, steam);
         s.dot = 0.0;
         for b in marked.iter().filter(|n| Some(**n) != chosen).filter_map(|n| world.building(*n)) {
-            frame(&mut s, [b.x, b.y], b.size(), [1.0, 0.36, 0.16, 1.9]);
+            frame(&mut s, high(world.floor(b)), [b.x, b.y], b.size(), [1.0, 0.36, 0.16, 1.9]);
         }
         if let Some(b) = chosen.and_then(|n| world.building(n)) {
-            frame(&mut s, [b.x, b.y], b.size(), if signs { [0.4, 1.0, 0.6, 1.9] } else { [1.0, 0.78, 0.35, 1.9] });
+            frame(&mut s, high(world.floor(b)), [b.x, b.y], b.size(), if signs { [0.4, 1.0, 0.6, 1.9] } else { [1.0, 0.78, 0.35, 1.9] });
         }
         if let Some(g) = ghost {
-            frame(&mut s, g.at, g.size, if g.fits { [0.35, 1.0, 0.5, 1.9] } else { [1.0, 0.25, 0.15, 1.9] });
+            let paint = if g.fits { [0.35, 1.0, 0.5, 1.9] } else { [1.0, 0.25, 0.15, 1.9] };
+            for (a, b, paint) in &g.marks {
+                s.paint(*paint).tube(*a, *b, 0.03, 0.03, 4);
+            }
+            if g.size == [0, 0] {
+                // Only the bars.
+            } else if g.size == [1, 1] {
+                // A single field leans as the ground does.
+                s.within(ground::lean(world, g.at[0], g.at[1]), |s| frame(s, 0.0, g.at, g.size, paint));
+            } else {
+                frame(&mut s, high(g.level), g.at, g.size, paint);
+            }
         }
         gl.set(program, "uPlace", &still);
         gl.set(program, "uTurn", &[1.0, 0.0]);
         gl.set(program, "uDim", &[1.0]);
+        gl.set(program, "uFoot", &[0.0]);
         gl.set(program, "uTint", &[0.12, 1.0, 0.45, 1.0]);
         let id = gl.mesh(self.moving, &s.v, true);
         self.moving = Some(id);
@@ -418,6 +464,10 @@ impl Painter {
             let (craft, size) = if craft == Craft::Truck { (Craft::Tractor, TRUCK) } else { (craft, 1.0) };
             let mesh = self.models.craft(gl, craft, dot);
             let (c, s) = (cos(turn) * size, -sin(turn) * size);
+            // What drives leans with the ground, what flies does not.
+            let rise = if craft.drives() { lean(world, at, turn, 0.4) } else { 0.0 };
+            gl.set(program, "uRise", &[rise]);
+            gl.set(program, "uFoot", &[if craft.drives() { 1.0 } else { 0.0 }]);
             gl.set(program, "uPlace", &[at[0], at[1], at[2], size]);
             gl.set(program, "uTurn", &[c, s]);
             gl.draw(program, mesh.id, 0, mesh.count / 3 * part / 24 * 3);
@@ -425,7 +475,7 @@ impl Painter {
                 continue;
             }
             if mesh.clear > 0 {
-                panes.push((mesh.id, mesh.count, mesh.clear, at, [c, s]));
+                panes.push((mesh.id, mesh.count, mesh.clear, at, [c, s], rise));
             }
             if !simple && !signs {
                 glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + at[0], g[1] * size + at[1], g[0] * s + g[2] * c + at[2]], *color, 1.0)));
@@ -446,7 +496,8 @@ impl Painter {
             let far = |p: V3| dot(sub(p, eye), sub(p, eye));
             panes.sort_by(|a, b| far(b.3).total_cmp(&far(a.3)));
             gl.state(if signs { Blend::Glow } else { Blend::Over }, true, false, true);
-            for (id, first, count, at, turn) in panes {
+            for (id, first, count, at, turn, rise) in panes {
+                gl.set(program, "uRise", &[rise]);
                 gl.set(program, "uPlace", &[at[0], at[1], at[2], 1.0]);
                 gl.set(program, "uTurn", &turn);
                 gl.draw(program, id, first, count);
@@ -457,6 +508,8 @@ impl Painter {
             // The building to come, as light.
             let mesh = self.models.kind(gl, (kind, 1, 0), 0.02);
             let program = self.signal;
+            gl.set(program, "uRise", &[0.0]);
+            gl.set(program, "uLie", &[0.0]);
             gl.state(Blend::Glow, true, false, true);
             gl.bind(0, self.signs_page);
             gl.set(program, "uSigns", &[0.0]);
@@ -464,7 +517,7 @@ impl Painter {
             gl.set(program, "uEye", &eye);
             gl.set(program, "uTime", &[t % 600.0]);
             let [c, sn] = quarter(g.turn);
-            gl.set(program, "uPlace", &[g.at[0] as f32 + g.size[0] as f32 / 2.0, 0.02, g.at[1] as f32 + g.size[1] as f32 / 2.0, 1.0]);
+            gl.set(program, "uPlace", &[g.at[0] as f32 + g.size[0] as f32 / 2.0, high(g.level) + 0.02, g.at[1] as f32 + g.size[1] as f32 / 2.0, 1.0]);
             gl.set(program, "uTurn", &[c, sn]);
             gl.set(program, "uTint", if g.fits { &[0.35, 1.6, 0.7, 1.0] } else { &[1.8, 0.3, 0.15, 1.0] });
             gl.draw(program, mesh.id, 0, mesh.count);
@@ -622,13 +675,14 @@ impl Painter {
             let [bx, by] = World::neighbour(0, 0, to);
             let (dx, dy, r) = if k < 0.5 { (ax, ay, 0.5 - k) } else { (bx, by, k - 0.5) };
             let r = r.min(if item.stuck { 0.36 } else { 0.5 });
-            let p = [x as f32 + 0.5 + dx as f32 * r, BELT_HEIGHT, y as f32 + 0.5 + dy as f32 * r];
+            let (px, pz) = (x as f32 + 0.5 + dx as f32 * r, y as f32 + 0.5 + dy as f32 * r);
+            let p = [px, BELT_HEIGHT + world.height_at(px, pz), pz];
             let Some(dot) = looker.dot(p, 0.4) else { continue };
             s.dot = dot;
             s.within(moved(p), |s| vehicles::piece(s, item.good));
             if signs {
                 let c = if item.stuck { [1.0, 0.62, 0.12, 1.0] } else { [0.45, 1.0, 0.6, 1.0] };
-                signals.sign(face, [p[0], 0.55, p[2]], 0.34, item.good as u32 * 31, c);
+                signals.sign(face, [p[0], p[1] + 0.35, p[2]], 0.34, item.good as u32 * 31, c);
             }
         }
     }
@@ -645,7 +699,7 @@ impl Painter {
                 let live = near.is_none_or(|n| n.supply > 0);
                 let k = fract(t * 1.4 - (x + y) as f32 * 0.17);
                 let c = if !live { [1.0, 0.25, 0.12, 0.7] } else if line == PIPE { [0.85, 1.0, 0.80, 1.0 - k] } else { [0.35, 0.9, 1.0, 1.0 - k] };
-                signals.sign(face, [x as f32 + 0.5, h, y as f32 + 0.5], 0.3, hash2(x, y, 5), c);
+                signals.sign(face, [x as f32 + 0.5, h + world.plane(x, y)[0], y as f32 + 0.5], 0.3, hash2(x, y, 5), c);
             }
         }
     }
@@ -670,10 +724,10 @@ fn tint(world: &World, n: u16, b: &Building) -> [f32; 4] {
     }
 }
 
-fn frame(s: &mut Shape, [x, y]: [i32; 2], [w, h]: [i32; 2], paint: Paint) {
+fn frame(s: &mut Shape, floor: f32, [x, y]: [i32; 2], [w, h]: [i32; 2], paint: Paint) {
     let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
     s.paint(paint);
     for (px, pz, lx, lz) in [(x + w / 2.0, y, w, 0.06), (x + w / 2.0, y + h, w, 0.06), (x, y + h / 2.0, 0.06, h), (x + w, y + h / 2.0, 0.06, h)] {
-        s.block([px, 0.02, pz], [lx + 0.06, 0.05, lz]);
+        s.block([px, floor + 0.02, pz], [lx + 0.06, 0.05, lz]);
     }
 }

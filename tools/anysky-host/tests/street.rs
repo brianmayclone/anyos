@@ -56,7 +56,7 @@ fn watch(w: &mut World, seconds: u32, ms: u64, roller: Option<[f32; 2]>, night: 
         }
         street.step(w, 3, night);
         let out: Vec<(&Mover, Box2)> = street.movers.iter().filter(|m| m.out).map(|m| (m, seen(m))).collect();
-        let trains: Vec<Box2> = w.trains.iter().flatten().flat_map(|t| rail::parts(t, w.now)).map(|p| ([p.at[0], p.at[2]], [p.turn.cos(), -p.turn.sin()], [0.35, 0.15])).collect();
+        let trains: Vec<Box2> = w.trains.iter().flatten().flat_map(|t| rail::parts(w, t, w.now)).map(|p| ([p.at[0], p.at[2]], [p.turn.cos(), -p.turn.sin()], [0.35, 0.15])).collect();
         for (i, (m, a)) in out.iter().enumerate() {
             for (n, b) in &out[i + 1..] {
                 if (cart(m) || cart(n)) && touch(a, b) {

@@ -17,7 +17,7 @@ const HOUR: u64 = 60 * MINUTE;
 
 /// An island of rock from edge to edge, everything known and paid.
 fn rich() -> World {
-    let mut w = World::new(1);
+    let mut w = World::plain(1);
     for x in 1..SIDE - 1 {
         for y in 1..SIDE - 1 {
             w.fields[index(x, y)].ground = Ground::Rock;

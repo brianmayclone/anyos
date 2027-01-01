@@ -517,14 +517,32 @@ impl Shape {
     /// Put clear glass behind everything else, as it is drawn later. Returns
     /// how many corners are not glass.
     pub fn sort_glass(&mut self) -> i32 {
-        let (solid, clear): (Vec<_>, Vec<_>) = self.v.chunks_exact(3 * FLOATS).partition(|t| t[9] < 3.0);
-        let count = solid.len() * 3;
-        self.v = solid.into_iter().chain(clear).flatten().copied().collect();
-        count as i32
+        let clear: Vec<f32> = self.v.chunks_exact(3 * FLOATS).filter(|t| t[9] >= 3.0).fold(Vec::new(), |mut all, t| { all.extend_from_slice(t); all });
+        if !clear.is_empty() {
+            self.keep(|t| t[9] < 3.0);
+        }
+        let count = self.count();
+        self.v.extend_from_slice(&clear);
+        count
+    }
+    /// Only these triangles stay, in their order. A tile of ground has more
+    /// than a hundred thousand of them, so they move in place.
+    fn keep(&mut self, stays: impl Fn(&[f32]) -> bool) {
+        const T: usize = 3 * FLOATS;
+        let mut to = 0;
+        for from in (0..self.v.len() / T * T).step_by(T) {
+            if stays(&self.v[from..from + T]) {
+                if to < from {
+                    self.v.copy_within(from..from + T, to);
+                }
+                to += T;
+            }
+        }
+        self.v.truncate(to);
     }
     /// For computers without a graphics card: what is in a glass hides it.
     pub fn no_glass(&mut self) {
-        self.v = self.v.chunks_exact(3 * FLOATS).filter(|t| t[9] < 3.0 || t[9] > 3.4).flatten().copied().collect();
+        self.keep(|t| t[9] < 3.0 || t[9] > 3.4);
         for c in self.v.chunks_exact_mut(FLOATS).filter(|c| c[9] >= 3.0) {
             c[9] = 1.18;
         }
