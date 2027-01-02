@@ -55,6 +55,14 @@ pub struct Entry {
     pub aliases: String,
 }
 
+/// WXE replaces punctuation in launcher IDs, so distinct menu links can
+/// share an ID. Catalog products have no menu link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowsSource {
+    pub id: String,
+    pub link: Option<String>,
+}
+
 /// An installation follows the package across sorting, search and page
 /// changes. Native packages and Linux packages have separate ID spaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +71,7 @@ pub enum PackageKey {
     Mac(String),
     Native(String),
     Bundle(String),
-    Windows(String),
+    Windows(WindowsSource),
     Linux(String),
 }
 

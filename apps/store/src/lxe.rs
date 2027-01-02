@@ -1,7 +1,7 @@
 //! Store install transactions and LXE setup. The worker never accesses anyUI.
 //! Windows setup and removal are owned by libmsstore, including confirmation.
 use crate::catalog::{self, Entry, Gate};
-use crate::reason::NOT_APPROVED;
+use crate::reason::{InstallLog, NOT_APPROVED};
 use crate::{
     apkg,
     progress::{self, Phase},
@@ -15,9 +15,13 @@ use core::{
 };
 use liblxecore::{config::LxeConfig, local_file, readiness, runtime};
 
-fn file(path: &str) -> bool {
+fn regular_file_size(path: &str) -> Option<u32> {
     let mut stat = [0; 7];
-    fs::stat(path, &mut stat) == 0 && stat[0] == 0 && stat[1] > 0
+    (fs::stat(path, &mut stat) == 0 && stat[0] == 0).then_some(stat[1])
+}
+
+fn file(path: &str) -> bool {
+    regular_file_size(path).is_some_and(|size| size > 0)
 }
 
 pub fn ready(config: &LxeConfig) -> bool {
@@ -120,13 +124,13 @@ fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
 }
 
 /// Install log shared between the worker thread and the UI thread.
-struct Log(UnsafeCell<String>, AtomicBool);
+struct Log(UnsafeCell<InstallLog>, AtomicBool);
 unsafe impl Sync for Log {}
-static LOG: Log = Log(UnsafeCell::new(String::new()), AtomicBool::new(false));
+static LOG: Log = Log(UnsafeCell::new(InstallLog::new()), AtomicBool::new(false));
 static LOG_VERSION: AtomicU32 = AtomicU32::new(0);
 const LOG_MAX: usize = 64 * 1024;
 
-fn with_log<R>(f: impl FnOnce(&mut String) -> R) -> R {
+fn with_log<R>(f: impl FnOnce(&mut InstallLog) -> R) -> R {
     while LOG
         .1
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -157,16 +161,10 @@ fn log(text: &str) {
                     }
                 }
                 '\r' => {}
-                c => log.push(c),
+                c => log.text.push(c),
             }
         }
-        if log.len() > LOG_MAX {
-            let mut cut = log.len() - LOG_MAX / 2;
-            while !log.is_char_boundary(cut) {
-                cut += 1;
-            }
-            log.drain(..cut);
-        }
+        log.trim(LOG_MAX);
     });
     LOG_VERSION.fetch_add(1, Ordering::Release);
 }
@@ -178,12 +176,12 @@ fn log_line(text: &str) {
 
 /// Copy of the current log and a version number that changes with every write.
 pub fn log_snapshot() -> (u32, String) {
-    (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.clone()))
+    (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.text.clone()))
 }
 
 /// Keep the reason visible when the details window is closed.
 pub fn failure_reason() -> Option<String> {
-    with_log(|log| crate::reason::of(log))
+    with_log(|log| log.failure_reason())
 }
 
 pub fn log_version() -> u32 {
@@ -464,6 +462,7 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
         log_line(&format!("{} exited with code {code}", tool.name));
         return Err(tool.failed);
     }
+    with_log(InstallLog::command_succeeded);
     Ok(())
 }
 
@@ -546,32 +545,21 @@ fn remove(app: &Entry) -> Result {
     Ok(())
 }
 
-// Reject an obvious wrong file before asking to set up Linux. LXE still
-// checks the archive and the requested package ID at installation time.
-fn debian_header(path: &str) -> bool {
-    use fs::Read;
-    let mut head = [0; local_file::HEAD];
-    let Ok(mut input) = fs::File::open(path) else { return false };
-    let mut remaining = &mut head[..];
-    while !remaining.is_empty() {
-        let n = match input.read(remaining) {
-            Ok(0) | Err(_) => return false,
-            Ok(n) => n,
-        };
-        remaining = &mut remaining[n..];
-    }
-    local_file::kind(&head) == local_file::Kind::Debian
-}
-
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || local_file::strip_deb_suffix(path).is_none()
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
-        || !file(path)
-        || !debian_header(path)
+        || regular_file_size(path).is_none()
     {
         return Err("Choose a local .deb file.");
+    }
+    match local_file::debian_archive(path) {
+        Some(local_file::DebianFormat::Supported) => {}
+        Some(local_file::DebianFormat::UnsupportedCompression) => {
+            return Err("Choose a .deb package that uses gzip or xz compression.");
+        }
+        None => return Err(crate::reason::UNREADABLE_DEB),
     }
     // Resolve all dependencies in one LXE transaction before the local package.
     const MINECRAFT: &str = concat!(
@@ -598,8 +586,10 @@ const UNAVAILABLE: &str = "The Linux environment is not available. Try again.";
 // Direct imports request a write lease in this process, so they receive
 // the authorization error itself instead of the LXE command's exit code.
 fn write_request_error(error: String) -> &'static str {
+    use anyos_std::authorization;
     match error.as_str() {
-        anyos_std::authorization::NOT_APPROVED => NOT_APPROVED,
+        authorization::NOT_APPROVED => NOT_APPROVED,
+        authorization::SERVICE_BUSY => authorization::SERVICE_BUSY,
         _ => UNAVAILABLE,
     }
 }

@@ -233,7 +233,11 @@ fn strips(axis: &Axis, first: u32, last: u32, room: i32, repeat: Option<(u32, u3
         // Titles that leave no room are left out by `pieces` as well
         let room = (room as i64 - repeated).max(room as i64 / 4);
         let start = axis.start(from);
-        let mut to = axis.at(start + room).min(last);
+        if start >= axis.length() {
+            // The rest up to the end of the sheet is hidden
+            break;
+        }
+        let mut to = axis.at(start + room).clamp(from, last);
         if axis.start(to + 1) - start > room && to > from {
             to -= 1;
         }

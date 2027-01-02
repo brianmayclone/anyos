@@ -204,6 +204,44 @@ fn people_live_in_villages_and_sleep_at_home() {
 }
 
 #[test]
+fn families_of_the_town_at_the_ford_stay_through_its_ages() {
+    let mut world = World::with_land(44, land::NEWEST);
+    world.found_cities(&Vec::new());
+    let mut life = Life::new(3);
+    let mut seen: Vec<Vec<(u8, u32)>> = Vec::new();
+    for age in [1.0, 9.0] {
+        let mut town = (**world.lines.ford.as_ref().unwrap()).clone();
+        town.grow(age);
+        let well = town.well();
+        world.lines.ford = Some(town.into());
+        world.chunks.clear();
+        world.ensure_chunks_around(well[0], well[2], 6);
+        life.creatures.clear();
+        let who = Person { id: 1, pos: [well[0] as f32 + 0.5, well[1] as f32 + 1.0, well[2] as f32 + 0.5], ahead: [0.0, 0.0, -1.0], hand: 0, mortal: true };
+        run(&mut world, &mut life, who, false, 90.0);
+        let people: Vec<_> = life.creatures.iter().filter(|c| c.species == Species::Villager).collect();
+        assert!(people.len() >= 4, "{} people at {age}", people.len());
+        // By day somebody is out on the square.
+        let out = people.iter().filter(|c| c.mind.home.is_some_and(|h| (c.pos[0] - h.bed[0] as f32).abs().max((c.pos[2] - h.bed[2] as f32).abs()) > 6.0)).count();
+        assert!(out >= 2, "{out} of {} are out at {age}", people.len());
+        // Everybody has a bed of their own, which they reach from the door.
+        let homes: Vec<_> = people.iter().filter_map(|c| c.mind.home).collect();
+        for (i, h) in homes.iter().enumerate() {
+            let far = math::length([(h.step[0] - h.bed[0]) as f32, 0.0, (h.step[2] - h.bed[2]) as f32]);
+            assert!(far <= 5.5, "{far} from the door to bed {} at {age}", h.address.1);
+            assert!(homes[..i].iter().all(|o| o.bed != h.bed), "two in bed {} at {age}", h.address.1);
+        }
+        assert!(homes.iter().any(|h| homes.iter().any(|o| o.step == h.step && o.bed != h.bed)), "nobody lives together at {age}");
+        assert!(life.creatures.iter().filter(|c| matches!(c.species, Species::Hen | Species::Deer)).count() <= 14);
+        seen.push(people.iter().filter_map(|c| Some((c.mind.home?.address.1, c.master & 255))).collect());
+    }
+    // The same house has the same name over its door.
+    for (house, name) in &seen[0] {
+        assert!(seen[1].iter().filter(|(h, _)| h == house).all(|(_, n)| n == name), "house {house}");
+    }
+}
+
+#[test]
 fn nobody_walks_about_in_a_storm() {
     let (mut w, site) = village(42);
     let [x, h, z] = site.pos;

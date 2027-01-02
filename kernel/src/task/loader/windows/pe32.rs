@@ -1099,7 +1099,7 @@ pub(crate) fn load_plugin32(
         let idx = parse_tls(&data, &info, &mut module)?;
         // The PE32 runtime supplies space for up to 63 callback addresses
         // followed by a null slot, in addition to the DllMain output.
-        if records <= module.calls.len() as u64 || slot >= 1024 {
+        if records <= module.calls.len() as u64 || slot as usize >= crate::syscall::windows::MAX_WXE_DYNAMIC_MODULES32 {
             return Err("wxe: PE32 plugin TLS records unavailable");
         }
         let mut calls = [0u8; 256];

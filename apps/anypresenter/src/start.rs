@@ -61,7 +61,7 @@ pub fn choose(asked: bool) {
     win.add(&grid);
     win.add(&menu);
     for number in 0..templates::NAMES.len() {
-        let (w, h, pixels) = paint::fitted(&sample(number), 0, &mut app().supply, 448, 252, false);
+        let (w, h, pixels) = paint::fitted(&sample(number), 0, &mut app().supply, 448, 252, false, &|_| false);
         let (h, pixels) = taller(w, h, &pixels);
         grid.set_picture(number, &pixels, w as u32, h as u32, ui::TilePicture::View);
     }

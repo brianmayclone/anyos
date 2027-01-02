@@ -73,6 +73,8 @@ impl Column {
             block::WOOD_LOG | block::CACTUS => Self::Rooted(y),
             id if block::rail(id).is_some() => Self::Railed(y),
             id if block::is_slim(id) => Self::Held(y),
+            // The post of a street lamp.
+            block::FENCE if matches!(world.get_block(x, y + 4, z), block::LAMP_ON | block::LAMP) => Self::Held(y),
             _ => Self::Cut,
         }
     }

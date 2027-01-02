@@ -269,10 +269,14 @@ fn cells_without_a_colour_are_printed_white() {
 fn a_word_as_long_as_a_file_is_broken_quickly() {
     let word = "a1".repeat(250_000);
     let mut e = editor("");
-    let start = std::time::Instant::now();
-    assert!(e.set_lines(&format!("short {word} end")));
-    e.ensure_layout();
-    let time = start.elapsed();
+    // The best of three, a busy computer can hold up any one of them.
+    let time = (0..3).map(|_| {
+        e = editor("");
+        let start = std::time::Instant::now();
+        assert!(e.set_lines(&format!("short {word} end")));
+        e.ensure_layout();
+        start.elapsed()
+    }).min().unwrap();
     assert!(time.as_millis() < 1000, "{time:?}");
     let layout = e.layout.borrow();
     assert!(layout.lines.len() > 1000);

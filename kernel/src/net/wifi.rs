@@ -80,6 +80,8 @@ struct Management {
     results: Vec<BssInfo>,
     started: u32,
     refusal: Refusal,
+    /// The password of this attempt is one that has worked before.
+    saved: bool,
 }
 
 impl Management {
@@ -105,6 +107,7 @@ static MGMT: Spinlock<Management> = Spinlock::new(Management {
     results: Vec::new(),
     started: 0,
     refusal: Refusal::None,
+    saved: false,
 });
 
 pub fn available() -> bool {
@@ -133,6 +136,9 @@ pub fn detach(radio: &'static dyn Radio) {
         m.radio = None;
         m.generation = m.generation.wrapping_add(1);
         m.state = WifiState::Disconnected;
+        // It says nothing about the next driver of the card.
+        m.refusal = Refusal::None;
+        m.saved = false;
         m.results.clear();
     }
 }
@@ -276,7 +282,7 @@ pub fn connect(ssid: &[u8], credential: &[u8]) -> bool {
             .max_by_key(|b| b.rssi)
             .map_or(WifiSecurity::Wpa2Personal, |b| b.security)
     };
-    join(ssid, security, None, credential)
+    join(ssid, security, None, credential, false)
 }
 
 pub fn supports(security: WifiSecurity) -> bool {
@@ -285,7 +291,7 @@ pub fn supports(security: WifiSecurity) -> bool {
 }
 
 /// Bind a UI selection to the observed AP, including its authentication mode.
-pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credential: &[u8]) -> bool {
+pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credential: &[u8], saved: bool) -> bool {
     if !(1..=32).contains(&ssid.len()) || !security.accepts(credential) {
         return false;
     }
@@ -297,6 +303,7 @@ pub fn join(ssid: &[u8], security: WifiSecurity, peer: Option<[u8; 6]>, credenti
         }
         // The reason of an earlier attempt says nothing about this one.
         m.refusal = Refusal::None;
+        m.saved = saved;
         let matches = m
             .results
             .iter()
@@ -422,6 +429,11 @@ pub fn key_rejected(id: u64) {
 /// Why the last attempt to join ended, `None` while it runs or after success
 pub fn refusal() -> Refusal {
     current().refusal
+}
+
+/// Whether that attempt used a saved password
+pub fn saved() -> bool {
+    current().saved
 }
 
 pub fn disconnect() {

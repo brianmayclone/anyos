@@ -118,6 +118,7 @@ impl Default for Slide {
     }
 }
 
+/// Where something moves to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Way {
     #[default]

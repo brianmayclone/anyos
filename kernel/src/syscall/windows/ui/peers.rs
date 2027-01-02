@@ -170,6 +170,18 @@ fn position(window: &WindowState) -> Option<(i32, i32)> {
     Some(if window.fullscreen { (0, 0) } else { (value as i32, (value >> 32) as i32) })
 }
 
+/// Whether a child is visible and enabled. The desktop draws its own controls,
+/// so only the window host knows that about them. Call outside the lock of the
+/// process table.
+fn child_state(window: &WindowState, child: Option<&ChildClass>, hwnd: u64) -> Option<(bool, bool)> {
+    if let Some(child) = child {
+        return Some((child.visible, child.creation[6] as u32 & WS_DISABLED == 0));
+    }
+    let index = (hwnd as u32).checked_sub(window.control_base).filter(|i| *i < CONTROL_LIMIT)?;
+    let [state] = peek(window.shm, Surface::child_state_offset(index))?;
+    Surface::unpack_state(state)
+}
+
 /// True for a lent child and the windows inside it, see `embed`.
 fn on_loan(process: &WxeProcessState, window: &WindowState, hwnd: u64) -> bool {
     let mut up = hwnd;
@@ -242,8 +254,13 @@ const WS_DISABLED: u32 = 0x0800_0000;
 /// window of a process it started. Returns the previous parent or the desktop.
 fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     let tid = scheduler::current_tid();
-    let shown = find(hwnd).and_then(|(w, ..)| word(w.shm, core::mem::offset_of!(Surface, window_style)))
+    let found = find(hwnd);
+    let shown = found.as_ref().and_then(|(w, ..)| word(w.shm, core::mem::offset_of!(Surface, window_style)))
         .is_some_and(|style| style & WS_VISIBLE != 0);
+    // A control drawn by the desktop, such as a drop-down list.
+    let native = found.as_ref().is_some_and(|(w, child, _)| {
+        hwnd != w.shm as u64 && child.is_none() && child_state(w, None, hwnd).is_some()
+    });
     let mut table = WXE_PROCESSES.lock();
     // The process that holds a window, as far as the caller may address it.
     let holder = |h: u64| {
@@ -267,20 +284,20 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     }
     let process = table.iter_mut().find(|p| p.pd == target).ok_or(1400u32)?;
     let child = child_info(process, hwnd);
-    if hwnd != own as u64 && child.is_none() {
-        return Err(50); // Native controls stay with their window.
+    if hwnd != own as u64 && child.is_none() && (!native || target != pd) {
+        return Err(50); // Only its own program moves a control of the desktop.
     }
     let window = process.ui.windows.iter_mut()
         .find(|w| w.shm == own && (target != pd || w.owner == tid) && !w.close_sent && w.quit.is_none())
         .ok_or(1400u32)?;
-    if let Some(child) = child {
+    if hwnd != own as u64 {
         // All children share the native host of their top-level window. While
         // that window is hidden, its host can show one child elsewhere. The
         // child may come back at any time, also after the window was shown.
         if (shown && parent != 0) || (window.embedded != 0 && window.lent != hwnd) || (parent == 0 && target != pd) {
             return Err(50);
         }
-        let before = if window.lent == 0 { child.creation[3] } else { window.embedded };
+        let before = if window.lent == 0 { child.map_or(own as u64, |c| c.creation[3]) } else { window.embedded };
         window.lent = if parent != 0 { hwnd } else { 0 };
         window.embedded = parent;
         let lent = window.lent as u32;
@@ -336,13 +353,20 @@ struct Placement {
 crate::syscall::record::record!(Placement, 40;
     parent_host, area, area_scale, at, scale, input);
 
+/// Whether a child of a top-level window and all windows around it are shown.
+fn child_on_page(window: &WindowState, child: Option<&ChildClass>, hwnd: u64) -> bool {
+    let index = (hwnd as u32).wrapping_sub(window.control_base);
+    child.is_none_or(|c| c.visible)
+        && peek(window.shm, Surface::child_state_offset(index)).is_some_and(|[state]| Surface::unpack_shown(state))
+}
+
 /// Placement and paint delivery must agree on the destination of a loan.
 /// Call outside the process table lock.
 pub(super) fn visible_container(hwnd: u64) -> Option<(WindowState, Option<ChildClass>)> {
     let (window, child, _) = find(hwnd)?;
     let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
     if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
-        || child.is_some_and(|c| !c.visible)
+        || (hwnd != window.shm as u64 && !child_on_page(&window, child.as_ref(), hwnd))
     {
         return None;
     }
@@ -372,9 +396,9 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
         let mut style = word(own.shm, core::mem::offset_of!(Surface, window_style))?;
         if own.lent != 0 {
             // The host covers the containing area. Only the child is seen.
-            let lent = lent.filter(|c| c.visible)?;
-            style = lent.creation[6] as u32;
-            let [x, y, w, h] = child_rect(&own, Some(&lent), own.lent)?;
+            let (_, enabled) = child_state(&own, lent.as_ref(), own.lent).filter(|(visible, _)| *visible)?;
+            style = if enabled { 0 } else { WS_DISABLED };
+            let [x, y, w, h] = child_rect(&own, lent.as_ref(), own.lent)?;
             let fit = |v: i32| (v as i64 * area_scale as i64 / own_scale as i64) as i32;
             let (left, top) = (fit(x).max(0), fit(y).max(0));
             area = [area[0] + left, area[1] + top,
@@ -475,8 +499,11 @@ fn inspect(pd: u64, hwnd: u64) -> Result<Info, u32> {
                 info.visible = ((shown || lent) && c.visible) as u32;
             }
             None => {
-                info.parent = window.shm as u64;
-                info.style = 0x4000_0000 | (style & WS_VISIBLE);
+                let lent = window.lent == hwnd;
+                let visible = child_state(&window, None, hwnd).is_some_and(|(visible, _)| visible);
+                info.parent = if lent { window.embedded } else { window.shm as u64 };
+                info.style = 0x4000_0000 | if lent && visible { WS_VISIBLE } else { style & WS_VISIBLE };
+                info.visible = if lent { visible as u32 } else { info.visible };
                 info.extended = 0;
             }
         }

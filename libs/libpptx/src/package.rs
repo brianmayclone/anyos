@@ -17,6 +17,8 @@ pub const NAMES: &[(&str, &str)] = &[
     ("p", "http://schemas.openxmlformats.org/presentationml/2006/main"),
     ("a", "http://schemas.openxmlformats.org/drawingml/2006/main"),
     ("r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"),
+    ("p14", crate::transition::P14),
+    ("mc", crate::transition::MC),
     ("p", "http://purl.oclc.org/ooxml/presentationml/main"),
     ("a", "http://purl.oclc.org/ooxml/drawingml/main"),
     ("r", "http://purl.oclc.org/ooxml/officeDocument/relationships"),
@@ -203,6 +205,8 @@ pub fn write(deck: &Deck) -> Result<Vec<u8>, Error> {
             sw.attr("showMasterSp", "0");
         }
         slide::emit(&mut sw, &mut b, &name, &s.name, s.ground.as_ref(), &s.shapes, &mut media, &deck.lists)?;
+        crate::transition::write(&mut sw, s.change);
+        crate::timing::write(&mut sw, s)?;
         b.add(&name, &format!("{TYPE}slide+xml"), sw.finish());
         if !s.notes.is_empty() {
             add_notes(&mut b, n, &Text { blocks: s.notes.clone(), ..Text::default() }, &deck.lists);

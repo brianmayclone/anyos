@@ -13,7 +13,7 @@ imports() {
 imports kernel32 ExitProcess GetModuleHandleW
 imports user32 RegisterClassW GetClassInfoW CallWindowProcW DefWindowProcW CreateWindowExW ShowWindow UpdateWindow BeginPaint EndPaint \
     FillRect GetMessageW DispatchMessageW SetTimer
-imports gdi32 CreateSolidBrush GetStockObject SetBkMode
+imports gdi32 CreateSolidBrush GetStockObject SetBkMode SetTextColor
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -mno-stack-arg-probe \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_static_brush.c" -o "$tmp/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:windows /out:"$1" "$tmp/test.obj" "$tmp"/*.lib

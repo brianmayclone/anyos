@@ -254,7 +254,8 @@ unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const
 }
 /// A check in a driver built for tests failed. It goes on, as without a debugger.
 unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
-    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, strlen(what).min(120)) };
+    let bytes = if what.is_null() { 0 } else { (0..120).take_while(|i| *what.add(*i) != 0).count() };
+    let text: &[u8] = if bytes == 0 { b"" } else { core::slice::from_raw_parts(what, bytes) };
     crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
 }
 extern "win64" fn bug_check(code: u32) -> ! {
@@ -666,76 +667,12 @@ unsafe extern "win64" fn vsnwprintf(out: *mut u16, size: usize, format: *const u
     if n <= size { n as i32 } else { -1 }
 }
 
-// ---- C library -------------------------------------------------------------------
-const RANGE: i32 = 34;
-unsafe extern "win64" fn strlen(p: *const u8) -> usize {
-    strnlen(p, usize::MAX)
-}
-unsafe extern "win64" fn strnlen(p: *const u8, limit: usize) -> usize {
-    let mut n = 0;
-    while n < limit && *p.add(n) != 0 {
-        n += 1;
-    }
-    n
-}
-unsafe extern "win64" fn wcslen(p: *const u16) -> usize {
-    let mut n = 0;
-    while *p.add(n) != 0 {
-        n += 1;
-    }
-    n
-}
-unsafe extern "win64" fn strncpy_s(out: *mut u8, size: usize, from: *const u8, count: usize) -> i32 {
-    if out.is_null() || size == 0 {
-        return 22;
-    }
-    let n = strnlen(from, count);
-    if n >= size && count != usize::MAX {
-        *out = 0;
-        return RANGE;
-    }
-    let n = n.min(size - 1);
-    core::ptr::copy(from, out, n);
-    *out.add(n) = 0;
-    0
-}
-unsafe extern "win64" fn strcpy_s(out: *mut u8, size: usize, from: *const u8) -> i32 {
-    strncpy_s(out, size, from, strlen(from))
-}
-unsafe extern "win64" fn strcat_s(out: *mut u8, size: usize, from: *const u8) -> i32 {
-    let n = strnlen(out, size);
-    strcpy_s(out.add(n), size - n, from)
-}
-unsafe extern "win64" fn memcpy_s(out: *mut u8, size: usize, from: *const u8, n: usize) -> i32 {
-    if n > size {
-        return RANGE;
-    }
-    context::moving(out, from, n, || core::ptr::copy(from, out, n));
-    0
-}
-super::seh::entry!(compare_memory => compare_for);
-unsafe extern "win64" fn compare_for(a: *const u8, b: *const u8, n: usize, trap: *mut super::seh::Trap) -> usize {
-    context::moving_for(trap, a, b, n, || (0..n).take_while(|i| *a.add(*i) == *b.add(*i)).count())
-}
-unsafe extern "win64" fn strncmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-    for i in 0..n {
-        let (x, y) = (*a.add(i), *b.add(i));
-        if x != y || x == 0 {
-            return i32::from(x) - i32::from(y);
-        }
-    }
-    0
-}
-unsafe extern "win64" fn strcmp(a: *const u8, b: *const u8) -> i32 {
-    strncmp(a, b, usize::MAX)
-}
-
 // ---- memory -----------------------------------------------------------------------
 extern "win64" fn pool(_kind: u32, bytes: usize, _tag: u32) -> *mut u8 {
-    super::memory::allocate(bytes)
+    super::images::allocate(bytes)
 }
 extern "win64" fn pool2(_flags: u64, bytes: usize, _tag: u32) -> *mut u8 {
-    super::memory::allocate(bytes)
+    super::images::allocate(bytes)
 }
 unsafe extern "win64" fn pool_free(p: *mut u8, _tag: u32) {
     super::memory::free(p);
@@ -878,7 +815,7 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "RtlAppendUnicodeStringToString" => append_unicode as *const () as usize,
         "RtlCopyUnicodeString" => copy_unicode as *const () as usize,
         "RtlGetVersion" => os_version as *const () as usize,
-        "RtlCompareMemory" => compare_memory as *const () as usize,
+        "RtlCompareMemory" => super::text::compare_memory as *const () as usize,
         "vDbgPrintEx" => print_list as *const () as usize,
         "RtlAssert" => failed_check as *const () as usize,
         "DbgPrintEx" => print_ex as *const () as usize,
@@ -892,15 +829,15 @@ pub(super) fn find(name: &str) -> Option<u64> {
         "vsprintf_s" => vsprintf_s as *const () as usize,
         "_snprintf" => snprintf as *const () as usize,
         "_snprintf_s" => snprintf_s as *const () as usize,
-        "strcpy_s" => strcpy_s as *const () as usize,
-        "strncpy_s" => strncpy_s as *const () as usize,
-        "strcat_s" => strcat_s as *const () as usize,
-        "strlen" => strlen as *const () as usize,
-        "strnlen" => strnlen as *const () as usize,
-        "wcslen" => wcslen as *const () as usize,
-        "strcmp" => strcmp as *const () as usize,
-        "strncmp" => strncmp as *const () as usize,
-        "memcpy_s" => memcpy_s as *const () as usize,
+        "strcpy_s" => super::text::strcpy_s as *const () as usize,
+        "strncpy_s" => super::text::strncpy_s as *const () as usize,
+        "strcat_s" => super::text::strcat_s as *const () as usize,
+        "strlen" => super::text::strlen as *const () as usize,
+        "strnlen" => super::text::strnlen as *const () as usize,
+        "wcslen" => super::text::wcslen as *const () as usize,
+        "strcmp" => super::text::strcmp as *const () as usize,
+        "strncmp" => super::text::strncmp as *const () as usize,
+        "memcpy_s" => super::text::memcpy_s as *const () as usize,
         "KeInitializeMutex" => init_mutex as *const () as usize,
         "KeReleaseMutex" => release_mutex as *const () as usize,
         "KeWaitForSingleObject" => wait_single as *const () as usize,

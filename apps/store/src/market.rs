@@ -179,7 +179,7 @@ pub fn package(product: &Product) -> PackageInfo {
         _ => "misc",
     };
     PackageInfo {
-        windows: Some(product.id.clone()),
+        windows: Some(crate::catalog::WindowsSource { id: product.id.clone(), link: None }),
         product: Some(Box::new(product.clone())),
         linux: None,
         android: None,

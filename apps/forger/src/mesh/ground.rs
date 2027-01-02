@@ -125,7 +125,7 @@ pub(super) fn mark(tile: block::Id, share: f32) -> f32 {
 const WIDE: usize = 18;
 
 pub struct Ground {
-    from: [i32; 2],
+    pub(super) from: [i32; 2],
     columns: Vec<Column>,
     /// Points between the columns, 17 in a row.
     corners: Vec<(Option<Corner>, [f32; 3])>,
@@ -449,7 +449,7 @@ impl Ground {
             let (x, z) = (self.from[0] + i as i32 % 16, self.from[1] + i as i32 / 16);
             if matches!(world.get_block(x, slope.cell + 1, z), block::WOOD_LOG | block::CACTUS) {
                 let id = world.get_block(x, slope.cell, z);
-                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, shelter: super::shelter::Shelter::Open, exact: true };
+                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, bank: 0, shelter: super::shelter::Shelter::Open, exact: true };
                 self.top(out, x, z, slope, cell);
                 socket(world, out, [x, slope.cell + 1, z], slope);
             }
@@ -532,11 +532,6 @@ impl Ground {
         self.ashes[(z + 1) * WIDE + x + 1]
     }
 
-    /// How many of the four columns around a point are under water.
-    pub fn wet(&self, x: usize, z: usize) -> usize {
-        [0, 1, WIDE, WIDE + 1].into_iter().filter(|k| matches!(self.columns[z * WIDE + x + k], Column::Wet(_))).count()
-    }
-
     /// Height of the point at the low end of a column. `None` where the
     /// columns around it do not run together.
     pub fn point(&self, x: usize, z: usize) -> Option<Corner> {
@@ -550,6 +545,12 @@ impl Ground {
 
     fn slope(&self, x: i32, z: i32) -> Option<&Slope> {
         self.slopes[((z - self.from[1]) * 16 + x - self.from[0]) as usize].as_ref()
+    }
+
+    /// Height of the sloping ground in a column, at a point from 0 to 1 in it.
+    /// `None` where it ends in a step.
+    pub fn sloping(&self, x: i32, z: i32, [u, v]: [f32; 2]) -> Option<f32> {
+        self.slope(x, z).map(|s| s.at(u, v))
     }
 
     /// Height of the ground above a cell.

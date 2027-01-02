@@ -142,17 +142,19 @@ fn reclaim_before_the_version_has_a_directory_entry() {
 }
 
 #[test]
-fn reserve_skips_disabled_and_busy_stores() {
+fn reserve_skips_busy_stores_and_works_without_new_versions() {
     let (id, mut fs) = pressure(0);
-    for (enabled, busy) in [(false, false), (true, true)] {
-        fs.versions.enabled = enabled;
-        fs.versions.busy = busy;
-        fs.replenish_version_reserve();
-        assert_eq!(fs.versions.busy, busy);
-        assert_eq!(versions(&fs, fs.root_cluster, "a").unwrap(), [(3, 0)]);
-        assert_eq!(fs.free_clusters, 0);
-        assert_eq!(fs.versions_usage().reclaimable, 3 * 4096);
-    }
+    fs.versions.busy = true;
+    assert!(!fs.replenish_version_reserve());
+    assert!(fs.versions.busy);
+    assert_eq!(versions(&fs, fs.root_cluster, "a").unwrap(), [(3, 0)]);
+    assert_eq!(fs.free_clusters, 0);
+    assert_eq!(fs.versions_usage().reclaimable, 3 * 4096);
+    fs.versions.busy = false;
+    // Switched off, those that exist still give way before anybody waits.
+    fs.versions.enabled = false;
+    assert!(fs.replenish_version_reserve());
+    assert!(versions(&fs, fs.root_cluster, "a").unwrap().is_empty());
     host_disk::detach(id);
 }
 

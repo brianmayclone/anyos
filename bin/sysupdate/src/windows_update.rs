@@ -2,10 +2,11 @@
 //! Catalog. The computer of the user gets it from Microsoft, for its own
 //! hardware. Only packages with a valid signature are kept.
 use super::{
-    display,
+    display, sight,
     model, package_file,
-    only_one,
+    only_one, tried,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD},
+    wifi_trial, wireless,
     Result,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -57,6 +58,9 @@ pub struct Device {
     pub id: [u16; 2],
     /// No driver serves it
     missing: bool,
+    /// It works, and only somebody who wants it gets another driver.
+    on_request: bool,
+    eligible: bool,
     pub hw: model::Hardware,
     pub board: libinf::Hardware,
 }
@@ -64,20 +68,31 @@ impl Device {
     fn graphics(&self) -> bool {
         matches!(self.hw, model::Hardware::Pci { class: [3, ..], .. })
     }
+    pub fn wireless(&self) -> bool {
+        matches!(self.hw, model::Hardware::Pci { class, .. } if wireless::card(class))
+    }
+    /// A Wi-Fi card with a driver. Only somebody who wants exactly that replaces
+    /// it: a newer driver may find networks and still join none, and then there
+    /// is no way to get another one.
+    fn settled(&self, installed: bool) -> bool {
+        self.wireless() && installed && !self.missing
+    }
     /// Largest archive and how many to try
     fn limits(&self) -> (usize, usize) {
         if self.graphics() { (GRAPHICS_LIMIT, GRAPHICS_TRIES) } else { (ARCHIVE_LIMIT, TRIES) }
     }
 }
 /// Devices that a package can serve
-fn devices() -> Result<Vec<Device>> {
+pub fn devices() -> Result<Vec<Device>> {
     let all = sys::driver_targets().into_iter().map(|t| {
         let [bus, device, function] = t.place;
         Device {
             address: format!("{bus:02x}:{device:02x}.{function}"),
             at: t.place,
             id: t.id,
+            eligible: t.accepts_windows_update(),
             missing: t.missing && !t.graphics_stopped,
+            on_request: display::on_request(&t),
             hw: model::Hardware::Pci { location: t.place, id: t.id, class: t.class },
             board: libinf::Hardware {
                 usb: t.usb,
@@ -140,12 +155,20 @@ fn fitting(all: Vec<catalog::Entry>, d: &Device) -> Result<Vec<catalog::Entry>> 
 
 /// Get the best signed package for a device into a folder, newer than a
 /// version if there is one.
-fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Package>> {
-    fetch_kind(device, above, to, None)
+fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str, why: &mut &'static str) -> Result<Option<Package>> {
+    *why = "catalog";
+    fetch_kind(device, above, to, None, why)
+}
+/// Why a package is of no use. The last one counts for the user, the log has
+/// them all.
+fn refused(device: &Device, entry: &catalog::Entry, why: &mut &'static str, reason: &'static str) {
+    *why = reason;
+    let [vendor, id] = device.id;
+    anyos_std::log_warn!("driver for {vendor:04X}:{id:04X}, {} {}: {reason}", entry.title, entry.version);
 }
 /// Wi-Fi drivers from before WDI come last, when no package has another one.
 /// `older` is the archive of such a driver to take after all.
-fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<[u8; 32]>) -> Result<Option<Package>> {
+fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<[u8; 32]>, why: &mut &'static str) -> Result<Option<Package>> {
     let mut outdated = None;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     // False if the catalog did not tell where an entry is
@@ -157,6 +180,7 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
         }
         // Without a number only the package itself can tell.
         if above.is_some_and(|old| catalog::numbers(&entry.version).is_some_and(|new| new <= old)) {
+            *why = "older";
             continue;
         }
         let form = catalog::form(&entry.id);
@@ -186,7 +210,10 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
             clear(to);
             return Err("signature");
         }
-        let Some(needed) = package_file::needed(&file) else { continue };
+        let Some(needed) = package_file::needed(&file) else {
+            refused(device, entry, why, "archive");
+            continue;
+        };
         if let Err(full) = room(to, needed) {
             clear(to);
             return Err(full);
@@ -194,13 +221,26 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
         let unpacked = package_file::unpack(&file, to);
         fs::unlink(&file);
         if unpacked.is_none() {
+            refused(device, entry, why, "archive");
             continue;
         }
-        let found = windows::search(to, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
+        let (all, mut reason) = windows::search_why(to, device.hw, &device.board);
+        let found = all.into_iter().find_map(|c| match c {
+            Candidate::Windows(p) if !device.graphics() && p.display() => None,
+            Candidate::Windows(p) if p.trust == Trust::Signed => Some(p),
+            Candidate::Windows(_) => {
+                reason = "signature";
+                None
+            }
             _ => None,
         });
+        if found.is_none() {
+            refused(device, entry, why, reason);
+        }
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));
+        if found.as_ref().is_some_and(|p| !newer(p)) {
+            *why = "older";
+        }
         if let Some(package) = found.filter(newer) {
             if package.outdated() && older.is_none() {
                 outdated = outdated.or(Some(archive.sha256));
@@ -211,7 +251,7 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
     }
     clear(to);
     if outdated.is_some() {
-        return fetch_kind(device, above, to, outdated);
+        return fetch_kind(device, above, to, outdated, why);
     }
     // A driver that could not be looked at must not count as unsuitable.
     if whole { Ok(None) } else { Err("network") }
@@ -222,6 +262,10 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
 /// takes a copy of exactly the package that was chosen there.
 pub fn run(address: &str) -> Result<()> {
     let d = device(address)?;
+    if !d.eligible {
+        println!("DRIVER NONE");
+        return Ok(());
+    }
     let (to, lock): (String, String) = if process::getuid() == 0 {
         // An installation uses this folder as well.
         (DOWNLOAD.into(), super::DRIVERS.into())
@@ -233,36 +277,30 @@ pub fn run(address: &str) -> Result<()> {
         (to, lock)
     };
     let _only = only_one(&lock)?;
-    match fetch(&d, None, &to)? {
+    match fetch(&d, None, &to, &mut "")? {
         Some(_) => println!("DRIVER FOLDER {to}"),
         None => println!("DRIVER NONE"),
     }
     Ok(())
 }
 
-/// Versions that did not lead to a running driver, so that nobody is offered
-/// them again. A new anyOS may be able to run them.
+/// Versions that did not lead to a running driver
 const TRIED: &str = "/System/Drivers/nt.tried";
-fn mark(id: [u16; 2], version: &str) -> String {
-    let version = if version.is_empty() { "-" } else { version };
-    format!("{} {:04X}:{:04X} {version}", super::CURRENT, id[0], id[1])
+fn tried(id: [u16; 2], version: &str) -> Option<String> {
+    let list = fs::read_to_string(TRIED).ok()?;
+    tried::reason(&list, super::CURRENT, id, version).map(String::from)
 }
-fn tried(id: [u16; 2], version: &str) -> bool {
-    let mark = mark(id, version);
-    fs::read_to_string(TRIED).is_ok_and(|text| text.lines().any(|line| line == mark))
+fn remember(id: [u16; 2], version: &str, reason: &str) {
+    note(false, id, version, reason);
 }
-fn remember(id: [u16; 2], version: &str) {
-    if tried(id, version) {
-        return;
+pub fn remember_for_good(id: [u16; 2], version: &str) {
+    note(true, id, version, tried::STOPPED);
+}
+fn note(lasting: bool, id: [u16; 2], version: &str, reason: &str) {
+    if tried(id, version).is_none() {
+        let list = fs::read_to_string(TRIED).unwrap_or_default();
+        let _ = fs::write_bytes(TRIED, tried::add(&list, super::CURRENT, lasting, id, version, reason).as_bytes());
     }
-    let text = fs::read_to_string(TRIED).unwrap_or_default();
-    // Marks of an earlier anyOS no longer count.
-    let ours = format!("{} ", super::CURRENT);
-    let mut kept: String =
-        text.lines().filter(|l| l.starts_with(&ours)).flat_map(|l| [l, "\n"]).collect();
-    kept.push_str(&mark(id, version));
-    kept.push('\n');
-    let _ = fs::write_bytes(TRIED, kept.as_bytes());
 }
 /// What the catalog offers first: the version, or nothing if it is not newer
 fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
@@ -273,13 +311,19 @@ fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
 }
 
 /// Devices without a driver and newer versions of installed packages. One line
-/// each: `DRIVER ITEM address missing|update id class old new`. The search after
+/// each: `DRIVER ITEM address missing|update|choice id class old new`. A device with
+/// `choice` works, and `install-all` refuses it. A device whose driver did not
+/// work out is no offer: `DRIVER PAST address id class version reason`. The search after
 /// login wants only what the system may install by itself.
 pub fn list(automatic: bool) -> Result<()> {
     let mut done: Vec<[u16; 2]> = Vec::new();
-    for d in devices()? {
+    for d in devices()?.into_iter().filter(|d| d.eligible) {
         let old = windows::installed_version(d.at, &d.board);
-        if done.contains(&d.id) || old.is_none() && !d.missing {
+        let asked = old.is_none() && !d.missing && d.on_request;
+        if done.contains(&d.id) || old.is_none() && !d.missing && (automatic || !asked) {
+            continue;
+        }
+        if d.settled(old.is_some()) {
             continue;
         }
         if automatic && (old.is_some() || windows::declined(d.id)) {
@@ -287,14 +331,23 @@ pub fn list(automatic: bool) -> Result<()> {
         }
         done.push(d.id);
         let Some(new) = offer(&d, old.as_deref().and_then(catalog::numbers))? else { continue };
-        if tried(d.id, &new) {
+        let model::Hardware::Pci { class, .. } = d.hw else { continue };
+        if let Some(reason) = tried(d.id, &new) {
+            // With its former driver the device works.
+            if !automatic && old.is_none() {
+                println!(
+                    "DRIVER PAST {} {:04X}:{:04X} {:02X}{:02X}{:02X} {} {}",
+                    d.address, d.id[0], d.id[1], class[0], class[1], class[2],
+                    if new.is_empty() { "-" } else { &new },
+                    if reason.is_empty() { "-" } else { &reason },
+                );
+            }
             continue;
         }
-        let model::Hardware::Pci { class, .. } = d.hw else { continue };
         println!(
             "DRIVER ITEM {} {} {:04X}:{:04X} {:02X}{:02X}{:02X} {} {}",
             d.address,
-            if old.is_some() { "update" } else { "missing" },
+            if asked { "choice" } else if old.is_some() { "update" } else { "missing" },
             d.id[0], d.id[1], class[0], class[1], class[2],
             old.as_deref().unwrap_or("-"),
             if new.is_empty() { "-" } else { &new },
@@ -342,25 +395,36 @@ fn runs(d: &Device) -> bool {
     false
 }
 /// Find, install and start a driver. If it does not run, the device gets back
-/// what it had before.
-pub fn install(address: &str) -> Result<()> {
+/// what it had before. `chosen`: somebody wants it for exactly this device.
+pub fn install(address: &str, chosen: bool) -> Result<()> {
     if process::getuid() != 0 {
         return Err("admin");
     }
     let _only = only_one(super::DRIVERS)?;
     let d = device(address)?;
+    if !d.eligible {
+        println!("DRIVER NONE");
+        return Ok(());
+    }
     let old = windows::installed_version(d.at, &d.board);
     let above = old.as_deref().and_then(catalog::numbers);
-    if old.is_none() && !d.missing {
+    if old.is_none() && !d.missing && !(chosen && d.on_request) {
         return Err("device");
     }
     println!("DRIVER SEARCH");
-    let first = offer(&d, above)?;
-    let Some(package) = fetch(&d, above, DOWNLOAD)? else {
-        if let Some(version) = first {
-            remember(d.id, &version);
-        }
+    if !chosen && d.settled(old.is_some()) {
         println!("DRIVER NONE");
+        return Ok(());
+    }
+    // One that did not work has nothing to go back to.
+    let trial = d.settled(old.is_some()).then(wifi_trial::connected);
+    let first = offer(&d, above)?;
+    let mut why = "";
+    let Some(package) = fetch(&d, above, DOWNLOAD, &mut why)? else {
+        if let Some(version) = first {
+            remember(d.id, &version, why);
+        }
+        println!("DRIVER NONE {why}");
         return Ok(());
     };
     println!("DRIVER INSTALL {}", package.device());
@@ -378,8 +442,9 @@ pub fn install(address: &str) -> Result<()> {
         match display::activate(d.at, &d.board) {
             display::Live::Failed => {
                 windows::undo(d.id).map_err(|_| "storage")?;
-                remember(d.id, first.as_deref().unwrap_or(&version));
+                remember(d.id, first.as_deref().unwrap_or(&version), tried::STOPPED);
                 println!("DRIVER FAILED");
+                sight::after_failure();
                 return Ok(());
             }
             display::Live::Active => println!("DRIVER DONE {version}"),
@@ -391,19 +456,33 @@ pub fn install(address: &str) -> Result<()> {
     }
     match sys::start_windows_driver(d.at) {
         0 if runs(&d) => {
-            windows::keep();
+            settle(&d, first.as_deref().unwrap_or(&version), trial)?;
             println!("DRIVER DONE {version}");
         }
         -95 => {
-            windows::keep();
+            settle(&d, first.as_deref().unwrap_or(&version), trial)?;
             println!("DRIVER RESTART {version}");
         }
-        _ => {
+        code => {
+            let status = sys::windows_driver_status(place(&d)).map(|[_, status]| status);
+            let status = status.unwrap_or_else(|| format!("not started, {code}"));
+            anyos_std::log_error!("driver for {:04X}:{:04X}, version {version} taken back: {status}", d.id[0], d.id[1]);
             windows::undo(d.id).map_err(|_| "storage")?;
             sys::start_windows_driver(place(&d));
-            remember(d.id, first.as_deref().unwrap_or(&version));
+            remember(d.id, first.as_deref().unwrap_or(&version), tried::STOPPED);
             println!("DRIVER FAILED");
         }
+    }
+    Ok(())
+}
+/// The new driver runs. That is enough, except for Wi-Fi.
+fn settle(d: &Device, version: &str, trial: Option<Option<u64>>) -> Result<()> {
+    match trial {
+        Some(network) => {
+            wireless::begin(d.id, version, network).map_err(|_| "storage")?;
+            wifi_trial::start();
+        }
+        None => windows::keep(),
     }
     Ok(())
 }

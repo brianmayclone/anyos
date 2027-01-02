@@ -6,7 +6,9 @@ python3 tests/graphics/presenter.py --image build/anyos-uefi.img
 import argparse
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -143,15 +145,309 @@ def files(args):
         shot("pdf", 6)
 
 
+def moves(args):
+    """The panel for transitions, and single steps of one in the show."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("moves-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        shot("panel")
+        mouse.drag(845, 482)
+        shot("effects")
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        # Long enough for a picture of every second.
+        mouse.drag(890, 557)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
+        shot("chosen")
+        guest.key("f5")
+        shot("first", 3)
+        guest.key("right")
+        for number in range(6):
+            shot(f"step-{number}", 0)
+        shot("second", 2)
+        guest.key("esc")
+        shot("back")
+
+
+def builds(args):
+    """A shape that flies in, with the settings of its animation."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("builds-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("esc")
+        mouse.drag(366, 117)
+        time.sleep(.6)
+        guest.key("down")
+        guest.key("ret")
+        time.sleep(1)
+        for _ in range(15):
+            mouse.drag(770, 500, button="wheel-down")
+        shot("panel")
+        mouse.drag(845, 577)
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        shot("fly")
+        for _ in range(8):
+            mouse.drag(770, 300, button="wheel-down")
+        # Long enough for several pictures.
+        mouse.drag(890, 541)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
+        shot("settings")
+        guest.key("f5")
+        shot("before", 3)
+        guest.key("right")
+        for number in range(5):
+            shot(f"step-{number}", .5)
+        shot("after", 3)
+        guest.key("left")
+        shot("taken-back", 1.5)
+        guest.key("esc")
+        # Without "With a click" the slide stays, its shape still comes with one.
+        time.sleep(1)
+        mouse.drag(905, 165)
+        time.sleep(1)
+        mouse.drag(946, 627)
+        shot("locked")
+        guest.key("f5")
+        time.sleep(3)
+        mouse.drag(500, 600)
+        shot("locked-step", .5)
+        shot("locked-after", 6)
+        mouse.drag(500, 600)
+        shot("locked-stays", 2)
+        mouse.drag(500, 600, button="wheel-down")
+        shot("locked-wheel", 2)
+        guest.key("esc")
+        # A second slide with a transition. Both have to be there again after saving.
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        time.sleep(1)
+        mouse.drag(845, 482)
+        time.sleep(1)
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        mouse.drag(890, 557)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
+        shot("transition")
+        guest.key("ctrl-s")
+        time.sleep(2)
+        guest.key("ret")
+        shot("saved", 3)
+        guest.key("ctrl-q")
+        time.sleep(2)
+        guest.open_terminal()
+        guest.enter("open /Users/root/Desktop/Untitled.pptx")
+        shot("opened", 6)
+        guest.key("f5")
+        shot("again-before", 3)
+        guest.key("right")
+        for number in range(3):
+            shot(f"again-step-{number}", .5)
+        shot("again-after", 5)
+        guest.key("right")
+        for number in range(3):
+            shot(f"again-transition-{number}", .5)
+        shot("again-second", 5)
+        guest.key("esc")
+
+
+def speaker(args):
+    """The view for the speaker on a single display."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("speaker-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("tab")
+        guest.key("ret")
+        guest.text("Neue Wege")
+        guest.key("esc")
+        guest.key("esc")
+        mouse.drag(470, 620)
+        guest.text("Kurz begruessen, dann die drei Punkte nennen und am Ende Zeit fuer Fragen lassen, mindestens zehn Minuten")
+        shot("notes")
+        mouse.drag(600, 490)
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.key("home")
+        mouse.drag(140, 196)
+        guest.key("alt-f5")
+        shot("first", 3)
+        mouse.drag(800, 600)
+        guest.key("right")
+        shot("second", 2)
+        guest.key("right")
+        shot("end")
+        guest.key("esc")
+        shot("back")
+
+
+def two(args, run):
+    """Calls `run` with the address of a bus that can switch on displays."""
+    with tempfile.TemporaryDirectory() as work:
+        address = f"unix:path={work}/bus"
+        with subprocess.Popen(["dbus-daemon", "--session", "--nofork", f"--address={address}"]) as bus:
+            try:
+                time.sleep(1)
+                run(args, address)
+            finally:
+                bus.terminate()
+
+
+def beside(args, address):
+    """Slides on a second display, the view for the speaker on the first, with keys and a click."""
+    card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
+    # Only a mouse that tells distances reaches the second display.
+    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False, relative=True) as (guest, _):
+        switch_on(address)
+        guest.login(False)
+
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("two-" + name)
+            path = args.output.resolve() / f"guest-two-{name}-second.png"
+            guest.send(f'screendump "{path}" -f png video 1')
+
+        shot("desktop")
+        begin(guest)
+        time.sleep(5)
+        for key in ("right", "ret", "tab", "ret"):
+            guest.key(key)
+            time.sleep(.7)
+        guest.text("Zwei Bildschirme")
+        guest.key("esc")
+        guest.key("esc")
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.key("f5")
+        shot("show", 3)
+        guest.key("right")
+        shot("next", 2)
+        guest.key("b")
+        shot("black")
+        guest.key("b")
+        guest.key("left")
+        shot("before-click", 2)
+
+        def click(*moves):
+            for dx, dy in moves:
+                guest.send(f"mouse_move {dx} {dy}")
+                time.sleep(.03)
+            for state in (1, 0):
+                guest.send(f"mouse_button {state}")
+                time.sleep(.15)
+
+        # From the upper left corner onto the picture of the slide.
+        click(*[(-100, -100)] * 20, *[(20, 20)] * 10)
+        shot("clicked", 2)
+        # A click on the display of the audience does not take the keys from the show.
+        guest.key("left")
+        time.sleep(1)
+        click(*[(100, 0)] * 20)
+        shot("audience", 2)
+        guest.key("right")
+        shot("audience-next", 2)
+        guest.key("esc")
+        shot("back", 2)
+
+
+def switch_on(address):
+    """Nobody looks at the displays of this machine, so they are off at first."""
+    for number, size in enumerate((("1024", "768"), ("1920", "1080"))):
+        subprocess.run(["busctl", f"--address={address}", "call", "org.qemu", f"/org/qemu/Display1/Console_{number}",
+                        "org.qemu.Display1.Console", "SetUIInfo", "qqiiuu", "300", "225", "0", "0", *size], check=True)
+
+
+def pace(args, address):
+    """How many pictures of a transition two cores manage in Full HD. The log has the numbers."""
+    card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
+    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False, cores=2) as (guest, mouse):
+        switch_on(address)
+        guest.login(False)
+        begin(guest)
+        time.sleep(5)
+        guest.key("right")
+        guest.key("ret")
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        # From no transition to fading, then to growing, which are the slowest.
+        for name, down in (("fade", 1), ("grow", 6)):
+            mouse.drag(845, 482)
+            time.sleep(.6)
+            for _ in range(down):
+                guest.key("down")
+            guest.key("ret")
+            time.sleep(1)
+            guest.screenshot("pace-" + name)
+            guest.key("f5")
+            time.sleep(4)
+            guest.key("right")
+            time.sleep(4)
+            guest.key("esc")
+            time.sleep(2)
+    print("".join(line for line in (args.output / "guest.log").read_text(errors="replace").splitlines(True)
+                  if "anypresenter:" in line))
+
+
 def main():
     parser = argparse.ArgumentParser()
     options(parser, "build/presenter")
     parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
     parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
     parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
+    parser.add_argument("--moves", action="store_true", help="transitions")
+    parser.add_argument("--builds", action="store_true", help="animations of shapes")
+    parser.add_argument("--speaker", action="store_true", help="the view for the speaker")
+    parser.add_argument("--two", action="store_true", help="a second display, needs dbus-daemon and busctl")
+    parser.add_argument("--pace", action="store_true", help="measure transitions on two cores, needs the same as --two")
     parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
     parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
     args = parser.parse_args()
+    if args.moves:
+        return moves(args)
+    if args.builds:
+        return builds(args)
+    if args.speaker:
+        return speaker(args)
+    if args.two:
+        return two(args, beside)
+    if args.pace:
+        return two(args, pace)
     if args.files:
         return files(args)
     if args.large:

@@ -1,6 +1,8 @@
 //! Translate Win32 child handles into native widgets. Only handles allocated
 //! here can be addressed, never arbitrary IDs from the compositor.
 extern crate alloc;
+mod loan;
+
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use anyos_std::news;
 use core::{cell::Cell, sync::atomic::Ordering};
@@ -47,7 +49,7 @@ struct Child {
     read_only: bool,
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
-    static_brush: bool,
+    static_palette: bool,
     appearance: u32,
     shade: Option<u32>, // background of the last frame a program-drawn window presented
     button_type: u32,
@@ -214,6 +216,8 @@ pub struct Controls {
     svg_ready: bool,
     fonts_ready: bool,
     labels_changed: bool,
+    /// Color behind a child that is shown in another window.
+    loan_color: Option<u32>,
     progress: anyos_std::dock::Progress,
     icon: Option<crate::dock_icon::Published>,
 }
@@ -247,6 +251,7 @@ impl Controls {
             svg_ready: false,
             fonts_ready: false,
             labels_changed: false,
+            loan_color: None,
             pointer: Default::default(),
             progress: anyos_std::dock::Progress::Hidden,
             icon: None,
@@ -296,8 +301,9 @@ impl Controls {
             }
         }
         self.labels_changed = false;
+        let loan = self.loan_color;
         self.match_contrast(self.parent, |x, y| {
-            (x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten()
+            loan.or((x < width).then(|| pixels.get(y as usize * width as usize + x as usize).copied()).flatten())
         });
     }
 
@@ -344,7 +350,7 @@ impl Controls {
                 ch.ctrl.set_appearance(appearance);
                 ch.appearance = appearance;
             }
-            if ch.static_brush || !(group || ch.transparent()) || !ch.enabled {
+            if ch.static_palette || !(group || ch.transparent()) || !ch.enabled {
                 continue;
             }
             if group && ch.label_color != color {
@@ -516,28 +522,6 @@ impl Controls {
         } else {
             win.set_title(&self.title);
         }
-    }
-
-    // A reparented child may be older than its parent.
-    fn subtree(&self, hwnd: u32) -> [bool; CONTROL_LIMIT as usize] {
-        let mut affected = [false; CONTROL_LIMIT as usize];
-        let Some(slot) = affected.get_mut(hwnd.wrapping_sub(self.control_base) as usize) else {
-            return affected;
-        };
-        *slot = true;
-        loop {
-            let mut changed = false;
-            for child in &self.children {
-                let slot = (child.hwnd - self.control_base) as usize;
-                let parent = child.parent.wrapping_sub(self.control_base) as usize;
-                if !affected[slot] && affected.get(parent) == Some(&true) {
-                    affected[slot] = true;
-                    changed = true;
-                }
-            }
-            if !changed { break; }
-        }
-        affected
     }
 
     // The tab strip of the desktop is one row high. Windows inside the tab
@@ -848,6 +832,7 @@ impl Controls {
                 COMBO => {
                     let list = ui::ComboBox::new();
                     list.set_editable((a >> 16) & 3 != 3); // CBS_DROPDOWNLIST
+                    list.set_pass_enter(true); // The dialog handles Enter while the list is closed.
                     list.on_selection_changed(move |_| {
                         surface.push(WM_COMMAND, (1 << 16) | (b & 0xffff), hwnd); // CBN_SELCHANGE
                     });
@@ -1042,7 +1027,7 @@ impl Controls {
                 read_only,
                 progress: (0, 100, 0, 10),
                 label_color: 0,
-                static_brush: false,
+                static_palette: false,
                 appearance: 0,
                 shade: None,
             });
@@ -1050,6 +1035,7 @@ impl Controls {
             surface.publish_visibility(hwnd, Some(visible));
             surface.publish_enabled(hwnd, enabled);
             if kind == CUSTOM_CHILD { surface.publish_exact(hwnd); }
+            self.publish_covered(surface);
             self.publish_geometry(surface, hwnd);
             return Some(hwnd);
         }
@@ -1125,6 +1111,7 @@ impl Controls {
             };
             ctrl.set_position(x.saturating_sub(px), y.saturating_sub(py));
             self.children[idx].parent = a;
+            self.publish_covered(surface);
             self.publish_geometry(surface, target);
             self.children[idx].z_order = self.children.iter().map(|c| c.z_order).max().unwrap_or(0) + 1;
             self.children[idx].drawn = self.children.iter().map(|c| c.drawn).max().unwrap_or(0) + 1;
@@ -1183,13 +1170,13 @@ impl Controls {
                 return Some(1);
             }
             // Text statics receive a two-color palette from WM_CTLCOLORSTATIC.
-            // A hollow or absent brush restores the native transparent label.
+            // A hollow brush keeps the background transparent and may specify text color.
             CONTROL_PIXELS if child.kind == STATIC && matches!(child.button_type, 0..=2 | 11 | 12) => {
                 if (a, b, c, d) != (2, 1, 0, 1) { return None; }
                 let bytes: &[u8; 8] = cmd.read_bytes(&mut self.buf)?.try_into().ok()?;
                 let bg = u32::from_le_bytes(bytes[..4].try_into().ok()?);
                 let fg = u32::from_le_bytes(bytes[4..].try_into().ok()?);
-                child.static_brush = bg != 0;
+                child.static_palette = bg != 0 || fg != 0;
                 ctrl.set_style(ui::STYLE_BG, bg);
                 ctrl.set_text_color(fg);
                 child.label_color = fg;
@@ -1517,12 +1504,15 @@ impl Controls {
                 } else if e & 3 != 3 {
                     self.publish_geometry(surface, target);
                 }
+                if e & 0xc0 != 0 { self.publish_covered(surface); }
             }
             SHOW => {
                 ctrl.set_visible(a != 0);
                 if let Some(page) = &child.page { page.set_visible(a != 0); }
                 surface.publish_visibility(target, Some(a != 0));
-                return Some(core::mem::replace(&mut child.visible, a != 0) as u32);
+                let before = core::mem::replace(&mut child.visible, a != 0);
+                self.publish_covered(surface);
+                return Some(before as u32);
             }
             DESTROY => {
                 ctrl.remove();

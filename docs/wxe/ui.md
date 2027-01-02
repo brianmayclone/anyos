@@ -1096,7 +1096,9 @@ A process can address the windows of every process of the same user and session
   containing window, clips to its area and keeps both together in the stack.
 
 - **Lent children**: `SetParent` also accepts a child window while its own
-  top-level window is hidden, one per host process. Mouse input over
+  top-level window is hidden, one per host process. In 64-bit programs this
+  includes the controls that the desktop draws, such as a drop-down list in a
+  message-only window (`tests/compat/windows_parked_controls.c`). Mouse input over
   it goes to that child, not to the hidden window. `SetWindowPos`, `MoveWindow`
   and `ShowWindow` from another thread or process reach the owner as requests.
 - Both widths can take part (`win32/foreign32.h` for 32 bits), checked by

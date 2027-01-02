@@ -73,6 +73,7 @@ struct AppState {
     installed: Vec<InstalledEntry>,
     known: Vec<catalog::Entry>,
     rows: Vec<grouping::Group>,
+    visible_shortcuts: Vec<usize>,
     linux_ids: BTreeSet<String>,
     // dpkg can record a package before a cache builder fails. Keep Retry
     // available across navigation and feed refreshes until the worker succeeds.
@@ -187,7 +188,12 @@ fn action(index: usize) {
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
-            open_bundle(&path.clone());
+            let path = path.clone();
+            if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload) {
+                state.reload();
+                return;
+            }
+            open_bundle(&path);
             return;
         }
     }
@@ -727,6 +733,7 @@ fn main() {
             installed: Vec::new(),
             known: Vec::new(),
             rows: Vec::new(),
+            visible_shortcuts: Vec::new(),
             linux_ids: BTreeSet::new(),
             incomplete: BTreeSet::new(),
             partial: BTreeSet::new(),

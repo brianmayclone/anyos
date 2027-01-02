@@ -71,8 +71,7 @@ pub fn product(p: &PciDeviceInfo) -> Option<&'static str> {
 /// The arithmetic unit for speech recognition in Intel processors. Nothing in
 /// anyOS has work for it.
 fn gna(p: &PciDeviceInfo) -> bool {
-    p.vendor == 0x8086 && p.class[..2] == [8, 0x80]
-        && matches!(p.product, 0x1911 | 0x3190 | 0x4511 | 0x4c11 | 0x4e11 | 0x464f | 0x5a11 | 0x8a11 | 0x9a11 | 0xa74f)
+    anyos_std::pci_roles::intel_gna(p.vendor, p.product, p.class)
 }
 
 /// The model, or else the maker and what the device is
@@ -86,6 +85,18 @@ pub fn name(p: &PciDeviceInfo) -> String {
         Some(maker) => format!("{maker} {role}"),
         None => format!("{role} · {:04X}:{:04X}", p.vendor, p.product),
     }
+}
+
+/// The same for a list that has the number elsewhere
+pub fn spoken(p: &PciDeviceInfo) -> String {
+    if product(p).is_some() || names::maker(p.vendor).is_some() {
+        return name(p);
+    }
+    let (english, german) = names::role(p.class);
+    let role = t(english, german);
+    // Alone it begins a line.
+    let first = role.chars().next().map_or(0, char::len_utf8);
+    format!("{}{}", role[..first].to_uppercase(), &role[first..])
 }
 
 pub fn class(p: &PciDeviceInfo) -> Class {

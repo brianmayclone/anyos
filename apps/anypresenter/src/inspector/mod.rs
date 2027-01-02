@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! The panels on the right. They show what is chosen and change it.
 
+mod motion;
 mod shape;
 mod slide;
 mod text;
@@ -24,6 +25,7 @@ pub struct Inspector {
     sheet: ui::ScrollView,
     hint: ui::View,
     shape: shape::Panel,
+    motion: motion::Panel,
     text: text::Panel,
     slide: slide::Panel,
     pub stale: bool,
@@ -73,10 +75,11 @@ impl Inspector {
         body.add(&hint);
         let text = text::Panel::new(&body);
         let shape = shape::Panel::new(&body);
+        let motion = motion::Panel::new(&body);
         let (sheet, body) = libinspector::page(&panel);
         let slide = slide::Panel::new(&body);
         sheet.set_visible(false);
-        Self { panel, tabs, format, sheet, hint, shape, text, slide, stale: true, wanted: true, shown: true }
+        Self { panel, tabs, format, sheet, hint, shape, motion, text, slide, stale: true, wanted: true, shown: true }
     }
 
     fn turn(&self) {
@@ -120,6 +123,7 @@ impl Inspector {
         let first = app().desk.first().cloned();
         self.hint.set_visible(first.is_none());
         self.shape.show(first.as_deref());
+        self.motion.show(first.is_some());
         self.text.show(first.as_ref().is_some_and(|s| takes_text(s) && matches!(s.kind, Kind::Form(_))));
     }
 }

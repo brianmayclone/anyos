@@ -303,7 +303,7 @@ fn around_android(path: &str) -> bool {
 /// Before a name goes away or stands for something else: renaming on both
 /// sides, deleting, a new link and a volume on top.
 pub(super) fn replace(path: &str) -> Result<(), FsError> {
-    enforce(around_android(path).then_some(SYSTEM_PARENT), &[])?;
+    enforce(path, around_android(path).then_some(SYSTEM_PARENT), &[])?;
     change(path)
 }
 
@@ -473,13 +473,27 @@ fn open_to_sandbox(path: &str, uid: u16) -> bool {
     inside("temp") || inside(&alloc::format!("wxeregistry/80000001-{:08x}", uid))
 }
 
-fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
+/// Whether a question can be about this place: an application or something else
+/// that all accounts share, or with `/` at the end what is in such a folder.
+pub(crate) fn shared_place(path: &str) -> bool {
+    let folder = path.strip_suffix('/');
+    let place = folder.unwrap_or(path);
+    let plain = place.starts_with('/')
+        && place[1..].split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && !path.contains(|c: char| c.is_control());
+    if place.eq_ignore_ascii_case("/Applications") || place.eq_ignore_ascii_case("/Library") {
+        return folder.is_some();
+    }
+    plain && scope(place) == Some(APPLICATIONS)
+}
+
+fn enforce(path: &str, action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
     if let Some(action) = action {
         if action == KERNEL_ONLY {
             return if super::enter::internal() { Ok(()) } else { Err(FsError::PermissionDenied) };
         }
         if action == APPLICATIONS {
-            return if authorization::applications() { Ok(()) } else { Err(FsError::PermissionDenied) };
+            return if authorization::applications(path) { Ok(()) } else { Err(FsError::PermissionDenied) };
         }
         // An administrator starts a program as root for this, after a question.
         // The kernel keeps the accounts while it runs a call of theirs.
@@ -523,14 +537,14 @@ fn allowed_change(path: &str) -> Result<(), FsError> {
     if setup_sandbox(path, uid) {
         return Err(FsError::PermissionDenied);
     }
-    enforce(scope(path), cache_builder(path))
+    enforce(path, scope(path), cache_builder(path))
 }
 
 pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
     // Re-check at write time. An open description can survive a grant,
     // a rename or transfer to a different process.
     let uid = crate::task::scheduler::current_thread_uid();
-    let (action, tools) = {
+    let (path, action, tools) = {
         let guard = vfs_lock();
         let file = guard
             .as_ref()
@@ -545,15 +559,18 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
         if setup_sandbox(path, uid) {
             return Err(FsError::PermissionDenied);
         }
-        (scope(path), cache_builder(path))
+        let action = scope(path);
+        // Only an answer for one place needs it, and this runs for every write.
+        let place = if action == Some(APPLICATIONS) { alloc::string::String::from(path) } else { Default::default() };
+        (place, action, cache_builder(path))
     };
-    enforce(action, tools)
+    enforce(&path, action, tools)
 }
 
 /// Nobody may cover a system folder with another volume, or uncover it.
 pub(super) fn mount(path: &str) -> Result<(), FsError> {
-    enforce(around_android(path).then_some(SYSTEM_PARENT), &[])?;
-    enforce(scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS | KERNEL_ONLY)), &[])
+    enforce(path, around_android(path).then_some(SYSTEM_PARENT), &[])?;
+    enforce(path, scope(path).filter(|s| matches!(*s, SYSTEM_PARENT | APPLICATIONS | KERNEL_ONLY)), &[])
 }
 
 /// A writer must not keep an unprotected descriptor alias for a protected

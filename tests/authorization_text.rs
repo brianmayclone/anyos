@@ -92,3 +92,16 @@ fn a_batch_file_is_named_only_without_doubt() {
         assert_eq!(batch(args), "cmd.exe", "{args}");
     }
 }
+
+#[test]
+fn shared_destination_is_visible_beside_the_item() {
+    let lines = |place| wording::destination(place, |line| line.chars().count() <= 38);
+    assert_eq!(lines("/Applications/Paint.app"), ["Location: “/Applications”"]);
+    assert_eq!(lines("/Library/Some Fonts/New.otf"), ["Location: “/Library/Some Fonts”"]);
+    assert!(lines("/Applications/").is_empty());
+    assert!(lines("").is_empty());
+    assert!(lines("/Library/a\u{202e}b/Item").join(" ").contains("<U+202E>"));
+    let deep = format!("/Library/{}/Fonts/New.otf", "ü".repeat(90));
+    let note = lines(&deep);
+    assert!(note.len() <= 2 && note.join(" ").contains("…") && note.last().unwrap().ends_with("Fonts”"));
+}

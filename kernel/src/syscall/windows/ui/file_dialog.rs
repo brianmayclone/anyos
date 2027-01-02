@@ -38,7 +38,9 @@ fn patterns(mut addr: u64) -> Option<(Vec<String>, Vec<String>)> {
     }
     // Each entry is a display string and a wildcard pattern, both terminated.
     for _ in 0..=256 {
-        let label = files::terminated(addr, 1024, true)?;
+        // Qt includes the complete list of media extensions in the label.
+        // Count its terminator against the same UTF-16 budget as the pattern.
+        let label = files::terminated(addr, room.max(1) * 2, true)?;
         if label.len() == 2 {
             return Some((labels, list));
         }

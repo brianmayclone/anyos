@@ -18,7 +18,7 @@ fn mode() -> Option<&'static str> {
     if fs::stat(INTRODUCTION, &mut [0; 7]) == 0 {
         return Some("--introduction");
     }
-    let needed = process::getuid() == 0 && sys::driver_targets().iter().any(|t| t.missing);
+    let needed = process::getuid() == 0 && sys::driver_update_targets().iter().any(|t| t.missing);
     needed.then_some("--new-devices")
 }
 fn has_window(tid: u32) -> bool {

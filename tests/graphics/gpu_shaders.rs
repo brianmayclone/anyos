@@ -124,7 +124,8 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     let soft = splendour::soft_edges(&full);
     assert!(soft.contains("uniform float uSoft;") && soft.contains("turn *= penumbra;"));
     for land in [&full, &traced::shader(&full).unwrap()] {
-        let meadows = natural::meadows(land);
+        let meadows = natural::weathered(&natural::meadows(land));
+        assert!(meadows.contains("rough = mix(rough, 0.17, 0.85 * slick);"));
         assert!(meadows.contains("uniform float uField;") && meadows.contains("albedo = mix(albedo, herb"));
     }
     let sheer = splendour::sheer(rich::FS_SPRAYS);
@@ -135,6 +136,8 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     assert_eq!(deep.matches("uDeep").count(), 5);
     let layers = natural::layers(&deep);
     assert!(layers.contains("uniform vec3 uBlue;") && layers.contains("color = mix(color, uBlue"));
+    let sky = natural::towering(&forger::FS_SKY.replace(rich::SKY_END, rich::SKY_LINEAR));
+    assert!(sky.contains("uniform float uPuffs;") && sky.contains("solid * edge"));
     let crowns = natural::crowns(&sheer);
     assert!(crowns.contains("uniform float uCrown;") && crowns.contains("max(1.0 - inside, 0.2) +"));
 }
@@ -156,7 +159,7 @@ fn no_name_is_declared_twice_in_the_shader_of_the_land() {
     let [_, layered] = rich::layered();
     let full = material::rich(&rich::furnished(&layered), [4, 116]).unwrap();
     let traced = traced::shader(&full).unwrap();
-    for land in [rich::FS_TERRAIN, &layered, &full, &traced, &natural::meadows(&traced)] {
+    for land in [rich::FS_TERRAIN, &layered, &full, &traced, &natural::weathered(&natural::meadows(&traced))] {
         let mut names = std::collections::BTreeSet::new();
         for line in land.split("void main()").nth(1).unwrap().lines() {
             let Some(rest) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };
@@ -223,6 +226,9 @@ fn rich_programs_translate_and_fit_one_submission() {
     let mirrored = rich::linear_water(&forger::FS_MIRRORED.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\nuniform sampler2D uMirror;\nuniform vec3 uAcross;\n"));
     assert!(mirrored_vs.contains("vPlace = ") && mirrored.contains("uniform sampler2D uMirror") && mirrored.contains("float glitter"));
     let plain = rich::linear_water(forger::FS_WATER);
+    for ripples in [&plain, &mirrored] {
+        assert!(ripples.contains("float bend = 2.1 * sin(vWave.x") && ripples.contains("vWave.xy + push"));
+    }
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();

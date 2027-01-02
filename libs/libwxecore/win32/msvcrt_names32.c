@@ -19,6 +19,8 @@ extern int __stdcall CreateDirectoryA(const char *, const void *);
 extern int __stdcall CreateDirectoryW(const u16 *, const u32 *);
 extern int __stdcall MoveFileA(const char *, const char *);
 extern u32 __stdcall GetFileAttributesA(const char *);
+extern u32 __stdcall GetFileAttributesW(const u16 *);
+extern int __stdcall SetFileAttributesW(const u16 *, u32);
 extern int __stdcall SetFileAttributesA(const char *, u32);
 extern int __stdcall RemoveDirectoryA(const char *);
 extern int __stdcall RemoveDirectoryW(const u16 *);
@@ -150,14 +152,23 @@ CRT int rename(const char *from, const char *to) {
     if (!from || !to) return failed(22);
     return MoveFileA(from, to) ? 0 : file_error();
 }
+// Only _S_IWRITE controls the read-only attribute. NORMAL stands alone.
+static u32 chmod_attributes(u32 attrs, int mode) {
+    attrs &= ~0x80u;
+    attrs = mode & 0x80 ? attrs & ~1u : attrs | 1u;
+    return attrs ? attrs : 0x80;
+}
 CRT int _chmod(const char *path, int mode) {
     if (!path) return failed(22);
     u32 attrs = GetFileAttributesA(path);
     if (attrs == UINT32_MAX) return file_error();
-    // Only _S_IWRITE controls the read-only attribute. NORMAL stands alone.
-    attrs &= ~0x80u;
-    attrs = mode & 0x80 ? attrs & ~1u : attrs | 1u;
-    return SetFileAttributesA(path, attrs ? attrs : 0x80) ? 0 : file_error();
+    return SetFileAttributesA(path, chmod_attributes(attrs, mode)) ? 0 : file_error();
+}
+CRT int _wchmod(const u16 *path, int mode) {
+    if (!path) return failed(22);
+    u32 attrs = GetFileAttributesW(path);
+    if (attrs == UINT32_MAX) return file_error();
+    return SetFileAttributesW(path, chmod_attributes(attrs, mode)) ? 0 : file_error();
 }
 
 // struct _stat of msvcrt.dll has 32 bits for the size and for each time.
@@ -188,19 +199,6 @@ static int is_program(u32 a, u32 b, u32 c) {
     const u32 kind = (a | 32) << 16 | (b | 32) << 8 | (c | 32);
     return kind == 0x657865 || kind == 0x636f6d || kind == 0x626174 || kind == 0x636d64; // exe com bat cmd
 }
-#define STAT(name, unit, query)                                                             \
-    CRT int name(const unit *path, Stat *out) {                                             \
-        u32 data[9];                                                                        \
-        if (!path || !out) return failed(22);                                               \
-        if (!query(path, 0, data)) return file_error();                                     \
-        unsigned n = 0;                                                                     \
-        while (path[n]) ++n;                                                                \
-        return status(data, n > 4 && path[n - 4] == '.' &&                                  \
-                                is_program((u16)path[n - 3], (u16)path[n - 2], (u16)path[n - 1]), out); \
-    }
-STAT(_stat, char, GetFileAttributesExA)
-STAT(_wstat, u16, GetFileAttributesExW)
-
 // struct _stati64: only the size has 64 bits, after four bytes without meaning.
 typedef struct {
     u32 drive;
@@ -210,19 +208,28 @@ typedef struct {
     int accessed, modified, created, end;
 } StatI64;
 _Static_assert(sizeof(StatI64) == 48 && offsetof(StatI64, size) == 24, "struct _stati64");
-CRT int _stati64(const char *path, StatI64 *out) {
-    u32 data[9];
-    size_t n = 0;
-    if (!path || !out) return failed(22);
-    if (!GetFileAttributesExA(path, 0, data)) return file_error();
-    while (path[n]) ++n;
+static int status_i64(u32 *data, int program, StatI64 *out) {
     const u32 high = data[7], low_part = data[8];
     data[7] = data[8] = 0; // the 32-bit record does not hold every size
     Stat s;
-    const int program = n > 4 && path[n - 4] == '.' && is_program((u8)path[n - 3], (u8)path[n - 2], (u8)path[n - 1]);
     if (status(data, program, &s)) return -1;
     const int folder = data[0] & 16;
     *out = (StatI64){s.drive, s.ino, s.mode, s.links, s.uid, s.gid, 0, s.rdev, 0,
                      {folder ? 0 : low_part, folder ? 0 : high}, s.accessed, s.modified, s.created, 0};
     return 0;
 }
+
+#define STAT(name, unit, query, record, convert)                                                          \
+    CRT int name(const unit *path, record *out) {                                                         \
+        u32 data[9];                                                                                      \
+        if (!path || !out) return failed(22);                                                             \
+        if (!query(path, 0, data)) return file_error();                                                   \
+        unsigned n = 0;                                                                                   \
+        while (path[n]) ++n;                                                                              \
+        return convert(data, n > 4 && path[n - 4] == '.' &&                                               \
+                                is_program((u16)path[n - 3], (u16)path[n - 2], (u16)path[n - 1]), out);   \
+    }
+STAT(_stat, char, GetFileAttributesExA, Stat, status)
+STAT(_wstat, u16, GetFileAttributesExW, Stat, status)
+STAT(_stati64, char, GetFileAttributesExA, StatI64, status_i64)
+STAT(_wstati64, u16, GetFileAttributesExW, StatI64, status_i64)

@@ -110,6 +110,7 @@ impl Movers {
         let struck = own.swing.met != core::mem::replace(&mut own.met, own.swing.met);
         if let Some(look) = own.look.filter(|_| own.swing.shown()) {
             self.mark(super::motion::Whose::Group(7));
+            self.grains.wet = self.damp.own;
             let view = super::bowmen::along(look);
             let away = swing::hidden(own.swing.out);
             let (met, near) = if own.swing.held == Held::Hands { self.digging(&own, &view, away, world) } else { self.striking(&own, &view, away, world) };
@@ -136,7 +137,7 @@ impl Movers {
         let Some(look) = own.look.filter(|_| hard && own.progress > SOON) else { return };
         // The mesh of the chunk is made once more, as only the card has it.
         let (_, on) = own.cracked.get_or_insert_with(|| {
-            let mesh = crate::mesh::build_chunk_mesh(world, own.cell[0] >> 4, own.cell[2] >> 4);
+            let mesh = crate::mesh::viewed(world, own.cell[0] >> 4, own.cell[2] >> 4, true);
             ((own.cell, own.id), Surface::new(&mesh.vertices, own.cell, self.eye, look))
         });
         let (u0, v0, u1, v1) = textures::block_uv(DARK);

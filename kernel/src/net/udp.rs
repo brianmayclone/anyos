@@ -354,13 +354,11 @@ pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>, local: bool) {
     let dst_port = ((data[2] as u16) << 8) | data[3] as u16;
     let length = ((data[4] as u16) << 8) | data[5] as u16;
 
-    crate::serial_verbose_println!(
-        "  UDP: {}:{} -> port {} len={}",
-        pkt.src,
-        src_port,
-        dst_port,
-        length
-    );
+    // An outer network spinlock can still mask interrupts here. Skip the
+    // optional trace in that case, without changing delivery or wakeups.
+    if crate::drivers::serial::is_verbose() && crate::arch::hal::interrupts_enabled() {
+        crate::serial_println!("  UDP: {}:{} -> port {} len={}", pkt.src, src_port, dst_port, length);
+    }
 
     if (length as usize) < UDP_HEADER_LEN || (length as usize) > data.len() {
         return;

@@ -1,7 +1,7 @@
 //! Copying and moving in the background, with a window that shows how far it is.
 use super::transfers::{self, going_on, BYTES, CHECKING, STOP};
 use super::{app, i18n, refresh_current, ui, Widget};
-use anyos_std::{authorization::Action, fs, process::Thread, Box, String, Vec};
+use anyos_std::{authorization::{Action, Refused}, fs, process::Thread, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 /// Small copies are done before a window would be of use.
@@ -37,8 +37,8 @@ static JOB: AtomicPtr<Job> = AtomicPtr::new(core::ptr::null_mut());
 static FINISHED: AtomicBool = AtomicBool::new(false);
 /// The password prompt is open.
 static ASKING: AtomicBool = AtomicBool::new(false);
-/// Nobody agreed, so nothing was changed.
-static DECLINED: AtomicBool = AtomicBool::new(false);
+/// Why nothing was changed: 0 it was, 1 refused, 2 no answer in time, 3 other questions are open
+static DECLINED: AtomicU32 = AtomicU32::new(0);
 static CURRENT: AtomicU32 = AtomicU32::new(0);
 static SUCCEEDED: AtomicU32 = AtomicU32::new(0);
 static TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -48,16 +48,25 @@ fn work() {
     if !job.is_null() {
         let job = unsafe { Box::from_raw(job) };
         // Something new for all users. `refused` in Finder explains why the apps
-        // that are there stay. The approval belongs to this thread and ends with
-        // the copy.
-        let approval = transfers::shared_folder(&job.folder).then(|| {
+        // that are there stay. The approval belongs to this thread, holds only
+        // for the place in the question and ends with the copy.
+        let approval = transfers::needs_approval(&job.folder).then(|| {
             ASKING.store(true, Ordering::Relaxed);
-            let answer = Action::Applications.request();
+            let only = match &job.sources[..] {
+                [path] => path.rsplit('/').next().and_then(|name| transfers::available(&job.folder, name)),
+                _ => None,
+            };
+            let answer = Action::Applications.ask(&transfers::place_to_ask(&job.folder, only));
             ASKING.store(false, Ordering::Relaxed);
             answer
         });
-        if matches!(approval, Some(Err(_))) {
-            DECLINED.store(true, Ordering::Relaxed);
+        if let Some(Err(why)) = &approval {
+            let why = match why {
+                Refused::Expired => 2,
+                Refused::Busy => 3,
+                _ => 1,
+            };
+            DECLINED.store(why, Ordering::Relaxed);
             FINISHED.store(true, Ordering::Release);
             return;
         }
@@ -100,10 +109,10 @@ pub fn start(sources: Vec<String>, folder: String, moving: bool) {
     if sources.is_empty() || app().copying.is_some() {
         return;
     }
-    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING, &DECLINED] {
+    for flag in [&STOP, &FINISHED, &CHECKING, &ASKING] {
         flag.store(false, Ordering::Relaxed);
     }
-    for count in [&CURRENT, &SUCCEEDED] {
+    for count in [&CURRENT, &SUCCEEDED, &DECLINED] {
         count.store(0, Ordering::Relaxed);
     }
     for count in [&BYTES, &TOTAL] {
@@ -245,8 +254,14 @@ fn finish() {
         s.clipboard.moved(&operation.sources);
     }
     refresh_current();
-    let text = if DECLINED.load(Ordering::Relaxed) {
-        String::from(i18n::t("Cancelled"))
+    let declined = match DECLINED.load(Ordering::Relaxed) {
+        0 => None,
+        1 => Some("Cancelled"),
+        2 => Some("Time expired. Nothing changed."),
+        _ => Some("Another question is open. Try again later."),
+    };
+    let text = if let Some(reason) = declined {
+        String::from(i18n::t(reason))
     } else if stopped {
         i18n::tf("{} files processed (cancelled)", &[&done])
     } else if all == 1 {

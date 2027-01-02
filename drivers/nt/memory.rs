@@ -277,7 +277,7 @@ pub(super) fn allocate(bytes: usize) -> *mut u8 {
     }
 }
 pub(super) unsafe fn free(p: *mut u8) {
-    if !p.is_null() {
+    if !p.is_null() && super::images::can_go(p) {
         let [size, align] = p.sub(16).cast::<[usize; 2]>().read();
         let base = p.sub(front(align));
         alloc::alloc::dealloc(base, Layout::from_size_align_unchecked(size, align));

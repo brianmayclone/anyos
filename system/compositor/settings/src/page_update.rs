@@ -186,7 +186,8 @@ fn animate() {
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
-    let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
+    let offers = |i: &&Item| matches!(i.state, State::Offered | State::Failed) && !i.choice();
+    let offered = q.items.iter().filter(offers).count();
     let restart = action(q.busy(), q.has(State::Restart)) == Action::Restart;
     p.check.set_text(t(if restart { "Restart now" } else { "Check for Updates" }));
     p.check.set_enabled(!q.busy());
@@ -260,9 +261,22 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
     if let Some(code) = &q.error {
         return line(t("Update unavailable"), message(code));
     }
+    if q.items.iter().any(without_driver) {
+        return line(t("Not every driver could be installed"), t("The list shows the result for each device.").into());
+    }
+    if q.items.iter().any(|i| i.choice() && i.state == State::Offered) {
+        return line(
+            t("A graphics driver is available"),
+            t("Your screen works without it. 3D needs the driver of the maker.").into(),
+        );
+    }
     line(t("Your system is up to date"), t("There are no updates for anyOS and your drivers.").into())
 }
 
+/// Its search ended without a driver that runs.
+fn without_driver(item: &Item) -> bool {
+    matches!(item.state, State::Nothing | State::Reverted | State::Stopped | State::Failed)
+}
 /// PCI has no class for the radios that sit on USB.
 fn kind(class: [u8; 3]) -> model::Class {
     if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
@@ -306,14 +320,20 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
         Kind::Driver(d) => {
             let class = one(kind(d.class));
             let details = match (&d.old, &d.new) {
+                _ if item.reason.is_some() => t(item.reason.unwrap_or("")).into(),
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
+                (_, Some(new)) if d.choice => format!("{}  ·  {new}", t("Runs without 3D, driver of the maker available")),
                 (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),
                 _ if item.name.is_some() => format!("{class}  ·  {}", d.id),
                 _ => d.id.clone(),
             };
             let image = ui::ImageView::new(32, 32);
-            let pixels = icons::pixels(kind(d.class), model::Binding::Detected, 32);
+            let pixels = match d.class {
+                // A socket for a cable says the wrong thing about Wi-Fi.
+                [2, 0x80, _] | [0x0d, 0x20 | 0x21 | 0x80, _] => icons::wireless(model::Binding::Detected, 32),
+                class => icons::pixels(kind(class), model::Binding::Detected, 32),
+            };
             image.set_pixels(&pixels, 32, 32);
             let name = item.name.as_deref().map(|n| if simple { plain(n) } else { n }.into());
             let name = name.unwrap_or_else(|| class.into());

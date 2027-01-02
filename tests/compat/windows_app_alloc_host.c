@@ -109,6 +109,29 @@ static void allocation_checks(void) {
     assert(calls == 7);
 }
 
+// Chromium returns unused pages with MEM_RESET through this call and stops
+// if that fails. Inside a reservation a page boundary is enough.
+static void page_checks(void) {
+    void *page = (void *)(start + 4096);
+    u32 before = calls;
+    expect_kind = 0x80000;
+    expect_protect = 4;
+    assert(VirtualAlloc2(UINTPTR_MAX, (void *)start, 4096, 0x80000, 4, NULL, 0) == (void *)start);
+    assert(VirtualAlloc2(0, page, 4096, 0x80000, 4, NULL, 0) == page);
+    expect_kind = 0x1000;
+    assert(VirtualAlloc2(0, page, 4096, 0x1000, 4, NULL, 0) == page);
+    assert(calls == before + 3);
+    // A reset names its pages and goes with no other flag.
+    assert(!VirtualAlloc2(0, NULL, 4096, 0x80000, 4, NULL, 0) && error == 87);
+    assert(!VirtualAlloc2(0, (void *)start, 4096, 0x81000, 4, NULL, 0) && error == 50);
+    assert(!VirtualAlloc2(0, (void *)start, 4096, 0x180000, 4, NULL, 0) && error == 50);
+    assert(!VirtualAlloc2(0, (char *)page + 1, 4096, 0x80000, 4, NULL, 0) && error == 87);
+    // A new reservation still starts at the allocation granularity.
+    assert(!VirtualAlloc2(0, page, 4096, 0x2000, 4, NULL, 0) && error == 87);
+    assert(!VirtualAlloc2(0, page, 4096, 0x3000, 4, NULL, 0) && error == 87);
+    assert(calls == before + 3);
+}
+
 static void view_checks(void) {
     AppAddressRequirements req = {start, start + 0x40ffff, 0x200000};
     AppParameter param = {1, &req};
@@ -157,5 +180,6 @@ int main(void) {
         assert(!VirtualAlloc2FromApp(0, NULL, 4096, 0x3000, 0x40, NULL, 0) && error == 87);
     assert(reports == 8 && calls == 3);
     allocation_checks();
+    page_checks();
     view_checks();
 }

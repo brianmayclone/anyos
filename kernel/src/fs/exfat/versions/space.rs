@@ -97,7 +97,8 @@ impl ExFatFs {
     /// for the next regular flush of the drive.
     pub(crate) fn replenish_version_reserve(&mut self) -> bool {
         const STEPS: usize = 64;
-        if !self.versions.enabled || self.versions.busy || self.versions.clusters() == 0 {
+        // Also when no new ones are made: those that exist still give way.
+        if self.versions.busy || self.versions.clusters() == 0 {
             return false;
         }
         let target = reserve_clusters(self.cluster_count, self.cluster_size());

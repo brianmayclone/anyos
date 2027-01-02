@@ -103,7 +103,8 @@ impl Sheet {
                     v[5] = (v[5] + high * 1.1 + (dx * 0.5 - dz * 0.3) * 0.16).clamp(0.01, 1.0);
                 }
                 // The shader of the water adds this to how its surface lies.
-                (v[6], v[7], v[8]) = (-dx, 1.0, -dz);
+                // Keep the bank fade interpolated in the middle component.
+                (v[6], v[8]) = (-dx, -dz);
                 self.vertices.extend_from_slice(&v);
             }
         }
@@ -121,7 +122,7 @@ fn cover(p: V3, eye: V3, calm: f32) -> V3 {
 
 #[cfg(test)]
 fn surface(x0: f32, z0: f32, x1: f32, z1: f32) -> Vec<f32> {
-    let at = |x: f32, z: f32| [x, 5.0, z, x - x0, 0.5, z - z0, 0.0, 1.0, 0.0, 0.0];
+    let at = |x: f32, z: f32| [x, 5.0, z, x - x0, 0.5, z - z0, 0.0, 1.0 + (x - x0) * 0.02, 0.0, 0.0];
     let all = [at(x0, z0), at(x1, z0), at(x0, z1), at(x1, z1)];
     [0, 3, 1, 0, 2, 3].iter().flat_map(|&i| all[i]).collect()
 }
@@ -146,6 +147,8 @@ fn the_fine_water_has_the_area_of_the_coarse_one() {
         assert!(n[1] > 0.0);
         area += n[1] * 0.5;
         lifted = p.iter().fold(lifted, |m, p| m.max((p[1] - 5.0).abs()));
+        // The bank fade must survive subdivision too.
+        assert!((0..3).all(|i| (t[i * N + 7] - (1.0 + (p[i][0] + 16.0) * 0.02)).abs() < 1e-4));
         // What a corner tells goes on evenly.
         assert!((0..3).all(|i| (t[i * N + 3] - p[i][0] - 16.0).abs() < 1e-3 && (t[i * N + 4] - 0.5).abs() < 1e-3));
     }

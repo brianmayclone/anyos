@@ -12,12 +12,15 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod change;
 pub mod desk;
 pub mod draw;
 pub mod ink;
 pub mod lay;
+pub mod layer;
 pub mod model;
 pub mod outline;
+pub mod play;
 pub mod shape;
 pub mod text;
 pub mod templates;

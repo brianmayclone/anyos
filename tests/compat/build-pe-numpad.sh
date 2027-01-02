@@ -3,8 +3,9 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-if [[ ${3:-} == locks || ${3:-} == scroll || ${3:-} == held ]]; then
+if [[ ${3:-} == locks || ${3:-} == scroll || ${3:-} == held || ${3:-} == ctrl ]]; then
     flags=()
+    if [[ $3 == ctrl ]]; then flags=(-DTEST_CTRL); fi
     if [[ $3 == held ]]; then flags=(-DTEST_HELD); fi
     if [[ $3 == scroll ]]; then flags=(-DTEST_SCROLL); fi
     for bits in 32 64; do

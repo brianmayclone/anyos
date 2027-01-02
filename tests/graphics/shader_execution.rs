@@ -12,12 +12,12 @@ mod lexer;
 #[path = "../../libs/libgl/src/compiler/lower.rs"]
 mod lower;
 #[path = "../../libs/libgl/src/rasterizer/math.rs"]
-mod gl_math;
+pub mod gl_math;
 #[path = "../../libs/libforger/src/math.rs"]
 mod forger_math;
 /// libgl and Forger both call theirs `math`.
 pub mod math {
-    pub use crate::forger_math::{add, cell, length, normalize, scale, sin_cos, V3};
+    pub use crate::forger_math::{add, cell, floor, length, normalize, scale, sin_cos, V3};
     pub use crate::gl_math::*;
 }
 #[path = "../../libs/libgl/src/compiler/parser.rs"]
@@ -30,7 +30,7 @@ mod tgsi;
 mod types;
 mod rasterizer {
     pub const MAX_VARYINGS: usize = 8;
-    pub use super::math;
+    pub use super::gl_math as math;
 }
 use types::{GL_FRAGMENT_SHADER, GL_VERTEX_SHADER};
 
@@ -1086,22 +1086,60 @@ fn the_head_of_a_sunflower_swings_as_one() {
     assert!((at(0.8, 0.2)[0] - at(0.5, 0.2)[0]).abs() > 0.01);
 }
 
+/// A long edge of a merged lake face meets several little faces on the
+/// other side. Their phases and wind strength must agree all along the edge.
+#[test]
+fn ripples_agree_on_both_sides_of_a_subdivided_water_edge() {
+    let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
+    let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+        "uMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+        _ => vec![[0.; 4]],
+    }).collect();
+    let corner = |z: f32, varying: usize| {
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [16., 65., z, 1.],
+            "aNormal" => [0., 1., 0., 0.],
+            "aLight" => [1.; 4],
+            _ => [0.; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[varying]
+    };
+    for name in ["vWave", "vTilt"] {
+        let index = p.varyings.iter().position(|v| v.name == name).unwrap();
+        let (a, b) = (corner(0., index), corner(16., index));
+        for z in [4., 8., 12.] {
+            let at = corner(z, index);
+            for k in 0..3 {
+                let along = a[k] + (b[k] - a[k]) * (z / 16.);
+                assert!((at[k] - along).abs() < 0.0001, "{name}[{k}] at {z}: {} vs {along}", at[k]);
+            }
+        }
+    }
+}
+
 /// Nothing is left of the water where it ends, though it mirrors the sky.
 #[test]
 fn water_fades_out_at_its_edge() {
     let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
     let rim = p.varyings.iter().position(|v| v.name == "vRim").unwrap();
-    let at = |light: f32, basin: f32| {
+    let edge = |light: f32, basin: f32, bank: f32| {
         let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| if u.name == "uMVP" { vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]] } else { vec![[0.0; 4]] }).collect();
         let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
             "aPosition" => [8.0, 65.0, 2.0, 1.0],
             "aTexCoord" => [0.0, basin, 0.0, 1.0],
+            "aNormal" => [0., 1.0 + bank, 0., 0.],
             _ => [light; 4],
         }).collect();
         let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
         exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
         exec.varyings[rim][0]
     };
+    let at = |light, basin| edge(light, basin, 0.0);
+    for basin in [2.0, 2.5, 3.0] {
+        assert!((edge(0.125, basin, 0.58) - 0.42).abs() < 0.001);
+    }
     assert!(at(-0.8, 0.0) < 0.01 && at(-1.1, 0.0) < 0.0);
     assert!(at(-0.6, 0.0) > 0.2 && at(-0.6, 0.0) < 0.8);
     assert!(at(0.1, 0.0) >= 1.0 && at(-0.8, 2.5) >= 1.0, "a basin has walls");
@@ -1130,9 +1168,13 @@ fn foam_follows_high_water_onto_the_land() {
         exec.varyings[slot][0]
     };
     // The bank of the river has foam as long as the water does not leave it.
-    for rise in [-0.5, 0.0, 0.05] {
+    for rise in [-0.05, 0.0, 0.05] {
         assert!((shore(rise, [1.0, 0.0]) - 1.0).abs() < 0.001 && shore(rise, [-1.0, 0.5]).abs() < 0.001, "{rise}");
     }
+    // The light of 0.06 stands for 0.48 blocks of water. The line gets there
+    // when the level has sunk that far, and comes closer on the way.
+    let low = [-0.2, -0.3, -0.35, -0.476].map(|rise| shore(rise, [0.0, 0.0]));
+    assert!(low.windows(2).all(|w| w[0] < w[1]) && low[0] < 0.1 && (low[3] - 1.0).abs() < 0.01, "{low:?}");
     // On level ground it lies where the water gets thin, on a slope where the
     // slope comes out of it.
     for rise in [0.1, 0.2, 0.5, 0.9] {
@@ -1175,5 +1217,73 @@ fn nested_discard_skips_only_selected_fragments() {
     ] {
         let error = compile(source, types::GL_FRAGMENT_SHADER).err().unwrap();
         assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn office_windows_have_independent_twilight_and_leave_lamps_alone() {
+    for (source, slot) in [(forger_gpu::VS_TERRAIN, "vSurface"), (forger::VS_BLOCK, "vLighting")] {
+        let p = compile(source, GL_VERTEX_SHADER).unwrap();
+        let shade = |mark: f32, sun: f32| {
+            let mut uniforms = Vec::new();
+            for u in &p.uniforms {
+                match u.name.as_str() {
+                    "uMVP" | "uLightMVP" => uniforms.extend([[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]]),
+                    // With a card for 3D this is the way to the moon at night.
+                    "uSunDir" => uniforms.push([0., if slot == "vSurface" { sun.abs() } else { sun }, 1., 0.]),
+                    "uSunHeight" => uniforms.push([sun, 0., 0., 0.]),
+                    "uSunBrightness" => uniforms.push([0.6,0.,0.,0.]),
+                    _ => uniforms.push([0.;4]),
+                }
+            }
+            let inputs: Vec<_> = p.attributes.iter().map(|a| match a.name.as_str() {
+                "aLight" => [2.5, 0., 0., 0.],
+                "aTranslucency" => [mark, 0., 0., 0.],
+                "aNormal" => [1.,0.,0.,0.],
+                _ => [0.;4],
+            }).collect();
+            let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+            exec.execute(&p, &inputs, &uniforms, None, |_,_,_| [0.;4]);
+            exec.varyings[p.varyings.iter().position(|v| v.name == slot).unwrap()][0]
+        };
+        let early = -4.1;
+        let late = -4.9;
+        assert!(shade(early, 0.7) < shade(early, 0.0), "{slot} {} {} {}", shade(early, 0.7), shade(early, 0.0), shade(late, -0.5));
+        assert!(shade(early, 0.0) > shade(late, 0.0));
+        assert!(shade(late, 0.0) < shade(late, -0.5));
+        assert_eq!(shade(0., 0.7), shade(0., -0.5));
+    }
+}
+
+#[test]
+fn rooftop_red_glass_fades_with_the_tower_even_off_axis() {
+    let p = compile(forger::FS_GLASS_REFRACT, GL_FRAGMENT_SHADER).unwrap();
+    let uniforms: Vec<_> = p.uniforms.iter().map(|u| match u.name.as_str() {
+        "uEye" => [0., 150., 0., 0.],
+        "uFog" => [0.00015, 100., 0., 0.],
+        "uBrightness" => [1.; 4],
+        "uCamRight" => [1., 0., 0., 0.],
+        "uCamUp" | "uSunDir" => [0., 1., 0., 0.],
+        _ => [0.; 4],
+    }).collect();
+    let draw = |range: f32| {
+        let inputs: Vec<_> = p.varyings.iter().map(|v| match v.name.as_str() {
+            "vSurface" => [0.6 * range, 150., 0.8 * range, 0.],
+            "vNormal" => [0., 0., -2., 0.],
+            "vPlace" => [0.4 * range, 0., 0.8 * range, 0.],
+            "vRim" => [0., 0., 0.5, 0.5],
+            _ => [0.; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, inputs.len());
+        exec.execute(&p, &[], &uniforms, Some(&inputs), |_, x, y| [x, y, 0.5, 1.]);
+        exec.frag_color
+    };
+    let near = draw(10.);
+    assert!(near[0] > near[1] + 0.2, "{near:?}");
+    let middle = draw(90.);
+    assert!(middle[1] > near[1] && middle[1] < 0.49, "{middle:?}");
+    let far = draw(101.);
+    for (got, want) in far.into_iter().zip([0.75, 0.5, 0.5, 1.]) {
+        assert!((got - want).abs() < 0.0001, "{far:?}");
     }
 }

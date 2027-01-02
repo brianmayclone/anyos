@@ -1,6 +1,6 @@
 //! Runs the updater step by step for the update page and for the question
 //! about new devices. Drivers and releases of anyOS are items of one list.
-use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter, system_last};
+use super::protocol::{because, Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter, system_last, together};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{authorization, ipc, process};
 use libanyui_client as ui;
@@ -31,13 +31,23 @@ pub enum State {
 }
 pub struct Item {
     pub kind: Kind,
-    /// Name of the device, once a package tells it
+    /// Name of the device. A package may have a better one.
     pub name: Option<String>,
     pub state: State,
+    /// Why it got no driver
+    pub reason: Option<&'static str>,
 }
 impl Item {
     pub fn new(kind: Kind) -> Self {
-        Self { kind, name: None, state: State::Offered }
+        let name = match &kind {
+            Kind::Driver(d) => d.place().and_then(libdevices::shown::name),
+            Kind::System(_) => None,
+        };
+        Self { kind, name, state: State::Offered, reason: None }
+    }
+    /// The device works without it, so nothing but a click on it installs it.
+    pub fn choice(&self) -> bool {
+        matches!(&self.kind, Kind::Driver(d) if d.choice)
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -86,6 +96,15 @@ pub struct Queue {
     changed: fn(),
 }
 
+fn ended(outcome: Outcome) -> State {
+    match outcome {
+        Outcome::Installed => State::Done,
+        Outcome::Stored => State::Stored,
+        Outcome::Restart => State::Restart,
+        Outcome::Nothing => State::Nothing,
+        Outcome::Reverted => State::Reverted,
+    }
+}
 static mut QUEUE: Option<Queue> = None;
 pub fn queue() -> Option<&'static mut Queue> {
     unsafe { (*core::ptr::addr_of_mut!(QUEUE)).as_mut() }
@@ -151,7 +170,7 @@ impl Queue {
         }
         (self.changed)();
     }
-    /// Install one item or all of them. The system comes last, as it needs a
+    /// Install one item or all of them but those that are a `choice`. The system comes last, as it needs a
     /// restart.
     pub fn install(&mut self, only: Option<usize>) {
         if self.checking() {
@@ -159,7 +178,7 @@ impl Queue {
         }
         for system in [false, true] {
             for (i, item) in self.items.iter_mut().enumerate() {
-                let fits = only.is_none_or(|n| n == i)
+                let fits = only.map_or(!item.choice(), |n| n == i)
                     && matches!(item.kind, Kind::System(_)) == system;
                 if fits && matches!(item.state, State::Offered | State::Failed) {
                     item.state = State::Waiting;
@@ -181,6 +200,7 @@ impl Queue {
             }
             Kind::Driver(d) => {
                 item.state = State::Searching;
+                item.reason = None;
                 (d.address.clone(), Reader::Driver(Drivers::default()))
             }
         })
@@ -199,11 +219,14 @@ impl Queue {
                     Task::Install(n) => Some(*n),
                     _ => None,
                 });
+                let choice = |n: usize| self.items.get(n).is_some_and(Item::choice);
+                let all: Vec<_> = core::iter::once(i).chain(more).map(|n| (n, choice(n))).collect();
+                let taken = together(&all);
                 let system = |n: usize| matches!(self.items.get(n), Some(Item { kind: Kind::System(_), .. }));
-                let mut next = system_last(core::iter::once(i).chain(more).map(|n| (n, system(n))).collect());
+                let mut next = system_last(taken.iter().map(|n| (*n, system(*n))).collect());
                 let i = next.remove(0);
                 task = Task::Install(i);
-                self.todo.retain(|t| !matches!(t, Task::Install(_)));
+                self.todo.retain(|t| !matches!(t, Task::Install(n) if taken.contains(n)));
                 let Some((first, reader)) = self.begin(i) else { return };
                 let mut args = match (&reader, next.is_empty()) {
                     (_, false) => format!("sysupdate install-all {first}"),
@@ -305,7 +328,9 @@ impl Queue {
                 if d.installing.is_some() && self.items[i].state == State::Searching =>
             {
                 self.items[i].state = State::Installing;
-                self.items[i].name = d.installing.clone().filter(|n| !n.is_empty());
+                if let Some(name) = d.installing.clone().filter(|n| !n.is_empty()) {
+                    self.items[i].name = Some(name);
+                }
                 true
             }
             _ => false,
@@ -360,12 +385,9 @@ impl Queue {
                 if let Some(name) = d.installing.take().filter(|n| !n.is_empty()) {
                     self.items[i].name = Some(name);
                 }
+                self.items[i].reason = d.outcome.and_then(|o| because(o, d.reason.as_deref().or(Some(""))));
                 self.items[i].state = match d.outcome {
-                    Some(Outcome::Installed) => State::Done,
-                    Some(Outcome::Stored) => State::Stored,
-                    Some(Outcome::Restart) => State::Restart,
-                    Some(Outcome::Nothing) => State::Nothing,
-                    Some(Outcome::Reverted) => State::Reverted,
+                    Some(outcome) => ended(outcome),
                     None => return self.fail(task, d.error.unwrap_or("install".into())),
                 };
             }
@@ -377,6 +399,12 @@ impl Queue {
                     self.error = Some("protocol".into());
                 }
                 self.items.extend(d.offers.into_iter().map(|d| Item::new(Kind::Driver(d))));
+                for (driver, outcome, reason) in d.past {
+                    let mut item = Item::new(Kind::Driver(driver));
+                    item.reason = because(outcome, Some(&reason));
+                    item.state = ended(outcome);
+                    self.items.push(item);
+                }
             }
         }
     }

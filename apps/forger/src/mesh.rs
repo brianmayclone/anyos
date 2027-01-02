@@ -10,6 +10,22 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/airlane.rs"]
+pub mod airlane;
+#[path = "mesh/facade.rs"]
+mod facade;
+#[path = "mesh/shop.rs"]
+mod shop;
+#[path = "mesh/staircase.rs"]
+mod staircase;
+#[path = "mesh/ceiling.rs"]
+mod ceiling;
+#[path = "mesh/city_roofs.rs"]
+mod city_roofs;
+#[path = "mesh/lift_gate.rs"]
+mod lift_gate;
+#[path = "mesh/streetlight.rs"]
+mod streetlight;
 #[path = "mesh/distant.rs"]
 pub mod distant;
 #[path = "mesh/crops.rs"]
@@ -155,6 +171,8 @@ struct MaskCell {
     single: bool,
     /// Corners of a water surface that touch the land, one bit each.
     shore: u8,
+    /// Number of natural banks at each corner, two bits per corner.
+    bank: u8,
     /// Under a roof or in a cave neither rain nor the sky reach it.
     shelter: shelter::Shelter,
     /// Its light is told by `skylight` once everything is drawn.
@@ -169,6 +187,7 @@ impl MaskCell {
 
 #[allow(dead_code)] // Tests look at the parts.
 pub struct ChunkMesh {
+    pub rooms: Option<bool>,
     /// Light below ground, for what moves there. `None` in open land.
     pub sky: Option<skylight::Sky>,
     pub ranges: Ranges,
@@ -189,12 +208,25 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
 /// The same with or without cutout shoots, see `foliage::without_shoots`.
 pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare)
+    street(world, cx, cz, bare, false)
+}
+
+/// Resolve rooms in all neighbouring chunks before reaching their entrances.
+pub fn within_reach((px, pz): (i32, i32), (x, z): (i32, i32)) -> bool {
+    (x - px).abs().max((z - pz).abs()) <= 1
+}
+
+pub fn viewed(world: &World, cx: i32, cz: i32, rooms: bool) -> ChunkMesh {
+    street(world, cx, cz, foliage::bare(), rooms)
+}
+
+fn street(world: &World, cx: i32, cz: i32, bare: bool, rooms: bool) -> ChunkMesh {
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare, rooms)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
 /// afar, see `distant`.
-fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool) -> ChunkMesh {
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool, rooms: bool) -> ChunkMesh {
     let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
@@ -219,6 +251,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
 
     if max_y == 0 {
         return ChunkMesh {
+            rooms: None,
             sky: None,
             vertices: Vec::new(),
             ranges,
@@ -232,6 +265,20 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     }
 
     let mut cells = cells::Cells::new(world, cx, cz, max_y);
+    let mut fronts = Vec::new();
+    let stairs = !far && staircase::build(world, cx, cz, rooms, &mut cells, &mut plants.trees);
+    let gates = !far && lift_gate::build(world, cx, cz, rooms, &mut fronts);
+    if !far && rooms {
+        ceiling::build(world, &mut cells, cx, cz, &mut fronts);
+    }
+    let rooms = (if cells.windows {
+        facade::build(&mut cells, [base_x, base_z], max_y as i32, rooms, far, &mut fronts, &mut glass)
+    } else { None }).or((stairs || gates).then_some(rooms));
+    city_roofs::build(world, cx, cz, far, &mut plants.trees);
+    streetlight::build(world, &mut cells, [base_x, base_z], max_y as i32, ground, far, &mut fronts);
+    if !far {
+        shop::build(world, cx, cz, &mut plants.trees);
+    }
     let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
     slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
     let arches = viaduct::find(world, cx, cz, &mut cells);
@@ -455,14 +502,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         spruce::hulls(&mut hulls, world, cx, cz);
         oak::hulls(&mut hulls, world, cx, cz);
     }
+    flood::build(world, cx, cz, ground, far, &mut water_vertices);
     if !far {
         shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
-        flood::build(world, cx, cz, ground, &mut water_vertices);
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
         ground.below_trees(world, &mut plants.trees);
         ground.ends(world, &mut plants.trees);
-        for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
+        for part in layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees, &mut plants.detail]) {
             shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
         }
         if let Some(rock) = &rock {
@@ -470,22 +517,25 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
             rock.carry(&mut water_vertices);
         }
         if let Some(waters) = &plants.waters {
-            layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));
+            layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees]).for_each(|part| waters.mark(part));
         }
     }
     if let Some(fire) = &fire {
-        layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
+        layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
     }
+    plants.trees.append(&mut fronts);
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
+            + plants.devices.iter().map(Vec::len).sum::<usize>()
             + plants.trees.len() + crowns.len() + hulls.len()
             + sprays.main.len() + sprays.close.len()
             + plants.detail.len()
             + glass.len()
             + water_vertices.len(),
     );
-    for layer in &mut layers {
+    for (devices, layer) in plants.devices.iter_mut().zip(&mut layers) {
+        ranges.append(&mut vertices, devices, Kind::Terrain);
         ranges.append(&mut vertices, layer, Kind::Terrain);
     }
     ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
@@ -501,6 +551,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
     rims(&mut glass);
+    shelter::dry(world, &mut glass);
     ranges.append(&mut vertices, &mut glass, Kind::Glass);
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     ranges.append(&mut vertices, &mut water_vertices, Kind::Water);
@@ -508,6 +559,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     vertex_count += water_vertex_count;
 
     ChunkMesh {
+        rooms,
         sky: plants.sky,
         ranges,
         torches,
@@ -611,13 +663,15 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         _ => Face::North,
     };
 
+    let (shore, bank, beside) = if id == block::WATER { shore(world, wx, wy, wz) } else { (0, 0, false) };
     Some(MaskCell {
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
-        single: id == block::WATER && wy == crate::world::SEA_LEVEL && (world.sea.fine || beside_land(world, wx, wy, wz)),
+        single: bank != 0 || (id == block::WATER && wy == crate::world::SEA_LEVEL && (world.sea.fine || beside)),
         water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
-        shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
+        shore,
+        bank,
         shelter: shelter::Shelter::Open,
         exact: false,
     })
@@ -645,29 +699,39 @@ fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
     })
 }
 
-fn beside_land(world: &World, x: i32, y: i32, z: i32) -> bool {
-    (0..9).any(|i| world.seen(x + i % 3 - 1, y, z + i / 3 - 1) != block::WATER)
-}
-
-/// Bit x + 2 z for each corner of the cell with land beside it.
-fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
-    let mut land = [false; 9];
-    for (i, land) in land.iter_mut().enumerate() {
-        let id = world.seen(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
-        // A basin with smooth walls has no foam.
-        *land = block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id);
+/// Foam, natural banks and whether this face borders anything but water.
+/// Use the same four neighbours at each shared corner, even across chunks.
+fn shore(world: &World, x: i32, y: i32, z: i32) -> (u8, u8, bool) {
+    let at = |i: usize| (x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
+    let ids: [_; 9] = core::array::from_fn(|i| {
+        let (x, y, z) = at(i);
+        world.seen(x, y, z)
+    });
+    if ids == [block::WATER; 9] {
+        return (0, 0, false);
     }
-    // Waves need room, a ditch lies still, and no wind gets below ground.
-    if y < world.natural(x, z) - 3 {
-        return 0;
-    }
-    if land[3] && land[5] || land[1] && land[7] {
-        return 0;
-    }
-    (0..4).fold(0, |bits, corner| {
+    let land = ids.map(|id| block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id));
+    // A ditch or a cave has no foam, but still has a shoreline.
+    let foam = y >= world.natural(x, z) - 3 && !(land[3] && land[5] || land[1] && land[7]);
+    // A placed stone is a wall even if the same material forms cliffs.
+    let basin = y != crate::world::SEA_LEVEL;
+    let grown: [bool; 9] = core::array::from_fn(|i| {
+        basin && (crate::relief::grown(ids[i]) || rock::rock(ids[i])) && !world.modifications.contains_key(&at(i))
+    });
+    let (mut shore, mut bank) = (0, 0);
+    for corner in 0..4 {
         let first = corner % 2 + corner / 2 * 3;
-        bits | (([0, 1, 3, 4].iter().any(|i| land[first + i]) as u8) << corner)
-    })
+        let cells = [first, first + 1, first + 3, first + 4];
+        if foam && cells.iter().any(|&i| land[i]) {
+            shore |= 1 << corner;
+        }
+        // Sea-level water follows the smooth height of the ground instead.
+        if basin {
+            let count = cells.iter().filter(|&&i| grown[i]).count();
+            bank |= (count as u8) << (corner * 2);
+        }
+    }
+    (shore, bank, true)
 }
 
 fn greedy_mask<F>(
@@ -785,6 +849,13 @@ fn emit_quad(
             0 => light,
             depth => f32::from(depth) / (DEEP * DEPTH_PARTS) as f32,
         };
+        let mut normal = normal;
+        if cell.bank != 0 {
+            // Water uses only x and z for wave tilt. Keep some opacity even
+            // in a stream one block wide, where every corner touches land.
+            let banks = (cell.bank >> (corner * 2)) & 3;
+            normal[1] += [0.0, 0.26, 0.58, 0.78][banks as usize];
+        }
         push_vertex(vertices, positions[i], uvs[i], light, normal, translucency);
     }
     *vertex_count += 6;

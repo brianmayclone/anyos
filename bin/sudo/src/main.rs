@@ -75,7 +75,7 @@ fn command_end(raw: &str) -> usize {
 
 fn refusal(reason: Refused) -> &'static str {
     match reason {
-        Refused::Denied => "not allowed. Somebody at this computer has to agree in the window that opens",
+        Refused::Denied | Refused::Expired => "not allowed. Somebody at this computer has to agree in the window that opens",
         Refused::Busy => "another question is open, answer it first",
         Refused::Later => "too many wrong passwords, try again later",
         Refused::OpenPlace => "only programs in /System and /Applications can run as root",

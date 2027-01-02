@@ -29,6 +29,7 @@ API int FillRect(H, const int *, H);
 API H CreateSolidBrush(U);
 API H GetStockObject(int);
 API int SetBkMode(H, int);
+API U SetTextColor(H, U);
 API int GetMessageW(void *, H, U, U);
 API H DispatchMessageW(const void *);
 API H SetTimer(H, H, U, void *);
@@ -46,6 +47,7 @@ static H frame(H hwnd, U msg, H w, H l) {
     if (msg == WM_CTLCOLORSTATIC && l && (l == left || l == right)) {
         seen |= l == left ? 1 : 2;
         SetBkMode(w, 1); // TRANSPARENT text over the selected brush
+        if (l == right) SetTextColor(w, 0x002010e0); // RGB e01020 over the blue stripe
         return l == left ? solid : GetStockObject(5); // NULL_BRUSH
     }
     if (msg == WM_PAINT) {

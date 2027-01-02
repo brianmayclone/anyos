@@ -152,7 +152,8 @@ fn a_real_package_is_whole_and_no_changed_file_passes() {
     assert!(good.names.iter().all(|n| good.read(&disk, n).is_some()));
     // Each kind of file in turn: a changed INF, list or driver ends the choice,
     // another changed file the reading.
-    let path = |n: &str| locate(&disk.1, &good.inside, n).map(|(p, _)| p.clone());
+    let plain = |n: &str| locate(&disk.1, &good.inside, n).map(|(p, _)| p.clone());
+    let path = |n: &str| plain(n).or_else(|| plain(&packed(n)?));
     let fixed: Vec<String> = good.known.keys().chain([&good.image]).filter_map(|n| path(n)).collect();
     let other = good.names.iter().filter_map(|n| path(n)).find(|p| !fixed.contains(p)).unwrap();
     assert_eq!(fixed.len(), 3);

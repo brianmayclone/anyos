@@ -136,21 +136,18 @@ pub struct Driver {
     /// Installed version. Without one the device has no driver yet.
     pub old: Option<String>,
     pub new: Option<String>,
+    /// The device works. Only somebody who asks for it gets this driver.
+    pub choice: bool,
 }
 impl Driver {
-    /// `DRIVER ITEM address missing|update id class old new`
+    /// `DRIVER ITEM address missing|update|choice id class old new`
     pub fn parse(line: &str) -> Option<Self> {
         let mut f = line.strip_prefix("DRIVER ITEM ")?.split_ascii_whitespace();
         let address = f.next()?;
-        // It goes back to the updater as an argument.
-        let shape = address.bytes().enumerate().all(|(i, b)| match i {
-            2 => b == b':',
-            5 => b == b'.',
-            _ => b.is_ascii_hexdigit(),
-        });
-        let missing = match f.next()? {
-            "missing" => true,
-            "update" => false,
+        let (missing, choice) = match f.next()? {
+            "missing" => (true, false),
+            "choice" => (true, true),
+            "update" => (false, false),
             _ => return None,
         };
         let id = f.next()?;
@@ -160,15 +157,48 @@ impl Driver {
             v => version(v).map(Some),
         };
         let (old, new) = (number()?, number()?);
-        let good = address.len() == 7 && shape && id.len() == 9 && missing == old.is_none();
+        let good = is_address(address) && id.len() == 9 && missing == old.is_none();
         (good && f.next().is_none()).then(|| Self {
             address: address.into(),
             id: id.into(),
             class: [class[1], class[2], class[3]],
             old,
             new,
+            choice,
         })
     }
+    /// A device whose driver did not work out, and why:
+    /// `DRIVER PAST address id class version reason`
+    pub fn past(line: &str) -> Option<(Self, Outcome, String)> {
+        let f: alloc::vec::Vec<_> = line.strip_prefix("DRIVER PAST ")?.split_ascii_whitespace().collect();
+        let [address, id, class, new, reason] = f[..] else { return None };
+        let class = u32::from_str_radix(class, 16).ok()?.to_be_bytes();
+        let new = if new == "-" { None } else { Some(version(new)?) };
+        let outcome = if reason == "stopped" { Outcome::Reverted } else { Outcome::Nothing };
+        let driver = Self {
+            address: address.into(),
+            id: id.into(),
+            class: [class[1], class[2], class[3]],
+            old: None,
+            new,
+            choice: false,
+        };
+        (is_address(address) && id.len() == 9).then(|| (driver, outcome, reason.into()))
+    }
+    /// The address as numbers
+    pub fn place(&self) -> Option<[u8; 3]> {
+        let number = |at: core::ops::Range<usize>| u8::from_str_radix(self.address.get(at)?, 16).ok();
+        Some([number(0..2)?, number(3..5)?, number(6..7)?])
+    }
+}
+/// It goes back to the updater as an argument.
+fn is_address(text: &str) -> bool {
+    text.len() == 7
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            2 => b == b':',
+            5 => b == b'.',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 /// How the installation of a driver ended
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,10 +243,14 @@ impl Splitter {
 pub struct Drivers {
     line: String,
     pub offers: alloc::vec::Vec<Driver>,
+    /// Devices whose driver did not work out before, with the reason
+    pub past: alloc::vec::Vec<(Driver, Outcome, String)>,
     pub complete: bool,
     /// Name of the device in the package that is being installed
     pub installing: Option<String>,
     pub outcome: Option<Outcome>,
+    /// Why there is nothing, in one word
+    pub reason: Option<String>,
     pub error: Option<String>,
 }
 impl Drivers {
@@ -236,6 +270,7 @@ impl Drivers {
             self.error = Some(code.into());
         }
         self.offers.extend(Driver::parse(line));
+        self.past.extend(Driver::past(line));
         match line.split(' ').take(2).last().filter(|_| line.starts_with("DRIVER ")) {
             Some("END") => self.complete = true,
             Some("INSTALL") => {
@@ -244,16 +279,47 @@ impl Drivers {
             Some("DONE") => self.outcome = Some(Outcome::Installed),
             Some("STORED") => self.outcome = Some(Outcome::Stored),
             Some("RESTART") => self.outcome = Some(Outcome::Restart),
-            Some("NONE") => self.outcome = Some(Outcome::Nothing),
+            Some("NONE") => {
+                self.outcome = Some(Outcome::Nothing);
+                self.reason = line.split(' ').nth(2).map(Into::into);
+            }
             Some("FAILED") => self.outcome = Some(Outcome::Reverted),
             _ => {}
         }
     }
 }
 
+/// What the line of a device says instead of the version when it got no driver.
+/// Short enough for the place beside the state.
+pub fn because(outcome: Outcome, reason: Option<&str>) -> Option<&'static str> {
+    Some(match (outcome, reason?) {
+        (Outcome::Reverted, _) => "Does not run with anyOS yet.",
+        (Outcome::Nothing, "archive") => "The package cannot be opened.",
+        (Outcome::Nothing, "device") => "Only made for other models.",
+        (Outcome::Nothing, "file" | "kind") => "anyOS cannot use it yet.",
+        (Outcome::Nothing, "signature") => "The signature is not trusted.",
+        (Outcome::Nothing, "catalog") => "Microsoft has no package for it.",
+        _ => return None,
+    })
+}
+
+/// Which items the process that starts with the first of `waiting` takes along.
+/// Each comes with whether it is a `choice`: those go alone.
+pub fn together(waiting: &[(usize, bool)]) -> alloc::vec::Vec<usize> {
+    match waiting {
+        [(first, true), ..] => alloc::vec![*first],
+        all => all.iter().filter(|(_, choice)| !choice).map(|(i, _)| *i).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_choice_goes_alone() {
+        assert_eq!(together(&[(0, false), (1, true), (2, false)]), [0, 2]);
+        assert_eq!(together(&[(1, true), (0, false), (3, true)]), [1]);
+    }
     #[test]
     fn driver_offers() {
         let mut d = Drivers::default();
@@ -264,7 +330,13 @@ mod tests {
         assert_eq!(d.offers.len(), 2);
         assert_eq!((d.offers[0].class, &d.offers[0].old), ([2, 0x80, 0], &None));
         assert_eq!(d.offers[1].old.as_deref(), Some("12.1.2.3"));
+        assert_eq!(d.offers[1].place(), Some([1, 0, 0]));
+        let usb = Driver::parse("DRIVER ITEM ff:1a.0 missing 8087:0032 E00101 - 1").unwrap();
+        assert_eq!(usb.place(), Some([0xff, 0x1a, 0]));
+        let card = Driver::parse("DRIVER ITEM 01:00.0 choice 10DE:2B85 030000 - 32.0.15.9000").unwrap();
+        assert!(card.choice && !d.offers[0].choice && !d.offers[1].choice);
         for bad in [
+            "DRIVER ITEM 01:00.0 choice 10DE:2B85 030000 1.2 1.3",
             "DRIVER ITEM 00:05.0;x missing 10EC:8922 028000 - 1",
             "DRIVER ITEM 00:05 0 missing 10EC:8922 028000 - 1",
             "DRIVER ITEM 00:05.0 update 10EC:8922 028000 - 1",
@@ -294,6 +366,22 @@ mod tests {
             }
             items.last_mut().unwrap().push_str(core::str::from_utf8(&s.rest()).unwrap());
             assert_eq!(items, ["DRIVER SEARCH\nDRIVER DONE 1\n", "UPDATE ERROR network\n", "UPDATE DONE 0.7.1"]);
+        }
+    }
+    #[test]
+    fn a_device_without_a_driver_says_why() {
+        for (text, wanted) in [
+            ("DRIVER NONE signature\n", Some("The signature is not trusted.")),
+            ("DRIVER NONE device\n", Some("Only made for other models.")),
+            // An updater that gives no reason, or one that is new here
+            ("DRIVER NONE\n", None),
+            ("DRIVER NONE later\n", None),
+            ("DRIVER FAILED\n", Some("Does not run with anyOS yet.")),
+            ("DRIVER DONE 1.2\n", None),
+        ] {
+            let mut d = Drivers::default();
+            d.push(text.as_bytes());
+            assert_eq!(because(d.outcome.unwrap(), d.reason.as_deref().or(Some(""))), wanted, "{text}");
         }
     }
     #[test]

@@ -352,12 +352,13 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
     let next = world
         .chunks
         .iter()
-        .filter(|(_, chunk)| chunk.dirty)
-        .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
+        .filter_map(|(&key, chunk)| chunk.dirty.then_some(key))
+        .chain(s.renderer.rooms_changed((px, pz)))
+        .map(|(x, z)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
         .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
         .min();
     let Some((_, cx, cz)) = next else { return false };
-    let mut m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+    let mut m = mesh::viewed(world, cx, cz, mesh::within_reach((px, pz), (cx, cz)));
     if s.renderer.shades_far() {
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let own = first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX;
@@ -448,6 +449,7 @@ fn show_movers(s: &mut crate::state::GameState, now: u32) {
     let mood = if s.settings.weather { mood } else { crate::plants::swarm::Mood { season: 1.4, cold: 0.0, fall: 0.0, wind: 0.0, ..mood } };
     let angry: alloc::vec::Vec<_> = s.sim.plants.bees.angry.iter().map(|a| crate::sim::middle(a.0)).collect();
     s.renderer.swarm(&s.sim.world, &mood, s.renderer.movers.eye, &angry, now);
+    s.renderer.movers.damp.land = if s.settings.weather { s.sim.weather.wet } else { 0.0 };
     s.renderer.movers.build(&s.sim.world, &s.sim.bodies, &s.sim.machines.lifts, &s.sim.life, &others, &s.sim.rails.seen, &s.sim.angling, &rods, &s.sim.archery, &bowmen, me, now);
     let wind = s.sim.weather.wind().map(|v| v * 1.3);
     s.renderer.movers.wind = s.sim.weather.wind();

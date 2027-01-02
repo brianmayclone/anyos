@@ -46,7 +46,7 @@ fn label(size: u32, bold: bool) -> ui::Label {
 struct Row {
     key: ui::Label,
     value: ui::Label,
-    line: ui::View,
+    line: ui::Divider,
 }
 
 #[derive(Clone, Copy)]
@@ -94,6 +94,8 @@ const MIN_H: u32 = 370;
 impl Manager {
     fn new(read_only: bool) -> Self {
         let (_, _, w, h) = ui::work_area();
+        // A low window scrolls. Room for that bar keeps it from scrolling sideways too.
+        let bar = if h < MIN_H + 28 { 12 } else { 0 };
         let win = ui::Window::new(
             if read_only {
                 t("Device Manager (read-only)", "Gerätemanager (schreibgeschützt)")
@@ -102,7 +104,7 @@ impl Manager {
             },
             -1,
             -1,
-            w.saturating_sub(28).clamp(MIN_W, 872),
+            w.saturating_sub(28).clamp(MIN_W + bar, 872),
             h.saturating_sub(60).clamp(MIN_H, 548),
         );
         win.set_min_size(MIN_W, MIN_H);
@@ -200,7 +202,7 @@ impl Manager {
         while self.rows.len() < count {
             let key = label(13, false);
             let value = label(13, true);
-            let line = ui::View::new();
+            let line = ui::Divider::new();
             self.panel.add(&line);
             self.panel.add(&key);
             self.panel.add(&value);
@@ -317,7 +319,12 @@ impl Manager {
                 } else {
                     self.caption.set_text(class_name(d.class));
                 }
+                let plain = d.hardware.is_some_and(|h| matches!(h, model::Hardware::Pci { location, .. } if display::plain(location)));
                 let status = match state {
+                    Binding::Bound if plain => t(
+                        "Runs without 3D, driver of the maker available",
+                        "Läuft ohne 3D, Herstellertreiber verfügbar",
+                    ),
                     Binding::Bound => t("Driver bound", "Treiber zugeordnet"),
                     Binding::Detected => t("Detected", "Erkannt"),
                     Binding::Missing => t("No driver bound", "Kein Treiber zugeordnet"),
@@ -423,7 +430,6 @@ impl Manager {
                 place(&row.key, 12, y, 122, 19);
                 place(&row.value, 138, y, panel_w.saturating_sub(149), 19);
                 place(&row.line, 12, top, panel_w.saturating_sub(24), 1);
-                row.line.set_color(tc.separator);
                 row.key.set_text_color(tc.text_secondary);
                 row.key.set_text(name);
                 row.value.set_text(value);

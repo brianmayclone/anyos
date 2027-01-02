@@ -71,8 +71,8 @@ unsafe fn describe(parts: impl Iterator<Item = (u64, u64)>) -> String {
     for (p, n) in parts {
         let p = p as *const u8;
         let n = n as usize;
-        if p.is_null() {
-            // Drivers announce a part and leave it out.
+        if (p as usize) < 0x1_0000 {
+            // Drivers announce a part and leave it out, or name a field of nothing.
             let _ = write!(text, " [none of {} bytes]", n);
             continue;
         }

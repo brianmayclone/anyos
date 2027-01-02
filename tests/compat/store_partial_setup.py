@@ -1,10 +1,12 @@
 """Partial Linux setups on the English 1024x768 desktop with LXE installed.
 
 Use --nvme --base build/common-base/current --output build/partial-setup.
+Set TEST_LXE_EXPIRY=1 to also leave a second removal unanswered for 90 seconds.
 Only the disposable overlay receives placeholder files. Decline the terms
 and cancel removal at the approval dialog. Never approve changes.
 """
 import hashlib
+import os
 from pathlib import Path
 import time
 
@@ -76,7 +78,8 @@ def exercise(guest, mouse):
     terms = page("terms", 110, 147)
     mouse((770, 662), "left-down", "left-up")
     guest.wait(rb"lxe exit: tid=" + first + rb" parent=\d+ code=0 ", 12)
-    check(launch(guest, False) != first, "expected a new Store process")
+    reopened = launch(guest, False)
+    check(reopened != first, "expected a new Store process")
     check(page("reopened", 110, 222).crop(rows) == listing, "Installed changed on restart")
     for name, x, y in (("blender", 340, 210), ("gimp", 715, 210), ("office", 340, 284)):
         detail = page(name, x, y)
@@ -93,10 +96,21 @@ def exercise(guest, mouse):
     # The short Blender page places Remove above the fold at 1024x768.
     detail = page("before-cancel", 340, 210)
     check(has_label(detail, 728, 66, 13, REMOVE), "Remove missing before cancellation")
-    cancel_removal(guest, lambda x, y: mouse((x, y), "left-down", "left-up", (950, 725)))
+    def click(x, y):
+        mouse((x, y), "left-down", "left-up", (950, 725))
+
+    cancel_removal(guest, click, reopened)
     restored = capture("restored")
     check(has_label(restored, 885, 22, 9, GET), "Get missing after cancellation")
     check(has_label(restored, 728, 66, 13, REMOVE), "Remove missing after cancellation")
+    if os.environ.get("TEST_LXE_EXPIRY") == "1":
+        cancel_removal(guest, click, reopened, expire=True)
+        expired = capture("restored-after-expiry")
+        check(has_label(expired, 885, 22, 9, GET), "Get missing after expiry")
+        check(has_label(expired, 728, 66, 13, REMOVE), "Remove missing after expiry")
+        status = (245, 643, 830, 675)
+        check(restored.crop(status) != detail.crop(status), "missing refusal status")
+        check(expired.crop(status) == restored.crop(status), "different outcome after expiry")
     start = guest.log.stat().st_size
     retry = page("retry-terms", 896, 167)
     body = (263, 140, 938, 305)

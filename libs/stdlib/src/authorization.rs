@@ -3,6 +3,9 @@
 //! Only the compositor can display and answer a pending prompt.
 use crate::raw::{syscall3, SYS_AUTHORIZE, SYS_RUN_AS_ADMIN};
 
+/// Another request is pending, so no prompt was shown.
+pub const SERVICE_BUSY: &str = "Authorization service is busy.";
+
 /// The prompt was declined or expired, distinct from a busy service.
 pub const NOT_APPROVED: &str = "Administrator approval was denied or expired.";
 
@@ -36,6 +39,7 @@ pub enum Action {
 const WAIT: u32 = 1;
 const ALLOWED: u32 = 2;
 const BUSY: u32 = 4;
+const EXPIRED: u32 = 5;
 /// As `Subject` in the kernel
 const SUBJECT: usize = 128;
 
@@ -55,14 +59,40 @@ impl Action {
 
     /// The prompt names the subject, and the approval holds for it alone.
     pub fn request_for(self, subject: &str) -> Result<Approval, &'static str> {
-        let mut name = [0u8; 64];
+        self.ask(subject).map_err(|refused| match refused {
+            Refused::Busy => SERVICE_BUSY,
+            Refused::Failed => "The name is too long.",
+            _ => NOT_APPROVED,
+        })
+    }
+
+    /// The same, and says why there is no approval. For `Applications` the
+    /// subject is a path, with `/` at the end for everything in that folder.
+    /// Such an approval holds until it is dropped, however long the work takes.
+    pub fn ask(self, subject: &str) -> Result<Approval, Refused> {
+        let mut name = [0u8; SUBJECT];
         let bytes = subject.as_bytes();
-        name.get_mut(..bytes.len()).ok_or("The name is too long.")?.copy_from_slice(bytes);
-        if self.allowed() {
+        // The other actions still use the original 64-byte subject on the wire.
+        let limit = if self == Self::Applications { SUBJECT - 1 } else { 64 };
+        if bytes.len() > limit || bytes.contains(&0) {
+            return Err(Refused::Failed);
+        }
+        name[..bytes.len()].copy_from_slice(bytes);
+        // A named approval must also match the place. Only the kernel can
+        // compare it with a previous answer held by this thread.
+        if self != Self::Applications && self.allowed() {
             return Ok(Approval(None, core::marker::PhantomData));
         }
-        let guard = Approval(Some(self), core::marker::PhantomData);
         let mut state = call(1, self as u32, name.as_ptr() as u64);
+        // Only a new question belongs to this guard. A nested call must
+        // neither release a prior grant nor acquire it for another place.
+        match state {
+            ALLOWED => return Ok(Approval(None, core::marker::PhantomData)),
+            BUSY => return Err(Refused::Busy),
+            WAIT => {}
+            _ => return Err(Refused::Denied),
+        }
+        let guard = Approval(Some(self), core::marker::PhantomData);
         let start = crate::sys::uptime_ms();
         while state == WAIT && crate::sys::uptime_ms().wrapping_sub(start) < 91_000 {
             crate::process::sleep(100);
@@ -70,8 +100,9 @@ impl Action {
         }
         match state {
             ALLOWED => Ok(guard),
-            BUSY => Err("Authorization service is busy."),
-            _ => Err(NOT_APPROVED),
+            BUSY => Err(Refused::Busy),
+            EXPIRED | WAIT => Err(Refused::Expired),
+            _ => Err(Refused::Denied),
         }
     }
 }
@@ -246,6 +277,8 @@ impl Prompt {
 pub enum Refused {
     /// Nobody agreed, or this program may not ask.
     Denied,
+    /// Nobody answered in time.
+    Expired,
     /// Too many other questions are open.
     Busy,
     /// After wrong passwords, try again later.

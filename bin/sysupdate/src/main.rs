@@ -5,7 +5,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
-use libdevices::{display, drivers, model, windows};
+use libdevices::{display, drivers, model, sight, windows, wireless};
 use libtls::crypto;
 mod release;
 mod retired;
@@ -18,6 +18,8 @@ mod driver_folder;
 mod driver_index;
 mod driver_update;
 mod package_file;
+mod tried;
+mod wifi_trial;
 mod windows_update;
 mod transaction;
 use libupdate::manifest::{self, version};
@@ -130,10 +132,13 @@ fn run() -> Result<()> {
     if action == "windows-list" {
         return windows_update::list(args.next() == Some("new"));
     }
+    if action == "wifi-trial" {
+        return wifi_trial::run(args.next() == Some("resume"));
+    }
     if matches!(action, "windows-driver" | "windows-install") {
         let address = args.next().filter(|s| s.len() == 7).ok_or("manifest")?;
         return match action {
-            "windows-install" => windows_update::install(address),
+            "windows-install" => windows_update::install(address, true),
             _ => windows_update::run(address),
         };
     }
@@ -151,7 +156,7 @@ fn run() -> Result<()> {
         }
         while let Some(address) = args.next_if(|s| s.as_bytes().get(2) == Some(&b':')) {
             println!("DRIVER NEXT");
-            if let Err(code) = windows_update::install(address) {
+            if let Err(code) = windows_update::install(address, false) {
                 println!("UPDATE ERROR {}", code);
             }
         }

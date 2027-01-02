@@ -33,21 +33,27 @@ impl<'a> Data<'a> {
     }
 }
 
+pub(crate) fn ar_header(header: &[u8]) -> Option<(&str, usize)> {
+    let header = header.get(..60)?;
+    if &header[58..] != b"`\n" {
+        return None;
+    }
+    let name = core::str::from_utf8(&header[..16])
+        .ok()?
+        .trim()
+        .trim_end_matches('/');
+    let size = core::str::from_utf8(&header[48..58])
+        .ok()?
+        .trim()
+        .parse::<usize>()
+        .ok()?;
+    Some((name, size))
+}
+
 pub(crate) fn ar_entry<'a>(data: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     let mut rest = data.strip_prefix(b"!<arch>\n")?;
     while let Some(header) = rest.get(..60) {
-        if &header[58..] != b"`\n" {
-            return None;
-        }
-        let name = core::str::from_utf8(&header[..16])
-            .ok()?
-            .trim()
-            .trim_end_matches('/');
-        let size = core::str::from_utf8(&header[48..58])
-            .ok()?
-            .trim()
-            .parse::<usize>()
-            .ok()?;
+        let (name, size) = ar_header(header)?;
         rest = &rest[60..];
         if name == wanted {
             return rest.get(..size);

@@ -25,9 +25,7 @@ _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG AB
 typedef struct {
     u32 tid, category, seen, hook, sender;
     u32 internal_paint;
-#ifdef _M_X64
     u32 released; // see released_modifiers
-#endif
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
@@ -46,10 +44,8 @@ enum { BUTTONS_KNOWN = 0x10000 };
 static u32 queue_buttons[THREADS], menu_key[THREADS];
 static uintptr_t menu_target[THREADS];
 static int queue_button(int vk);
-#ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
 static unsigned char queue_flips[THREADS][3]; // Caps, Num and Scroll Lock, see SetKeyboardState
-#endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
 static unsigned char attached[THREADS][THREADS];
@@ -181,10 +177,8 @@ static int ensure_queue(void) {
         last_message_time[free_slot] = last_device[free_slot] = 0;
         last_position[free_slot] = native_position[free_slot] = 0;
         queue_buttons[free_slot] = menu_key[free_slot] = 0;
-#ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
         __builtin_memset(queue_flips[free_slot], 0, sizeof queue_flips[free_slot]);
-#endif
     }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
@@ -946,15 +940,12 @@ int WIN(EnumWindows, 8) EnumWindows(EnumChildProc callback, intptr_t data) {
 int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback, intptr_t data) {
     return enumerate_windows(0, tid ? tid : me(), callback, data);
 }
-// Keys follow the native keyboard, not each queued message. Mouse buttons do.
 short __stdcall GetAsyncKeyState(int);
-short WIN(GetKeyState, 4) GetKeyState(int vk) {
-    int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
-    if (down < 0) down = GetAsyncKeyState(vk) < 0;
-    // The async low bit records a recent press, not the native lock state.
-    int toggle = vk == 0x14 || vk == 0x90 || vk == 0x91 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
-    return (short)((down ? -128 : 0) | toggle); // Qt also reads bit 7.
+static short WxeGetKeyState(int vk) {
+    if (vk > 0 && vk != 3 && vk < 7) return GetAsyncKeyState(vk);
+    return (short)wxe_call(0x13b, vk, 0, 0, 0);
 }
+#include "queue_keyboard.h"
 #include "window_state32.h"
 #include "window_enable32.h"
 int __stdcall GetClientRect(u32, void *);
@@ -1155,8 +1146,6 @@ static unsigned queue_slot(u32 tid) {
 }
 
 static int shared_input(u32 a, u32 b);
-#ifdef _M_X64
-DISPATCH_IMPORT short WxeGetKeyState(int);
 // Another window, as a file dialog, may have seen the end of a key. Modifiers
 // that neither the event nor the keyboard still names, as bits of 0x10 + n.
 static u32 released_modifiers(void) {
@@ -1175,7 +1164,6 @@ static void release_keys(u32 tid, u32 up, int others) {
         }
     }
 }
-#endif
 int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     if (!a || !b || a == b) return fail(87);
     enter();
@@ -1184,12 +1172,10 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
         leave();
         return fail(87);
     }
-#ifdef _M_X64
     // Reset both input groups before the link is changed.
     for (unsigned i = 0; i < THREADS; ++i)
         if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
             __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, sizeof queue_flips[i]);
-#endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
     return 1;
@@ -1552,7 +1538,7 @@ static int poll_native(uintptr_t painting, int mail) {
     int relative = 0, motion[2] = {0, 0};
     uint64_t held = 0; // What the clip took from the position of a mouse event
 #ifdef _M_IX86
-    int status = wxe_call(0x14c, U(event), mail, 0, 0);
+    int status = wxe_call(0x14c, U(event), mail, 1, 0); // Keep damage until BeginPaint.
     if (status == POLL_MAIL) peer_look(), status = 0;
     if (status == 1 && event[1] == 0x111 && event[3]) {
         // The desktop reports a control through its top-level window. The
@@ -1752,12 +1738,10 @@ static int poll_native(uintptr_t painting, int mail) {
             point[1] = (int16_t)(native_position[slot] >> 16);
         }
     }
-#ifdef _M_X64
     // SendInput and posted keys do not come this way.
     const int pressed = msg == 0x100 || msg == 0x104, active = msg == 6 && (u16)event[2];
     const u32 up = pressed || active ? released_modifiers() : 0;
     if (active) release_keys(me(), up, 1);
-#endif
     u32 start = count;
     if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
     else if (msg == 6 && app_entered(slot, me())) tell_activation(1, 0); // the thread before is not known
@@ -1777,9 +1761,7 @@ static int poll_native(uintptr_t painting, int mail) {
     const u32 ticks = GetTickCount();
     if (!raw_only(msg))
         queue[count++] = (Message){.tid = me(), .category = category,
-#ifdef _M_X64
                                    .released = pressed ? up : 0,
-#endif
                                    .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3], .ticks = ticks}};
 #ifdef _M_X64
     if (category < 8) last_input_ticks = ticks;
@@ -2007,8 +1989,7 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
         return queue_operation((WinMessage){.h = h, .w = erase, .l = U(rect)}, 0, serial, 1, SEND_INVALIDATE);
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
         return fail(1400);
-    // The WXE canvas currently repaints the whole surface. Avoid waking
-    // the UI for empty rectangles or updates outside the client area.
+    // Skip empty rectangles and updates outside the client area.
     if (rect) {
         int bounds[4];
         if (!wxe_call(0x11d, h, U(bounds), 0, 0))
@@ -2018,7 +1999,7 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
             return 1;
     }
     if (erase) wxe_owe_erase(h, rect);
-    return native_paint(h, 0) || wxe_call(0x13a, h, U(rect), erase, 0);
+    return wxe_call(0x13a, h, U(rect), erase, 0);
 }
 
 // Only top-level windows answer the query for a surface. A child draws on the
@@ -2068,6 +2049,7 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     WindowProc proc = valid && surface->info.proc ? PTR(surface->info.proc) : PTR(fallback);
     leave();
     if (!valid || !proc) return fail(1400);
+    wxe_call(0x16e, h, 0, 0, 0); // Deliver the notification, retain the region.
     proc(h, 15, 0, 0);
     wxe_draw_controls(h, 0);
     return 1;
@@ -2256,13 +2238,10 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                 continue;
         }
         *out = m->data;
-#ifdef _M_X64
         int consume_paint = (flags & 1) && m->category == 32 && m->data.msg == 15;
-#endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
             menu_key_removed(tid, out->msg);
-#ifdef _M_X64
             // Only native input changes the synchronous keyboard state.
             // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.
             if (m->category == 1 && out->w < 256 &&
@@ -2280,7 +2259,6 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                         }
                     }
             }
-#endif
             if (m->category == 2 || m->category == 4) {
                 for (unsigned j = 0; j < THREADS; ++j)
                     if (threads[j] && shared_input(tid, threads[j]))
@@ -2301,10 +2279,13 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             remove_event(i - 1);
         }
         leave();
+        if (consume_paint) {
 #ifdef _M_X64
-        if (consume_paint)
             WxeUpdateRegion(out->h, NULL, 0);
+#else
+            wxe_call(0x16e, out->h, 0, 0, 0);
 #endif
+        }
         return 1;
     }
     leave();
@@ -2558,12 +2539,15 @@ int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return own_window(h) ? (ShowW
 #ifdef _M_IX86
 #include "open_file32.h"
 int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
-    (void)erase; // The background is cleared with the next paint anyway.
-    enum { PARTS = 128 }; // Below one stack page. More parts mean the whole client area.
-    int parts[PARTS][4], box[4] = {0};
-    int count = (int)wxe_call(0x16e, h, U(parts), PARTS, 0) - 1;
+    (void)erase;
+    int parts[UPDATE_PARTS][4];
+    return wxe_update_parts(h, rect, parts) > 0;
+}
+int wxe_update_parts(u32 h, int *rect, void *storage) {
+    int (*parts)[4] = storage, box[4] = {0};
+    int count = (int)wxe_call(0x16e, h, U(parts), UPDATE_PARTS, 0) - 1;
     if (count < 0) return 0;
-    if (count > PARTS) {
+    if (count > UPDATE_PARTS) {
         if (!GetClientRect(h, box)) return 0;
     } else if (count) {
         __builtin_memcpy(box, parts[0], sizeof box);
@@ -2572,7 +2556,7 @@ int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
                 if (k < 2 ? parts[i][k] < box[k] : parts[i][k] > box[k]) box[k] = parts[i][k];
     }
     if (rect) __builtin_memcpy(rect, box, sizeof box);
-    return count > 0;
+    return count;
 }
 #endif
 

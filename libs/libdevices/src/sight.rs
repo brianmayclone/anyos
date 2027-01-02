@@ -72,6 +72,30 @@ pub fn wait_for_somebody() {
     }
 }
 
+/// For whoever has just switched a driver on, once `display::activate` has failed and the
+/// record says so. If the screen may be dark now, only a restart brings the standard display.
+/// The restart closes all programs first, and with the one that was clicked its children
+/// end. So a program of its own does it.
+pub fn after_failure() {
+    if !lost() {
+        return;
+    }
+    let tid = process::spawn("/System/bin/driverctl", "driverctl graphics-lost");
+    if tid == 0 || tid == u32::MAX || !process::detach(tid) {
+        restart_if_lost();
+    }
+}
+/// A package loads for minutes, so whoever clicked may be away with work left open.
+pub fn restart_if_lost() {
+    if lost() {
+        wait_for_somebody();
+        // Another driver can have started meanwhile.
+        if lost() {
+            restart();
+        }
+    }
+}
+
 /// Restart with the standard display, after the record says that the driver is given up.
 pub fn restart() -> ! {
     println!("graphics: no picture was confirmed, the computer restarts with the standard display");

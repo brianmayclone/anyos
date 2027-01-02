@@ -2,7 +2,7 @@
 //! package is announced once per device, not on every start.
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, i18n::either as t, sys};
-use libdevices::{about, cards};
+use libdevices::{about, cards, wireless};
 
 /// Announced devices and packages, one per line
 const KNOWN: &str = "/System/Drivers/nt.known";
@@ -36,13 +36,22 @@ fn switched_off(driver: &str) -> (&'static str, String) {
     let text = t("More in Settings > Display", "Mehr unter Einstellungen > Anzeige");
     (t("Graphics driver switched off", "Grafiktreiber abgeschaltet"), format!("{driver}\n{text}").trim().into())
 }
+/// A new Wi-Fi driver made no connection.
+fn former_wifi(restart: bool) -> (&'static str, String) {
+    let text = if restart {
+        t("The new one did not connect. Restart anyOS.", "Der neue verband sich nicht. anyOS bitte neu starten.")
+    } else {
+        t("The new one did not connect.", "Der neue konnte sich nicht verbinden.")
+    };
+    (t("Previous Wi-Fi driver restored", "Voriger WLAN-Treiber ist zurück"), text.into())
+}
 /// Picture of the device that a message is about
 pub fn picture(title: &str) -> &'static str {
     if title == gave_up().0 || title == switched_off("").0 { "graphics" } else { "other" }
 }
 /// After a restart it takes a while until somebody looks at the screen again.
 pub fn duration(title: &str) -> u32 {
-    if title == switched_off("").0 { 20_000 } else { 5000 }
+    if title == switched_off("").0 { 20_000 } else if title == former_wifi(false).0 { 10_000 } else { 5000 }
 }
 /// Maker and version of the driver of a card
 fn driver(at: [u8; 3]) -> String {
@@ -126,9 +135,10 @@ impl Watch {
                 return all;
             }
         }
+        let wifi = wireless::news().map(former_wifi);
         let revision = sys::windows_driver_revision();
         if revision == self.revision {
-            return Vec::new();
+            return wifi.into_iter().collect();
         }
         self.revision = revision;
         // System Update shows its own installations and notes them here.
@@ -144,11 +154,12 @@ impl Watch {
                 Some(Entry { key, name: if name.is_empty() { id } else { name }, status })
             })
             .collect();
-        let messages: Vec<_> =
+        let mut messages: Vec<_> =
             core::iter::from_fn(|| self.monitor.next(&entries)).collect();
         if !messages.is_empty() {
             let _ = fs::write_bytes(KNOWN, self.monitor.text().as_bytes());
         }
+        messages.extend(wifi);
         messages
     }
 }

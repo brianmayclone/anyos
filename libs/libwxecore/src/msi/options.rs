@@ -120,17 +120,15 @@ impl Options {
                     break;
                 }
                 if key.len() == 128
-                    || !(c.is_ascii_uppercase()
+                    || !(c.is_ascii_alphabetic()
                         || c == '_'
                         || (!key.is_empty() && (c.is_ascii_digit() || c == '.')))
                 {
-                    return Err(if c.is_ascii_lowercase() {
-                        "lowercase-key"
-                    } else {
-                        "invalid-key"
-                    });
+                    return Err("invalid-key");
                 }
-                key.push(c);
+                // Windows Installer reads all names on the line as uppercase:
+                // MyProperty sets MYPROPERTY. The value keeps its case.
+                key.push(c.to_ascii_uppercase());
                 chars.next();
             }
             while matches!(chars.peek(), Some(' ' | '\t')) {
@@ -298,6 +296,18 @@ mod tests {
     }
 
     #[test]
+    fn names_are_read_as_uppercase() {
+        let o = Options::parse(r#"SILENT=1 silent="true" NoReboot=Yes AddLocal=Main"#).unwrap();
+        assert_eq!(o.get("SILENT"), Some("true"));
+        assert_eq!(o.get("NOREBOOT"), Some("Yes"));
+        assert_eq!((o.get("silent"), o.get("NoReboot")), (None, None));
+        assert_eq!(o.validate_install(false), Ok(()));
+        // The rules for known names hold in every spelling.
+        let o = Options::parse("Transforms=file").unwrap();
+        assert_eq!(o.invalid_key(false), Some("TRANSFORMS"));
+    }
+
+    #[test]
     fn feature_advertisement_and_validation_categories() {
         let options = Options::parse("ADDLOCAL=Main ADVERTISE=Tools,Extras").unwrap();
         assert_eq!(options.validate_install(false), Ok(()));
@@ -337,7 +347,7 @@ mod tests {
             assert_eq!(options.invalid_key(false), Some(reason));
             assert_eq!(options.validate_install(false), Err(1639));
         }
-        for line in ["=a", "1FOO=x", "NotPublic=yes", "A=\"unclosed", "B=1\nX"] {
+        for line in ["=a", "1FOO=x", "A-B=x", "A=\"unclosed", "B=1\nX"] {
             assert!(Options::parse(line).is_err());
         }
     }

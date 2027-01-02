@@ -43,6 +43,36 @@ fn apps_of_the_user_name_their_folder() {
 }
 
 #[test]
+fn own_desktop_names_the_launch_folder_for_bundle_and_executable() {
+    for path in ["/Users/anna/Desktop/Paint.app", "/Users/anna/Desktop/Paint.app/Paint"] {
+        assert_eq!(origin(path, HOME).as_deref(), Some("Started from /Users/anna/Desktop"));
+    }
+}
+
+#[test]
+fn app_suffix_inside_a_directory_name_keeps_the_launch_folder_and_icon() {
+    let bundle = "/Users/anna/Desktop/Old.apps/Paint.app";
+    for path in [bundle, "/Users/anna/Desktop/Old.apps/Paint.app/Paint"] {
+        assert_eq!(render::foreign_folder(path), Some("/Users/anna/Desktop/Old.apps"));
+        assert_eq!(render::icon_path(path), format!("{bundle}/Icon.ico"));
+    }
+}
+
+#[test]
+fn desktop_note_requires_an_exact_match_with_the_current_home() {
+    for (folder, home) in [
+        ("/Users/annabel/Desktop", HOME),
+        ("/Users/anna/Desktop2", HOME),
+        ("/Users/anna/Desktop/Old", HOME),
+        ("/Users/anna/Desktop", None),
+        ("/Users/anna/Desktop", Some("")),
+    ] {
+        let bundle = format!("{folder}/Paint.app");
+        assert_eq!(origin(&bundle, home).unwrap(), format!("Not installed, started from {folder}"));
+    }
+}
+
+#[test]
 fn everything_else_is_named() {
     for (bundle, folder) in [
         ("/Users/anna/Downloads/Paint.app/Paint", "/Users/anna/Downloads"),

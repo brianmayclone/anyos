@@ -7,8 +7,8 @@ typedef struct {
     short dx, dy;
 } GlyphMetrics;
 
-u32 WIN(GetGlyphOutlineW, 28) GetGlyphOutlineW(u32 dc, u32 ch, u32 flags, GlyphMetrics *metrics_out, u32 capacity,
-                                              u8 *data, const int *matrix) {
+static u32 glyph_outline(u32 dc, u32 ch, u32 flags, GlyphMetrics *metrics_out, u32 capacity,
+                         u8 *data, const int *matrix, int *empty) {
     u32 format = flags & ~0x180u; // GGO_GLYPH_INDEX, GGO_UNHINTED
     TextMetrics tm;
     if (!metrics_out || ch > 0xffff || (format > 1 && (format < 4 || format > 6)) ||
@@ -37,7 +37,7 @@ u32 WIN(GetGlyphOutlineW, 28) GetGlyphOutlineW(u32 dc, u32 ch, u32 flags, GlyphM
         r.mask = (uintptr_t)(mask + top * side);
         if (!request_text(surface, &text, 1, &r)) goto done;
     }
-    int left = (side - (int)r.measured) / 2, base = r.extent * 4 / 5;
+    int left = (side - (int)r.measured) / 2, base = (r.flags & TEXT_FIXED) ? r.extent * 4 / 5 : tm.ascent;
     int x0 = side, y0 = side, x1 = 0, y1 = 0;
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x) {
@@ -48,6 +48,7 @@ u32 WIN(GetGlyphOutlineW, 28) GetGlyphOutlineW(u32 dc, u32 ch, u32 flags, GlyphM
             y1 = max_i(y1, y + 1);
         }
     int blank = !x1;
+    if (empty) *empty = blank;
     // An empty glyph still has a one pixel black box.
     if (blank) x0 = left, y0 = base, x1 = x0 + 1, y1 = y0 + 1;
     *metrics_out = (GlyphMetrics){x1 - x0, y1 - y0, x0 - left, base - y0, (short)advance[0], 0};
@@ -76,6 +77,10 @@ done:
     free(mask);
     return result;
 }
+u32 WIN(GetGlyphOutlineW, 28) GetGlyphOutlineW(u32 dc, u32 ch, u32 flags, GlyphMetrics *metrics_out, u32 capacity,
+                                              u8 *data, const int *matrix) {
+    return glyph_outline(dc, ch, flags, metrics_out, capacity, data, matrix, NULL);
+}
 u32 WIN(GetGlyphOutlineA, 28) GetGlyphOutlineA(u32 dc, u32 ch, u32 flags, GlyphMetrics *out, u32 capacity, u8 *data,
                                               const int *matrix) {
     if (!(flags & 0x80) && ch > 127) {
@@ -87,6 +92,61 @@ u32 WIN(GetGlyphOutlineA, 28) GetGlyphOutlineA(u32 dc, u32 ch, u32 flags, GlyphM
         ch = MultiByteToWideChar(0, 0, bytes, n, wide, 2) == 1 ? wide[0] : '?';
     }
     return GetGlyphOutlineW(dc, ch, flags, out, capacity, data, matrix);
+}
+
+// The same mask supplies both the integer and floating-point bearings.
+// Its origin is relative to the pen, so the right bearing can be negative.
+typedef struct { int left; u32 ink; int right; } CharABC;
+typedef struct { float left, ink, right; } CharABCFloat;
+
+static int character_bounds(u32 dc, u32 first, u32 last, int ansi, CharABC *abc, CharABCFloat *floats) {
+    if ((!abc && !floats) || first > last || last > (ansi ? 255u : 65535u)) {
+        SetLastError(87);
+        return 0;
+    }
+    for (u32 c = first; c <= last; ++c) {
+        GlyphMetrics m;
+        u16 ch = (u16)c;
+        if (ansi && c > 127) {
+            char byte = (char)c;
+            if (MultiByteToWideChar(0, 0, &byte, 1, &ch, 1) != 1) ch = '?';
+        }
+        int empty;
+        if (glyph_outline(dc, ch, 0, &m, 0, NULL, NULL, &empty) == UINT32_MAX) return 0;
+        // The placeholder box returned for a blank outline contains no ink.
+        if (empty) m.width = 0;
+        int right = m.dx - m.x - (int)m.width;
+        if (abc) abc[c - first] = (CharABC){m.x, m.width, right};
+        else floats[c - first] = (CharABCFloat){(float)m.x, (float)m.width, (float)right};
+    }
+    return 1;
+}
+
+int WIN(GetCharABCWidthsW, 16) GetCharABCWidthsW(u32 dc, u32 first, u32 last, CharABC *out) {
+    return character_bounds(dc, first, last, 0, out, NULL);
+}
+int WIN(GetCharABCWidthsA, 16) GetCharABCWidthsA(u32 dc, u32 first, u32 last, CharABC *out) {
+    return character_bounds(dc, first, last, 1, out, NULL);
+}
+int WIN(GetCharABCWidthsFloatW, 16) GetCharABCWidthsFloatW(u32 dc, u32 first, u32 last, CharABCFloat *out) {
+    return character_bounds(dc, first, last, 0, NULL, out);
+}
+int WIN(GetCharABCWidthsFloatA, 16) GetCharABCWidthsFloatA(u32 dc, u32 first, u32 last, CharABCFloat *out) {
+    return character_bounds(dc, first, last, 1, NULL, out);
+}
+
+int WIN(GetCharWidthI, 20) GetCharWidthI(u32 dc, u32 first, u32 count, const u16 *glyphs, int *out) {
+    if (!out || count > 65536 || (!glyphs && first > 65536 - count)) {
+        SetLastError(87);
+        return 0;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        u16 ch = glyphs ? glyphs[i] : (u16)(first + i);
+        int size[2];
+        if (!GetTextExtentPoint32W(dc, &ch, 1, size)) return 0;
+        out[i] = size[0];
+    }
+    return 1;
 }
 
 // Blocks the system font draws: Latin, punctuation and currency signs.
@@ -294,8 +354,9 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     int w, h;
     u32 *pixels = d && device_point(d, &x, &y) ? wxe_dc_pixels(dc, &w, &h) : NULL;
     if (!pixels) return UINT32_MAX;
-    Rect box = dc_bounds(d, w, h);
-    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
+    if (!clip_contains(dc_bounds(d, w, h), &d->hole, x, y)) return UINT32_MAX;
+    if (d->painting && d->paint_count &&
+        !point_in_parts(paint_parts[d - contexts], d->paint_count, x, y)) return UINT32_MAX;
     pixels[y * w + x] = opaque_color(d, color);
     wxe_dc_dirty(dc);
     return color & 0xffffff;

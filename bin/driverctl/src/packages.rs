@@ -97,6 +97,9 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     }
     let live = display::activate(d.at, &d.board);
     println!("{}", display::outcome(live));
+    if live == display::Live::Failed {
+        sight::after_failure();
+    }
     live != display::Live::Failed
 }
 
@@ -121,8 +124,8 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
     if answer == Answer::Yes {
         let live = display::activate(d.at, &d.board);
         println!("{}", display::outcome(live));
-        if live == display::Live::Failed && sight::lost() {
-            sight::restart();
+        if live == display::Live::Failed {
+            sight::after_failure();
         }
         if live == display::Live::Restart {
             process::exit(3);
@@ -235,13 +238,17 @@ pub fn watch(place: &str) -> bool {
         return false;
     }
     let Some(d) = device(place) else { return false };
-    if display::watch(d.at, &d.board) && sight::lost() {
-        sight::wait_for_somebody();
-        // Somebody can have started another driver meanwhile.
-        if sight::lost() {
-            sight::restart();
-        }
+    if display::watch(d.at, &d.board) {
+        sight::restart_if_lost();
     }
+    true
+}
+/// `sight::after_failure` starts this.
+pub fn lost() -> bool {
+    if process::getuid() != 0 {
+        return false;
+    }
+    sight::restart_if_lost();
     true
 }
 

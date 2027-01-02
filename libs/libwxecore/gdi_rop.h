@@ -21,12 +21,30 @@ static int raster_axis(int *at, int *extent, float world, int window, int viewpo
   *extent = n;
   return back ? 2 : 1;
 }
-static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op) {
-  if (!(op & 0xffff)) return 0; // every documented code has a nonzero low word
-  unsigned table = (op >> 16) & 255;
-  int needs_source = ((table >> 2) & 0x33) != (table & 0x33), needs_brush = (table >> 4) != (table & 15);
-  Context *d = context(id), *s = needs_source ? context(src) : NULL;
-  RECORD(d, wxe_meta_blit(m, id, 0, (const int[]){dx, dy, dw, dh}, needs_source ? src : 0, (const int[]){sx, sy, sw, sh}, op));
+// A raster operation must visit overlapping damage only once. Union the
+// horizontal spans in one bounded row, reused until the next vertical edge.
+static int paint_row(const Surface *slot, Rect clip, int y, uint64_t *bits) {
+  int next = clip.bottom;
+  __builtin_memset(bits, 0, ((clip.right + 63) / 64) * sizeof(*bits));
+  for (unsigned i = 0; i < slot->paint_count; ++i) {
+    Rect r = restrict_bounds(clip, slot->paint_parts[i]);
+    if (r.left >= r.right || r.bottom <= y) continue;
+    if (r.top > y) {
+      next = min_i(next, r.top);
+      continue;
+    }
+    next = min_i(next, r.bottom);
+    for (int x = r.left; x < r.right; ) {
+      int end = min_i(r.right, (x | 63) + 1);
+      bits[x / 64] |= (~(uint64_t)0 << (x & 63)) & (~(uint64_t)0 >> (63 - ((end - 1) & 63)));
+      x = end;
+    }
+  }
+  return next;
+}
+static int raster_pixels(Handle id, Context *d, Context *s, Surface *slot,
+                         int dx, int dy, int dw, int dh, int sx, int sy, int sw, int sh,
+                         unsigned table, int needs_source, int needs_brush) {
   Image *target = image(d), *source = s ? image(s) : NULL, temp = {0}, pattern = {0};
   Object *brush = d ? d->selected[BRUSH] : NULL;
   if ((needs_source && !source) || !limited(dx) || !limited(dy)) return 0;
@@ -66,7 +84,12 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   }
   Color solid = needs_brush && !tiled ? dc_color(d, brush) : 0;
   int src_mono = s && s->selected[BITMAP]->monochrome, dst_mono = d->selected[BITMAP]->monochrome;
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && d->painting && slot->paint_count;
+  int next = clip.top;
   for (int y = clip.top; y < clip.bottom; ++y) {
+    if (partial && y == next) next = paint_row(slot, clip, y, coverage);
+    int cut = copy_cut_row(d, y);
     int v = 0;
     if (needs_source) {
       v = (int)((int64_t)(y - dy) * sh / dh);
@@ -75,6 +98,8 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
     }
     Color *to = row(target, y), *from = needs_source ? row(source, v) : NULL, *paint = tiled ? row(&pattern, y) : NULL;
     for (int x = clip.left; x < clip.right; ++x) {
+      if (cut && d->hole.cut.left <= x && x < d->hole.cut.right) continue;
+      if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
       Color sample = 0;
       if (needs_source) {
         int u = (int)((int64_t)(x - dx) * sw / dw);
@@ -93,6 +118,18 @@ static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   release(&pattern);
   changed(d);
   return 1;
+}
+static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op) {
+  if (!(op & 0xffff)) return 0; // every documented code has a nonzero low word
+  unsigned table = (op >> 16) & 255;
+  int needs_source = ((table >> 2) & 0x33) != (table & 0x33), needs_brush = (table >> 4) != (table & 15);
+  Context *d = context(id), *s = needs_source ? context(src) : NULL;
+  RECORD(d, wxe_meta_blit(m, id, 0, (const int[]){dx, dy, dw, dh}, needs_source ? src : 0, (const int[]){sx, sy, sw, sh}, op));
+  Surface *slot = d && d->window ? lock_surface(id) : NULL;
+  if (d && d->window && !slot) return 0;
+  int ok = raster_pixels(id, d, s, slot, dx, dy, dw, dh, sx, sy, sw, sh, table, needs_source, needs_brush);
+  if (slot) unlock_surface(slot);
+  return ok;
 }
 EXPORT int PatBlt(Handle id, int x, int y, int w, int h, unsigned op) {
   unsigned table = (op >> 16) & 255;

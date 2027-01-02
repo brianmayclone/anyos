@@ -150,20 +150,15 @@ static void thinkpad_start(void)
 
 static uacpi_bool ideapad_read(uacpi_u32 command, uacpi_u32 *value)
 {
-    uacpi_u64 busy, low, high;
-    if (event_call(event_bus.ideapad, "VPCW", 2, 1, command, UACPI_NULL) != UACPI_STATUS_OK ||
-        event_call(event_bus.ideapad, "VPCW", 2, 0, 0, UACPI_NULL) != UACPI_STATUS_OK)
-        return UACPI_FALSE;
+    uacpi_u64 busy, data;
+    if (event_call(event_bus.ideapad, "VPCW", 2, 1, command, UACPI_NULL) != UACPI_STATUS_OK) return UACPI_FALSE;
     for (unsigned i = 0; i < 100; ++i) {
+        uacpi_kernel_sleep(i ? 5 : 1); /* it may not be busy yet right after the command */
         if (event_call(event_bus.ideapad, "VPCR", 1, 1, 0, &busy) != UACPI_STATUS_OK) return UACPI_FALSE;
-        if (!busy) {
-            if (event_call(event_bus.ideapad, "VPCR", 1, 0, 0, &low) != UACPI_STATUS_OK ||
-                event_call(event_bus.ideapad, "VPCR", 1, 2, 0, &high) != UACPI_STATUS_OK)
-                return UACPI_FALSE;
-            *value = (uacpi_u32)(low | high << 8);
-            return UACPI_TRUE;
-        }
-        uacpi_kernel_sleep(5);
+        if (busy) continue;
+        if (event_call(event_bus.ideapad, "VPCR", 1, 0, 0, &data) != UACPI_STATUS_OK) return UACPI_FALSE;
+        *value = (uacpi_u32)data;
+        return UACPI_TRUE;
     }
     return UACPI_FALSE;
 }
@@ -171,13 +166,13 @@ static void ideapad_keys(void)
 {
     uacpi_u32 bits, more = 0;
     if (!ideapad_read(0x10, &bits)) return;
-    ideapad_read(0x1a, &more);
-    bits |= more << 16;
-    static const uacpi_u8 kinds[32] = {
+    if (!ideapad_read(0x1a, &more)) more = 0;
+    bits |= more << 8;
+    static const uacpi_u8 kinds[16] = {
         [5] = EVENT_TOUCHPAD, [6] = EVENT_DISPLAY, [7] = EVENT_CAMERA, [8] = EVENT_MIC_MUTE,
-        [13] = EVENT_WIRELESS, [16] = EVENT_FAVORITE,
+        [13] = EVENT_WIRELESS,
     };
-    for (unsigned i = 0; i < 32; ++i)
+    for (unsigned i = 0; i < 16; ++i)
         if (bits >> i & 1 && kinds[i]) anyos_power_event(kinds[i], i);
 }
 

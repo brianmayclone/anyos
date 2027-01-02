@@ -98,11 +98,6 @@ extern void bind_class_icon(u32 window, u32 icon);
 extern int icon_message(u32 window, u32 message, u32 kind, u32 icon);
 static const u16 name[] = L"WXE32Dialog";
 u32 __stdcall GetWindowLongW(u32, int);
-static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
-    if (!dialog_for(hwnd)) return 0;
-    DialogProc proc = PTR(GetWindowLongW(hwnd, 4));
-    return proc ? proc(hwnd, message, w, l) : 0;
-}
 // A CBT hook or the program may have replaced the procedure of the dialog.
 extern u32 wxe_window_proc(u32 h);
 static int tell(u32 hwnd, u32 message, u32 w, u32 l) {
@@ -383,7 +378,7 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 0;
     }
     if (msg == 0x06) { // An activated window gets the keyboard, unless a control has it
-        if (wxe_focus_activated((u16)w && !(w >> 16))) SetFocus(h);
+        if (wxe_focus_activated((u16)w && !(w >> 16) ? h : 0)) SetFocus(h);
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
@@ -513,8 +508,10 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     return before;
 }
 u32 WIN(GetFocus, 0) GetFocus(void) {
-    const u32 control = wxe_call(0x156, 0, 0, 0, 0);
-    return control ? control : wxe_focus_root();
+    // A newer surface on this thread may be in front of the focused control.
+    const u32 target = wxe_focus_target();
+    const u32 control = wxe_call(0x156, target, 0, 0, 0);
+    return control ? control : target;
 }
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
@@ -535,7 +532,7 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
 // The user chose a control of the desktop. The program may have moved the focus
 // since then, and that counts.
 void wxe_focus_follow(uintptr_t h) {
-    if (h && GetFocus() == h) SetFocus((u32)h);
+    if (h && wxe_call(0x156, h, 0, 0, 0) == h) SetFocus((u32)h);
 }
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {
     return wxe_call(0x171, U(count), U(entries), 0, 0);
@@ -753,18 +750,40 @@ int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
     if (msg == 0xc4 && wxe_edit_line_message(hwnd, msg, w, l, 0, &result)) return (int)result;
     return wxe_control_w(hwnd, msg, w, l);
 }
+// A hosted page may paint only on its own surface, never on its parent.
+int __stdcall FillRect(u32, const int *, u32);
+u32 __stdcall SetWindowLongW(u32, int, u32);
+static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
+    Session *s = dialog_for(hwnd);
+    if (!s) return 0;
+    DialogProc proc = PTR(GetWindowLongW(hwnd, 4));
+    // CallWindowProc can reach this procedure without going through wxe_local_send.
+    if (message == 0x14) SetWindowLongW(hwnd, 0, 0);
+    int answer = proc ? proc(hwnd, message, w, l) : 0;
+    if (message != 0x14 && message != 0x0f) return answer;
+    if (dialog_for(hwnd) != s || s->done) return 0;
+    if (answer) return message == 0x14 ? (int)GetWindowLongW(hwnd, 0) : answer;
+    if (s->parent && wxe_call(0x118, hwnd, 0, 0, 0) != hwnd) return 0;
+    if (message == 0x0f) return DefWindowProcW(hwnd, message, w, l);
+    if (!w) return 0;
+    u32 brush = SendMessageW(hwnd, 0x136, w, hwnd); // WM_CTLCOLORDLG
+    int rect[4];
+    return brush && dialog_for(hwnd) == s && !s->done && WxeClientRect(hwnd, rect) &&
+           FillRect(w, rect, brush);
+}
+
 // A dialog procedure answers with TRUE and leaves the result in DWL_MSGRESULT,
 // except for these messages. The default handling follows FALSE.
 static int dialog_answers(u32 msg) {
     return msg == 0x2e || msg == 0x2f || msg == 0x37 || msg == 0x39 || msg == 0x110 || (msg >= 0x132 && msg <= 0x138);
 }
-u32 __stdcall SetWindowLongW(u32, int, u32);
 int wxe_local_send(u32 hwnd, u32 msg, u32 w, u32 l, int wide) {
     if (msg == 0x7f || msg == 0x80) {
         const Session *s = dialog_for(hwnd);
         if (s && !s->parent) return icon_message(hwnd, msg, w, l);
     }
     DialogProc proc = window_proc(hwnd);
+    if (proc == forward && msg == 0x14) return forward(hwnd, msg, w, l);
     if (proc == forward && msg < 0x400) {
         SetWindowLongW(hwnd, 0, 0);
         int answer = forward(hwnd, msg, w, l);

@@ -269,7 +269,7 @@ impl<const ROWS: usize> Wireless<ROWS> {
             return false;
         };
         self.last_attempt = Some(now);
-        if !radio::wifi_join(ap, p.key.value()) {
+        if !radio::wifi_join_saved(ap, p.key.value()) {
             return false;
         }
         self.status = radio::wifi_status();

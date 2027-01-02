@@ -5,7 +5,7 @@
 //! that failed and what the user has answered. An administrator can also ask for one test at the next start.
 use super::{
     cards, sight, t,
-    windows::{administrator, changed, choice, exists, failed, folder, load, locate, Result},
+    windows::{administrator, changed, choice, exists, failed, file_name, folder, load, locate, Result},
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, println, process, sys};
@@ -28,25 +28,48 @@ const SPARE: u64 = 1 << 30;
 /// checksum of the driver.
 const REQUEST: &str = "/System/Drivers/nt.display";
 
-/// A file of the package. Vendors store some as `name.dl_`, a cabinet with one
-/// file or a file packed alone.
+/// This card works, without 3D, and the driver of its maker would change that.
+/// It moves the screen to another driver, so it only comes if somebody asks for
+/// it. Intel cards follow once their picture and the way back are proven.
+pub fn on_request(card: &sys::DriverTarget) -> bool {
+    card.basic_picture && matches!(card.id[0], 0x10de | 0x1002)
+}
+/// The same for the card at a place, if no package for it is there yet
+pub fn plain(at: [u8; 3]) -> bool {
+    sys::driver_targets().iter().any(|t| t.place == at && on_request(t) && !exists(&folder(t.id)))
+}
+
+/// Where a file of the package is. Vendors store some as `name.dl_`, a cabinet
+/// with one file or a file packed alone.
+pub(crate) fn source<'a>(files: &'a [String], name: &str) -> Option<&'a String> {
+    locate(files, name).or_else(|| locate(files, &format!("{}_", name.get(..name.len().checked_sub(1)?)?)))
+}
+/// A file of the package as it is stored
 pub(crate) fn contents(files: &[String], name: &str) -> Option<Vec<u8>> {
-    if let Some(path) = locate(files, name) {
-        return load(path, FILE_LIMIT);
+    let path = source(files, name)?;
+    let data = load(path, FILE_LIMIT)?;
+    if file_name(path).eq_ignore_ascii_case(name) {
+        return Some(data);
     }
-    let short = format!("{}_", name.get(..name.len().checked_sub(1)?)?);
-    let packed = load(locate(files, &short)?, FILE_LIMIT)?;
-    if packed.starts_with(b"SZDD") {
-        return libcab::szdd::open(&packed, FILE_LIMIT as usize);
+    if data.starts_with(b"SZDD") {
+        return libcab::szdd::open(&data, FILE_LIMIT as usize);
     }
-    let cabinet = libcab::Cabinet::open(&packed)?;
+    let cabinet = libcab::Cabinet::open(&data)?;
     let [file] = &cabinet.files[..] else { return None };
     Some(cabinet.data(file).to_vec())
 }
 
 /// Enough space for the package beside the present one
 pub(crate) fn room(files: &[String], setup: &Setup) -> Result<()> {
-    let size = |name: &String| locate(files, name).map_or(FILE_LIMIT.into(), |p| fs::full_size(p, u32::MAX));
+    let size = |name: &String| {
+        let Some(path) = source(files, name) else { return FILE_LIMIT.into() };
+        let stored = fs::full_size(path, u32::MAX);
+        // A file packed alone tells its size. Packages hold a hundred of them.
+        match file_name(path).eq_ignore_ascii_case(name) {
+            true => stored,
+            false => start(path).and_then(|b| libcab::szdd::size(&b)).map_or(FILE_LIMIT.into(), |n| n as u64),
+        }
+    };
     let sum = setup.needed().map(size).fold(SPARE, u64::saturating_add);
     if fs::statfs("/").is_some_and(|s| s.free_bytes >= sum) {
         return Ok(());
@@ -56,6 +79,19 @@ pub(crate) fn room(files: &[String], setup: &Setup) -> Result<()> {
         t("Not enough free disk space. Needed:", "Zu wenig freier Speicherplatz. Benötigt:"),
         sum >> 20
     ))
+}
+/// The first bytes of a file
+fn start(path: &str) -> Option<[u8; 14]> {
+    let mut bytes = [0; 14];
+    let mut file = fs::File::open(path).ok()?;
+    let mut done = 0;
+    while done < bytes.len() {
+        match fs::Read::read(&mut file, &mut bytes[done..]).ok()? {
+            0 => return None,
+            n => done += n,
+        }
+    }
+    Some(bytes)
 }
 
 /// Installed graphics driver of a device, checked against its signature again

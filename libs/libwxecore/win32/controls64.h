@@ -191,6 +191,7 @@ u32 GetObjectType(uintptr_t);
 int GetObjectW(uintptr_t, int, void *);
 uintptr_t GetStockObject(int);
 u32 GetTextColor(uintptr_t);
+int wxe_dc_text_color_set(uintptr_t);
 u32 GetDCBrushColor(uintptr_t);
 
 static u32 static_argb(u32 rgb) {
@@ -205,10 +206,11 @@ static void static_brush(Window64 *b, uintptr_t parent, u32 serial, uintptr_t ch
     if (dc) {
         uintptr_t brush = call_bound(parent, serial, 0x138, dc, child);
         struct { u32 style, color; uintptr_t hatch; } info;
-        if (brush && GetObjectType(brush) == 2 && GetObjectW(brush, sizeof info, &info) == sizeof info &&
-            info.style == 0) {
-            colors[0] = static_argb(brush == GetStockObject(18) ? GetDCBrushColor(dc) : info.color);
-            colors[1] = static_argb(GetTextColor(dc));
+        if (brush && GetObjectType(brush) == 2 && GetObjectW(brush, sizeof info, &info) == sizeof info) {
+            if (info.style == 0)
+                colors[0] = static_argb(brush == GetStockObject(18) ? GetDCBrushColor(dc) : info.color);
+            if (info.style == 0 || (info.style == 1 && wxe_dc_text_color_set(dc)))
+                colors[1] = static_argb(GetTextColor(dc));
         }
         DeleteDC(dc);
     }
@@ -996,6 +998,8 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
+    // finish_window ends the carrier of a window with a procedure.
+    uintptr_t carrier = b && !b->proc && b->tid == me() ? b->carrier : 0;
     leave();
     if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
     if (h && GetWindowThreadProcessId(h, NULL) == me()) end_inside_control(h);
@@ -1019,6 +1023,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
         release_children(h);
     }
     leave();
+    if (gone && carrier) WxeDestroyWindow(carrier);
     return ok;
 }
 

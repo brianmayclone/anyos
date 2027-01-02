@@ -14,6 +14,7 @@ pub static SUITE: TestSuite = TestSuite {
         #[cfg(target_arch = "x86_64")]
         TestCase { name: "service_for_a_user", run: crate::syscall::windows::service_request::test },
         TestCase { name: "run_as_administrator", run: crate::syscall::handlers::authorization::elevation::test },
+        TestCase { name: "approval_for_one_place", run: approval_for_one_place },
         TestCase { name: "caches_for_an_administrator", run: crate::syscall::handlers::authorization::work::test },
     ],
 };
@@ -28,6 +29,29 @@ fn reserved(ctx: &mut TestContext) {
     let mut name = [0; 32];
     let len = users::get_username(UID, &mut name);
     ctx.expect_true(&name[..len] == NAME.as_bytes(), "lists show its name");
+}
+
+/// What a question about `/Applications` and `/Library` can name, and where the answer holds
+fn approval_for_one_place(ctx: &mut TestContext) {
+    use crate::{fs::vfs::shared_place, syscall::handlers::authorization::covers};
+    for place in ["/Applications/", "/library/", "/Applications/A b.app", "/Library/Fonts", "/Library/Fonts/", "/Applications/Games/"] {
+        ctx.expect_true(shared_place(place), place);
+    }
+    for place in ["", "/", "//", "Applications/", "/Applications", "/Library", "/System/bin/", "/Users/ann/", "/Applications//", "/Applications/../System",
+        "/Applications/./a", "/Applications/a\n", "/Applications/Terminal.app", "/Applications/Terminal.app/"] {
+        ctx.expect_true(!shared_place(place), place);
+    }
+    let one = b"/Applications/Paint.app\0\0";
+    for path in ["/Applications/Paint.app", "/applications/PAINT.app/Info.conf"] {
+        ctx.expect_true(covers(one, path), path);
+    }
+    for path in ["/Applications", "/Applications/Paint.app2", "/Applications/Paint", "/Applications/Other.app", "/"] {
+        ctx.expect_true(!covers(one, path), path);
+    }
+    let folder = b"/Applications/\0";
+    ctx.expect_true(covers(folder, "/Applications/a") && covers(folder, "/applications/a/b"), "all in the folder");
+    ctx.expect_true(!covers(folder, "/Applications") && !covers(folder, "/Library/a"), "not the folder itself or another");
+    ctx.expect_true(covers(&[0; 128], "/Library/a"), "a question in general");
 }
 
 fn who_may_use_it(ctx: &mut TestContext) {

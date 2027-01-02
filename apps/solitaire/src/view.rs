@@ -361,6 +361,13 @@ impl View {
         self.refresh();
     }
 
+    /// The next picture, which a hint always has, shows the keyboard again.
+    pub fn end_hint(&mut self) {
+        if self.hint.take().is_some() {
+            self.refresh();
+        }
+    }
+
     pub fn celebrate(&mut self) {
         self.party = ui::theme::animations_enabled().then(now);
         self.refresh();
@@ -496,7 +503,7 @@ impl View {
         });
     }
 
-    /// Frames for the hint and for the keyboard.
+    /// Frames for the hint, or else for the keyboard: they look the same.
     fn marks(&self, table: &Table) -> Vec<Mark> {
         let mut marks = Vec::new();
         let mut add = |pile: Pile, count: usize| {
@@ -526,8 +533,7 @@ impl View {
             if m.to != Pile::Waste && m.to != Pile::Stock {
                 add(m.to, 1);
             }
-        }
-        if let Some((pile, count)) = self.cursor {
+        } else if let Some((pile, count)) = self.cursor {
             add(pile, count);
         }
         marks

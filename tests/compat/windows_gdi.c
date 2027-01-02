@@ -194,12 +194,12 @@ static void check_borders(void) {
           Point p[] = {{x,y}, {x+8,y}, {x+8,y+5}, {x,y+5}};
           fill(&a, x, y, x+9, y+6, 0x112233);
           for (int i = 0; i < 4; ++i)
-            raster_stroke(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
-          raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+            raster_stroke_parts(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13, NULL, 0);
+          raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13, NULL, 0);
           assert(!memcmp(reference, actual, sizeof reference));
           memset(actual, 0, sizeof actual);
           Rect inner = {2, 1, 10, 7};
-          raster_rectangle(&b, inner, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+          raster_rectangle(&b, inner, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13, NULL, 0);
           for (int j = 0; j < 9; ++j)
             for (int i = 0; i < 13; ++i)
               assert(row(&b, j)[i] == (i >= 2 && i < 10 && j >= 1 && j < 7 ? row(&a, j)[i] : 0));
@@ -261,6 +261,13 @@ static void test_shapes(void) {
   assert(GetPixel(dc, 2, 2) == 255 && GetPixel(dc, 10, 2) == 0 && GetPixel(dc, 2, 6) == 0);
   // A square inside another is a hole only in alternate mode.
   const Point two[] = {{0, 0}, {8, 0}, {8, 8}, {0, 8}, {2, 2}, {6, 2}, {6, 6}, {2, 6}};
+  // The cut removes four pixels of the ring and twelve of the solid square.
+  for (int mode = 1; mode <= 2; ++mode) {
+    CLEAR();
+    assert(SaveDC(dc) && ExcludeClipRect(dc, 3, 1, 5, 7) == 3);
+    assert(SetPolyFillMode(dc, mode) && PolyPolygon(dc, two, (int[]){4, 4}, 2));
+    assert(RestoreDC(dc, -1) && painted(dc, 255) == (mode == 1 ? 44 : 52));
+  }
   CLEAR();
   assert(GetPolyFillMode(dc) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 48);
   assert(SetPolyFillMode(dc, 2) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 64);
@@ -282,6 +289,20 @@ static void test_shapes(void) {
   Rect part = {2, 2, 6, 6};
   assert(InvertRect(dc, &part) && painted(dc, 0xffffff) == 16 && InvertRect(dc, &part) && painted(dc, 0) == 256);
   assert(DrawFocusRect(dc, &part) && painted(dc, 0xffffff) == 6 && DrawFocusRect(dc, &part) && painted(dc, 0) == 256);
+  // Exclude the first two columns of the top two rows.
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(InvertRect(dc, &part) && RestoreDC(dc, -1));
+  assert(painted(dc, 0xffffff) == 12 && GetPixel(dc, 2, 2) == 0);
+  CLEAR();
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(DrawFocusRect(dc, &part) && RestoreDC(dc, -1));
+  assert(painted(dc, 0xffffff) == 5 && GetPixel(dc, 2, 2) == 0);
+  CLEAR();
+  // The cut hides the corner and one more pixel on each of its two edges.
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(FrameRect(dc, &part, brush) && RestoreDC(dc, -1));
+  assert(painted(dc, 255) == 9 && GetPixel(dc, 2, 2) == 0 && !GetPixel(dc, 4, 4));
+  CLEAR();
   frame_colors = 1;
   assert(DrawEdge(dc, &part, 5, 0x200f) && part.left == 4 && part.right == 4);
   assert(DrawFrameControl(dc, &(Rect){0, 0, 16, 16}, 4, 0x400) && !DrawFrameControl(dc, &(Rect){0}, 9, 0));
@@ -364,7 +385,82 @@ static void bitfield_rows(void) {
   assert(DeleteObject(bm) && DeleteDC(dc));
 }
 
+static void test_paint_row(void) {
+  Rect parts[] = {{60, 1, 65, 3}, {64, 2, 128, 4}, {MAX_EDGE - 1, 2, MAX_EDGE, 4}};
+  Surface slot = {.paint_parts = parts, .paint_count = 3};
+  Rect clip = {63, 0, MAX_EDGE, 6};
+  uint64_t bits[MAX_EDGE / 64 + 1];
+  memset(bits, 0xaa, sizeof bits);
+  for (int y = 0; y <= 4; ++y) {
+    assert(paint_row(&slot, clip, y, bits) == (y == 4 ? clip.bottom : y + 1));
+    for (int x = 0; x < MAX_EDGE; ++x) {
+      int covered = (y >= 1 && y < 3 && x >= 63 && x < 65) ||
+                    (y >= 2 && y < 4 && ((x >= 64 && x < 128) || x == MAX_EDGE - 1));
+      assert(((bits[x / 64] >> (x % 64)) & 1) == (unsigned)covered);
+    }
+    assert(bits[MAX_EDGE / 64] == UINT64_C(0xaaaaaaaaaaaaaaaa));
+  }
+}
+
+// One wide XOR stamp crosses both tile boundaries. The overlap is drawn
+// once, and the empty column and the pixels outside the pen remain clear.
+static void test_wide_line_clip(void) {
+  static Color pixels[134 * 134];
+  Image im = {pixels, 134, 134, 0};
+  Rect parts[] = {{0, 0, 120, 134}, {100, 0, 129, 134}, {130, 0, 134, 134}};
+  raster_stroke_parts(&im, image_bounds(&im), (Point){67, 67}, (Point){68, 67},
+                      0, 130, 0xffffff, 7, parts, 3);
+  for (int y = 0; y < 134; ++y)
+    for (int x = 0; x < 134; ++x) {
+      int drawn = x >= 2 && x < 132 && x != 129 && y >= 2 && y < 132;
+      assert(row(&im, y)[x] == (drawn ? 0xffffffu : 0));
+    }
+}
+
+static void test_wide_line_cut(void) {
+  Color pixels[49] = {0};
+  Image im = {pixels, 7, 7, 0};
+  ClipHole hole = {{2, 2, 4, 5}, 1};
+  Rect parts[] = {{1, 0, 5, 7}, {3, 0, 7, 7}};
+  stroke_clipped(&im, image_bounds(&im), &hole, (Point){3, 3}, (Point){4, 3},
+                 0, 7, 0xffffff, 7, parts, 2);
+  for (int y = 0; y < 7; ++y)
+    for (int x = 0; x < 7; ++x) {
+      int cut = x >= 2 && x < 4 && y >= 2 && y < 5;
+      assert(row(&im, y)[x] == (x && !cut ? 0xffffffu : 0));
+    }
+}
+
+static void test_focus_overlap(void) {
+  Color pixels[32] = {0};
+  Image im = {pixels, 8, 4, 0};
+  Rect parts[] = {{0, 0, 5, 4}, {2, 0, 8, 4}};
+  raster_focus(&im, image_bounds(&im), (Rect){1, 0, 7, 4}, parts, 2);
+  // Overlaps must not cancel the top edge or introduce vertical edges.
+  assert(pixels[2] == 0xffffff && pixels[4] == 0xffffff && pixels[6] == 0xffffff);
+  assert(!pixels[0] && !pixels[9] && !pixels[18] && !pixels[22]);
+}
+
+static void test_rectangle_union(void) {
+  Color pixels[40] = {0};
+  Image im = {pixels, 10, 4, 0};
+  Rect parts[] = {{0, 0, 4, 4}, {2, 0, 5, 4}, {7, 0, 10, 4}};
+  for (int pass = 0; pass < 2; ++pass) {
+    raster_rectangle(&im, image_bounds(&im), 0, 0, 10, 4, 0, 0, 0, 1, 0xffffff, 7, parts, 3);
+    for (int y = 0; y < 4; ++y)
+      for (int x = 0; x < 10; ++x) {
+        int edge = !x || x == 9 || !y || y == 3;
+        assert(row(&im, y)[x] == (!pass && edge && (x < 5 || x >= 7) ? 0xffffffu : 0));
+      }
+  }
+}
+
 int main(void) {
+  test_rectangle_union();
+  test_focus_overlap();
+  test_wide_line_clip();
+  test_wide_line_cut();
+  test_paint_row();
   bitfield_rows();
   test_grown_window();
   test_layered();
@@ -716,6 +812,18 @@ int main(void) {
   assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
   assert(GetPixel(a, 0, 0) == UINT32_MAX && SetPixel(a, 2, 1, 7) == UINT32_MAX);
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 255);
+  assert(ExcludeClipRect(a, 1, 0, 2, 1) == 3);
+  assert(GetPixel(a, 1, 0) == UINT32_MAX && SetPixel(a, 1, 0, 0) == UINT32_MAX);
+  assert(SetViewportOrgEx(a, 1, 0, NULL));
+  assert(!PtVisible(a, 0, 0) && PtVisible(a, 1, 0));
+  assert(!RectVisible(a, &(Rect){0, 0, 1, 1}) && RectVisible(a, &(Rect){0, 0, 2, 1}));
+  assert(SetViewportOrgEx(a, 0, 0, NULL));
+  assert(!SetPixelV(a, 1, 0, 0) && SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 0) == 255);
+  // Rounding the three-pixel clip to two logical units must not expose pixel 3.
+  assert(SaveDC(a) && ExcludeClipRect(a, 2, 0, 3, 1) == 3);
+  assert(SetMapMode(a, 8) && SetViewportExtEx(a, 2, 1, NULL));
+  assert(!RectVisible(a, &(Rect){1, 0, 2, 1}) && RectVisible(a, &(Rect){0, 0, 2, 1}));
+  assert(RestoreDC(a, -1));
   assert(SetPixel(a, 2, 0, 128) == 128 && SelectClipRgn(a, out_mask) == 2);
   assert(BitBlt(a, 0, 0, 2, 1, a, 1, 0, SRCCOPY));
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 128);

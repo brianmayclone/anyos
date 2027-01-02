@@ -84,18 +84,30 @@ pub(super) fn draw(m: &mut Menu, v: &mut View, s: &GameState) -> Option<Action> 
         changed |= super::display::draw(v, s, &mut c, [x, w], &mut next);
     } else if m.part == 3 {
         let all = crate::render::splendour::ALL;
-        let high = ((foot - 6 - top - TABS) / all.len() as i32).clamp(30, 2 * ROW);
+        // Two columns, one alone would be too long for most windows.
+        let half = all.len().div_ceil(2);
+        let wide = (w - 12) / 2;
+        let room = foot - 6 - top - TABS;
+        // Where there is no room below each line, the chosen one tells.
+        let roomy = room / half as i32 >= 76;
+        let high = if roomy { 2 * ROW } else { (room - 20) / half as i32 }.min(room / half as i32).max(30);
+        let first = v.count;
         for (at, (bit, name, about)) in all.into_iter().enumerate() {
-            let y = top + TABS + at as i32 * high;
+            let (left, y) = (x + (at / half) as i32 * (wide + 12), top + TABS + (at % half) as i32 * high);
             let mut on = c.effects_off & bit == 0;
-            if v.switch(x, y, w, t(name), &mut on) {
+            if v.switch(left, y, wide, t(name), &mut on) {
                 c.effects_off ^= bit;
                 changed = true;
             }
-            // A low picture has no room to say what it does.
-            if high >= 46 {
-                v.p.text(x + 12, y + 30, 12, crate::paint::QUIET, t(about));
+            if roomy {
+                for (k, line) in crate::paint::wrap(t(about), 12, wide - 20).iter().enumerate() {
+                    v.p.text(left + 12, y + 31 + k as i32 * 15, 12, crate::paint::QUIET, line);
+                }
             }
+        }
+        // The mouse may have chosen another line meanwhile.
+        if let Some((_, _, about)) = v.focus.checked_sub(first).and_then(|at| all.get(at)).filter(|_| !roomy) {
+            v.p.text(x + 12, foot - 24, 12, crate::paint::QUIET, t(about));
         }
     } else if m.part == 1 {
         let mut day = c.day_length as u32;

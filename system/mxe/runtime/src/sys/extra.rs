@@ -259,12 +259,19 @@ pub extern "C" fn mulsc3(a: f32, b: f32, c: f32, d: f32) -> Pair32 {
 pub static NDR_RECORD: [u8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];
 
 /// Sound output, 48 kHz with two channels of 16 bits. 0: the rate, 1: takes frames
-/// and returns how many, 2: frames still to be heard. Negative without an output.
-/// Outside of anyOS the file named by MXE_SOUND receives the sound at its real speed.
+/// and returns how many, 2: frames still to be heard, 3: whether somebody can hear it.
+/// Negative if the program must not use sound. Programs expect that a Mac has an output,
+/// so without one the sound goes nowhere, at its real speed. Outside of anyOS the file
+/// named by MXE_SOUND receives it.
 pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize) -> c_int {
     use std::{fs::File, io::Write, sync::Mutex, time::Instant};
     const ANYOS_SOUND: c_long = 0x4159_5043;
-    let n = libc::syscall(ANYOS_SOUND, what as c_long, frames, count.min(4096));
+    // The system does not know question 3: who has a rate has an output.
+    let asked = if what == 3 { 0 } else { what };
+    let n = libc::syscall(ANYOS_SOUND, asked as c_long, frames, count.min(4096));
+    if n >= 0 && what == 3 {
+        return 1;
+    }
     if n >= 0 {
         if crate::profile::on() {
             match what {
@@ -283,10 +290,10 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
     if matches!(*libc::__errno_location(), libc::EACCES | libc::EPERM) {
         return -2;
     }
-    static FILE: Mutex<Option<(File, Instant, u64)>> = Mutex::new(None);
+    static FILE: Mutex<Option<(Option<File>, Instant, u64)>> = Mutex::new(None);
     let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
     if file.is_none() {
-        let Some(new) = std::env::var_os("MXE_SOUND").and_then(|p| File::create(p).ok()) else { return -1 };
+        let new = std::env::var_os("MXE_SOUND").and_then(|p| File::create(p).ok());
         *file = Some((new, Instant::now(), 0));
     }
     let Some((out, start, end)) = file.as_mut() else { return -1 };
@@ -296,8 +303,10 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
         0 => 48000,
         1 => {
             let n = count.min(4096usize.saturating_sub(queued as usize));
-            if n > 0 && out.write_all(std::slice::from_raw_parts(frames as *const u8, n * 4)).is_err() {
-                return -1;
+            if let (Some(out), true) = (out, n > 0) {
+                if out.write_all(std::slice::from_raw_parts(frames as *const u8, n * 4)).is_err() {
+                    return -1;
+                }
             }
             *end = now.max(*end) + n as u64;
             if crate::profile::on() && n > 0 {
@@ -311,6 +320,7 @@ pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize)
             }
             queued as c_int
         }
+        3 => out.is_some() as c_int,
         _ => -1,
     }
 }

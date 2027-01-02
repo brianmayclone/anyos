@@ -19,6 +19,8 @@ pub fn run() {
     if tid != 0 && tid != u32::MAX {
         process::waitpid(tid);
     }
+    // A new Wi-Fi driver has to make a connection, or the former one returns.
+    spawn("/System/bin/sysupdate", "sysupdate wifi-trial resume", "Wi-Fi");
     // Custom layouts and failed updates still use the normal launch path.
     spawn("/System/bin/wxe", "wxe --prepare-system", "WXE");
 }

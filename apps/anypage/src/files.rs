@@ -270,16 +270,16 @@ fn write(path: String, format: &'static Format, then: impl FnOnce()) {
     let Some(data) = (format.write)(a.text.editor.document(), &a.file.origin) else {
         return complain(t("The document is too large for this format."));
     };
-    // What the new file has besides the document is needed when it is saved again. A file
-    // that cannot be read must not take the place of a good one.
-    let Ok((_, origin)) = (format.read)(&data) else {
+    // A file that cannot be read must not take the place of a good one.
+    if (format.read)(&data).is_err() {
         return complain(t("The changes could not be written. The file was not changed."));
-    };
+    }
     // The old file stays until the new one is complete.
     if let Err(error) = anyos_std::fs::write_bytes(&path, &data) {
         return complain(t(error.save_message()));
     }
-    a.file.origin = origin;
+    // The origin stays: kept parts of the document name styles and lists of the file that
+    // it was read from. In the new file the same names can stand for something else.
     a.file.missing.clear();
     a.file.format = Some(format);
     a.file.path = path;

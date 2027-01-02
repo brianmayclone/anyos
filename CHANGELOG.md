@@ -4,10 +4,105 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ## Next version
 
+### Network
+
+- With MediaTek's Windows driver for the MT7921 and MT7922, Wi-Fi connects to WPA2 networks. Before, the driver dropped every packet of anyOS, so each login ended with a timeout. Checked with modelled cards only, not with a real card. (#1898)
+
+### Devices
+
+- A device whose driver did not run stays in System Update with the reason when the page is opened again. Before, the page said that everything is up to date. (#3118)
+
+### Android
+
+- Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
+
 ### Forger
 
+- New free worlds have up to three places where a hamlet can grow into a big city. With electricity it gets houses of brick, offices and towers of up to 30 storeys with stairs, lifts and furnished rooms. Streets have trees and lamps, cross rivers and railways, and run out into the land. What you have built stays as it is. (#2303)
+- Every free world has a small town at the ford of a river, not far from the start. Its square with the hall and the bell tower stays where it is, while the houses go from a time of pioneers through five ages to one yet to come. Families live there and stay in their houses. Older worlds get it where nobody has changed anything. (#2303)
+- Large spiders turn and go straight into a gap of one block. Before, head and abdomen stuck in the walls beside it. (#2303)
+- Drops of rain no longer stand on panes inside a house, only on those the rain can reach. (#2303)
+- With a strong card for 3D, cliffs have dark stains of water, threads run down there in the rain, and bare soil turns to slick mud. Belongs to "Deep colours". (#2303)
+- The page "Effects" of the settings has two columns, fits into small windows and says again what each effect does. (#2303)
+- People and animals stay dry below a roof. Whoever swims or comes in from the rain has wet hair and clothes, which dry slowly. (#2303)
+
+## 0.7.12626 (2027-01-02)
+
+Focus: Stabilize.
+
+### Desktop
+
+- Earlier versions of your files: when a program saves over a file in your home folder, anyOS keeps the previous content, for up to 30 days. Open the properties of the file in Finder and choose "Versions" to look at one, restore it or save it as a copy. Not for files over 1 GB, databases, caches and disks of virtual machines. Checked in virtual machines only. (#3203)
+- The versions count as free space. They normally take at most a tenth of the disk, and the oldest go first when space runs short. This is on by default; "Keep earlier versions of files" on the page "General" of Settings turns it off. (#3203)
+- Notebooks of the IdeaPad family: the key for the microphone is no longer taken for the key for favourites, and the key for the radio is recognized. Checked with a model of the firmware only. (#3074)
+- System Update no longer says that all is up to date while a device in its list has no driver that runs. A Wi-Fi card has the picture of one there. (#3118)
+- Finder shows the destination when it asks for approval to copy into shared folders. A single item is named when its path fits. Approval lasts through the transfer, and Finder distinguishes an unanswered question from a cancellation. (#2813, #3199)
+- A program in full screen no longer hides the windows on other displays. (#3215)
+- The Display page shows the real size and scale again after a change that was taken back because a display changed meanwhile. (#3182)
+- Device Manager no longer scrolls sideways at 200 % on a small screen, and numbers displays that have no name of their own. (#2261)
+
+### anyPresenter
+
+- anyPresenter has transitions between slides and animations for shapes. With a second display the slides are shown there, and the first one has a view for the speaker with the next slide, notes and a clock. (#3215)
+- The mouse works in the show of anyPresenter: a click or the wheel turns the slides, and moving it shows the pointer. Until now only the keys did. (#3215)
+- Long lines in the notes of anyPresenter go on in the next line instead of being cut off. (#3215)
+
+### Installation and updates
+
+- A computer whose only graphics card is from NVIDIA or AMD is offered the driver of the maker in System Update, if Microsoft has one for it. That is so for most cards up to GeForce RTX 40 and Radeon RX 7000. For newer ones that were bought alone, Device Manager takes the package out of a folder. Until now anyOS took such a card for complete because it shows the picture of the firmware, without 3D. The driver comes only with a click on it, never with "Install all" and never by itself. If it cannot start, the computer restarts with its standard display and does not try it again. Device Manager says so as well. Cards of Intel follow later. Checked with models of both cards. (#3105)
+- System Update and Device Manager find graphics drivers that the maker has packed a second time inside the package, such as NVIDIA's for the Quadro P520. Until now they said that there was no suitable driver. Checked with the package of Microsoft and a model of the card, not on the computer itself yet. (#3105)
+- At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
+- System Update no longer offers drivers for Intel's arithmetic unit for speech (GMM and GNA) and for the host part of the Thunderbolt chip JHL6240. They could not start, and anyOS has no work for them. (#2034)
+
+### Forger
+
+- Water fades at natural banks above and below sea level. Distant shores keep their shallow edges, and ripples meet across large and small water surfaces. (#3080)
+- The edge of lakes and rivers follows the real shape of the ground, also when the level sinks in a dry summer. Water gets clear towards the sand, and foam runs along the shore in one line instead of starting anew at every block. (#2303)
+- Blocks and banks as high as the water are no longer covered with white squares of foam. Only a narrow line of it runs around them. (#2303)
+- Water no longer disappears after a while when creatures are in view. It was only missing in the picture, worlds are not damaged. (#2303)
 - With a strong card for 3D, nature has more depth: hills stand behind one another and get bluer with the distance, crowns of trees are darker inside, water is clear close by and a mirror further away, and meadows have dry and moist places with a green of their own. The page "Effects" of the settings turns this off. Compared with the old pictures on a processor only, not on a graphics card yet. (#2303)
+- With a strong card for 3D, clouds tower in the sky, bright on the side of the sun and grey below, and glow in the evening. The page "Effects" of the settings turns them off together with their shadows. (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
+
+### Linux programs
+
+- With a newer Mesa (23.3 or later) in the Linux folder, OpenGL programs can use the graphics card. Before, the processor drew them. Checked in a virtual machine with Mesa 25.0.7, not with a real card. (#3105)
+
+### Mac programs
+
+- OBS Studio no longer stops after its first page on a computer without a sound card. Mac programs then have a silent output, "No Sound Device". (#2979)
+
+### anyPage
+
+- Saving a text a second time writes the same file again. Before, an OpenDocument text (ODT) could get other list signs, other letters or frames instead of pictures, mostly after it had been opened in one format and saved in another. (#3108)
+- A page break at the very start of a text, for an empty first page, stays in ODT files. Files no longer grow each time they are saved. Notes inside of comments, which ODT cannot hold, are named before saving. (#3108)
+
+### Windows programs
+
+- OBS Studio, Inkscape and other programs start again. Programs were ended at their start if they name a library of Windows that anyOS does not have, even if they never use it. (#3282, #3283)
+- The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)
+- PowerShell 7 starts again, also in the terminal of Visual Studio Code. It stopped because a function was missing in `wldp.dll`. (#3279)
+- Visual Studio Code starts again. It stopped at once because memory that it gave back through `VirtualAlloc2` was refused. This concerns every program that is built on Chromium in the same way. (#3278)
+- 64-bit Windows Forms programs show drop-down lists, buttons and text fields that they create before the page around them. KeePass lacked the lists in its database settings. (#3202)
+- Windows Installer packages whose components bring the same file to one folder can be installed. Packages for a single user often do this, as they use one folder for everything (#3054).
+- Setups that write the name of a setting for an MSI package in small letters no longer stop with error 1639. (#2815)
+- When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
+
+### Network
+
+- **Wi-Fi that works keeps its driver.** System Update no longer replaces it, also not with "install all". A new Wi-Fi driver that somebody chooses is on trial: if it does not connect to a known network within a minute, or gets no address, the former driver returns by itself and that version is not offered again. This also helps computers on which an update up to 0.7.12302 replaced a working driver, if the former package is still there. Checked with simulated drivers only. (#1898)
+- A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
+- With a Windows driver, Wi-Fi connects to networks that offer WPA2 and WPA3 together or protected management frames. Before, Intel's driver turned on this protection by itself and anyOS ended the connection, although the network was found. Checked with a simulated Intel 9260 only, not with a real card. (#1898)
+- With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
+- Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
+
+### Graphics
+
+- The second graphics card of a notebook has no outputs of its own. Its Windows driver now stays if it refuses to list them. Before, anyOS stopped the card again. Checked with a modelled card. (#3105)
+
+### Devices
+
+- System Update and the search for new devices name every device from the start, for example "Intel Wi-Fi 6 AX201", not only once its driver is loaded. A device that gets no driver says why, and the log has the reason for every package. (#3118)
 
 ## 0.7.12302 (2027-01-02)
 

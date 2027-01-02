@@ -10,7 +10,7 @@ const OTHER: places::Card = (2, 0, 0);
 const FILE: places::Hash = [1; 32];
 const NEWER: places::Hash = [2; 32];
 const LARGE: usize = SMALL / 2;
-const GOOD: Rest = Rest { unloaded: true, broken: false, threads: 0, quiet: true };
+const GOOD: Rest = Rest { unloaded: true, broken: false, threads: 0, quiet: true, reset: false };
 
 fn ended(all: &mut Places, at: u64, rest: Rest) {
     if all.end(at, &rest).is_some() {
@@ -67,6 +67,21 @@ fn whatever_may_still_run_keeps_its_image() {
         assert_eq!(all.take(CARD, &FILE, LARGE, || unreachable!()), Err(Refused::Left));
         assert_eq!(all.take(CARD, &NEWER, LARGE, || unreachable!()), Err(Refused::Left));
         assert_eq!(all.take(OTHER, &FILE, LARGE, || Some(9)), Ok((9, false)));
+    }
+}
+
+#[test]
+fn one_that_was_cut_off_leaves_a_place_if_its_card_was_reset() {
+    let cut = Rest { unloaded: false, broken: true, reset: true, ..GOOD };
+    let mut all = Places::new();
+    for i in 0..12 {
+        assert_eq!(all.take(CARD, &FILE, LARGE, || Some(1)), Ok((1, i != 0)));
+        ended(&mut all, 1, cut);
+    }
+    for rest in [Rest { threads: 1, ..cut }, Rest { quiet: false, ..cut }] {
+        assert_eq!(all.take(CARD, &FILE, LARGE, || unreachable!()), Ok((1, true)));
+        assert_eq!(all.end(1, &rest), None);
+        all.free(1);
     }
 }
 

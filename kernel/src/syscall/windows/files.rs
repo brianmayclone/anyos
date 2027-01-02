@@ -352,7 +352,7 @@ fn set_path_attributes(path: &str, attrs: u32) -> Result<u64, u32> {
 }
 
 fn flags(kind: crate::fs::file::FileType, mode: u16, dos: u8) -> u32 {
-    let mut attrs = u32::from(dos);
+    let mut attrs = u32::from(dos & crate::fs::exfat::DOS_MASK);
     if kind == crate::fs::file::FileType::Directory {
         attrs |= FILE_ATTRIBUTE_DIRECTORY;
     }

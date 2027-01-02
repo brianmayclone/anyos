@@ -23,7 +23,7 @@ pub fn text(out: &mut Out, xml: &mut Writer, plans: &[Plan]) {
         let end = rest.iter().position(|block| matches!(block, Block::Paragraph(one) if one.section.is_some()));
         let (own, next) = rest.split_at(end.map_or(rest.len(), |end| end + 1));
         rest = next;
-        out.begins = plan.clone();
+        out.begins = Plan { first: at == 0, ..plan.clone() };
         if let Some(own_columns) = &plan.columns {
             let (attrs, sources) = plan.old.as_deref().map(parts).unwrap_or_default();
             let value = |name: &str| attrs.iter().find(|(own, _)| own == name).map(|(_, value)| value);
@@ -254,6 +254,8 @@ fn paragraph(out: &mut Out, xml: &mut Writer, one: &Paragraph, item: Option<Item
         piece(out, xml, one, item, before, &begins);
         return;
     }
+    // Where a page begins anyway, a break at the start leaves that page empty.
+    let begins_page = begins.first || begins.master.is_some() || begins.new_column || out.doc.styles.shape(one.style).page_before || one.own.page_before == Some(true);
     let mut begins = Some(begins);
     let (mut start, mut objects) = (0, one.objects().iter());
     for (at, letter) in one.text().match_indices(OBJECT) {
@@ -263,7 +265,11 @@ fn paragraph(out: &mut Out, xml: &mut Writer, one: &Paragraph, item: Option<Item
             _ => continue,
         };
         // At the start it is a property of the paragraph itself.
-        if at > 0 {
+        if at == 0 && begins_page {
+            let mut empty = Paragraph::default();
+            empty.own.page_before = one.own.page_before;
+            piece(out, xml, &empty, None, before, &begins.take().unwrap_or_default());
+        } else if at > 0 {
             piece(out, xml, &one.slice(start..at), item, before, &begins.take().unwrap_or_default());
         }
         (before, start) = (next, at + letter.len());
@@ -608,7 +614,7 @@ pub fn find_pairs(out: &mut Out) {
     out.bookmarks = names.into_iter().filter(|(_, state)| *state == 2).map(|(name, _)| (name, 0)).collect();
 }
 
-fn each_object<'a>(blocks: &'a [Block], each: &mut impl FnMut(&'a Object)) {
+pub fn each_object<'a>(blocks: &'a [Block], each: &mut impl FnMut(&'a Object)) {
     for block in blocks {
         match block {
             Block::Paragraph(one) => one.objects().iter().for_each(&mut *each),

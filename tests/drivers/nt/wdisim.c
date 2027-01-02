@@ -234,6 +234,13 @@ static u32 request(void *adapter, u8 *r) {
 		break;
 	}
 	case 28: {
+#ifdef SLOW_RADIO // refuses settings until the radio is on, as MediaTek's drivers do
+		static int on;
+#ifdef NEVER_JOINS // finds networks and joins none
+		on = 0;
+#endif
+		if (!on) { on = 1; begin(0xffff); report(22); return 0xc0000001; }
+#endif
 		const u8 *t = find(f, n, 0x48, &k);
 		CHECK(t && k == 10 && AT(u32, t, 2) == 2 && AT(u32, t, 6) == 1);
 		exempt = AT(u16, t, 0);

@@ -19,6 +19,8 @@ mod slide;
 #[cfg(test)]
 mod tests;
 mod text;
+mod timing;
+mod transition;
 
 use alloc::{string::String, vec::Vec};
 pub use libopc::Error;
@@ -97,7 +99,10 @@ pub fn losses(deck: &Deck) -> Vec<Loss> {
         if incomplete(&slide.notes) {
             add(Loss::Notes);
         }
-        if !slide.builds.is_empty() || slide.change != Default::default() || !slide.kept.is_empty() {
+        if timing::lossy(slide) {
+            add(Loss::Other("Slide animation".into()));
+        }
+        if matches!(slide.change.effect, libslides::Effect::Fly(_)) || !slide.kept.is_empty() {
             add(Loss::Other(String::from("Slide effects and extensions")));
         }
     }

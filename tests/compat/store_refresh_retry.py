@@ -11,7 +11,7 @@ from PIL import Image
 
 from run import check
 from store_keyboard import launch
-from store_offline_refresh import FAILED, message
+from store_offline_refresh import DISCONNECTED, FAILED, message
 from store_versions import run_guest
 
 
@@ -60,7 +60,7 @@ def exercise(guest, mouse):
     page("back", 278, 94)
     updates = page("updates", 110, 184)
     check(updates.crop(heading) == expected_heading, "Updates did not reopen")
-    check(message(updates) != FAILED, "stale failure in Updates list")
+    check(message(updates) not in (FAILED, DISCONNECTED), "stale failure in Updates list")
     check(updates.crop(status) == initial.crop(status), "error returned on Updates")
     print("PASS offline failure cleared on successful retry with detail open")
 

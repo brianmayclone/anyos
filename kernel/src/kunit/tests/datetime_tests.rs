@@ -47,6 +47,10 @@ pub static SUITE: TestSuite = TestSuite {
             name: "stated_time_stamp_rate",
             run: crate::arch::x86::pit::test_stated_rate,
         },
+        TestCase {
+            name: "clock_rate_on_a_busy_host",
+            run: crate::arch::x86::pit::test_rate_between,
+        },
         #[cfg(target_arch = "x86_64")]
         TestCase {
             name: "guest_registers_without_exit",

@@ -33,7 +33,9 @@ const RADIO: u16 = 11;
 const EXEMPTIONS: u16 = 28;
 const ADD_KEYS: u16 = 29;
 const DELETE_KEYS: u16 = 30;
+const LIST: u16 = 47;
 const FILTER: u16 = 36;
+const RADIO_DONE: u16 = 22;
 const DISASSOCIATED: u16 = 51;
 const SCAN_DONE: u16 = 60;
 const NETWORKS: u16 = 62;
@@ -385,7 +387,14 @@ unsafe fn setup(h: &'static Host) {
     // drops the first message of the handshake.
     let mut entry = EAPOL.to_vec();
     entry.extend(words(&[2, 1]));
-    if let Err(code) = cx::command(h, EXEMPTIONS, false, &Body::default().add(0x48, &entry).0) {
+    let body = Body::default().add(0x48, &entry).0;
+    let mut answer = cx::command(h, EXEMPTIONS, false, &body);
+    if answer.is_err() {
+        // MediaTek's drivers refuse every setting until the radio is on.
+        context::wait(Some(3000), || h.state().cx.indications.iter().any(|(k, _)| *k == RADIO_DONE));
+        answer = cx::command(h, EXEMPTIONS, false, &body);
+    }
+    if let Err(code) = answer {
         crate::serial_println!("NT driver: Wi-Fi exemption for the handshake refused ({:#x})", code);
     }
 }
@@ -418,6 +427,13 @@ unsafe fn sweep(h: &'static Host, id: u64) -> Result<(), u32> {
             } else {
                 collect(h, id, &message);
             }
+        }
+    }
+    if h.state().cx.wdi.heard.is_empty() && cx::command(h, LIST, false, &[]).is_ok() {
+        // MediaTek's drivers keep what they hear until somebody asks for it.
+        context::wait(Some(500), || h.state().cx.indications.iter().any(|(k, _)| *k == NETWORKS));
+        for (_, message) in take(h, &[NETWORKS]) {
+            collect(h, id, &message);
         }
     }
     let known = h.state().cx.wdi.heard.len();
@@ -570,11 +586,11 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     let Some(request) = associated else { return Err("access point refused the association") };
     let mut link = Link { id, bss, mac, keys: None, online: false, since: now(), steps: (0, 0) };
     wifi::associated(id, link.bss.bssid);
-    let prepared = way.finish().map_err(|_| "association without the WPA3 exchange")?;
+    let prepared = way
+        .finish(security_element(&request))
+        .map_err(|_| "association does not match the network profile")?;
     if let Some(prepared) = prepared {
-        link.keys = Some(start(prepared, &request, link.bss.bssid).map_err(|_| {
-            "association does not match the network profile"
-        })?);
+        link.keys = Some(start(prepared, link.bss.bssid).map_err(|_| "no keys for the handshake")?);
     }
     h.state().cx.wdi.link = Some(link);
     Ok(())
@@ -595,17 +611,7 @@ fn security_element(request: &[u8]) -> Option<&[u8]> {
         found.filter(|_| rest.is_empty())
     })
 }
-fn start(mut p: Prepared, request: &[u8], peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
-    // The handshake repeats the security element of the association request.
-    // The driver builds it, so take it from there.
-    match security_element(request) {
-        Some(element) if element != p.ies() => {
-            crate::serial_println!("NT driver: security element of the driver: {:02x?}", element);
-            p.adopt(element)?;
-        }
-        Some(_) => {}
-        None => crate::serial_println!("NT driver: association request without a security element"),
-    }
+fn start(p: Prepared, peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
     let mut station = Station::new(nonce as Source)?;
     let id = station.associated(peer, p, now())?;
     Ok((station, id))

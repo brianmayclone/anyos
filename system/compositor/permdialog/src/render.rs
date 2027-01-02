@@ -19,18 +19,23 @@ pub const GAP: u32 = 12;
 pub const DEFAULT_ICON: &str = "/System/media/icons/program.ico";
 
 /// The kernel passes the bundle or the program inside it.
+fn bundle_path(path: &str) -> &str {
+    // Match a whole suffix so a parent such as Old.apps stays in the path.
+    path.find(".app/").map_or(path, |end| &path[..end + 4])
+}
+
 pub fn icon_path(bundle: &str) -> String {
-    let app = bundle.find(".app").map_or(bundle, |end| &bundle[..end + 4]);
+    let app = bundle_path(bundle);
     alloc::format!("{app}/Icon.ico")
 }
 
-/// The folder of an app that is not installed, for example a download.
+/// The launch folder outside system locations, for example a download.
 /// The name of an app says nothing about where it comes from.
 pub fn foreign_folder(bundle: &str) -> Option<&str> {
     if bundle.starts_with("/Applications/") || bundle.starts_with("/System/") {
         return None;
     }
-    let app = bundle.find(".app").map_or(bundle, |end| &bundle[..end + 4]);
+    let app = bundle_path(bundle);
     match app.rfind('/')? {
         0 => Some("/"),
         end => Some(&app[..end]),
@@ -57,12 +62,13 @@ pub fn shorten(folder: &str, width: u32, measure: impl Fn(&str) -> u32) -> Strin
 pub fn origin(bundle: &str, own: Option<&str>, width: u32, measure: impl Fn(&str) -> u32) -> Option<String> {
     let folder = foreign_folder(bundle)?;
     // Every program of the user may write there, so it is no proof of an installation.
-    let mine = own.is_some_and(|home| home.len() > 1 && folder.strip_prefix(home) == Some("/Applications"));
+    let relative = own.filter(|home| home.len() > 1).and_then(|home| folder.strip_prefix(home));
     let folder = shorten(folder, width, &measure);
-    let text = if mine {
-        anyos_std::i18n::tf("Only for your account, in {}", &[&folder])
-    } else {
-        anyos_std::i18n::tf("Not installed, started from {}", &[&folder])
+    let text = match relative {
+        Some("/Applications") => anyos_std::i18n::tf("Only for your account, in {}", &[&folder]),
+        // Desktop launchers can point to installed programs or local copies.
+        Some("/Desktop") => anyos_std::i18n::tf("Started from {}", &[&folder]),
+        _ => anyos_std::i18n::tf("Not installed, started from {}", &[&folder]),
     };
     // Too long for one line: the folder gets its own and is not torn apart.
     Some(if measure(&text) > width {

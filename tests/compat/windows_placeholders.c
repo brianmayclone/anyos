@@ -21,7 +21,7 @@ API int CloseHandle(H);
 enum {
     UNIT = 65536, BOTH = 2 * UNIT, NOACCESS = 1, RW = 4,
     COMMIT = 0x1000, RESERVE = 0x2000, REPLACE = 0x4000,
-    RELEASE = 0x8000, PLACEHOLDER = 0x40000, PRESERVE = 2, COALESCE = 1
+    RELEASE = 0x8000, RESET = 0x80000, PLACEHOLDER = 0x40000, PRESERVE = 2, COALESCE = 1
 };
 #define SELF UINTPTR_MAX
 typedef struct { uintptr_t low, high, alignment; } Bounds;
@@ -153,6 +153,23 @@ static U ordinary_sections(void) {
     return unmap(SELF, view, 0) ? 0 : 70;
 }
 
+// Pages inside a reservation: commit, reset and use them again.
+static U pages(void) {
+    uint8_t *base = alloc(SELF, NULL, BOTH, RESERVE, NOACCESS, NULL, 0);
+    if (!base) return 80;
+    uint8_t *page = base + 4096;
+    if (alloc(SELF, page, 8192, COMMIT, RW, NULL, 0) != page) return 81;
+    page[0] = page[8191] = 0x37;
+    if (alloc(SELF, page + 4096, 4096, RESET, RW, NULL, 0) != page + 4096) return 82;
+    if (page[0] != 0x37) return 83; // the page in front keeps its content
+    page[8191] = 0x38;              // still committed and writable
+    if (page[8191] != 0x38) return 84;
+    // Chromium resets a whole area of which only a part is committed.
+    if (alloc(SELF, base, BOTH, RESET, RW, NULL, 0) != base) return 85;
+    if (alloc(SELF, NULL, 4096, RESET, RW, NULL, 0)) return 86;
+    return VirtualFree(base, 0, RELEASE) ? 0 : 87;
+}
+
 void mainCRTStartup(void) {
     H kernel = GetModuleHandleA("kernel32.dll"), nt = LoadLibraryA("ntdll.dll");
     if (!kernel || !nt) ExitProcess(1);
@@ -167,5 +184,6 @@ void mainCRTStartup(void) {
     if (missing) ExitProcess(64 + missing);
     U result = bounds();
     if (!result) result = lifecycle();
+    if (!result) result = pages();
     ExitProcess(result ? result : ordinary_sections());
 }

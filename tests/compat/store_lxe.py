@@ -3,7 +3,7 @@
 
 Requires the stock 1024x768 English desktop, German keymap, UID 1000, the
 image's passwordless test administrator and access to Debian mirrors.
-The local-cancel and chrome-cancel variants need Pillow and a clean image with empty Downloads.
+The local-cancel and chrome-cancel variants need Pillow, dpkg-deb and a clean shared base with empty Downloads.
 They run offline unless --install-dependencies is set.
 The code variant also needs Microsoft's download service and a 6 GiB disk.
 The claude-code variant needs Anthropic's, and checks a program in the Terminal
@@ -36,29 +36,51 @@ ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "an
 DETAIL_ACTION = (896, 167)
 
 
-def cancel_removal(guest, click):
-    """Decline removal on the installed XZoom page before testing Open."""
+def check_no_store_alert(log, store_tid):
+    # Alert width depends on the message. Ignore windows of other processes.
+    check(b"first_present tid=" + store_tid + b" win=" not in log,
+          "unexpected Store window after declining approval")
+
+
+def cancel_removal(guest, click, store_tid, *, expire=False):
+    """Decline removal or leave the request unanswered until it expires."""
     start = guest.log.stat().st_size
     click(760, 443)
     launch = rb"spawn: '/System/bin/lxe' -> T(\d+) "
-    tid = re.search(launch, guest.wait(launch, 15))[1]
+    spawned = rb"\[(\d+)\] " + launch
+    begin, tid = re.search(spawned, guest.wait(spawned, 15)).groups()
     time.sleep(3)
-    guest.screenshot("remove-request")
-    guest.key("esc")
-    guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
-    guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
+    guest.screenshot("remove-pending" if expire else "remove-request")
+    if not expire:
+        guest.key("esc")
+    guest.wait(rb"\[ERROR\]\s+Administrator approval", 140 if expire else 15)
+    exited = rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=77 "
+    end = re.search(exited, guest.wait(exited, 10))[1]
+    if expire:
+        elapsed = int(end) - int(begin)
+        check(elapsed >= 90000, f"approval stopped early after {elapsed} guest ms")
+        print(f"PASS unanswered Linux removal expired after {elapsed} guest ms", flush=True)
     time.sleep(2)
-    guest.screenshot("remove-denied")
+    guest.screenshot("remove-expired" if expire else "remove-denied")
     log = guest.log.read_bytes()[start:]
     check(re.findall(launch, log) == [tid], "unexpected LXE launch while removing")
-    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
-          "unexpected alert after declining removal")
+    check_no_store_alert(log, store_tid)
+
+
+def prepare_local_file(guest):
+    # Longer than the old 230-byte limit with the Downloads path.
+    name = "local file " + "x" * 205
+    guest.enter(f'cp /probe.deb "$HOME/Downloads/{name}.deb"')
+    guest.wait(rb"/Downloads/" + re.escape(name.encode()) + rb"\.deb size=[1-9]\d* entry_dirty=true durable=true", 15)
 
 
 def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     """Use the file picker. Only the generated mismatch fixture may be approved."""
     check(not mismatch or install_dependencies, "mismatch requires the local file step")
-    start = guest.log.stat().st_size
+    log = guest.log.read_bytes()
+    start = len(log)
+    store = re.findall(rb"spawn: '/Applications/App Store.app' -> T(\d+) ", log)[-1]
+    new_window = rb"first_present tid=" + store + rb" win="
     click(125, 105)
     guest.text(query)
     # First-run catalog and icon downloads can redraw the results.
@@ -90,6 +112,7 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
         tid = re.search(launch, guest.wait(launch, 20))[1]
         time.sleep(2)
         guest.screenshot("local")
+    outcome_start = guest.log.stat().st_size
     if mismatch:
         click(620, 515)
         result = guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=1 ", 60)
@@ -102,7 +125,7 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
         guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
         guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
     if mismatch:
-        guest.wait(rb"first_present tid=\d+ win=\d+ size=500x\d+", 10)
+        guest.wait(new_window, 10)
     else:
         time.sleep(2)
     outcome_image = "mismatch" if mismatch else "denied"
@@ -118,6 +141,8 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     if mismatch:
         guest.key("ret")
         time.sleep(1)
+    else:
+        check(new_window not in guest.log.read_bytes()[outcome_start:], "unexpected alert after cancellation")
     click(*DETAIL_ACTION)
     guest.wait(rb"first_present tid=\d+ win=\d+ size=784x494", 10)
     guest.screenshot("retry")
@@ -126,8 +151,6 @@ def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
     log = guest.log.read_bytes()[start:]
     check(len(re.findall(launch, log)) == expected, "unexpected LXE invocation count")
     if not mismatch:
-        check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
-              "unexpected alert after cancellation")
         check(b"lxe pkg: installed " not in log, "local package installed despite cancellation")
     outcome = "mismatched file rejected" if mismatch else "cancelled"
     print(f"PASS {query} {outcome} after {expected} LXE invocation(s), file picker reopened")
@@ -294,11 +317,15 @@ def main():
                         help="Use code for the Discover vendor install on a fresh 6 GiB image")
     parser.add_argument("--install-dependencies", action="store_true",
                         help="Set up LXE and dependencies online before declining the local package")
+    parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET",
+                        help="Inject a candidate file into the temporary local-cancel or chrome-cancel overlay")
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--nvme", action="store_true", help="use an NVMe disk, as most PCs have, instead of SATA")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.file and args.package not in LOCAL_QUERIES:
+        parser.error("--file requires local-cancel or chrome-cancel")
     if args.install_dependencies and args.package not in LOCAL_QUERIES:
         parser.error("--install-dependencies requires local-cancel or chrome-cancel")
     if args.output is None:
@@ -309,9 +336,24 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         qmp = str(Path(work) / "qmp")
         local = args.package in LOCAL_QUERIES
+        disk = args.image
         if local:
+            from common_base import DISK, overlay
+            from lxe_local_setup import fixture
+
+            base = args.image.resolve(strict=True)
+            if base.name != DISK:
+                parser.error("local cancellation tests require the published clean base image")
+            disk = Path(work) / "local.qcow2"
+            files = [(fixture(Path(work)), "/probe.deb")]
+            for item in args.file:
+                source, sep, target = item.partition("=")
+                if not sep or not target.startswith("/"):
+                    parser.error("expected --file SOURCE=/absolute/target")
+                files.append((Path(source).resolve(strict=True), target))
+            overlay(base.parent, disk, files)
             args.adjust_qemu = lambda cmd: cmd + ["-device", "qemu-xhci", "-device", "usb-tablet"]
-        with boot(args, args.image, fresh=True, online=not local or args.install_dependencies, qmp=qmp, standard_user=True) as guest:
+        with boot(args, disk, fresh=True, online=not local or args.install_dependencies, qmp=qmp, standard_user=True) as guest:
             with pointer(guest, qmp) as mouse:
                 def click(x, y):
                     mouse((x, y), "left-down", "left-up")
@@ -343,10 +385,7 @@ def main():
                 check(b"lxemanager: ui ready" not in guest.log.read_bytes(), "automatic prompt")
                 if local:
                     guest.open_terminal()
-                    # Longer than the old 230-byte limit with the Downloads path.
-                    name = "local file " + "x" * 205
-                    guest.enter(f'echo fixture > "$HOME/Downloads/{name}.deb"')
-                    time.sleep(1)
+                    prepare_local_file(guest)
                 if args.package in ICON_QUERIES:
                     guest.send("set_link n0 off")
                 guest.key("alt-r")
@@ -356,7 +395,8 @@ def main():
                 guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
                 guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+")
                 guest.allow()
-                guest.wait(rb"first_present tid=.*size=964x\d+")
+                window = rb"first_present tid=(\d+) win=\d+ size=964x\d+"
+                store_tid = re.search(window, guest.wait(window))[1]
                 time.sleep(1)
                 if local:
                     local_setup(guest, click, LOCAL_QUERIES[args.package], args.install_dependencies)
@@ -503,6 +543,7 @@ def main():
                         guest.key(key)
                     time.sleep(.7)
                     denied = install()
+                    before_decline = guest.log.stat().st_size
                     time.sleep(3)
                     guest.key("esc")
                     guest.wait(rb"\[ERROR\]\s+Administrator approval")
@@ -516,8 +557,7 @@ def main():
                     log = guest.log.read_bytes()
                     check(re.findall(rb"spawn: '/System/bin/lxe' -> T(\d+) ", log) == [denied, installer],
                           "expected one cancelled request and one retry")
-                    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
-                          "unexpected alert before retry")
+                    check_no_store_alert(log[before_decline:], store_tid)
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)
@@ -566,7 +606,7 @@ def main():
                 time.sleep(2)
                 guest.screenshot("installed")
                 if args.package == "xzoom":
-                    cancel_removal(guest, click)
+                    cancel_removal(guest, click, store_tid)
                 click(*DETAIL_ACTION)
                 if args.package == "claude-code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")

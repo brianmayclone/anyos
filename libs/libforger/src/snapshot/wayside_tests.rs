@@ -171,3 +171,18 @@ fn a_lake_beyond_all_reach_has_flowers_but_no_way() {
     let to = world.lines.cove().unwrap().field();
     flowers(&mut world, to, 1);
 }
+
+#[test]
+fn the_town_of_an_older_world_stays_where_it_was_found() {
+    let (seed, land) = (44, crate::land::NEWEST);
+    let first = { let mut w = World::with_land(seed, land); w.found_cities(&Default::default()); w.lines.ford.clone().expect("a town").pos };
+    let mut old = fresh_world(seed, land, true);
+    old.summary.id = "old".into();
+    old.cities = None;
+    old.modifications.insert((first[0] + 200, 70, first[2]), block::BRICK);
+    let found = old.world().lines.ford.clone().expect("a place for it").pos;
+    assert_ne!(found, first);
+    // The changes have gone over to the world by now.
+    assert!(old.modifications.is_empty());
+    assert_eq!(old.world().lines.ford.clone().expect("still there").pos, found);
+}

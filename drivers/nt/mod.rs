@@ -6,6 +6,7 @@
 mod access;
 mod asked;
 mod callbacks;
+mod cellar;
 mod cng;
 mod border;
 mod context;
@@ -48,6 +49,7 @@ mod storport;
 mod support;
 mod turns;
 mod system;
+mod text;
 mod calls;
 mod trace;
 mod unwind;
@@ -341,14 +343,15 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
         // One that hangs as it starts would stop a computer with one processor.
-        if package.class == "display" || crate::drivers::input::i2c_hid::owns(p) {
+        if package.class == "display" || p.class_code == NETWORK || crate::drivers::input::i2c_hid::owns(p) {
             LATER.lock().push((package, p.clone()));
         } else {
             launch(package, p);
         }
     }
 }
-/// Drivers of graphics cards and I2C controllers for `start_cards`
+const NETWORK: u8 = 2;
+/// Drivers of graphics cards, network cards and I2C controllers for `start_cards`
 static LATER: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
 pub(crate) fn waits(p: &PciDevice) -> bool {
     LATER.lock().iter().any(|(_, d)| place(d) == place(p))

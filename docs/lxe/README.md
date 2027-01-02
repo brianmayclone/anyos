@@ -205,6 +205,11 @@ pixels below every blended picture and send them back. LXE therefore sets
 result. A frame with 20 blended pictures took 16 ms instead of 65 ms. Other
 values can be set with `lxe gui /usr/bin/env GDK_RENDERING=similar <program>`.
 
+The display offers DRI3 only over a local socket, see [GLX](glx.md). Without it
+Mesa refuses Zink since version 23.3, and the processor draws instead of the
+card. LXE therefore sets `LIBGL_KOPPER_DRI2=1`. Debian 12 itself has Mesa
+22.3.6, which does not know it.
+
 The [libXi probe](../../tests/compat/linux_x11_xi2.c) checks discovery,
 selection and pointer coordinates. Build it on Linux with the X11 and
 libXi development packages, then run it through `lxe gui --user` in a

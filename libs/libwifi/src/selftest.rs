@@ -151,6 +151,18 @@ pub fn run(case: &str) -> Result<(), &'static str> {
         check!(prepared.adopt(&own[..20]).is_err(), "cut element");
         check!(prepared.adopt(&own).is_ok() && prepared.ies() == own, "own element");
     }
+    if case == "pmf" {
+        let own = prepared.ies().to_vec();
+        // A driver that turned on the protection by itself leaves open whether
+        // it demands it. Without the protection it is another profile.
+        for (flags, fits) in [(0xbc, true), (0x3c, false)] {
+            let mut other = own[..20].to_vec();
+            other[1] = 26;
+            other.extend_from_slice(&[flags, 0, 0, 0, 0, 0x0f, 0xac, 6]);
+            check!(prepared.adopt(&other).is_ok() == fits, "driver element with protection");
+        }
+        check!(prepared.adopt(&own).is_ok() && prepared.ies() == own, "own element");
+    }
     let mut station = Station::new(|out: &mut [u8; 32]| {
         out.copy_from_slice(&bytes("snonce"));
         Ok(())

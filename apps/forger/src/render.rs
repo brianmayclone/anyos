@@ -99,6 +99,8 @@ pub mod insects;
 mod faces;
 #[path = "render/sleepers.rs"]
 pub mod sleepers;
+#[path = "render/damp.rs"]
+pub mod damp;
 #[path = "render/footing.rs"]
 pub mod footing;
 #[path = "render/figures.rs"]
@@ -311,6 +313,8 @@ pub struct Renderer {
     pub u_tan_half_fov: i32,
     pub u_aspect: i32,
     pub a_sky_pos: i32,
+    // Only chunks with both a facade and a detailed interior.
+    rooms: BTreeMap<(i32, i32), bool>,
     chunk_vbos: BTreeMap<(i32, i32), ChunkBuffer>,
     /// Everything that moves, filled before each picture.
     pub movers: movers::Movers,
@@ -469,6 +473,7 @@ impl Renderer {
             gl::delete_buffers(&ids);
         }
         self.chunk_vbos.clear();
+        self.rooms.clear();
         self.pools.clear();
         self.foliage.clear();
         self.turf.clear();
@@ -485,10 +490,15 @@ impl Renderer {
             self.surface.invalidate_chunk(cx, cz);
         }
         self.lamps.changed(cx, cz);
+        self.rooms.remove(&(cx, cz));
         if let Some(chunk) = self.chunk_vbos.remove(&(cx, cz)) {
             self.traced.gone(chunk.vbo);
             gl::delete_buffers(&[chunk.vbo]);
         }
+    }
+
+    pub fn rooms_changed(&self, center: (i32, i32)) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.rooms.iter().filter_map(move |(&key, &was)| (was != crate::mesh::within_reach(center, key)).then_some(key))
     }
 
     pub fn upload_chunk(&mut self, cx: i32, cz: i32, mesh: ChunkMesh) {
@@ -497,6 +507,11 @@ impl Renderer {
             return;
         }
         let key = (cx, cz);
+        if let Some(rooms) = mesh.rooms {
+            self.rooms.insert(key, rooms);
+        } else {
+            self.rooms.remove(&key);
+        }
         self.foliage.changed(key);
         self.turf.changed(key);
         self.field.changed(key);

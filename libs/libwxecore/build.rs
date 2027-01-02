@@ -104,6 +104,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/ole_font32.h");
     println!("cargo:rerun-if-changed=win32/std_accessible64.h");
     println!("cargo:rerun-if-changed=win32/gray_text32.h");
+    println!("cargo:rerun-if-changed=win32/text32.h");
     println!("cargo:rerun-if-changed=win32/ole_busy32.h");
     println!("cargo:rerun-if-changed=win32/update_lock32.h");
     println!("cargo:rerun-if-changed=win32/blit32.h");
@@ -155,7 +156,7 @@ fn main() {
     for part in [
         "pending", "kept", "mapping", "shapes", "curves", "frames", "raster", "wgl", "text", "large_text",
         "draw_ex", "ellipsis", "selected", "font_files", "mono_metrics", "ext_text", "record",
-        "dib_brush", "record_text", "extra", "rop", "layered", "unseen",
+        "dib_brush", "record_text", "extra", "copy", "paint", "rop", "layered", "unseen",
     ] {
         println!("cargo:rerun-if-changed=gdi_{part}.h");
     }
@@ -228,6 +229,7 @@ fn main() {
     println!("cargo:rerun-if-changed=graphics_stats.h");
     println!("cargo:rerun-if-changed=text_fallback.h");
     println!("cargo:rerun-if-changed=fixed_font.h");
+    println!("cargo:rerun-if-changed=inter_metrics.h");
     println!("cargo:rerun-if-changed=clip_hole.h");
     println!("cargo:rerun-if-changed=win32/list_ansi64.h");
     println!("cargo:rerun-if-changed=glyph_coverage.h");
@@ -400,6 +402,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/stock_icons.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/window_misc32.h");
+    println!("cargo:rerun-if-changed=win32/queue_keyboard.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     println!("cargo:rerun-if-changed=win32/power_caps.h");
     println!("cargo:rerun-if-changed=win32/web_document.h");

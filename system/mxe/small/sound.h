@@ -18,6 +18,7 @@ typedef struct { Float64 sample; UInt64 host; Float64 scalar; UInt64 word; UInt8
 enum { FLOATS = 1, BIG = 2, SIGNED = 4, PACKED = 8, SEPARATE = 32, RATE = 48000, MOST_CHANNELS = 8, SLICE = 4096, QUEUE = 4608 };
 
 /// 0: rate of the output, or an error. 1: takes frames, returns how many. 2: frames still to be heard.
+/// 3: whether somebody can hear it. Without a sound card the sound goes nowhere, at its real speed.
 enum { SOUND_DENIED = -2 };
 extern int mxe_sound(int what, const void *frames, unsigned long count);
 

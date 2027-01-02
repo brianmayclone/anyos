@@ -5636,6 +5636,8 @@
       "tests/power/wmi.c",
       "tests/power/vendor.asl",
       "tests/power/vendor.c",
+      "tests/power/ideapad.asl",
+      "tests/power/ideapad.c",
       "tests/power/keys_guest.py"
     ],
     "basis": "anyos",
@@ -13116,7 +13118,7 @@
     "present": true,
     "tested": "hardware",
     "stable": null,
-    "scope": "Version 32.0.21042.62 runs unmodified on a physical 1002:13C0, revision C1, given to a VM: start, 3D for Windows programs (Vulkan, OpenGL, Direct3D 11 and 12), Linux programs (Vulkan, OpenGL) and macOS programs (Metal), and a clean stop after 18 minutes. Every compared point was right. Only a model was used for a monitor at the card, for hangs and for the return to the standard display. Not checked: other AMD cards, longer use. The rest of this entry is from earlier tests. Import inventory, host ABI and synthetic guest tests. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading. AMD Vulkan PE64 model probe (1002:13C0) loaded amdvlk64.dll but reached an unresolved VirtualAlloc2FromApp during allocator startup. Host fixtures test constrained local allocations, file identity rechecks and sequential UUIDs. OpenFileById covers the reference file only. The PE64 import probe passed in the guest after flushing the first buffered write before querying the exFAT file ID. In a separate AMD 1002:13C0 model run, amdvlk64.dll negotiated interface 5 and created a Vulkan instance. The probe reported a Vulkan 1.4 device ready after 698 ms. The first compute readback failed at index 0 after queue submission and fence wait, before pixel validation. This run does not verify physical acceleration or the integrated placeholder changes. WXE PE64 extended allocation and pagefile placeholders have host tests for address selection and call routing. On clean guest 5647ae911dbe the same PE64 placeholder probe went from exit 93 to 0. The protection probe went from 57 to 0 and passed again with compact shared-page metadata. It covers unchanged permissions on a 129 MiB view, partial commitment and rejected copy-on-write replacement. PE32/PE64 section rights controls also exited 0. These checks do not demonstrate hardware rendering or ray tracing.",
+    "scope": "Version 32.0.21042.62 runs unmodified on a physical 1002:13C0, revision C1, given to a VM: start, 3D for Windows programs (Vulkan, OpenGL, Direct3D 11 and 12), Linux programs (Vulkan, OpenGL) and macOS programs (Metal), and a clean stop after 18 minutes. Every compared point was right. The released build 0.7.12302 passed with eleven programs, twice each, in 15 minutes, and version 0.7.12626 with twelve programs in 10 minutes. Only a model was used for a monitor at the card, for hangs and for the return to the standard display. Not checked: other AMD cards, longer use. The rest of this entry is from earlier tests. Import inventory, host ABI and synthetic guest tests. For 1002:13C0, u0200157.inf lists revisions C1, C2, C5–C7, C9–CB, D1–D3 and E1–EA. C3, C4, CC and CD require one board named there. Special APCs are disabled at APC level and above. Basic registry enumeration returns direct children. Host tests check per-thread nesting of critical regions and KeAreApcsDisabled independently of the IRQL-based special APC check. APC delivery is not implemented. Source review confirms that PsIsSystemThread reports true for all exposed thread objects, including the control worker carrying a synchronous caller PID. Host checks cover ETW handle lifetime and level filtering for display drivers. ZwUnloadDriver diagnostics only. A successful return does not prove unloading. AMD Vulkan PE64 model probe (1002:13C0) loaded amdvlk64.dll but reached an unresolved VirtualAlloc2FromApp during allocator startup. Host fixtures test constrained local allocations, file identity rechecks and sequential UUIDs. OpenFileById covers the reference file only. The PE64 import probe passed in the guest after flushing the first buffered write before querying the exFAT file ID. In a separate AMD 1002:13C0 model run, amdvlk64.dll negotiated interface 5 and created a Vulkan instance. The probe reported a Vulkan 1.4 device ready after 698 ms. The first compute readback failed at index 0 after queue submission and fence wait, before pixel validation. This run does not verify physical acceleration or the integrated placeholder changes. WXE PE64 extended allocation and pagefile placeholders have host tests for address selection and call routing. On clean guest 5647ae911dbe the same PE64 placeholder probe went from exit 93 to 0. The protection probe went from 57 to 0 and passed again with compact shared-page metadata. It covers unchanged permissions on a 129 MiB view, partial commitment and rejected copy-on-write replacement. PE32/PE64 section rights controls also exited 0. These checks do not demonstrate hardware rendering or ray tracing.",
     "source": "drivers/nt/wddm/guards.rs",
     "evidence": [
       "drivers/nt/context/critical.rs",
@@ -13205,6 +13207,67 @@
     "shipped": false,
     "license": "Depends on the driver",
     "redistributable": null,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "platform.intel.gna.inventory",
+    "name": "Intel GNA and GMM inventory",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:1911",
+      "8086:3190",
+      "8086:4511",
+      "8086:4C11",
+      "8086:4E11",
+      "8086:464F",
+      "8086:5A11",
+      "8086:8A11",
+      "8086:9A11",
+      "8086:A74F"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Inventory only. Skip Windows Update offers for PCI class 08:80 on the listed IDs, any subsystem. anyOS has no consumer for these accelerators. Microsoft Update Catalog b5eeca79-96dc-40a2-885c-4f1b51b7f899 (10.1.7.3) matches 1911 but specifies NO_DRV. The separate 037f2a22-b327-4a15-86c0-4d208144096c package contains gmm.sys. Host checks include 1911 and A74F. On a simulated 8086:1911, the 0.7.12302 kernel loads the older package then stops at missing KMDF 1.15 function 71 (WdfDeviceInitSetFileObjectConfig). The updated sysupdate skips both search and installation and still permits manual removal. Synthetic subsystem 17AA:22B5 only. No hardware result.",
+    "source": "libs/stdlib/src/pci_roles.rs",
+    "evidence": [
+      "tests/drivers/device_names.rs",
+      "tests/drivers/nt/system_offers.py"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
+    "id": "platform.intel.jhl6240.inventory",
+    "name": "Intel JHL6240 Thunderbolt 3 controller inventory",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [
+      "8086:15BF"
+    ],
+    "classes": [],
+    "models": [],
+    "present": true,
+    "tested": "vm",
+    "stable": null,
+    "scope": "Inventory only. Skip Windows Update offers for PCI class 08:80 on the listed IDs, any subsystem. Microsoft Update Catalog ac5dea64-cd32-45ad-b1c9-9386febb4f83 (1.41.1379.0) requires CC_0880 in tbthostcontroller.inf. The Windows host controller stack is not used. No change to PCI authorization or downstream devices. On a simulated 8086:15BF, 0.7.12302 driverctl finds no matching candidate. The updated sysupdate skips search and installation. Synthetic subsystem 17AA:22B5 only. No hardware result.",
+    "source": "libs/stdlib/src/pci_roles.rs",
+    "evidence": [
+      "tests/drivers/device_names.rs",
+      "tests/drivers/nt/system_offers.py"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
     "origin": "",
     "firmware": ""
   }

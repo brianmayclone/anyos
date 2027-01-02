@@ -54,6 +54,8 @@ CARDS = ["1af4-1050", "1af4-1050"]
 PROGRAMS = ("init", "driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe", "settings")
 DESKTOP = ["-vga", "none", "-device", "virtio-vga,xres=1024,yres=768,addr=8"]
 SECOND = ["-vga", "std", "-device", "virtio-gpu-pci,addr=8"]
+# In place 01:00.0, like a card in a slot. Only there QEMU gives it a reset of its own.
+BEHIND = ["-vga", "std", "-device", "pcie-root-port,id=behind,addr=8", "-device", "virtio-gpu-pci,bus=behind"]
 
 
 class Asked(Guest):
@@ -428,6 +430,28 @@ def busy(machine):
         guest.screenshot("after")
 
 
+def blind(machine):
+    """A card without outputs beside the desktop, as the second one of many notebooks. Nobody
+    asks for a monitor, the driver stays, and programs of both widths draw on it."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "9")
+        guest.command("wxe setup", 120, expected_status=0)
+        out = guest.command("live_start yes /System/gfx/order", 180)
+        linux_gui.check(b"attempt: Active" in out and machine.count(DRAWS) == 1, f"not active: {out!r}")
+        linux_gui.check(machine.count(b"NT display: started, 0 pictures, 0 outputs") == 1, "the card has outputs")
+        text = b"\n".join(machine.record(guest))
+        linux_gui.check(b" trying" in text and b" failed" not in text, f"the record: {text!r}")
+        for bits in (64, 32):
+            # It ends with 77 once all its points are right and its private data came back.
+            guest.command(f"wxe run /system/bin/work{bits}.exe", 120, expected_status=77)
+            print(f"PASS blind: a program with {bits} bits draws on it", flush=True)
+        time.sleep(12)     # longer than the watch waits for a sign of the driver
+        linux_gui.check(not machine.count(STOPPED) and not machine.count(SILENT) and not machine.count(ON), "the driver did not stay")
+        guest.screenshot("after")
+        guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
+        linux_gui.check(machine.count(STOPPED) == 1 and not machine.count(CUT_OFF), "no clean stop")
+
+
 def lent_crash(machine):
     """The driver crashes while the card works for a program that has lent it memory. The
     program gets errors and ends, the system goes on, and the next driver works with the
@@ -452,6 +476,8 @@ def lent_crash(machine):
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.enter("wxe run /system/bin/endless.exe &")
+        # On a busy computer loading took half a minute, and the driver had stopped before it came.
+        machine.until(b"wxe spawn: '/system/bin/endless.exe'", 90, 2)
         time.sleep(6)
         linux_gui.check(machine.count(b"wxe run: process") == 1, "the second program ended too early")
         stopped = machine.count(STOPPED)
@@ -578,7 +604,7 @@ def pointer(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         guest.command("wxe setup", 120, expected_status=0)
-        for bits, letters in ((64, "tuyckxoenwf"), (32, "tuke")):
+        for bits, letters in ((64, "tuyabckxoenwf"), (32, "tuabke")):
             for letter in letters:
                 starts += 1
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
@@ -602,7 +628,7 @@ def guarded(machine):
         for _ in range(2):
             guest.enter("wxe run /system/bin/pointer64.exe z &")
         time.sleep(3)
-        for bits, letters in ((64, "ckxoenwfffnn"), (32, "ke")):
+        for bits, letters in ((64, "tuyabckxoenwfffnn"), (32, "tuabke")):
             for letter in letters:
                 visitor(machine, guest, bits, "! " + letter, 81)
                 visitor(machine, guest, bits, "g", 80)
@@ -1042,35 +1068,34 @@ def held(machine):
 
 
 def worn(machine):
-    """A driver as large as that of a vendor is cut off three times. Its images stay in the
-    memory, so the fourth start is refused before the card is touched. The desktop goes on,
-    and after a restart of the computer the driver works again."""
+    """A driver as large as that of a vendor is cut off six times. Each start after that gets
+    its former place and works, the desktop goes on, and no memory is lost for good."""
     folder = "/System/Drivers/nt/1af4-1050"
     refused = b"this driver did not end properly several times, restart the computer"
     with machine.start(fresh=True) as guest:
         install(guest, "s")
         guest.command(f"cp /System/gfx/gpusim_large.sys {folder}/gpusim.sys", 90, expected_status=0)
-        for turn in (1, 2, 3):
+        for turn in range(1, 7):
             guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
             machine.until(DRAWS, 60, turn)
             guest.command("live_start stop /System/gfx/order-large", 90, expected_status=0)
             linux_gui.check(machine.count(CUT_OFF) == turn and not machine.count(refused), f"turn {turn}: not cut off")
-        guest.command("live_start /System/gfx/order-large-live", 90)
-        machine.until(refused, 60)
-        linux_gui.check(machine.count(LOADED) == 3 and machine.count(DRAWS) == 3, "the fourth start went further")
+            linux_gui.check(machine.count(b"its image is out of use") == turn, f"turn {turn}: its memory stays")
+        guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
+        machine.until(DRAWS, 60, 7)
+        linux_gui.check(machine.count(b"a new place for its image") == 1, "another start took new memory")
+        linux_gui.check(machine.count(b"the former place for its image") == 6, "not the former place")
+        linux_gui.check(machine.count(b"interrupts, 1 blocks with 292 KiB") == 6, "more or less memory each time than one start has")
+        places = re.findall(rb"large block at ([0-9a-fA-Fx]+)", machine.log.read_bytes())
+        linux_gui.check(len(places) == 7 and len(set(places)) == 1, f"not the same block at each start: {places}")
         seen = []
         for name in ("before", "after"):
-            guest.screenshot(f"refused-{name}")
-            seen.append(machine.log.with_name(f"{machine.log.stem}-refused-{name}.png").read_bytes())
+            guest.screenshot(f"worn-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-worn-{name}.png").read_bytes())
             guest.command("ls /System/bin", 90, expected_status=0)
         linux_gui.check(seen[0] != seen[1], "the picture stands still")
         guest.command("sync", 90)
-    print("PASS worn: cut off three times, the fourth start is refused and the desktop goes on", flush=True)
-    with machine.start() as guest:
-        guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
-        machine.until(DRAWS, 60)
-        linux_gui.check(not machine.count(refused), "refused after the restart as well")
-    print("PASS worn: after a restart the driver works again", flush=True)
+    print("PASS worn: cut off six times, each time the driver starts again in its former place", flush=True)
 
 
 def only_card(machine):
@@ -1362,7 +1387,7 @@ CASES = {
     "sight": (DESKTOP, None), "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (SECOND, None), "busy": (SECOND, None),
+    "blind": (SECOND, None), "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (BEHIND, None), "busy": (SECOND, None),
     "held": (SECOND, None), "pointer": (SECOND, None), "guarded": (SECOND, None), "shared": (SECOND, None), "gone": (SECOND, None),
     "order": (SECOND, None), "ranges": (SECOND, None), "events": (SECOND, None), "opened": (SECOND, None), "lent": (SECOND, None), "lent_crash": (SECOND, None), "quick": (SECOND, None), "hung": (SECOND, None), "moved": (SECOND, None),
     # OVMF has no driver for ati-vga. Its picture is in main memory, so anyOS cannot
@@ -1377,7 +1402,7 @@ CASES = {
     "hybrid": ([*DESKTOP, "-device", "virtio-gpu-pci,addr=9"], None),
 }
 
-OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "worn": worn, "found": found, "busy": busy, "held": held,
+OTHERS = {"blind": blind, "only": only_card, "real": real, "two": two, "many": many, "again": again, "worn": worn, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
           "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow, "hybrid": hybrid}
 
@@ -1410,7 +1435,7 @@ def run(args, work):
     second.write_text(order.read_text().rstrip() + " live second\n")
     large = work / "own/gpusim_large.sys"
     order_large = work / "order-large"
-    order_large.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(large.read_bytes()).hexdigest()}\n")
+    order_large.write_text(f"01:00.0 {VIOGPU} {hashlib.sha256(large.read_bytes()).hexdigest()}\n")
     large_live = work / "order-large-live"
     large_live.write_text(order_large.read_text().rstrip() + " live\n")
     other = work / "order9"
@@ -1438,7 +1463,7 @@ def run(args, work):
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys"),
              (large, "/System/gfx/gpusim_large.sys"), (order_large, "/System/gfx/order-large"), (large_live, "/System/gfx/order-large-live")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2", "9": "Sim9"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n"
                          + "".join(f"match={n.upper()}\n" for n in sorted(set(numbers)) if n != "1af4:1050"))

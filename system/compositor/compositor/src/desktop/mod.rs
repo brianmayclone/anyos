@@ -933,9 +933,13 @@ impl Desktop {
         // Filter only during drawing. A background app may present or open
         // a still-hidden window at any time. Preserve its own visibility,
         // frame acknowledgements and surfaces across fullscreen switches.
+        // Full screen takes the primary screen only. Windows that lie beside
+        // it stay where they are seen.
         if self.fullscreen_window.is_some() {
+            let taken = Rect::new(0, 0, self.screen_width, self.screen_height);
             for w in &self.windows {
-                if self.in_fullscreen(w.id) {
+                let place = Rect::new(w.x, w.y, w.content_width, w.full_height());
+                if self.in_fullscreen(w.id) || place.intersect(&taken).is_none() {
                     continue;
                 }
                 if let Some(i) = self.compositor.layer_index(w.layer_id) {

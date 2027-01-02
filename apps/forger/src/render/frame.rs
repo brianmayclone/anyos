@@ -96,16 +96,12 @@ impl Renderer {
         let terrain = self.draw_terrain(&frame);
         if let Some(pass) = self.close_shadow.as_mut().filter(|_| close) {
             pass.draw(&self.movers.low, world, &terrain.mvp, &frame.sun, eye);
-            // Water reuses the terrain arrays, including attribute zero.
-            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
-                gl::enable_vertex_attrib_array(at as u32);
-            }
             gl::bind_texture(gl::GL_TEXTURE_2D, 0);
             gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         }
         self.draw_water(&frame, &terrain, mirrored);
         self.phases.mark(4);
-        self.draw_glass(&frame, &terrain.mvp);
+        self.draw_glass(&frame, &terrain);
         self.phases.mark(5);
         self.draw_particles(&frame, &terrain.mvp);
         if let Some(light) = &terrain.rich {
@@ -269,6 +265,10 @@ impl Renderer {
             gl::uniform2f(loc("uFall"), fall[2][0], fall[2][1]);
             let [shown, time] = super::veil::light(self.veil, now);
             gl::uniform2f(loc("uCurtain"), shown, time);
+            if let Some(own) = self.splendour {
+                let puffs = if own.fine() { self.natural(super::splendour::CLOUDS, eye) } else { 0.0 };
+                gl::uniform1f(loc("uPuffs"), puffs);
+            }
             gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
             gl::uniform1f(self.u_aspect, aspect);
             let pos = self.a_sky_pos as u32;
@@ -473,11 +473,7 @@ impl Renderer {
         }
         gl::active_texture(gl::GL_TEXTURE0);
 
-        gl::enable_vertex_attrib_array(self.a_position as u32);
-        gl::enable_vertex_attrib_array(self.a_texcoord as u32);
-        gl::enable_vertex_attrib_array(self.a_light as u32);
-        gl::enable_vertex_attrib_array(self.a_normal as u32);
-        gl::enable_vertex_attrib_array(self.a_translucency as u32);
+        self.take_corners();
 
         gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         if self.layered {
@@ -499,7 +495,17 @@ impl Renderer {
         gl::uniform3f(morph, 0.0, 0.0, 0.0);
     }
 
+    /// What `draw_triangles` needs. Every pass with attributes of its own, such
+    /// as creatures or the sky, switches them off at its end.
+    fn take_corners(&self) {
+        for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+            gl::enable_vertex_attrib_array(at as u32);
+        }
+    }
+
     fn draw_water(&mut self, frame: &Frame, terrain: &Terrain, mirrored: Option<f32>) {
+        // Creatures and close shadows come before, each only now and then.
+        self.take_corners();
         let eye @ [cam_x, _, cam_z] = frame.eye;
         let sun = &frame.sun;
         let [fog_start, fog_end] = frame.fog;
@@ -627,18 +633,17 @@ impl Renderer {
         self.sheet.count as i32
     }
 
-    fn draw_glass(&mut self, frame: &Frame, mvp: &Mat4) {
+    fn draw_glass(&mut self, frame: &Frame, terrain: &Terrain) {
+        let mvp = &terrain.mvp;
         let eye @ [cam_x, _, cam_z] = frame.eye;
         let sun = &frame.sun;
-        let [fog_start, fog_end] = frame.fog;
+        let [fog_start, fog_end] = terrain.rich.as_ref().map_or(frame.fog, |light| light.1);
         let post::Lens { right, up, .. } = frame.lens;
         if self.glass_in_view(eye, mvp) {
             gl::flush();
             let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
             // The copy pass uses attributes of its own.
-            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
-                gl::enable_vertex_attrib_array(at as u32);
-            }
+            self.take_corners();
             let glass = &self.glass;
             gl::use_program(glass.program);
             glass.sky.set(sun, eye, frame.day, self.clouds);
@@ -798,6 +803,7 @@ impl Renderer {
         }
         let glow = square(sun.color, 0.55 * sun.visible_opacity);
         gl::uniform3f(self.u_block_sun_dir, dir[0], dir[1], dir[2]);
+        gl::uniform1f(gl::get_uniform_location(self.block_program, "uSunHeight"), sun.dir[1]);
         gl::uniform3f(self.u_fog_color, fog[0], fog[1], fog[2]);
         let (f, dark) = (sun.front, square(sun.front_color, 1.25));
         gl::uniform4f(gl::get_uniform_location(self.block_program, "uFront"), f[0], f[1], f[2], f[3]);

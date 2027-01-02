@@ -150,7 +150,10 @@ fn heading(view: &ui::View, s: &str, x: i32, y: i32, w: u32) {
 pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     let key = state.packages[index].key();
     if state.edition_page.key.as_ref() != Some(&key) {
-        state.packages[index].refresh_shortcut_version();
+        if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload) {
+            state.reload();
+            return;
+        }
         state.edition_page.key = Some(key);
         state.edition_page.offset = 0;
         state.edition_page.more = false;

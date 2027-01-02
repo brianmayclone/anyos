@@ -45,6 +45,8 @@ pub(crate) use user_folders::in_program;
 pub(crate) use mounts::{private_mount, private_disk_name, stacked_name};
 mod namespace;
 mod case_names;
+#[cfg(feature = "kunit")]
+pub(crate) mod case_names_test;
 pub(crate) mod commands;
 mod path;
 #[cfg(target_arch = "x86_64")]

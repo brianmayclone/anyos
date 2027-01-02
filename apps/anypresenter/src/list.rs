@@ -136,7 +136,7 @@ impl List {
                 }
             });
             if !fresh {
-                let (w, h, pixels) = paint::fitted(deck, place, supply, size.0, size.1, true);
+                let (w, h, pixels) = paint::fitted(deck, place, supply, size.0, size.1, true, &|_| false);
                 debug_assert!(w <= size.0 && h <= size.1);
                 let mut exact = alloc::vec![0xFFFF_FFFFu32; size.0 * size.1];
                 copy(&mut exact, size, &pixels, w, h, 0, 0);

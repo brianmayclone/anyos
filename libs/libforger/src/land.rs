@@ -2,6 +2,8 @@
 //! stone, rivers that cut through them, and places people built long ago.
 //! Everything follows from the seed, so chunks can be made in any order.
 
+#[path = "land/building.rs"]
+pub mod building;
 #[path = "land/line.rs"]
 pub mod line;
 #[path = "land/cabin.rs"]
@@ -48,6 +50,10 @@ pub mod volcano;
 pub mod castle;
 #[path = "land/cove.rs"]
 pub mod cove;
+#[path = "land/city.rs"]
+pub mod city;
+#[path = "land/ford.rs"]
+pub mod ford;
 #[path = "land/clearing.rs"]
 pub mod clearing;
 
@@ -250,6 +256,8 @@ impl Lines {
         if let Some(cove) = self.cove() {
             cove.shape(x, z, &mut c);
         }
+        self.cities.iter().for_each(|city| city.shape(x, z, self.bed(x, z), &mut c));
+        self.ford.iter().for_each(|ford| ford.shape(x, z, &mut c));
         c
     }
 
@@ -386,6 +394,8 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     if let Some(cove) = lines.cove() {
         cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
+    lines.cities.iter().for_each(|city| city.build(x0, z0, &|x, z| (at(x - x0, z - z0).height, lines.bed(x, z)), chunk));
+    lines.ford.iter().for_each(|ford| ford.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk));
 }
 
 /// How high caves may reach in a column, and whether lava stands in them.

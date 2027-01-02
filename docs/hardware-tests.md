@@ -18,13 +18,48 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 | Device | Computer | Driver starts | Screen output | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-programs-20270101) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12954 |
+| [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-candidate2-20270102) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-02 | 0.7.12626 |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
-| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-release-20270102) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-02 | 0.7.12302 |
+| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-candidate2-20270102) | Desktop PC | ✓ | ◐ |  | ◐ | Handed to a VM | 2027-01-02 | 0.7.12626 |
 
-<a id="radeon13c0-programs-20270101"></a>
+<a id="radeon13c0-candidate2-20270102"></a>
 ### AMD Radeon Graphics (Ryzen processor), with a Windows driver in Desktop PC
+
+Kernel, desktop and all graphics parts of the release candidate, without switches for tests, with AMD's unmodified Windows driver 32.0.21042.62. The card was given to a virtual machine, without a monitor, and the driver was started by a test program, not by the automatic setup. Twelve programs ran, the one for Vulkan twice, and all 13 runs passed with the card. The test programs for Vulkan, OpenGL, Direct3D and Metal compared their points, and all were right. The computer did nothing else, its load was 1 to 2. Pictures per second: Vulkan 59 and 60, OpenGL 59, Direct3D 11 63, Direct3D 12 64, vkcube 140, glxgears 88, Metal 42, OpenGL for macOS 350, Shotcut about 18, Forger for anyOS 42, Forger for Windows 16 and 21. That is about as fast as 0.7.12302, except for vkcube with 279 and 290 and glxgears with 125 and 149 there. The reason is not known. No error, reset or fallback of the card in 10 minutes, and the driver stopped the card by itself. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
+
+- **Device ID** `1002:13C0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12626, `f63936a50b`, tested on 2027-01-02
+- **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+<details><summary>Older tests: 3</summary>
+
+**2027-01-02: Driver starts ✓, 3D acceleration ✓**
+
+Kernel, desktop and all graphics parts of the release candidate, without switches for tests, with AMD's unmodified Windows driver 32.0.21042.62. The card was given to a virtual machine, without a monitor, and the driver was started by a test program, not by the automatic setup. Twelve programs ran, the one for Vulkan twice, and all 13 runs passed with the card. The test programs for Vulkan, OpenGL, Direct3D and Metal compared their points, and all were right. Other work ran on the computer at the same time, its load was 7 to 12. The programs were slower than with 0.7.12302: pictures per second of Vulkan 56 and 57, OpenGL 47, Direct3D 11 62, Direct3D 12 57, vkcube 89, glxgears 65, Metal 21, OpenGL for macOS 128, Shotcut about 14, Forger for anyOS 39, Forger for Windows 13 and 14. No error, reset or fallback of the card in 10 minutes, and the driver stopped the card by itself. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
+
+- **Device ID** `1002:13C0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12623, `36aab1fd14`, tested on 2027-01-02
+- **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-02: Driver starts ✓, 3D acceleration ✓**
+
+Kernel, desktop and all graphics parts of the release build, without switches for tests, with AMD's unmodified Windows driver 32.0.21042.62. The card was given to a virtual machine, without a monitor, and the driver was started by a test program, not by the automatic setup. Eleven programs took turns twice, all runs passed with the card, none with the processor. The test programs for Vulkan, OpenGL, Direct3D and Metal compared their points, and all were right. Pictures per second in the two rounds: Vulkan 61 and 60, OpenGL 60 and 56, Direct3D 11 63 and 63, Direct3D 12 62 and 63, vkcube 279 and 290, glxgears 125 and 149, Metal 49 to 58, OpenGL for macOS 346 to 422, Shotcut about 24, Forger for anyOS 39 and 41, Forger for Windows 21 and 20, whose longest picture took 148 ms. No error, reset or fallback of the card in 15 minutes, and the driver stopped the card by itself. After the second round 216 MiB less memory was free than after the first. At a model of the card the free memory hardly changed after the first of three rounds, and 356 MiB came back after five minutes of rest. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
+
+- **Device ID** `1002:13C0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12302, `95327a4f14`, tested on 2027-01-02
+- **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-01: Driver starts ✓, 3D acceleration ✓**
 
 Development build with AMD's unmodified Windows driver 32.0.21042.62, card given to a virtual machine, without a monitor. Thirteen programs took turns twice, all 26 runs drew correctly: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal and Shotcut for macOS. No error, reset or fallback of the card in 18 minutes, and the driver stopped the card by itself. Forger was slow with 15 to 17 pictures per second. After the second round 250 MB less memory was free than after the first, and the file cache, which anyOS gives back when memory is short, had grown by 246 MB. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
 
@@ -34,6 +69,8 @@ Development build with AMD's unmodified Windows driver 32.0.21042.62, card given
 - **Build** 0.7.12954, `4eb15f8965`, tested on 2027-01-01
 - **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+</details>
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -74,8 +111,21 @@ With Intel's open driver i915, which is in the image but switched off, chosen fo
 - **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
 - **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
 
-<a id="rtx5090-release-20270102"></a>
+<a id="rtx5090-candidate2-20270102"></a>
 ### NVIDIA GeForce RTX 5090, with a Windows driver in Desktop PC
+
+Kernel, desktop and all graphics parts of the release candidate, without switches for tests, with NVIDIA's unmodified Windows driver 621.47 in a virtual machine with the physical card. In the first run `glxgears`, a Linux program with OpenGL, stood still after about 4000 pictures: Mesa 22.3.6 of Debian leaves one semaphore behind for each picture, and anyOS gives a program 4096 of them. 0.7.12302 has the same limit, its test ended before. The seven programs before it drew correctly with the card, none with the processor. Pictures per second: Vulkan 62, Direct3D 11 63, Direct3D 12 63, OpenGL 62, vkcube 799, Forger for anyOS 59, Forger for Windows 38, whose longest picture took 129 ms. The programs after it ran on, but were not counted there. In a second run without `glxgears` Metal drew 573, OpenGL for macOS 439 and Shotcut 32 pictures per second, all with the card and right as far as they compare points. Free memory was 394 MiB lower after the first run and 330 s of rest. For the first time the driver was installed from a folder as Device Manager does it, while the card showed the picture of the firmware: it started, the desktop came to the card in 1920x1080, and the question for the picture was answered by a script. Without an answer the computer restarted as announced, what it shows after that was not part of the test. Microsoft's catalog has no package for this board, so System Update offers none. In another run the driver was cut off once in the running system, and its next start drew right pictures. It never stopped its card by itself. Nobody looked at the monitor in these runs (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12626, `f63936a50b`, tested on 2027-01-02
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+<details><summary>Older tests: 9</summary>
+
+**2027-01-02: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
 
 Kernel, desktop and all graphics parts of the release build, without switches for tests, with NVIDIA's unmodified Windows driver 621.47. The card was given to a virtual machine, and the driver was started by a test program, not by the automatic setup. Eleven programs drew correctly with the card, none with the processor. Pictures per second: Vulkan 62, Direct3D 11 61, Direct3D 12 62, OpenGL 62, vkcube 708, glxgears 184, Metal 485, OpenGL for macOS 512, Shotcut 30, Forger for anyOS 60, Forger for Windows 37, whose longest picture took 136 ms. Free memory was 617 MiB lower after the round and 269 MiB lower after 330 s of rest. In a second run the driver was cut off once in the running system and its next start drew right pictures. The driver never stopped its card by itself. Nobody looked at the monitor in these runs (#3105, #3129).
 
@@ -86,7 +136,16 @@ Kernel, desktop and all graphics parts of the release build, without switches fo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 7</summary>
+**2027-01-02: Driver starts ✓**
+
+Development build after 0.7.12302 with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was replaced six times in the same running system. It never stopped its card by itself, so anyOS cut it off each time, reset the card and started it again. All seven starts drew right pictures. Each start got the former place of the driver and its 471 large blocks with 81 MiB again. Free memory fell by 214 MiB with the first change, for a reason not known yet, and by less than 64 MiB with the five after it together. About 12 MiB per change, memory in one piece for the card, are not given back. Programs did not draw in this run, and nobody looked at the monitor (#3105).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12302, `c002cd77c5`, tested on 2027-01-02
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py), [tests/drivers/nt/power_cut.py](../tests/drivers/nt/power_cut.py)
 
 **2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
 

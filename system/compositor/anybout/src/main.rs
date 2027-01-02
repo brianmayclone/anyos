@@ -130,7 +130,7 @@ fn main() {
     }
 
     // ── Copyright ────────────────────────────────────────────────────
-    let copyright1 = ui::Label::new("Copyright 2024-2026");
+    let copyright1 = ui::Label::new("Copyright 2024-2027");
     copyright1.set_dock(ui::DOCK_TOP);
     copyright1.set_size(WIN_W, 16);
     copyright1.set_margin(0, 14, 0, 0);

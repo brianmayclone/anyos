@@ -10,10 +10,24 @@ use anyos_std::i18n::t;
 use libanyui_client as ui;
 use libinspector::*;
 use libslides::whole::Sheet;
-use libslides::{templates, Fill, Ink, LayoutId};
+use libslides::{templates, Effect, Fill, Ink, LayoutId, Way};
 
 use super::with;
 use crate::app;
+
+const EFFECTS: [(&str, Effect); 8] = [
+    ("No transition", Effect::None),
+    ("Fade over", Effect::Fade { black: false }),
+    ("Fade through black", Effect::Fade { black: true }),
+    ("Push away", Effect::Push(Way::Left)),
+    ("Wipe over", Effect::Wipe(Way::Left)),
+    ("Slide over the old one", Effect::Cover(Way::Left)),
+    ("Pull the old one away", Effect::Uncover(Way::Left)),
+    ("Grow", Effect::Zoom),
+];
+pub const WAYS: [(&str, Way); 4] = [("To the left", Way::Left), ("To the right", Way::Right), ("Upwards", Way::Up), ("Downwards", Way::Down)];
+/// Seconds that a transition or the time of a slide may take.
+const LONGEST: f64 = 3600.;
 
 pub struct Panel {
     layout: Choice,
@@ -22,6 +36,22 @@ pub struct Panel {
     template: Choice,
     ground: Well,
     skip: Switch,
+    effect: Choice,
+    way: Choice,
+    time: Number,
+    click: Switch,
+    itself: Switch,
+    after: Number,
+}
+
+pub fn milliseconds(seconds: f64) -> u32 {
+    (seconds.clamp(0., LONGEST) * 1000. + 0.5) as u32
+}
+
+/// Changes how the chosen slides come in and go on.
+fn change(set: impl Fn(&mut libslides::Transition)) {
+    let places = chosen();
+    with(|desk| desk.set_change(&places, set));
 }
 
 /// The numbers of the chosen slides.
@@ -57,7 +87,29 @@ impl Panel {
                 with(|desk| desk.hide_slides(&places));
             }
         });
-        Self { layout, layouts: RefCell::default(), template, ground, skip }
+        let own = group(body, "Transition");
+        let effect = choice(&row(&own), &EFFECTS.map(|e| e.0), 0, ROOM, |n| {
+            if let Some((_, effect)) = EFFECTS.get(n) {
+                change(|c| c.effect = effect.towards(c.effect.way().unwrap_or_default()));
+            }
+        });
+        let line = row(&own);
+        caption(&line, "Direction");
+        let way = choice(&line, &WAYS.map(|w| w.0), CONTROL, CONTROL_W, |n| {
+            if let Some((_, way)) = WAYS.get(n) {
+                change(|c| c.effect = c.effect.towards(*way));
+            }
+        });
+        let line = row(&own);
+        caption(&line, "Duration");
+        let time = number(&line, CONTROL, CONTROL_W, |seconds| change(|c| c.time = milliseconds(seconds)));
+        let own = group(body, "Next slide");
+        let click = switch(&own, "With a click", |on| change(|c| c.on_click = on));
+        let itself = switch(&own, "By itself", |on| change(|c| c.after = on.then_some(c.after.unwrap_or(5000))));
+        let line = row(&own);
+        caption(&line, "After");
+        let after = number(&line, CONTROL, CONTROL_W, |seconds| change(|c| c.after = Some(milliseconds(seconds))));
+        Self { layout, layouts: RefCell::default(), template, ground, skip, effect, way, time, click, itself, after }
     }
 
     pub fn show(&self) {
@@ -85,5 +137,13 @@ impl Panel {
             _ => 0xFF_FFFF,
         });
         self.skip.show(slide.hidden);
+        let how = slide.change;
+        let same = |e: &(&str, Effect)| e.1 == how.effect.towards(Way::Left);
+        self.effect.show(EFFECTS.iter().position(same));
+        self.way.show(how.effect.way().and_then(|way| WAYS.iter().position(|w| w.1 == way)));
+        self.time.show((how.effect != Effect::None).then_some(how.time as f64 / 1000.), "s");
+        self.click.show(how.on_click);
+        self.itself.show(how.after.is_some());
+        self.after.show(how.after.map(|after| after as f64 / 1000.), "s");
     }
 }

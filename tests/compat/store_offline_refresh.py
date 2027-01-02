@@ -1,7 +1,8 @@
 """Refresh a clean English 1024x768 Store without external network access.
 
 Use --nvme --base build/common-base/clean --output build/offline-refresh.
-The emulated link stays up. Set TEST_APKG to inject a matching command.
+Set TEST_APKG to inject a matching command. With an empty list, also
+check the error after disconnecting the emulated link.
 Set TEST_CACHED_UPDATE=1 to keep a known update available during failure.
 No package installation or agreement is required.
 """
@@ -31,6 +32,7 @@ def fixture(work):
 # Thresholded English Updates messages from the checked 1024x768 guest.
 EMPTY = "1558443cb9f5a07a5aa9b240c51ebb34bd8340ec58cd846d0bffadf7694a9af6"
 FAILED = "d9811e43d36e81d5e4e0e18923fe879a47538abd0825becc5c1343f54a2ae3c0"
+DISCONNECTED = "e679d18bfde1cf3915ae00bee2154402a18a0c0afa4ad0d42dcd0320496f9e08"
 STATUS = "bed623cb75a67119bdee9d91989de55c6ac5f6cb0bb0094171919ef3b18d834e"
 
 
@@ -90,6 +92,16 @@ def exercise(guest, mouse):
     click(110, 184)
     check(message(capture("revisited")) == FAILED, "refresh error disappeared on return")
     print("PASS offline refresh failed visibly and Installed remained usable")
+
+    # The same failed refresh should give connection advice if the link
+    # goes down while the user is browsing installed apps.
+    click(110, 222)
+    guest.send("set_link n0 off")
+    time.sleep(3)
+    click(110, 184)
+    check(message(capture("disconnected")) == DISCONNECTED,
+          "expected Check your internet connection and try again")
+    print("PASS disconnected Updates showed connection advice")
 
 
 if __name__ == "__main__":

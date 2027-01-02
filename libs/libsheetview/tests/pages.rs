@@ -130,3 +130,21 @@ fn pictures_are_on_paper() {
     assert_eq!((whole[0] as i32, whole[1] as i32, whole[2] as i32), (clip.left, clip.top, clip.width()));
     assert_eq!((bitmap.width, bitmap.height, &bitmap.pixels[..]), (2, 2, &[1, 2, 5, 6][..]));
 }
+
+/// A help column in the hidden rest of the sheet.
+#[test]
+fn the_end_of_the_sheet_can_be_hidden() {
+    for (across, down) in [(true, false), (false, true), (true, true)] {
+        let (mut book, id) = table(6, 6);
+        let sheet = book.sheet_mut(id).unwrap();
+        if across {
+            (4..libsheet::place::COLUMNS).for_each(|c| drop(sheet.columns.insert(c, Column { hidden: true, ..Column::default() })));
+        }
+        if down {
+            (4..libsheet::place::ROWS).for_each(|r| sheet.row_mut(r).hidden = true);
+        }
+        let pages = pages(&book, id);
+        assert_eq!(pages.count(), 1, "{across} {down}");
+        assert!(words(&book, id, &pages, 0).contains(&"3003".to_string()));
+    }
+}

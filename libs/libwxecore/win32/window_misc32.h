@@ -33,15 +33,6 @@ int WIN(ShowWindowAsync, 8) ShowWindowAsync(u32 h, int mode) {
     return SetWindowPos(h, 0, 0, 0, 0, 0, 0x4017 | (mode ? 0x40 : 0x80)); // SWP_ASYNCWINDOWPOS
 }
 
-// The keyboard follows the native host, so this is its state now.
-int WIN(GetKeyboardState, 4) GetKeyboardState(u8 *state) {
-    if (!state) return fail(87);
-    for (int i = 0; i < 256; ++i) {
-        short value = GetKeyState(i);
-        state[i] = (value < 0 ? 0x80 : 0) | (value & 1);
-    }
-    return 1;
-}
 // The session selects the layout, applications can only confirm it.
 u32 __stdcall GetKeyboardLayout(u32);
 u32 WIN(ActivateKeyboardLayout, 8) ActivateKeyboardLayout(u32 layout, u32 flags) {

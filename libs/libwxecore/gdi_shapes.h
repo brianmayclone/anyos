@@ -59,35 +59,50 @@ EXPORT Handle ExtCreatePen(unsigned style, unsigned width, const LogicalBrush *b
   return CreatePen(b->style == 1 ? 5 : (int)kind, (int)(width > 512 ? 512 : width), b->color);
 }
 
-typedef struct { Context *d; Image *im; Object *brush; Rect clip; } FillTarget;
+typedef struct {
+  Context *d;
+  Image *im;
+  Rect clip;
+  const Rect *parts;
+  unsigned count;
+} FillTarget;
 static void fill_span(void *to, int l, int r, int y) {
   FillTarget *t = to;
-  brush_fill(t->d, t->im, t->brush, t->clip, l, y, r, y + 1);
+  for (unsigned i = 0; i < (t->count ? t->count : 1); ++i) {
+    Rect clip = t->count ? restrict_bounds(t->clip, t->parts[i]) : t->clip;
+    if (y >= clip.top && y < clip.bottom)
+      brush_fill(t->d, t->im, t->d->selected[BRUSH], clip, l, y, r, y + 1);
+  }
 }
-// Fill device polygons. Each scan line samples the pixel centre. Alternate
-// mode toggles, winding mode sums the edge directions.
-static int fill_polygons(Context *d, const Point *points, const int *counts, int n, Object *brush) {
+// Keep the same surface and damage region for the fill and all contours.
+static int paint_paths(Context *d, const Point *points, const int *counts, int n, int closed) {
   Image *im = image(d);
   if (!im) return 0;
+  Surface *slot = d->window ? lock_surface(d->id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(im));
-  FillTarget target = {d, im, brush, clip};
-  if (scan_polygons(points, counts, n, d->fill_mode == 2, clip, fill_span, &target)) return 1;
-  SetLastError(8);
-  return 0;
-}
-static void stroke_points(Context *d, const Point *p, int n, int closed) {
-  Image *im = image(d);
+  FillTarget target = {d, im, clip, slot ? slot->paint_parts : NULL,
+                       slot && d->painting ? slot->paint_count : 0};
+  int ok = !closed || d->selected[BRUSH]->style == 5 ||
+           scan_polygons(points, counts, n, d->fill_mode == 2, clip,
+                         d->hole.set ? &d->hole.cut : NULL, fill_span, &target);
   Object *pen = d->selected[PEN];
-  if (!im || pen->style == 5) return;
-  Rect clip = dc_bounds(d, image_bounds(im));
-  for (int i = 0; i + !closed < n; ++i)
-    raster_stroke(im, clip, p[i], p[(i + 1) % n], pen->style, pen->width, dc_color(d, pen), d->rop);
+  if (ok && pen->style != 5) {
+    Color color = dc_color(d, pen);
+    for (int k = 0; k < n; points += counts[k++]) {
+      int len = counts[k];
+      for (int i = 0; i + !closed < len; ++i)
+        stroke_clipped(im, clip, &d->hole, points[i], points[(i + 1) % len], pen->style,
+                       pen->width, color, d->rop, target.parts, target.count);
+    }
+  }
+  if (slot) unlock_surface(slot);
+  if (ok) changed(d);
+  else SetLastError(8);
+  return ok;
 }
 static int paint_shape(Context *d, const Point *p, int n) {
-  if (d->selected[BRUSH]->style != 5 && !fill_polygons(d, p, &n, 1, d->selected[BRUSH])) return 0;
-  stroke_points(d, p, n, 1);
-  changed(d);
-  return 1;
+  return paint_paths(d, p, &n, 1, 1);
 }
 // Copy logical points to device space. The caller frees the result.
 static Point *device_points(Context *d, const Point *in, int n) {
@@ -129,11 +144,8 @@ EXPORT int PolyPolygon(Handle id, const Point *in, const int *counts, int n) {
   }
   Point *p = counts && n > 0 && total <= 1 << 20 ? device_points(d, in, (int)total) : NULL;
   if (!p) return 0;
-  int ok = d->selected[BRUSH]->style == 5 || fill_polygons(d, p, counts, n, d->selected[BRUSH]);
-  Point *part = p;
-  for (int i = 0; ok && i < n; part += counts[i++]) stroke_points(d, part, counts[i], 1);
+  int ok = paint_paths(d, p, counts, n, 1);
   HeapFree(GetProcessHeap(), 0, p);
-  changed(d);
   return ok;
 }
 EXPORT int Polygon(Handle id, const Point *in, int n) { return PolyPolygon(id, in, &n, 1); }
@@ -142,10 +154,9 @@ EXPORT int Polyline(Handle id, const Point *in, int n) {
   RECORD(d, wxe_meta_polyline(m, id, (const int *)in, n));
   Point *p = n >= 2 ? device_points(d, in, n) : NULL;
   if (!p) return 0;
-  stroke_points(d, p, n, 0);
+  int ok = paint_paths(d, p, &n, 1, 0);
   HeapFree(GetProcessHeap(), 0, p);
-  changed(d);
-  return 1;
+  return ok;
 }
 
 static int shape_bounds(Context *d, Rect *r) {
@@ -182,9 +193,7 @@ static int draw_arc(Handle id, Rect box, Point from, Point to, int kind) {
     return 0;
   int n = arc_points(box, from, to, kind == 2, p);
   if (kind) return paint_shape(d, p, n);
-  stroke_points(d, p, n, 0);
-  changed(d);
-  return 1;
+  return paint_paths(d, p, &n, 1, 0);
 }
 EXPORT int Arc(Handle id, int l, int t, int r, int b, int x1, int y1, int x2, int y2) {
   return draw_arc(id, (Rect){l, t, r, b}, (Point){x1, y1}, (Point){x2, y2}, 0);
@@ -202,6 +211,18 @@ EXPORT int GetCurrentPositionEx(Handle id, Point *out) {
   *out = d->pos;
   return 1;
 }
+static void invert_part(Image *im, Rect box, const Surface *slot) {
+  // Use the same union as DSTINVERT so overlapping damage is inverted once.
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && slot->paint_count;
+  int next = box.top;
+  for (int y = box.top; box.left < box.right && y < box.bottom; ++y) {
+    if (partial && y == next) next = paint_row(slot, box, y, coverage);
+    Color *line = row(im, y);
+    for (int x = box.left; x < box.right; ++x)
+      if (!partial || (coverage[x / 64] & ((uint64_t)1 << (x & 63)))) line[x] ^= 0xffffff;
+  }
+}
 EXPORT int InvertRect(Handle id, const Rect *r) {
   Context *d = context(id);
   RECORD(d, r ? wxe_meta_blit(m, id, 0, (const int[]){r->left, r->top, r->right - r->left, r->bottom - r->top}, 0, (const int[]){0, 0, 0, 0}, 0x550009) : 0);
@@ -209,11 +230,14 @@ EXPORT int InvertRect(Handle id, const Rect *r) {
   if (!im || !r) return 0;
   Rect box = *r;
   if (!map_bounds(d, &box, 0)) return 0;
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   box = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  for (int y = box.top; y < box.bottom; ++y) {
-    Color *line = row(im, y);
-    for (int x = box.left; x < box.right; ++x) line[x] ^= 0xffffff;
-  }
+  ClipWalk walk = {0};
+  int clipped = 1;
+  while (clip_next(&d->hole, &box, &clipped, &walk))
+    invert_part(im, box, d->painting ? slot : NULL);
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }
@@ -225,13 +249,12 @@ EXPORT int DrawFocusRect(Handle id, const Rect *r) {
   if (!im || !r) return 0;
   Rect box = *r;
   if (!map_bounds(d, &box, 0)) return 0;
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  for (int y = clip.top; y < clip.bottom; ++y) {
-    Color *line = row(im, y);
-    int edge = y == box.top || y == box.bottom - 1;
-    for (int x = clip.left; x < clip.right; ++x)
-      if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
-  }
+  focus_clipped(im, box, clip, &d->hole, slot ? slot->paint_parts : NULL,
+               slot && d->painting ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }

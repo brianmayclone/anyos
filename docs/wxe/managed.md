@@ -97,8 +97,7 @@ bar with `WindowChrome`. 32-bit programs have no TLS through SSPI yet.
 
 64-bit Windows Forms programs show menus, tool bars, tabs, labels, check
 boxes, lists and tooltips, and save through the file dialog. They were checked
-with KeePass 2.61. Drop-down lists are missing on a page that
-did not exist yet when the program filled them. In 32-bit programs labels and
+with KeePass 2.61. In 32-bit programs labels and
 check boxes that the program draws itself are still missing (#3202). A double click on the setup of .NET
 Framework 4.8 does not install it, because anyOS reports a Windows version
 that contains it. Use the command above, with `sudo` from a normal account.

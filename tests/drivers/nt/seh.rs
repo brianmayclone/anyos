@@ -6,6 +6,8 @@ extern crate alloc;
 mod image;
 #[path = "../../../drivers/nt/seh.rs"]
 mod seh;
+#[path = "../../../drivers/nt/text.rs"]
+mod text;
 #[path = "../../../drivers/nt/unwind.rs"]
 mod unwind;
 /// Where the edge to the driver looks for them
@@ -17,7 +19,6 @@ mod drivers {
 /// The same edge as in the kernel
 mod edge {
     crate::seh::entry!(probe => crate::helpers::probe);
-    crate::seh::entry!(compare => crate::helpers::compare);
 }
 mod memory {
     use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -34,6 +35,16 @@ mod memory {
     }
 }
 mod context {
+    use super::{seh::Trap, MOVING, Relaxed};
+    use std::sync::atomic::{compiler_fence, Ordering::SeqCst};
+    pub fn moving_for<T>(trap: *mut Trap, _: *const u8, _: *const u8, _: usize, run: impl FnOnce() -> T) -> T {
+        MOVING.store(trap as u64, Relaxed);
+        compiler_fence(SeqCst);
+        let result = run();
+        compiler_fence(SeqCst);
+        MOVING.store(0, Relaxed);
+        result
+    }
     pub fn unhandled(_: u32, _: u64, _: u64) -> ! {
         unsafe { crate::_exit(42) }
     }
@@ -64,7 +75,7 @@ unsafe extern "C" fn fault(signal: i32, info: *const u64, state: *mut u64) {
     let mut r = Registers { rip, flags: at(17), ..Registers::default() };
     r.general = [13, 14, 12, 11, 15, 10, 9, 8, 0, 1, 2, 3, 4, 5, 6, 7].map(at);
     let vector = if signal == 8 { 0 } else { 14 };
-    let (code, count, info) = seh::meaning(vector, 4, *info.add(2), 0).expect("an exception for the driver");
+    let (code, count, info) = seh::meaning(vector, 4, *info.add(2), 0, false).expect("an exception for the driver");
     let trap = if memory::image_at(rip).is_some() {
         static mut PLACE: Trap = Trap::new(Registers::EMPTY, 0);
         let place = &raw mut PLACE;
@@ -84,13 +95,7 @@ unsafe extern "C" fn fault(signal: i32, info: *const u64, state: *mut u64) {
 }
 
 mod helpers {
-    use super::{seh, MOVING, Relaxed, Trap};
-    pub unsafe extern "win64" fn compare(a: *const u8, b: *const u8, n: usize, trap: *mut Trap) -> usize {
-        MOVING.store(trap as u64, Relaxed);
-        let n = (0..n).take_while(|i| a.add(*i).read_volatile() == b.add(*i).read_volatile()).count();
-        MOVING.store(0, Relaxed);
-        n
-    }
+    use super::{seh, Trap};
     pub unsafe extern "win64" fn probe(at: u64, n: u64, _: u32, trap: *mut Trap) {
         if at + n > 1 << 47 {
             seh::throw(trap, seh::ACCESS_VIOLATION);
@@ -106,7 +111,16 @@ fn load() -> image::Image {
         Some(match name {
             "ExRaiseStatus" => seh::raise_status as *const () as u64,
             "ProbeForRead" => edge::probe as *const () as u64,
-            "RtlCompareMemory" => edge::compare as *const () as u64,
+            "RtlCompareMemory" => text::compare_memory as *const () as u64,
+            "strlen" => text::strlen as *const () as u64,
+            "wcslen" => text::wcslen as *const () as u64,
+            "strnlen" => text::strnlen as *const () as u64,
+            "strcmp" => text::strcmp as *const () as u64,
+            "strncmp" => text::strncmp as *const () as u64,
+            "strncpy_s" => text::strncpy_s as *const () as u64,
+            "strcpy_s" => text::strcpy_s as *const () as u64,
+            "strcat_s" => text::strcat_s as *const () as u64,
+            "memcpy_s" => text::memcpy_s as *const () as u64,
             "__C_specific_handler" => seh::handler as *const () as u64,
             _ => return None,
         })
@@ -160,6 +174,16 @@ fn a_driver_handles_its_exceptions() {
             (6, ACCESS),
             (7, 1 << 32 | 20),
             (8, 0xc000_0094),
+            (9, 0),
+            (10, ACCESS),
+            (11, ACCESS),
+            (12, ACCESS),
+            (13, ACCESS),
+            (14, ACCESS),
+            (15, ACCESS),
+            (16, ACCESS),
+            (17, ACCESS),
+            (18, ACCESS),
         ] {
             assert_eq!(unsafe { run(what, wrong, &right) }, expected, "case {what}");
         }

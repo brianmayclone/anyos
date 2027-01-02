@@ -315,12 +315,33 @@ fn ground(out: &mut Vec<f32>, land: &Land, shade: &[f32], cx: i32, cz: i32, step
             quad(x0 + x, z0 + z, step, heights, tiles, true);
             continue;
         }
-        // Beside buildings and pits every column counts.
-        for i in 0..step * step {
-            let (x, z) = (x + i % step, z + i / step);
-            let Some(y) = own.cell(x as usize, z as usize) else { continue };
-            let heights = [0, 1, 2, 3].map(|k| own.point(x as usize + k % 2, z as usize + k / 2).and_then(|c| c.of(y)).unwrap_or(y as f32 + 1.0));
-            quad(x0 + x, z0 + z, 1, heights, [material(x, z); 4], false);
+        // A building may occupy only part of a coarse square. Keep a
+        // smaller square intact where every street corner is level and
+        // of the same material. Never bridge a hole or smooth a step.
+        let half = step / 2;
+        for (dz, dx) in [(0, 0), (0, half), (half, 0), (half, half)] {
+            let (x, z) = (x + dx, z + dz);
+            let tile = material(x, z);
+            if half > 1 {
+                if let Some(y) = own.cell(x as usize, z as usize) {
+                    let h = y as f32 + 1.0;
+                    let level = (0..=half).all(|a| (0..=half).all(|b| {
+                        let (u, v) = (x + a, z + b);
+                        (a == half || b == half || own.cell(u as usize, v as usize) == Some(y) && material(u, v) == tile)
+                            && own.point(u as usize, v as usize).and_then(|c| c.of(y)).unwrap_or(h) == h
+                    }));
+                    if level {
+                        quad(x0 + x, z0 + z, half, [h; 4], [tile; 4], false);
+                        continue;
+                    }
+                }
+            }
+            for i in 0..half * half {
+                let (x, z) = (x + i % half, z + i / half);
+                let Some(y) = own.cell(x as usize, z as usize) else { continue };
+                let heights = [0, 1, 2, 3].map(|k| own.point(x as usize + k % 2, z as usize + k / 2).and_then(|c| c.of(y)).unwrap_or(y as f32 + 1.0));
+                quad(x0 + x, z0 + z, 1, heights, [material(x, z); 4], false);
+            }
         }
     }
 }
@@ -332,7 +353,7 @@ pub fn region(world: &World, [rx, rz]: [i32; 2], fine: bool) -> Region {
     let mut spans = [[[0; 2]; CHUNKS]; PARTS.len()];
     for i in 0..CHUNKS {
         let (cx, cz) = (rx * SIDE + i as i32 % SIDE, rz * SIDE + i as i32 / SIDE);
-        let mesh = build(world, cx, cz, land.chunk(cx, cz), true, false);
+        let mesh = build(world, cx, cz, land.chunk(cx, cz), true, false, false);
         let of = |kind| {
             let (first, count) = mesh.ranges.all(kind);
             &mesh.vertices[first as usize * FLOATS_PER_VERTEX..(first + count) as usize * FLOATS_PER_VERTEX]

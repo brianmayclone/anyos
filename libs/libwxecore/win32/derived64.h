@@ -72,10 +72,19 @@ static void end_front(uintptr_t h) {
     call_bound(h, serial, 2, 0, 0);
     call_bound(h, serial, 0x82, 0, 0);
 }
+int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t);
 static void end_fronts_of(uintptr_t parent) {
     for (unsigned i = 0; i < WINDOWS; ++i) {
         enter();
         const Window64 *b = &bindings[i];
+        // The native host of a control in a carrier does not end with the parent.
+        uintptr_t carried = b->h && !b->proc && b->carrier && b->tid == me() && child_parent(b) == parent ? b->h : 0;
+        leave();
+        if (carried) {
+            DestroyWindow(carried);
+            continue;
+        }
+        enter();
         uintptr_t h = b->h && !b->proc && b->front && b->tid == me() && child_parent(b) == parent ? b->h : 0;
         leave();
         if (h) end_front(h);

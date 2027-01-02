@@ -62,7 +62,7 @@ fn online() -> bool {
     net::get_config(&mut config) == 0 && config[..4] != [0; 4] && config[22] != 0
 }
 fn missing() -> Vec<sys::DriverTarget> {
-    let mut all = sys::driver_targets();
+    let mut all = sys::driver_update_targets();
     all.retain(|t| t.missing);
     all
 }
@@ -82,11 +82,8 @@ fn start() -> bool {
                 class: t.class,
                 old: None,
                 new: None,
+                choice: false,
             }));
-            // Better than "Display adapters", until a driver package says more
-            if (t.id[0], t.class[0]) == (0x10de, 3) {
-                item.name = libdevices::nvidia::name(t.id[1]).map(Into::into);
-            }
             item.state = if t.graphics_stopped { State::Stopped } else { State::Looking };
             item
         })
@@ -246,6 +243,7 @@ fn changed() {
         match found(item) {
             Some(i) => {
                 item.state = i.state;
+                item.reason = i.reason;
                 item.name = i.name.clone().or_else(|| item.name.take());
             }
             // Without a catalog nobody knows whether there is a driver.
@@ -301,6 +299,9 @@ fn render() {
         ),
         _ if q.busy() => ("Setting up your devices", "anyOS found drivers and is installing them."),
         _ if has(State::Restart) => ("Almost done", "Restart your computer to finish the update."),
+        _ if has(State::Done) && s.devices.iter().any(super::without_driver) => {
+            ("Not every driver could be installed", "The other devices are ready.")
+        }
         _ if has(State::Done) => ("Your devices are ready", "You can use them right away."),
         _ if has(State::Stored) => {
             ("The graphics driver is stored", "anyOS does not use it yet. Your screen works without it.")

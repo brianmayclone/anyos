@@ -11,6 +11,7 @@ extern crate alloc;
 pub mod attempts;
 pub mod package;
 pub mod catalog;
+pub mod wifi_trial;
 
 use libinf::signature::Crypto;
 use libtls::crypto::{bignum::BigUint, rsa, sha1, sha256};

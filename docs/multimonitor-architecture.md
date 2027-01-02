@@ -290,6 +290,8 @@ Verified working configurations during development:
   repaint.
 - **Windows without a wish** open on the screen where their program is used,
   otherwise on the primary one (`initial_window_bounds`).
+- **Full screen** takes the primary screen. Windows that lie completely on other
+  screens stay visible.
 - **Menus, lists and dialogs of libanyui** stay on the screen of their window
   (`libs/libanyui/src/screens.rs`). Menu bar and Dock take room on the primary
   screen only.

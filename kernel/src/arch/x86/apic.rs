@@ -229,19 +229,29 @@ pub fn calibrate_timer(target_hz: u32) {
         // Set timer divider to 16
         write(LAPIC_TIMER_DIV, 0x03); // divide by 16
 
-        // Set initial count to max, masked one-shot mode
-        write(LAPIC_TIMER_INIT, 0xFFFFFFFF);
-        write(LAPIC_TIMER, TIMER_MASKED | VECTOR_TIMER as u32);
-
-        // Wait exactly 10ms using TSC (accurate, no IRQ dependency)
+        // A host can take the processor away at any moment. What counts is the time that
+        // really passed, and both ends of it have to be known well.
+        let rdtsc = crate::arch::x86::pit::rdtsc;
         let wait_cycles = tsc_hz / 100; // 10ms = 1/100 second
-        let tsc_start = crate::arch::x86::pit::rdtsc();
-        while crate::arch::x86::pit::rdtsc().wrapping_sub(tsc_start) < wait_cycles {
-            core::hint::spin_loop();
+        let mut elapsed = 0;
+        for _ in 0..8 {
+            // Set initial count to max, masked one-shot mode
+            let before = rdtsc();
+            write(LAPIC_TIMER_INIT, 0xFFFFFFFF);
+            write(LAPIC_TIMER, TIMER_MASKED | VECTOR_TIMER as u32);
+            let start = rdtsc();
+            while rdtsc().wrapping_sub(start) < wait_cycles {
+                core::hint::spin_loop();
+            }
+            let end = rdtsc();
+            let count = 0xFFFFFFFF - read(LAPIC_TIMER_CURRENT);
+            let after = rdtsc();
+            // LAPIC ticks in 10ms
+            elapsed = (u64::from(count) * wait_cycles / end.wrapping_sub(start)) as u32;
+            if start.wrapping_sub(before) + after.wrapping_sub(end) < wait_cycles / 100 {
+                break;
+            }
         }
-
-        // Read how many LAPIC ticks elapsed in 10ms
-        let elapsed = 0xFFFFFFFF - read(LAPIC_TIMER_CURRENT);
 
         // Stop timer
         write(LAPIC_TIMER, TIMER_MASKED);

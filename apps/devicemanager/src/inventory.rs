@@ -531,6 +531,10 @@ fn platform(devices: &mut Vec<Device>) {
                 devices.len() - 1
             });
         let d = &mut devices[index];
+        // The kernel calls every display without a name of its own just "Monitor".
+        if d.name == "Monitor" {
+            d.name = format!("Monitor {}", output.id + 1);
+        }
         d.add(
             t("Resolution", "Auflösung"),
             format!("{} × {}", output.current_w, output.current_h),

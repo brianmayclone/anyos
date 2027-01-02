@@ -5,8 +5,10 @@ set -euo pipefail
 out=${1:?expected a PE32 output path}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 >"$work/k.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 GetModuleHandleA@4 GetProcAddress@8 >"$work/k.def"
 llvm-dlltool -m i386 -k -d "$work/k.def" -l "$work/k.lib"
+printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS swprintf vswprintf _filbuf _flsbuf '_sys_errlist DATA' '_sys_nerr DATA' >"$work/msvcrt.def"
+llvm-dlltool -m i386 -d "$work/msvcrt.def" -l "$work/msvcrt.lib"
 imports() {
     local set=$1
     shift
@@ -14,7 +16,7 @@ imports() {
     llvm-dlltool -m i386 -d "$work/$set.def" -l "$work/$set.lib"
 }
 imports stdio __stdio_common_vswprintf_p __stdio_common_vsprintf_p __stdio_common_vfprintf_s __stdio_common_vfwprintf_s fopen fread fclose
-imports runtime _errno _set_invalid_parameter_handler
+imports runtime __sys_errlist __sys_nerr _errno _set_invalid_parameter_handler
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -fno-builtin \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_crt_format32.c" -o "$work/client.obj"
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 \

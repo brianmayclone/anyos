@@ -111,6 +111,7 @@ typedef struct {
   int fill_mode; // zero is ALTERNATE
   Color text, background, dc_brush, dc_pen;
   unsigned text_align;
+  int text_color_set;
   struct SavedDC *saved;
   Recorder *recorder; // set for a metafile, which has no pixels
 } Context;
@@ -161,6 +162,8 @@ typedef struct {
   unsigned writer;
   Context dc;
   Object bitmap;
+  Rect *paint_parts;
+  unsigned paint_count;
   int caret_x, caret_y, caret_width, caret_height, gray;
 } Surface;
 static Surface surfaces[SURFACES];
@@ -325,10 +328,12 @@ void *wxe_begin_present(Handle id) {
 void wxe_end_present(void *token) {
   if (token) unlock_surface(token);
 }
+static void clear_paint(Surface *slot);
 void wxe_gdi_destroy(Handle id) {
   Surface *slot = lock_surface(id);
   if (!slot)
     return;
+  clear_paint(slot);
   discard_states(&slot->dc, 1);
   release_selection(&slot->dc);
   release(&slot->bitmap.image);
@@ -1278,147 +1283,8 @@ EXPORT Handle CreateDIBitmap(Handle dc, const Header *h, unsigned init,
 }
 
 enum { SRCCOPY = 0x00CC0020 };
-EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
-                         int sx, int sy, int sw, int sh, const void *bits,
-                         const Header *h, unsigned usage, unsigned op) {
-  Context *d = context(dc);
-  if (d && bits && !usage && indexed(h)) {
-    Header wide;
-    void *rows = expand_rows(h, bits, h->height < 0 ? -h->height : h->height, &wide);
-    int done = rows ? StretchDIBits(dc, dx, dy, dw, dh, sx, sy, sw, sh, rows, &wide, usage, op) : 0;
-    if (rows)
-      HeapFree(GetProcessHeap(), 0, rows);
-    return done;
-  }
-  if (d && bits && !usage && valid_dib(h))
-    RECORD(d, wxe_meta_dib(m, dc, (const int[]){dx, dy, dw, dh}, (const int[]){sx, sy, sw, sh}, bits, h, usage, op));
-  Image *target = image(d);
-  if (!target || !bits || usage || op != SRCCOPY || !valid_dib(h) ||
-      sx < 0 || sy < 0 || sw <= 0 || sh <= 0 ||
-      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
-      dw <= 0 || dh <= 0)
-    return 0;
-  int height = h->height < 0 ? -h->height : h->height;
-  if (sw > h->width - sx || sh > height - sy ||
-      !map_xy(d, &dx, &dy, 0) ||
-      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
-      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
-      !limited(dx) || !limited(dy) || !limited(dw) || !limited(dh) ||
-      dw <= 0 || dh <= 0)
-    return 0;
-  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
-  Rect clip = dc_bounds(d, image_bounds(target));
-  int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
-  int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
-  if (x1 <= x0 || y1 <= y0)
-    return 0;
-  // Sample padded rows directly, without allocating a temporary DC or image.
-  int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
-  // Packed BGRA already matches the color DC. Preserve the high byte
-  // and use the clipped source origin for unscaled presentation.
-  int direct = n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
-  for (int y = y0; y < y1; y++) {
-    int v = direct ? y - dy : (int)((int64_t)(y - dy) * sh / dh);
-    int src_y = sy + (h->height < 0 ? v : sh - 1 - v);
-    const uint8_t *line = (const uint8_t *)bits + src_y * stride;
-    Color *out = row(target, y);
-    if (direct) {
-      __builtin_memmove(out + x0, line + (sx + x0 - dx) * 4, (x1 - x0) * 4);
-      continue;
-    }
-    for (int x = x0; x < x1; x++) {
-      int u = sx + (int)((int64_t)(x - dx) * sw / dw);
-      const uint8_t *p = line + u * n;
-      Color sample = p[0] | p[1] << 8 | p[2] << 16 | (n == 4 ? (Color)p[3] << 24 : 0);
-      if (d->selected[BITMAP]->monochrome)
-        sample = (sample & 0xffffff) == 0xffffff ? 0xffffff : 0;
-      out[x] = sample;
-    }
-  }
-  changed(d);
-  return sh;
-}
+#include "gdi_copy.h"
 
-static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
-  unsigned coverage = premult ? ((source >> 24) * alpha + 127) / 255 : alpha;
-  unsigned result = 0;
-  for (int bit = 0; bit < 32; bit += 8) { // the alpha of the target as well
-    unsigned a = (source >> bit) & 255, b = (dest >> bit) & 255;
-    unsigned c = (a * alpha + b * (255 - coverage) + 127) / 255;
-    result |= (c > 255 ? 255 : c) << bit;
-  }
-  return result;
-}
-// Clip in destination space. Keep the original transform so a partially
-// visible stretch has exactly the same sampling origin as an unclipped one.
-static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
-                int sy, int sw, int sh, int alpha, int premult) {
-    GFX_COUNT(GS_GDI_COPY);
-  Context *d = context(id);
-  RECORD(d, wxe_meta_blit(m, id, alpha >= 0, (const int[]){dx, dy, dw, dh}, src, (const int[]){sx, sy, sw, sh}, alpha >= 0 ? (unsigned)alpha << 16 | (premult ? 1u << 24 : 0) : SRCCOPY));
-  Context *s = context(src);
-  Image *target = image(d), *source = image(s);
-  if (!source || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
-      !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
-      !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh))
-    return 0;
-  if (!d) return draws_nothing(id);
-  if (!map_xy(d, &dx, &dy, 0) || !map_xy(s, &sx, &sy, 0) ||
-      !map_length(&dw, d->world.xx, d->window_ext.x, d->viewport_ext.x) ||
-      !map_length(&dh, d->world.yy, d->window_ext.y, d->viewport_ext.y) ||
-      !map_length(&sw, s->world.xx, s->window_ext.x, s->viewport_ext.x) ||
-      !map_length(&sh, s->world.yy, s->window_ext.y, s->viewport_ext.y) ||
-      !limited(dx) || !limited(dy) || !limited(sx) || !limited(sy) ||
-      !limited(dw) || !limited(dh) || !limited(sw) || !limited(sh) ||
-      dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
-    return 0;
-  int src_mono = s->selected[BITMAP]->monochrome;
-  int dst_mono = d->selected[BITMAP]->monochrome;
-  if (alpha >= 0 && (src_mono || dst_mono))
-    return 0;
-  if (!target) return draws_nothing(id);
-  if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
-  Rect clip = dc_bounds(d, image_bounds(target));
-  int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
-  int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
-  if (x1 <= x0 || y1 <= y0)
-    return 1;
-  Image temp = {0};
-  if (target == source) {
-    // A self-blit can cover pixels we have not read yet.
-    if (!allocate(&temp, source->w, source->h, source->bottom_up))
-      return 0;
-    for (int p = 0; p < source->w * source->h; p++)
-      temp.bits[p] = source->bits[p];
-    source = &temp;
-  }
-  for (int y = y0; y < y1; y++) {
-    int v = sy + (int)((int64_t)(y - dy) * sh / dh);
-    if ((unsigned)v >= (unsigned)source->h)
-      continue;
-    Color *to = row(target, y), *from = row(source, v);
-    if (alpha < 0 && sw == dw && src_mono == dst_mono) {
-      int end = min_i(x1, dx + source->w - sx);
-      for (int x = max_i(x0, dx - sx); x < end; x++)
-        to[x] = from[x - dx + sx];
-    } else {
-      for (int x = x0; x < x1; x++) {
-        int u = sx + (int)((int64_t)(x - dx) * sw / dw);
-        if ((unsigned)u >= (unsigned)source->w)
-          continue;
-        Color sample = from[u];
-        if (src_mono && !dst_mono)
-          sample = sample ? d->background : d->text;
-        if (!src_mono && dst_mono)
-          sample = (sample & 0xffffff) == s->background ? 0xffffff : 0;
-        to[x] = alpha < 0 ? sample : blend(sample, to[x], (unsigned)alpha, premult);
-      }
-    }
-  }
-  release(&temp);
-  changed(d);
-  return 1;
-}
 static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op);
 EXPORT int BitBlt(Handle d, int x, int y, int w, int h, Handle s, int sx,
                   int sy, unsigned op) {
@@ -1607,7 +1473,32 @@ int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
   return 1;
 }
 
-static int fillrect_part(Handle id, const Rect *r, Handle brush) {
+// Brush copies are idempotent even where update rectangles overlap.
+// The caller maps coordinates before splitting a frame into device-pixel edges.
+static int fill_device_rects(Context *d, Image *im, Object *brush, const Rect *rects, unsigned count) {
+  Surface *slot = d->window ? lock_surface(d->id) : NULL;
+  if (d->window && !slot) return 0;
+  Rect clip = dc_bounds(d, image_bounds(im));
+  unsigned n = slot && d->painting ? slot->paint_count : 0;
+  // Split the device clip once for both fills and frames, without changing
+  // the DC or introducing new edges along the exclusion.
+  ClipWalk walk = {0};
+  int clipped = 1;
+  while (clip_next(&d->hole, &clip, &clipped, &walk)) {
+    if (clip.left >= clip.right || clip.top >= clip.bottom) continue;
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+      Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
+      for (unsigned j = 0; j < count; ++j) {
+        const Rect *r = &rects[j];
+        brush_fill(d, im, brush, part, r->left, r->top, r->right, r->bottom);
+      }
+    }
+  }
+  if (slot) unlock_surface(slot);
+  changed(d);
+  return 1;
+}
+EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   RECORD(d, r && object(brush) ? wxe_meta_fill(m, id, (const int *)r, brush) : 0);
   Image *im = image(d);
@@ -1617,26 +1508,23 @@ static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   Rect mapped = *r;
   if (!map_bounds(d, &mapped, 0))
     return 0;
-  r = &mapped;
-  if (b->style != 5)
-    brush_fill(d, im, b, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom);
+  if (b->style != 5) return fill_device_rects(d, im, b, &mapped, 1);
   changed(d);
   return 1;
 }
-EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
-  Context *d = context(id);
-  ClipWalk walk = {0};
-  int ok = 0;
-  while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= fillrect_part(id, r, brush);
-  return ok;
+static void frame_edges(const Rect *r, Rect edges[4]) {
+  edges[0] = (Rect){r->left, r->top, r->right, r->top + 1};
+  edges[1] = (Rect){r->left, r->bottom - 1, r->right, r->bottom};
+  edges[2] = (Rect){r->left, r->top, r->left + 1, r->bottom};
+  edges[3] = (Rect){r->right - 1, r->top, r->right, r->bottom};
 }
 EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
+  Rect edges[4];
 #ifndef WXE_HOST_TEST
   if (d && d->recorder) {
     if (!r || !object(brush)) return 0;
-    const Rect edges[] = {{r->left, r->top, r->right, r->top + 1}, {r->left, r->bottom - 1, r->right, r->bottom},
-                          {r->left, r->top, r->left + 1, r->bottom}, {r->right - 1, r->top, r->right, r->bottom}};
+    frame_edges(r, edges);
     for (int i = 0; i < 4; ++i) if (!wxe_meta_fill(d->recorder, id, (const int *)&edges[i], brush)) return 0;
     return 1;
   }
@@ -1652,32 +1540,32 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   r = &mapped;
   if (b->style == 5)
     return 1;
-  Rect clip = dc_bounds(d, image_bounds(im));
-  brush_fill(d, im, b, clip, r->left, r->top, r->right, r->top + 1);
-  brush_fill(d, im, b, clip, r->left, r->bottom - 1, r->right, r->bottom);
-  brush_fill(d, im, b, clip, r->left, r->top, r->left + 1, r->bottom);
-  brush_fill(d, im, b, clip, r->right - 1, r->top, r->right, r->bottom);
-  changed(d);
-  return 1;
+  frame_edges(r, edges);
+  return fill_device_rects(d, im, b, edges, 4);
 }
-static Color *pixel(Context *d, int x, int y) {
+static Color *pixel(Context *d, int x, int y, const Surface *slot) {
   Image *im = image(d);
   if (!im || !map_xy(d, &x, &y, 0))
     return NULL;
+  if (slot && d->painting && slot->paint_count &&
+      !point_in_parts(slot->paint_parts, slot->paint_count, x, y))
+    return NULL;
   Rect clip = dc_bounds(d, image_bounds(im));
-  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom ? row(im, y) + x : NULL;
+  return clip_contains(clip, &d->hole, x, y) ? row(im, y) + x : NULL;
 }
 EXPORT Color GetPixel(Handle id, int x, int y) {
-  Color *p = pixel(context(id), x, y);
+  Color *p = pixel(context(id), x, y, NULL);
   return p ? swap_rb(*p) : UINT32_MAX;
 }
 EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   Context *d = context(id);
   RECORD(d, wxe_meta_shape(m, id, 15, (const int[]){x, y, (int)color}, 3, (const int[]){x, y, x + 1, y + 1}) ? color & 0xffffff : UINT32_MAX);
-  Color *p = pixel(d, x, y);
-  if (!p)
-    return UINT32_MAX;
-  *p = swap_rb(color);
+  Surface *slot = d && d->window ? lock_surface(id) : NULL;
+  if (d && d->window && !slot) return UINT32_MAX;
+  Color *p = pixel(d, x, y, slot);
+  if (p) *p = swap_rb(color);
+  if (slot) unlock_surface(slot);
+  if (!p) return UINT32_MAX;
   changed(d);
   return color & 0xffffff;
 }
@@ -1723,7 +1611,12 @@ EXPORT int LineTo(Handle id, int x, int y) {
       !limited(start.x) || !limited(start.y) || !limited(end.x) || !limited(end.y))
     return 0;
   Object *pen = d->selected[PEN];
-  raster_stroke(im, dc_bounds(d, image_bounds(im)), start, end, pen->style, pen->width, dc_color(d, pen), d->rop);
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
+  stroke_clipped(im, dc_bounds(d, image_bounds(im)), &d->hole, start, end, pen->style, pen->width,
+                      dc_color(d, pen), d->rop, slot ? slot->paint_parts : NULL,
+                      slot && d->painting ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
   d->pos = (Point){x, y};
   changed(d);
   return 1;
@@ -1744,11 +1637,16 @@ static int rectangle_part(Handle id, int l, int t, int r, int b) {
     return 0;
   Object *brush = d->selected[BRUSH];
   Object *pen = d->selected[PEN];
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(im));
+  unsigned n = slot && d->painting ? slot->paint_count : 0;
   if (brush->style != 5)
-    brush_fill(d, im, brush, clip, l, t, r, b);
+    for (unsigned i = 0; i < (n ? n : 1); ++i)
+      brush_fill(d, im, brush, n ? restrict_bounds(clip, slot->paint_parts[i]) : clip, l, t, r, b);
   raster_rectangle(im, clip, l, t, r, b, 0, 0, pen->style,
-                   pen->width, dc_color(d, pen), d->rop);
+                   pen->width, dc_color(d, pen), d->rop, slot ? slot->paint_parts : NULL, n);
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }
@@ -1823,6 +1721,11 @@ EXPORT unsigned SetTextAlign(Handle id, unsigned value) {
   d->text_align = value;
   return old;
 }
+// A fresh DC and an explicit choice of black have the same GetTextColor.
+int wxe_dc_text_color_set(Handle id) {
+  Context *d = context(id);
+  return d && d->text_color_set;
+}
 EXPORT Color GetTextColor(Handle id) {
   Context *d = context(id);
   return d ? swap_rb(d->text) : UINT32_MAX;
@@ -1842,6 +1745,7 @@ EXPORT Color SetTextColor(Handle id, Color value) {
   RECORD_STATE(d, 24, (int)value);
   Color old = d->text;
   d->text = swap_rb(value);
+  d->text_color_set = 1;
   return swap_rb(old);
 }
 EXPORT Color SetBkColor(Handle id, Color value) {
@@ -2030,11 +1934,7 @@ static int fixed_object(const Object *o) {
   return (o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] ||
           fixed_font(o->face, o->pitch)) && wxe_has_fixed_face();
 }
-// A negative LOGFONT height specifies the em. A positive height is the
-// full cell, with 16 pixels as the default. Inter has no line gap.
-static int inter_em(int height) {
-  return height < 0 ? -height : ((height ? height : 16) * 2048 + 1239) / 2478;
-}
+#include "inter_metrics.h"
 int wxe_font_height(Handle id) {
   if (!id) return 13;
   Object *o = object(id);
@@ -2055,9 +1955,6 @@ static void fixed_text_metrics(TextMetrics *m, int height) {
   m->internal = m->height - f.size;
   m->average = m->maximum = f.width;
   m->family = 0x36; // FF_MODERN without TMPF_FIXED_PITCH, which means variable
-}
-static int font_units(int units, int em) {
-  return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
 }
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
@@ -2318,7 +2215,7 @@ EXPORT int GetWindowRgn(Handle hwnd, Handle id) {
 }
 // WXE supports MM_TEXT and rectangular window regions. Preserve unclamped
 // region edges on the DC, as the client area can grow after SetWindowRgn.
-EXPORT int GetClipBox(Handle id, Rect *out) {
+static int clip_box(Handle id, Rect *out, int logical) {
   if (!out) {
     SetLastError(87);
     return 0;
@@ -2350,7 +2247,7 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
                                         : (Rect){0, 0, bm->image.w, bm->image.h};
     }
     box = dc_bounds(dc, box);
-    if (!map_bounds(dc, &box, 1))
+    if (logical && !map_bounds(dc, &box, 1))
       return 0;
   }
   if (box.left >= box.right || box.top >= box.bottom) {
@@ -2360,19 +2257,30 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
   *out = box;
   return 2;
 }
-// The WXE mapping modes are axis-aligned. GetClipBox already converts
-// the intersection of the window and application clips to logical units.
-EXPORT int RectVisible(Handle id, const Rect *rect) {
+EXPORT int GetClipBox(Handle id, Rect *out) { return clip_box(id, out, 1); }
+// Map the query once. A round trip through logical bounds can enlarge a scaled clip.
+static int visible_part(Handle id, Rect r, int point) {
   Rect clip;
-  if (!rect || GetClipBox(id, &clip) != 2) return 0;
-  Rect r = restrict_bounds(*rect, clip);
-  return r.left < r.right && r.top < r.bottom;
+  int kind = clip_box(id, &clip, 0);
+  if (kind != 2) return !kind && point ? -1 : 0;
+  Context *d = context(id);
+  if (point) {
+    if (d && !map_xy(d, &r.left, &r.top, 0)) return 0;
+    if (!point_in_parts(&clip, 1, r.left, r.top)) return 0;
+    r.right = r.left + 1;
+    r.bottom = r.top + 1;
+  } else if (d && !map_bounds(d, &r, 0)) return 0;
+  r = restrict_bounds(r, clip);
+  if (r.left >= r.right || r.top >= r.bottom) return 0;
+  if (!d || (!d->hole.set && !d->painting)) return 1;
+  Surface *slot = d->window && d->painting ? lock_surface(id) : NULL;
+  if (d->window && d->painting && !slot) return 0;
+  int ok = clip_visible(r, &d->hole, slot ? slot->paint_parts : NULL, slot ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
+  return ok;
 }
-EXPORT int PtVisible(Handle id, int x, int y) {
-  Rect clip;
-  if (!GetClipBox(id, &clip)) return -1;
-  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
-}
+EXPORT int RectVisible(Handle id, const Rect *rect) { return rect && visible_part(id, *rect, 0); }
+EXPORT int PtVisible(Handle id, int x, int y) { return visible_part(id, (Rect){x, y, 0, 0}, 1); }
 EXPORT int SelectClipRgn(Handle id, Handle rgn) {
   Context *dc = context(id);
   if (!dc) {
@@ -2508,12 +2416,7 @@ EXPORT int PtInRegion(Handle id, int x, int y) {
   Rect *r = region(id);
   if (!r) return 0;
   Object *o = object(id);
-  for (unsigned i = 0; i < (o->parts ? o->part_count : 1); ++i) {
-    if (o->parts) r = &o->parts[i];
-    if (r->left <= x && x < r->right && r->top <= y && y < r->bottom)
-      return 1;
-  }
-  return 0;
+  return point_in_parts(o->parts ? o->parts : r, o->parts ? o->part_count : 1, x, y);
 }
 EXPORT int RectInRegion(Handle id, const Rect *test) {
   Rect *r = region(id);

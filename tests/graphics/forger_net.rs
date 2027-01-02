@@ -1462,3 +1462,48 @@ fn rain_frames_distinguish_dry_holes_and_reject_invalid_levels() {
     assert!(ToGuest::decode(&bytes[2..]).is_some());
     assert!(ToGuest::decode(&bytes[2..bytes.len() - 1]).is_none());
 }
+
+#[test]
+fn two_guests_see_the_same_ford_after_old_and_new_world_reload() {
+    for old in [true, false] {
+        let mut saved = World::with_land(44, land::NEWEST);
+        if old {
+            let taken = land::clearing::Taken::new(&saved.lines, [(30, 75, 30)].into_iter(), [].into_iter());
+            saved.found_late(&taken);
+        } else {
+            saved.found_cities(&Vec::new());
+            for city in &mut saved.lines.cities {
+                std::sync::Arc::make_mut(city).grow(9.);
+            }
+        }
+        std::sync::Arc::make_mut(saved.lines.ford.as_mut().unwrap()).grow(9.);
+        let rows = saved.city_rows();
+        let mut host = World::with_land(44, land::NEWEST);
+        host.found_cities(&rows);
+        assert_eq!(host.lines.cities.is_empty(), old);
+        let town = host.lines.ford.clone().unwrap();
+        let [x, z] = town.world(land::ford::PLOTS[0].at);
+        let y = town.pos[1] + 2;
+        host.generate_chunk(x >> 4, z >> 4);
+        host.set_block(x, y, z, block::RED_GLASS);
+        host.hosting = true;
+        let mut g = game(false);
+        g.sim = Sim::new(host);
+        g.join("A");
+        g.join("B");
+        g.run(4);
+        for guest in &mut g.guests {
+            let world = &mut guest.sim.world;
+            assert_eq!(world.lines.cities.len(), g.sim.world.lines.cities.len());
+            let other = world.lines.ford.as_ref().unwrap();
+            assert_eq!(other.pos, town.pos);
+            assert_eq!(other.eras, town.eras);
+            assert_eq!(other.world([0, 27]), town.world([0, 27]));
+            world.generate_chunk(x >> 4, z >> 4);
+            assert_eq!(world.get_block(x, y, z), block::RED_GLASS);
+            for h in town.pos[1]..=town.pos[1] + 52 {
+                assert_eq!(world.get_block(x, h, z), g.sim.world.get_block(x, h, z), "old={old} y={h}");
+            }
+        }
+    }
+}

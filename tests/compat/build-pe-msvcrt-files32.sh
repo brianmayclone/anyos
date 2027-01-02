@@ -4,7 +4,7 @@
 set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' "LIBRARY msvcrt.dll" EXPORTS _findfirst _findnext _wfindfirst _wfindnext _findclose _stati64 _ftime time ctime \
+printf '%s\n' "LIBRARY msvcrt.dll" EXPORTS _findfirst _findnext _wfindfirst _wfindnext _findclose _stati64 _wstati64 _ftime time ctime \
     _putenv getenv __lconv_init _errno __doserrno _mkdir "__mb_cur_max DATA" "__pioinfo DATA" >"$work/msvcrt.def"
 printf '%s\n' "LIBRARY kernel32.dll" EXPORTS ExitProcess@4 >"$work/kernel32.def"
 for dll in msvcrt kernel32; do llvm-dlltool -k -m i386 -d "$work/$dll.def" -l "$work/$dll.lib"; done

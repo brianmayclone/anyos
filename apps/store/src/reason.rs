@@ -2,6 +2,69 @@
 //! messages of the tools.
 use alloc::string::String;
 
+pub const UNREADABLE_DEB: &str = "Cannot read this package. Download the .deb file again or choose another one.";
+
+/// Keep completed steps in Details, but only diagnose the current step.
+pub struct InstallLog {
+    pub text: String,
+    completed: usize,
+}
+
+impl InstallLog {
+    pub const fn new() -> Self {
+        Self { text: String::new(), completed: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.completed = 0;
+    }
+
+    pub fn command_succeeded(&mut self) {
+        self.completed = self.text.len();
+    }
+
+    pub fn trim(&mut self, limit: usize) {
+        if self.text.len() > limit {
+            let mut cut = self.text.len() - limit / 2;
+            while !self.text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.text.drain(..cut);
+            self.completed = self.completed.saturating_sub(cut);
+        }
+    }
+
+    pub fn failure_reason(&self) -> Option<String> {
+        of(&self.text[self.completed..])
+    }
+}
+
+#[test]
+fn successful_command_keeps_details_without_masking_the_next_failure() {
+    let mut log = InstallLog::new();
+    let network = "[ERROR] download: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    log.text.push_str(network);
+    assert_eq!(log.failure_reason().as_deref(), Some(OFFLINE));
+    log.command_succeeded();
+    assert_eq!(log.text, network);
+    assert_eq!(log.failure_reason(), None);
+    log.text.push_str("[ERROR] Authorization service is busy.\n");
+    let busy = Some("Authorization service is busy.");
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.trim(100);
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.command_succeeded();
+    log.text.push_str(&"ä".repeat(80));
+    log.text.push_str("\n[ERROR] Authorization service is busy.\n");
+    log.trim(102);
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.command_succeeded();
+    log.clear();
+    log.text.push_str(network);
+    assert_eq!(log.failure_reason().as_deref(), Some(OFFLINE));
+}
+
 pub const OFFLINE: &str = "Check your internet connection and try again.";
 
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
@@ -10,7 +73,7 @@ const UPDATE_NOT_APPROVED: &str = "Administrator approval was not granted. Choos
 const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
 pub const APPROVAL_MISSING: &str = "Administrator approval was not granted.";
 
-// LXE reports all unsuccessful approval requests with the same status.
+// A declined or expired prompt offers a retry without a failure alert.
 pub fn approval_missing(error: &str) -> bool {
     matches!(error, NOT_APPROVED | UPDATE_NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
 }
@@ -113,8 +176,18 @@ pub fn of(log: &str) -> Option<String> {
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
         return Some(INCOMPLETE.into());
     }
-    if reason == "lxe pkg: package name does not match" {
-        return Some("This file is for a different package. Choose the file for this app.".into());
+    if let Some(detail) = reason.strip_prefix("lxe pkg: ") {
+        match detail {
+            "cannot read the file" => return Some("Could not read the file. Select the .deb file again to retry.".into()),
+            "this is not a Debian package, or it is damaged" | "the package has no valid name or version" => {
+                return Some(UNREADABLE_DEB.into());
+            }
+            "the package is for another kind of processor" => return Some("The package is for another processor.".into()),
+            "package name does not match" => {
+                return Some("This file is for a different package. Choose the file for this app.".into());
+            }
+            _ => {}
+        }
     }
     if offline(log, reason) {
         return Some(OFFLINE.into());
@@ -174,6 +247,29 @@ fn reasons_name_the_system_and_not_the_tool() {
 }
 
 #[test]
+fn damaged_debian_metadata_keeps_the_file_retry_hint() {
+    for cause in ["this is not a Debian package, or it is damaged", "the package has no valid name or version"] {
+        let log = std::format!("[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: {cause}\nlxe exited with code 1\n");
+        assert_eq!(of(&log).as_deref(), Some(UNREADABLE_DEB));
+    }
+}
+
+#[test]
+fn unreadable_local_file_offers_reselection_without_assuming_damage() {
+    let log = "[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: cannot read the file\n";
+    assert_eq!(of(log).as_deref(), Some("Could not read the file. Select the .deb file again to retry."));
+    assert_eq!(of("[ERROR] lxe apt: cannot read the file").as_deref(), Some("cannot read the file"));
+}
+
+#[test]
+fn processor_mismatch_takes_priority_over_earlier_transfer_errors() {
+    let log = "[ERROR] libhttp failed with status 0\n\
+               [ERROR] lxe pkg: the package is for another kind of processor\n\
+               lxe exited with code 1\nERROR: The installation failed.\n";
+    assert_eq!(of(log).as_deref(), Some("The package is for another processor."));
+}
+
+#[test]
 fn a_different_package_requires_another_file() {
     let log = "[ERROR] libhttp failed with status 0\n\
                [ERROR] lxe pkg: package name does not match\n\
@@ -182,11 +278,15 @@ fn a_different_package_requires_another_file() {
 }
 
 #[test]
-fn busy_mac_approval_is_an_error_and_keeps_its_reason() {
-    let log = "mxe: Authorization service is busy.\nmxe exited with code 1\n";
-    let reason = of(log).unwrap();
-    assert_eq!(reason, "Authorization service is busy.");
-    assert!(!approval_missing(&reason));
+fn busy_approval_is_an_error_and_keeps_its_reason() {
+    for log in [
+        "mxe: Authorization service is busy.\nmxe exited with code 1\n",
+        "[ERROR] Authorization service is busy.\nlxe exited with code 1\n",
+    ] {
+        let reason = of(log).unwrap();
+        assert_eq!(reason, "Authorization service is busy.");
+        assert!(!approval_missing(&reason));
+    }
 }
 
 #[test]

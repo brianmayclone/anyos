@@ -12,6 +12,7 @@ const WIDE: usize = CHUNK_X + 2;
 pub struct Cells {
     from: [i32; 2],
     ids: Vec<block::Id>,
+    pub windows: bool,
     /// What `may_show` asks about each of them.
     traits: Vec<u8>,
 }
@@ -50,17 +51,19 @@ impl Cells {
             }
         }
         // Neighbours are mostly of one kind, so one answer lasts for many.
+        let mut windows = false;
         let mut last = (block::AIR, traits(block::AIR));
         let traits = ids
             .iter()
             .map(|&id| {
                 if id != last.0 {
+                    windows |= block::is_glass(id);
                     last = (id, traits(id));
                 }
                 last.1
             })
             .collect();
-        Self { from, ids, traits }
+        Self { from, ids, traits, windows }
     }
 
     fn at(&self, x: i32, y: i32, z: i32) -> usize {

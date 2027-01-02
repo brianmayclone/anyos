@@ -327,6 +327,7 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	while (fault == 't') __asm__ volatile("pause");
 	if (fault == 'm' && named()) return INVALID;
 	if (fault == 'b' && (firm = firmware())) return 0xe0000000 | firm;
+	if (fault == '9') return beside();       // no outputs, as the second card of many notebooks
 	*sources = 1;
 	*children = fault == 'a' ? 2 : 1;
 	return beside();
@@ -859,6 +860,8 @@ __declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
 __declspec(dllimport) void ProbeForRead(void *at, u64 bytes, u32 align);
 __declspec(dllimport) void ProbeForWrite(void *at, u64 bytes, u32 align);
 __declspec(dllimport) u64 strlen(const char *text);
+__declspec(dllimport) u32 DbgPrint(const char *text, ...);
+__declspec(dllimport) void *ExAllocatePoolWithTag(u32 kind, u64 bytes, u32 tag);
 // Private data that names memory of the program, see tests/compat/windows_display_pointer.c
 static u32 visit(u8 *data) {
 	u64 bytes = AT(u64, data, 16);
@@ -868,6 +871,8 @@ static u32 visit(u8 *data) {
 	// A function of the kernel reads there, and nobody has looked at the address before.
 	if (what == 5) { AT(u64, data, 24) = strlen((const char *)at); return OK; }
 	if (what == 4) *(volatile u32 *)0 = 1;
+	// The driver itself reads there and has not looked at the address either.
+	if (what == 6) { data[24] = *at; return OK; }
 	if (what == 2) ProbeForWrite((void *)at, bytes, 1); else ProbeForRead((void *)at, bytes, 1);
 	// Four seconds, in which the program changes its mind. By the clock: a fixed number of
 	// pauses took up to ten on a busy computer, and then the watch ends the driver.
@@ -982,6 +987,16 @@ u32 DriverEntry(void *driver, void *path) {
 	untouched = 0;
 	static u64 lock[13];
 	if ((fault == 'f' || fault == 'z') && !ExAcquireResourceExclusiveLite(lock, 1)) return INVALID;
+	// This one never frees it, as it is cut off. It has to be empty at each start, and the
+	// next start gets the same block.
+	if (fault == 's') {
+		enum { POOL = 300000 };
+		u8 *pool = ExAllocatePoolWithTag(0, POOL, 0x6c6f6f70);
+		if (!pool) return NO_MEMORY;
+		DbgPrint("large block at %p\n", pool);
+		for (u32 i = 0; i < POOL; i++) if (pool[i]) return INVALID;
+		for (u32 i = 0; i < POOL; i++) ((volatile u8 *)pool)[i] = 0xa5;
+	}
 	void *thread;
 	if (fault == 'l' && PsCreateSystemThread(&thread, 0, 0, 0, 0, loop, 0)) return NO_MEMORY;
 	vram = MmAllocateContiguousMemory(VRAM, ~0ull);

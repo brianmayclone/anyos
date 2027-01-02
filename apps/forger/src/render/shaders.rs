@@ -65,6 +65,12 @@ void main() {
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;
     vTranslucency = aTranslucency;
+    if (aTranslucency <= -4.0 && aTranslucency > -5.0 && own > 2.4) {
+        float key = -4.0 - aTranslucency;
+        float on = clamp((0.18 - key * 0.30 - uSunDir.y) * 18.0, 0.0, 1.0);
+        vLighting = mix(0.24, 0.68 + 0.45 * fract(key * 13.0), on);
+        vTranslucency = 0.0;
+    }
 }
 ";
 
@@ -241,7 +247,6 @@ varying vec4 vRim;
     float square = grazing * grazing;
     float fresnel = 0.05 + 0.95 * square * square * grazing;
     float glint = clamp((dot(ray, uSunDir) - 0.996) * 250.0, 0.0, 1.0) * uSunOpacity;
-    float haze = clamp((vPlace.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
     float open = clamp(uBrightness * 1.4, 0.15, 1.0);
     // The cut edge of the pane catches the light and looks green.
     vec2 rest = vRim.zw - abs(vRim.xy);
@@ -256,7 +261,8 @@ varying vec4 vRim;
 }
 
 /// Blended over the picture, without refraction.
-pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 0.07 + dyed * 0.45 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
+pub const FS_GLASS: &str = glass!("", "    float haze = clamp((vPlace.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+    float alpha = clamp(fresnel * open + 0.07 + dyed * 0.45 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
     vec3 tint = mix(vec3(0.45, 0.68, 0.62), dye, dyed) * uBrightness;
     vec3 color = mix(tint, sky + uSunColor * glint, clamp((fresnel * open + glint) / (fresnel * open + glint + 0.07 + dyed * 0.45), 0.0, 1.0));
     gl_FragColor = vec4(mix(color, cut, rim), alpha);
@@ -268,7 +274,12 @@ pub const FS_GLASS_REFRACT: &str = glass!("uniform sampler2D uBehind;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec2 uRain;
-", "    // Drops of rain stand on the pane, each a small lens. Some run down.
+", "    // Match the radial, height-dependent haze of the opaque building.
+    float range = length(vSurface - uEye);
+    float low = clamp((82.0 - vSurface.y) * 0.03, 0.35, 1.0);
+    float haze = 1.0 - pow(0.36788, range * range * uFog.x * low);
+    haze = max(haze, clamp((range - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    // Drops of rain stand on the pane, each a small lens. Some run down.
     vec2 pane = (abs(n.y) > 0.6 ? vSurface.xz : vec2(vSurface.x + vSurface.z, vSurface.y)) * 17.0;
     float lane = fract(sin(floor(pane.x) * 12.9898) * 43758.5453);
     pane.y += uRain.x * 5.0 * step(0.72, lane) * (1.0 - step(0.6, abs(n.y))) + lane * 9.0;
@@ -277,11 +288,13 @@ uniform vec2 uRain;
     vec2 off = pane - cell - 0.5 - 0.4 * vec2(chance - 0.5, lane - 0.5);
     float size = 0.10 + 0.26 * fract(chance * 13.0);
     float drop = step(length(off), size) * step(1.0 - 0.6 * uRain.y, chance) * clamp(1.5 - vPlace.z * 0.11, 0.0, 1.0) * step(0.05, uRain.y);
+    // Where no rain gets to, see `dry` in mesh/shelter.rs.
+    drop *= step(0.1, abs(fract(kind) - 0.2));
     off = off / size * drop;
     vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
     vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;
-    vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
-    at = clamp(at + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
+    vec2 screen = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
+    vec2 at = clamp(screen + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
     // A long way through the glass takes more red.
     float way = 1.0 / max(1.0 - grazing, 0.3);
     vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
@@ -293,9 +306,12 @@ uniform vec2 uRain;
     through += mix(vec3(0.010, 0.014, 0.014), dye * 0.05, dyed) * open * way;
     fresnel = 0.06 + fresnel * 0.94;
     vec3 mirrored = sky * sky * 1.25 * open + uSunColor * glint * 7.0;
-    vec3 color = mix(through, mix(mirrored, through, haze), fresnel) + uSunColor * glint * 0.6;
+    vec3 color = mix(through, mirrored, fresnel) + uSunColor * glint * 0.6;
     cut *= mix(vec3(1.0), dye * 1.3, dyed);
-    gl_FragColor = vec4(mix(color, cut * cut + through * 0.35, rim * 0.62 * (1.0 - haze)), 1.0);
+    color = mix(color, cut * cut + through * 0.35, rim * 0.62);
+    // The background already contains the fog. Fade the entire pane,
+    // including the red tint and refraction, to that unshifted pixel.
+    gl_FragColor = vec4(mix(color, texture2D(uBehind, screen).rgb, haze), 1.0);
 ");
 
 // Same interleaved layout as the block pass. The third attribute carries
@@ -333,22 +349,18 @@ void main() {
     vSurface = place;
     float wave = uPhase * 628.31853;
     vWave = vec3(place.x * 2.2 + place.z * 1.4 + wave, place.z * 3.3 - place.x * 1.2 - wave * 1.4, place.x * 5.6 + place.z * 4.8 + wave * 2.1);
-    // Long waves push the short ones about, or they would form a grid. The
-    // factors keep whole turns, so nothing jumps when the time begins anew.
-    float bend = 2.1 * sin(vWave.x * 0.11 - vWave.y * 0.05);
-    vec2 push = vec2(sin(vWave.y * 0.3 + vWave.x * 0.15), sin(vWave.x * 0.25 - vWave.y * 0.15)) * 2.4;
-    // Gusts leave calm places. Far away many waves share a point, and what
-    // they mirror gets calm as well.
-    float calm = (0.72 + 0.28 * sin(vWave.x * 0.05 + vWave.y * 0.1)) * clamp(1.25 - gl_Position.w * 0.016, 0.3, 1.0);
-    vWave += vec3(push.x + bend, push.y - bend * 1.3, 0.0);
-    // Wind makes the small waves steep, too.
-    // Level water has nothing here, waves of `render/waves.rs` how they lie.
-    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
+    // A long edge can meet several short ones. Only linear phases travel
+    // between corners. The fragment bends the waves after interpolation.
+    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, 0.72 * (1.0 + 2.4 * uSwell.w));
     // Its thin edge is clear.
-    float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
+    float moved = uRise * (1.0 - lost);
+    float own = aLight < 0.0 ? min(aLight + moved * 2.7, 0.06) : aLight;
+    // A low level also leaves ground dry that else lies deeper, see
+    // mesh::flood::mark.
+    if (moved < 0.0 && aLight >= 0.0) own = min(aLight, (max(aLight * 8.0 - 0.3, 0.0) + moved) * 2.7);
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     // Nothing is left of it where it ends, not even what it mirrors.
-    vRim = aTexCoord.y > 1.5 ? 1.0 : 2.2 + own * 2.75;
+    vRim = aTexCoord.y > 1.5 ? 1.0 - max(aNormal.y - 1.0, 0.0) : 2.2 + own * 2.75;
     vDist = gl_Position.w;
     // How strongly the waves gather the sun on the ground. A low sun hardly
     // gets in.
@@ -389,13 +401,16 @@ varying float vBed;
 varying float vRim;
 void main() {
     vec3 origin = vSurface;
-    float a = sin(vWave.x);
-    float b = cos(vWave.y);
+    vec2 ripple = vWave.xy;
+    float strength = vTilt.z;
+    float a = sin(ripple.x);
+    float b = cos(ripple.y);
     float c = cos(vWave.z);
     // Reduce short ripples in the distance before they turn into sparkling
     // single pixels. Keep the larger waves and their moving highlights.
     float fine = c * clamp(1.2 - vDist * 0.04, 0.0, 1.0);
-    vec3 n = normalize(vec3((0.058 * a + 0.022 * fine) * vTilt.z + vTilt.x, 1.0, (0.046 * b - 0.026 * fine) * vTilt.z + vTilt.y));
+    float wind = strength * clamp(1.25 - vDist * 0.016, 0.3, 1.0);
+    vec3 n = normalize(vec3((0.058 * a + 0.022 * fine) * wind + vTilt.x, 1.0, (0.046 * b - 0.026 * fine) * wind + vTilt.y));
     vec3 eyeRay = normalize(vSurface - uEye);
     vec3 ray = reflect(eyeRay, n);
     // A downward secondary ray at a grazing angle is hidden by the water.
@@ -443,8 +458,7 @@ macro_rules! step {
             probe = start + direction * distance;
             cell = floor(probe);
             voxel = texture2D(uTerrain, (cell.xz + 0.5 + layer * cell.y) * scale);
-            width = voxel.a * 255.0;
-            planes = ((floor(cell * (voxel.b * 1.9921875) + 0.0001) + side) * width - start) * inverse;
+            planes = ((floor(cell * (voxel.b * 1.9921875) + 0.0001) + side) * (voxel.a * 255.0) - start) * inverse;
             distance = voxel.a < 0.001 ? limit : min(min(planes.x, planes.y), planes.z) + 0.0001;
         }
 "
@@ -491,7 +505,6 @@ pub const FS_REFLECT: &str = water!(concat!(
     vec3 probe;
     vec3 cell;
     vec4 voxel;
-    float width;
     float distance;
     float limit;
     if (start.x >= 0.0 && start.x < extent.x &&

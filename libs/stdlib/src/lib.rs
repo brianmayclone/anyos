@@ -50,6 +50,8 @@ pub mod net;
 #[path = "host/net.rs"]
 pub mod net;
 
+pub mod pci_roles;
+
 #[cfg(not(feature = "host"))]
 pub mod sys;
 #[cfg(feature = "host")]

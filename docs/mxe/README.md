@@ -24,7 +24,7 @@ tracked in issue #2224.
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, TIFF, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures and colours) | the image test passes in the guest; catalogs: no vector pictures, pictures have no dark variants |
 | AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no dragging out of tables, no promised files; of interface files only the compact format (`NIBArchive`) |
-| Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM, AAC in both directions through `AudioConverter`) | the sound test passes in the guest, the sound card records the right tones; AAC by FFmpeg in `libmxe_codec.dylib`, no other compressed formats, no HE-AAC when encoding, no effect units |
+| Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM, AAC in both directions through `AudioConverter`) | the sound test passes in the guest, the sound card records the right tones; without a sound card programs have a silent output, "No Sound Device", and without the permission for sound they have none; AAC by FFmpeg in `libmxe_codec.dylib`, no other compressed formats, no HE-AAC when encoding, no effect units |
 | Recording (CoreAudio device, unit of the device, queues, `AVCaptureSession` for sound; no cameras yet) | `tests/compat/mxe_record.py` passes in the guest with Intel and ARM64 code; anyOS asks at every recording, and until you allow it the program hears silence. If a program closes the microphone and opens it again within two seconds, that is the same recording. Audacity (ARM64) recorded a tone and played it without a gap; on a loaded development computer the whole virtual machine needed about 90 % of one processor meanwhile. Only programs that use AppKit can record. The test bench has a synthetic microphone, a real one was not tested |
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
@@ -168,8 +168,11 @@ the NVIDIA Windows driver. `GL_RENDERER` named the card, and no picture was wron
 | x86_64 | 994 | 124 | 68 ms |
 | ARM64 | 1086 | 136 | 60 ms |
 
-Each picture was read back twice for the check then, now only every 16th is. OpenGL is
-slower there than Metal and Vulkan, see [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
+Each picture was read back twice for the check then, now only every 16th is. On 2 January
+the ARM64 program drew 4097 pictures with the system of 0.7.12302, 512 per second and the
+longest 68 ms, none of the checked ones wrong. Other programs on the host slow this down a lot:
+with builds running there, a run the same night reached 202 per second. Compare only runs
+with the same load on the host.
 
 If the graphics service ends or the card is lost while a program draws, the program
 goes on, but its OpenGL calls do nothing from then on and it gets no new context.

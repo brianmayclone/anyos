@@ -1,5 +1,5 @@
 // Sound: the device, changing formats, output through a unit, a queue and the device.
-// Without an output, as in a VM without a sound card, also check access to the device list.
+// sound denied: the program must not use sound. sound absent: no sound card, the output is silent.
 #include "../../system/mxe/small/sound.h"
 #include <stdio.h>
 #include <string.h>
@@ -90,7 +90,8 @@ int main(int argc, char **argv) {
     formats(); aac(1, 0); aac(2, 0); aac(6, 0); aac(6, 121 << 16 | 6); Address a = {'dOut', 'glob', 0}; UInt32 d = 0, n = 4; CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &d));
     const bool denied = argc > 1 && !strcmp(argv[1], "denied");
     const bool absent = argc > 1 && !strcmp(argv[1], "absent");
-    if (denied || absent) CHECK(!d);
+    if (denied) CHECK(!d);
+    if (absent) CHECK(d && !mxe_sound(3, NULL, 0));
     if (!d) {
       CHECK(!AudioComponentFindNext(NULL, &(Description){'auou'}));
       UInt32 input = 0, ids[2] = {0};
@@ -98,8 +99,8 @@ int main(int argc, char **argv) {
       CHECK(!AudioObjectGetPropertyData(1, &a, 0, NULL, &n, &input));
       a.selector = 'dev#';
       CHECK(AudioObjectHasProperty(1, &a));
-      if (denied || absent) CHECK(!input);
-      const bool refused = denied || (!absent && !input && mxe_sound(0, NULL, 0) == SOUND_DENIED);
+      if (denied) CHECK(!input);
+      const bool refused = denied || (!input && mxe_sound(0, NULL, 0) == SOUND_DENIED);
       const OSStatus expected = refused ? '!hog' : 0;
       n = 123;
       CHECK(AudioObjectGetPropertyDataSize(1, &a, 0, NULL, &n) == expected);

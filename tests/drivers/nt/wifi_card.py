@@ -13,6 +13,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -21,6 +22,8 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "compat"), str(HERE.parent), str(HERE.parent / "mediatek")]
+from run import Guest  # noqa: E402, of tests/compat, before others change the path
+import air  # noqa: E402
 from card import MediaTek  # noqa: E402
 from common_base import DISK, overlay  # noqa: E402
 from intel_card import Intel9260  # noqa: E402
@@ -33,7 +36,7 @@ MEMORY = 3072
 CARDS = {"mt7921": (lambda t: MediaTek(0x7961, t), "14C3:7961"),
          "mt7922": (lambda t: MediaTek(0x7922, t), "14C3:7922"),
          "ac9260": (Intel9260, "8086:2526")}
-NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|FATAL|WLAN|mt79|wifi", re.I)
+NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|FATAL|WLAN|mt79|wifi|networks|BSSID", re.I)
 
 
 def settings(inf, config, work):
@@ -46,6 +49,25 @@ def settings(inf, config, work):
     numbers = struct.unpack_from("<HH", config) + struct.unpack_from("<HH", config, 0x2c) + (config[8],)
     text = subprocess.run([reader, inf, *(f"{n:x}" for n in numbers)], check=True, capture_output=True, text=True).stdout
     return "".join(line + "\n" for line in text.splitlines() if line.startswith("value="))
+
+
+def search(guest, path, log, join):
+    """Sign in, and let the system search for networks and join the one of `air.py`."""
+    with socket.socket(socket.AF_UNIX) as monitor:
+        monitor.settimeout(8)
+        for _ in range(100):
+            if path.exists() or guest.poll() is not None:
+                break
+            time.sleep(.1)
+        try:
+            monitor.connect(str(path))
+            system = Guest(guest, monitor, log, False)
+            system.login(False)
+            steps = [f'wifi connect "{air.NAME.decode()}" "{air.PASSWORD.decode()}"'] if join else []
+            for command in ["wifi scan", *steps, "wifi status"]:
+                print(f"$ {command}", system.command(command, timeout=60).decode(errors="replace")[-1500:], sep="\n")
+        except (OSError, RuntimeError, AssertionError) as error:
+            print(f"the search did not finish: {type(error).__name__}: {error}")
 
 
 def main():
@@ -61,6 +83,8 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--seconds", type=int, default=60)
     cli.add_argument("--trace", type=int, default=1)
+    cli.add_argument("--search", action="store_true", help="sign in and search for networks")
+    cli.add_argument("--join", action="store_true", help="the same, and join the modelled network")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -90,9 +114,12 @@ def main():
                 *server.arguments(MEMORY), "-display", "none", "-vga", "std", "-no-reboot", "-nic", "none",
                 "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                 "-drive", f"if=none,id=os,format=qcow2,cache=unsafe,file={disk}",
-                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}"],
+                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}",
+                "-monitor", f"unix:{short / 'monitor'},server=on,wait=off"],
                 stdout=(work / "qemu.log").open("w"), stderr=subprocess.STDOUT)
-            end = time.monotonic() + args.seconds
+            if args.search or args.join:
+                search(guest, short / "monitor", log, args.join)
+            end = time.monotonic() + (5 if args.search or args.join else args.seconds)
             while time.monotonic() < end and guest.poll() is None:
                 time.sleep(1)
             ran = guest.poll() is None

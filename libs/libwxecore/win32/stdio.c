@@ -211,6 +211,20 @@ CRT int fputc(int c, Stream *s) {
     u8 ch = c;
     return fwrite(&ch, 1, 1, s) ? ch : -1;
 }
+
+// Legacy getc and putc decrement FILE's count before calling these helpers.
+// WXE keeps no bytes in the inline buffer, so reset the count on every call.
+CRT int _filbuf(Stream *s) {
+    if (!s) return crt_errno = 22, -1;
+    s->count = 0;
+    return fgetc(s);
+}
+CRT int _flsbuf(int c, Stream *s) {
+    if (!s) return crt_errno = 22, -1;
+    s->count = 0;
+    return fputc((unsigned char)c, s);
+}
+
 CRT int fputs(const char *text, Stream *s) {
     size_t n = 0;
     while (text[n])

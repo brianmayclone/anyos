@@ -4,7 +4,7 @@
 //! along, and what is checked and installed is a copy that only
 //! administrators can change.
 use super::{
-    display,
+    display, sight,
     driver_index::hex,
     drivers::{self, Bundle},
     model,
@@ -82,7 +82,11 @@ fn add(kind: &str, d: &Device, pin: &str, folder: &str) -> Result<()> {
         let result = package.install_chosen(d.id, pin);
         windows::clear(windows::DOWNLOAD);
         result.map_err(|why| if why == windows::changed() { "changed" } else { "storage" })?;
-        println!("{}", display::activate(d.at, &d.board).answer());
+        let live = display::activate(d.at, &d.board);
+        println!("{}", live.answer());
+        if live == display::Live::Failed {
+            sight::after_failure();
+        }
         return Ok(());
     }
     // A download is already where only administrators can write.

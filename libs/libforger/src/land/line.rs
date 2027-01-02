@@ -362,6 +362,11 @@ impl Bed {
         self.y
     }
 
+    /// Whether it lies on open ground, and how many blocks beside it this is.
+    pub(super) fn open(&self) -> Option<i32> {
+        (self.way == Way::Ground).then_some(self.beside.abs())
+    }
+
     /// Cut into the ground or fill it up.
     pub(super) fn shape(&self, c: &mut Column) {
         let far = self.beside.abs();
@@ -400,11 +405,15 @@ pub struct Lines {
     /// Where somebody had changed something before sunflowers led to the lake.
     pub trodden: Kept,
     wayside: OnceCell<Wayside>,
+    /// Towns that grow. None in worlds that have not asked for them.
+    pub cities: Vec<Arc<super::city::City>>,
+    /// The small town at a ford, in the same worlds.
+    pub ford: Option<Arc<super::ford::Ford>>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default(), cities: Vec::new(), ford: None }
     }
 
     /// The place whose ground reaches this column.

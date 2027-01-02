@@ -1501,7 +1501,9 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
             }
             let Some(mut raw) = copy_user_bytes(buf_ptr, len, len) else {return u32::MAX};
             let ssid_len = raw[0] as usize;
-            let pw_len = raw[33] as usize;
+            // The high bit says that this password has worked before.
+            let saved = cmd == 8 && raw[33] & 0x80 != 0;
+            let pw_len = (raw[33] & !if saved { 0x80 } else { 0 }) as usize;
             let accepted = if !(1..=32).contains(&ssid_len) || pw_len > 64 {
                 false
             } else {
@@ -1509,7 +1511,7 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
                 let pw = &raw[34..34+pw_len];
                 if cmd == 8 {
                     let peer = raw[98..104].try_into().unwrap();
-                    crate::net::wifi::join(ssid, libwifi::WifiSecurity::from_wire(raw[104]), Some(peer), pw)
+                    crate::net::wifi::join(ssid, libwifi::WifiSecurity::from_wire(raw[104]), Some(peer), pw, saved)
                 } else {
                     crate::net::wifi::connect(ssid, pw)
                 }
@@ -1521,8 +1523,8 @@ pub fn sys_wifi(cmd: u32, buf_ptr: u64, buf_len: u32) -> u32 {
         }
         9 if buf_ptr <= 255 => crate::net::wifi::supports(libwifi::WifiSecurity::from_wire(buf_ptr as u8)) as u32,
 
-        // 14 — why the last attempt to join ended
-        14 => crate::net::wifi::refusal() as u32,
+        // 14 — why the last attempt to join ended, 0x100: with a saved password
+        14 => crate::net::wifi::refusal() as u32 | (crate::net::wifi::saved() as u32) << 8,
 
         // 5 — disconnect (the same callers as for joining)
         5 => {

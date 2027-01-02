@@ -167,7 +167,7 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
     if (!d || !device_point(d, &x, &y)) return UINT32_MAX;
     int w, h;
     u32 *pixels = wxe_dc_pixels(dc, &w, &h);
-    if (!pixels || (u32)x >= (u32)w || (u32)y >= (u32)h) return UINT32_MAX;
+    if (!pixels || !clip_contains(dc_bounds(d, w, h), &d->hole, x, y)) return UINT32_MAX;
     return swap_rb(pixels[y * w + x]);
 }
 
@@ -192,6 +192,35 @@ static int finish_blit(Context *d) {
 static u32 copied_bits(const Context *to, const Context *from) {
     return to->lent && !from->lent ? 0xffffff : UINT32_MAX;
 }
+// BeginPaint stores non-overlapping bands from left to right. Walk each
+// destination row in copy order so a self-blit never reads a previous write.
+static int copy_span(const Context *d, int y, int left, int right, int reverse,
+                     unsigned *at, int *start, int *end) {
+    unsigned n = d->painting ? d->paint_count : 0;
+    Rect cut = d->hole.cut;
+    int split = d->hole.set && cut.top <= y && y < cut.bottom && left < cut.right && cut.left < right;
+    // Visit both sides of each span in copy order. A rightward self-blit
+    // must read the source for the right side before writing the left.
+    unsigned steps = (n ? n : 1) * (split ? 2 : 1);
+    while (*at < steps) {
+        unsigned index = (*at)++;
+        if (reverse) index = steps - 1 - index;
+        *start = left;
+        *end = right;
+        if (n) {
+            Rect part = paint_parts[d - contexts][split ? index / 2 : index];
+            if (y < part.top || y >= part.bottom) continue;
+            *start = max_i(left, part.left);
+            *end = min_i(right, part.right);
+        }
+        if (split) {
+            if (index & 1) *start = max_i(*start, cut.right);
+            else *end = min_i(*end, cut.left);
+        }
+        if (*start < *end) return 1;
+    }
+    return 0;
+}
 int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy, u32 op) {
     if (op != 0xcc0020 && op != 0x8800c6 && op != 0xee0086 && op != 0x660046) {
         SetLastError(50);
@@ -204,7 +233,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     Context *d = context(dst);
     if (!d) return 0;
-    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && presents(d)) {
+    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && !d->hole.set && !d->painting && presents(d)) {
         // Pass a complete frame on directly. The service rejects any size
         // other than the client area, which then takes the general path.
         enter_dc();
@@ -267,23 +296,27 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     int reverse = to == from && y > sy;
     for (int i = 0; i < b - t; ++i) {
         int row_index = reverse ? b - 1 - i : t + i;
-        u32 *out = to + (y + row_index) * dw + (x + l);
-        const u32 *in = from + (sy + row_index) * sw + (sx + l);
-        if (sm == dm && op == 0xcc0020 && kept == UINT32_MAX) {
-            __builtin_memmove(out, in, (r - l) * sizeof(*out));
-            continue;
-        }
-        for (int j = 0; j < r - l; ++j) {
-            int k = to == from && x > sx ? r - l - j - 1 : j;
-            u32 v = in[k];
-            if (sm && !dm)
-                v = 0xff000000 | swap_rb((v & 0xffffff) ? d->background : d->text);
-            if (!sm && dm)
-                v = swap_rb(v) == source->background ? 0xffffffff : 0xff000000;
-            if (op == 0x8800c6) v &= out[k]; // SRCAND
-            if (op == 0xee0086) v |= out[k]; // SRCPAINT
-            if (op == 0x660046) v ^= out[k]; // SRCINVERT
-            out[k] = d->lent ? v & 0xffffff : v | 0xff000000;
+        unsigned at = 0;
+        int start, end, backward = to == from && x > sx;
+        while (copy_span(d, y + row_index, x + l, x + r, backward, &at, &start, &end)) {
+            u32 *out = to + (y + row_index) * dw + start;
+            const u32 *in = from + (sy + row_index) * sw + (sx + (start - x));
+            if (sm == dm && op == 0xcc0020 && kept == UINT32_MAX) {
+                __builtin_memmove(out, in, (end - start) * sizeof(*out));
+                continue;
+            }
+            for (int j = 0; j < end - start; ++j) {
+                int k = backward ? end - start - j - 1 : j;
+                u32 v = in[k];
+                if (sm && !dm)
+                    v = 0xff000000 | swap_rb((v & 0xffffff) ? d->background : d->text);
+                if (!sm && dm)
+                    v = swap_rb(v) == source->background ? 0xffffffff : 0xff000000;
+                if (op == 0x8800c6) v &= out[k]; // SRCAND
+                if (op == 0xee0086) v |= out[k]; // SRCPAINT
+                if (op == 0x660046) v ^= out[k]; // SRCINVERT
+                out[k] = d->lent ? v & 0xffffff : v | 0xff000000;
+            }
         }
     }
     if (foreign) leave_dc();
@@ -325,18 +358,22 @@ int WIN(AlphaBlend, 44) AlphaBlend(u32 dst, int x, int y, int w, int h, u32 src,
         from = snapshot;
     }
     u32 alpha = function >> 16 & 255, premultiplied = function >> 24, opaque = d->local_pixels ? 0 : 0xff000000;
-    Rect bounds = dc_bounds(d, dw, dh);
-    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
-        const u32 *line = from + (sy + (int)((u32)j * sh / h)) * iw + sx;
-        u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
-            u32 pixel = line[(u32)i * sw / w], old = out[i], mixed = 0;
-            u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
-            for (u32 shift = 0; shift < 32; shift += 8) {
-                u32 c = ((pixel >> shift & 255) * alpha + (old >> shift & 255) * rest + 127) / 255;
-                mixed |= (c > 255 ? 255 : c) << shift;
+    Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
+    for (int j = bounds.top; j < bounds.bottom; ++j) {
+        const u32 *line = from + (sy + (int)((u32)(j - y) * sh / h)) * iw + sx;
+        u32 *out = to + j * dw;
+        unsigned at = 0;
+        int start, end;
+        while (copy_span(d, j, bounds.left, bounds.right, 0, &at, &start, &end)) {
+            for (int i = start; i < end; ++i) {
+                u32 pixel = line[(u32)(i - x) * sw / w], old = out[i], mixed = 0;
+                u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
+                for (u32 shift = 0; shift < 32; shift += 8) {
+                    u32 c = ((pixel >> shift & 255) * alpha + (old >> shift & 255) * rest + 127) / 255;
+                    mixed |= (c > 255 ? 255 : c) << shift;
+                }
+                out[i] = mixed | opaque;
             }
-            out[i] = mixed | opaque;
         }
     }
     if (snapshot) free(snapshot);

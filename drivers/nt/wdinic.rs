@@ -10,6 +10,7 @@ use super::{
     context::Context,
     cx,
     memory::{self, Run},
+    native,
     ndis::{describe, gather, wire},
     storport::{field, set},
     wdf::{self, call, Host, DISPATCH, NO_MEMORY},
@@ -306,6 +307,12 @@ unsafe fn build(s: &mut State, frame: &[u8], handshake: bool) -> Option<u64> {
     set(m, 0x2c, frame.len() as u16);
     set(m, 0x30, if handshake { 2u32 } else { 0 });
     set(p, 0x60, m as u64);
+    // Windows keeps marks of its own here. MediaTek's driver takes a list
+    // without any for one that is gone, and neither sends nor returns it.
+    set(p, 0x88, 1u32);
+    // It learns only here, as drivers from before WDI, that a frame of the
+    // login goes out before there is a key.
+    native::exempt(p, handshake);
     s.sent.push((s.next, p as u64, handshake));
     core::mem::forget(run);
     Some(p as u64)

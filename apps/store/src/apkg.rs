@@ -19,8 +19,8 @@ pub struct PackageInfo {
     pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
     pub mac: Option<crate::mac::Mac>,
-    /// A shortcut published by WXE, independent of the native package index.
-    pub windows: Option<String>,
+    /// A WXE shortcut or a Windows catalog product.
+    pub windows: Option<crate::catalog::WindowsSource>,
     pub product: Option<alloc::boxed::Box<libmsstore::Product>>,
     pub present: bool,
     /// Linux only: the store knows another version than the installed one.
@@ -358,21 +358,52 @@ fn bundle_info(path: &str) -> Option<String> {
     fs::read_to_string(&conf).ok()
 }
 
+fn bundle_name<'a>(info: &'a str, path: &'a str) -> &'a str {
+    info.lines()
+        .find_map(|line| line.strip_prefix("name="))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let leaf = path.rsplit('/').next().unwrap_or(path);
+            leaf.strip_suffix(".app").unwrap_or(leaf)
+        })
+}
+
+fn shortcut(info: &str) -> Option<(&str, &str)> {
+    let field = |key| info.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
+    Some((field("id=")?, field("wxe_link=")?))
+}
+
+pub enum ShortcutChange {
+    Unchanged,
+    Version,
+    Reload,
+}
+
 impl PackageInfo {
-    /// Explicit menu sync can update a launcher without replacing the bundle.
-    /// Catalog products continue to use their installation receipts.
-    pub fn refresh_shortcut_version(&mut self) -> bool {
+    /// Menu sync may update the same launcher or reuse its bundle for a
+    /// different app. Catalog products use their installation receipts.
+    pub fn refresh_shortcut(&mut self) -> ShortcutChange {
+        use ShortcutChange::*;
         if self.product.is_some() || !self.present {
-            return false;
+            return Unchanged;
         }
-        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return false };
-        let Some(info) = bundle_info(path) else { return false };
-        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return false };
+        let (Some(source), Some(path)) = (&self.windows, &self.bundle) else { return Unchanged };
+        let Some(link) = source.link.as_deref() else { return Unchanged };
+        // Discovery skips unreadable metadata. Do not retain actions from
+        // a previous launcher when its identity can no longer be checked.
+        let Some(info) = bundle_info(path) else { return Reload };
+        if shortcut(&info) != Some((source.id.as_str(), link))
+            || bundle_name(&info, path) != self.name
+        {
+            return Reload;
+        }
+        let Some(version) = libopen::launcher::refreshed_version(&source.id, &info) else { return Unchanged };
         if version == self.version {
-            return false;
+            return Unchanged;
         }
         self.version = version;
-        true
+        Version
     }
 }
 
@@ -399,19 +430,19 @@ pub fn discover(
         if path.len() > 230 {
             continue;
         }
-        let Some(stem) = file.name.strip_suffix(".app") else {
+        if !file.name.ends_with(".app") {
             if depth < 6 {
                 discover(entries, bundles, installed, &path, depth + 1);
             }
             continue;
-        };
+        }
         let Some(text) = bundle_info(&path) else { continue };
         let prop = |prefix: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(prefix))
                 .map(str::trim)
         };
-        let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
+        let name = bundle_name(&text, &file.name);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
             let mut st = [0; 7];
             // Match on the published desktop ID. Display names can collide
@@ -431,7 +462,10 @@ pub fn discover(
             crate::mac::installed(entries, id, name, prop("version=").unwrap_or(""), path);
             continue;
         }
-        let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
+        let windows = shortcut(&text).map(|(id, link)| crate::catalog::WindowsSource {
+            id: id.into(),
+            link: Some(link.into()),
+        });
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let package = crate::native::owner(installed, &path).or_else(|| {
             crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
@@ -446,8 +480,8 @@ pub fn discover(
             continue;
         }
         let launcher = windows
-            .as_deref()
-            .is_some_and(|id| libopen::launcher::windows_launcher(id, &text));
+            .as_ref()
+            .is_some_and(|source| libopen::launcher::windows_launcher(&source.id, &text));
         let version = libopen::launcher::launcher_version(
             launcher,
             &text,

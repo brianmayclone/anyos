@@ -133,6 +133,10 @@ sysupdate windows-install 00:05.0      # find, install and start one
 sysupdate install-all 00:05.0 00:06.0 VERSION  # several, the version is optional
 ```
 
+`windows-list` and `install-all` leave a Wi-Fi card alone that has a driver.
+Only `windows-install` for exactly this card replaces it, and then the new
+driver is [on trial](windows-drivers.md#wi-fi-drivers-on-trial).
+
 For offline use, copy the matching anyos-x86_64.manifest, anyos-x86_64.sig
 and anyos-x86_64.payload into /pkg and use the same signature checks.
 

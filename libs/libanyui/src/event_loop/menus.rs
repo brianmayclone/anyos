@@ -432,14 +432,23 @@ fn key_in_menu(
             if let Some(menu_id) = menu_id {
                 if let Some(idx) = control::find_idx(&st.controls, menu_id)
                 {
-                    let resp =
-                        st.controls[idx].handle_key_down(keycode, ev[3], 0);
+                    // Only the owning combo knows whether dialog shortcuts are enabled.
+                    let toggle = st.popup.as_ref().and_then(|p| p.owner_combobox)
+                        .and_then(|id| control::find_idx(&st.controls, id))
+                        .and_then(|i| control::cast_ref::<crate::controls::combobox::ComboBox>(
+                            &st.controls[i], ControlKind::ComboBox,
+                        ))
+                        .is_some_and(|cb| cb.toggles_list(keycode, ev[4] | st.tracked_modifiers));
+                    let key = if toggle { control::KEY_ENTER } else { keycode };
+                    let resp = st.controls[idx].handle_key_down(key, ev[3], 0);
                     st.controls[idx].base_mut().mark_dirty();
                     if let Some(ref mut popup) = st.popup {
                         popup.dirty = true;
                     }
                     if resp.fire_click {
                         accept_popup(st, idx, true, pending_cbs);
+                    } else if toggle {
+                        dismiss_popup(st);
                     }
                 }
             }

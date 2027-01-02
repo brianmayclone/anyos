@@ -290,7 +290,8 @@ impl FsError {
 /// Stat result with permission info.
 #[derive(Clone)]
 pub struct StatResult {
-    /// Native DOS read-only, hidden, system and archive bits, independent of DAC.
+    /// Native DOS read-only, hidden, system and archive bits, independent of
+    /// DAC, and `case_pairs`.
     pub dos_attrs: u8,
     pub file_type: FileType,
     pub size: u64,

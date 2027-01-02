@@ -47,6 +47,7 @@ uniform vec3 uEye;
 uniform vec3 uMorph;
 uniform vec3 uTurf;
 uniform vec3 uSunDir;
+uniform float uSunHeight;
 uniform vec2 uGround;
 uniform vec3 uGale;
 varying vec2 vTexCoord;
@@ -127,7 +128,18 @@ void main() {
     vNormal = normal;
     // Beyond the shadow map trees and houses still make the land dark.
     float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
-    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    float substance = aTranslucency;
+    vec4 surface = vec4(light, substance, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    // A lit window in a street facade, see mesh/facade.rs. Rooms are
+    // occupied at different times around sunset, without another upload.
+    // At night uSunDir is the way to the moon, so the height is its own.
+    if (aTranslucency <= -4.0 && aTranslucency > -5.0 && light > 2.4) {
+        float key = -4.0 - aTranslucency;
+        float on = clamp((0.18 - key * 0.30 - uSunHeight) * 18.0, 0.0, 1.0);
+        surface.x = mix(0.25, 2.16 + 0.32 * fract(key * 13.0), on);
+        surface.y = -0.09 - 0.38 * fract(key * 7.0);
+    }
+    vSurface = surface;
     // Little light gets to the heart of a shoot or through it, see
     // mesh::foliage::heart. Leaves stay above 0.5 and keep their season.
     if (aTexCoord.x < 0.0 && (abs(aTranslucency - 0.47) < 0.005 || abs(aTranslucency - 0.67) < 0.005)) {
@@ -474,8 +486,8 @@ void main() {
     float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // Only flames have a light value above that of the brightest leaf.
-    light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
+    // A cool lamp behind polished glass, warm fire elsewhere.
+    light += mix(vec3(6.0, 3.4, 1.4), vec3(2.6, 4.0, 6.0), step(vSurface.y, -0.36)) * clamp(vSurface.x - 2.0, 0.0, 1.0);
     vec3 color = albedo * light + sun * lit * gloss * direct;
 
     // Polished things have a negative value here: lacquer up to a half, then
@@ -659,6 +671,15 @@ const MOON_GLITTER: &str = "moon * mix(0.08, glitter * glitter * 0.14, clamp(1.4
 const GLITTER: &str = "float glitter = max(sin(dot(vSurface, vec3(9.7, 0.0, 3.1)) + a * 2.0) + sin(dot(vSurface, vec3(-4.1, 0.0, 12.3)) + b * 2.0) + c - 0.7, 0.0);
     color += sparkle";
 
+/// Long waves push short ones about. Both faces at an edge sample the
+/// same gust even when one edge is divided and the other is a single span.
+const RIPPLES: &str = "    vec2 ripple = vWave.xy;
+    float strength = vTilt.z;";
+const GUSTS: &str = "    float bend = 2.1 * sin(vWave.x * 0.11 - vWave.y * 0.05);
+    vec2 push = vec2(sin(vWave.y * 0.3 + vWave.x * 0.15), sin(vWave.x * 0.25 - vWave.y * 0.15)) * 2.4;
+    vec2 ripple = vWave.xy + push + vec2(bend, -bend * 1.3);
+    float strength = vTilt.z * (1.0 + (0.28 / 0.72) * sin(vWave.x * 0.05 + vWave.y * 0.1));";
+
 /// Water for the picture in linear light. The one that follows rays through
 /// the blocks has no room left for the glitter.
 pub fn linear_water(fragment: &str) -> alloc::string::String {
@@ -666,7 +687,7 @@ pub fn linear_water(fragment: &str) -> alloc::string::String {
     if fragment.contains("vec4 voxel;") {
         return linear;
     }
-    linear.replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
+    linear.replace(RIPPLES, GUSTS).replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
 }
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
@@ -1267,7 +1288,11 @@ void main() {
     // whole blocks would be white while it begins to rise.
     float line = 1.0 - (place.y - ground) * clamp(1.4 / max(uRise, 0.05), 5.0, 28.0);
     // Not below 0: foam has to thin out across a block, not end at its edge.
-    vShore = mix(aLight < 0.0 && aTexCoord.y < 1.5 ? clamp(aLight * -1.25, 0.0, 1.5) : clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over);
+    // The line goes down with a low level, as in VS_WATER.
+    float moved = min(uRise, 0.0) * (1.0 - clamp(aTexCoord.y, 0.0, 1.0));
+    float own = aLight + moved * 2.7;
+    if (moved < 0.0 && aLight >= 0.0) own = min(aLight, (max(aLight * 8.0 - 0.3, 0.0) + moved) * 2.7);
+    vShore = mix(own < 0.0 && aTexCoord.y < 1.5 ? clamp(own * -1.25, 0.0, 1.5) : clamp(aTexCoord.x, 0.0, 1.0), max(line, 0.0), over);
 }
 ");
 
@@ -1396,6 +1421,8 @@ void main() {
     float roll = fract(uTime * 1.4323945 + torn * 0.7);
     float wave = clamp(1.0 - abs(vShore + (torn - 0.45) * 0.4 - 0.15 - roll * 0.8) * 11.0, 0.0, 1.0) * roll * (1.0 - roll) * 3.0;
     float foam = max(line * (0.3 + 0.6 * lace), wave * lace) * clamp(vShore * 8.0, 0.0, 1.0);
+    // The line is at 1, behind it lies land, which may be level with it.
+    foam *= clamp((1.3 - vShore) * 5.0, 0.0, 1.0);
     // In a strong wind the crests break and leave streaks behind.
     float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
     float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);

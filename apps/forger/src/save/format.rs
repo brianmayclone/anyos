@@ -309,6 +309,7 @@ pub(super) fn read_world(id: &str, text: &str) -> Option<(u32, WorldSnapshot)> {
         lake: lake_of(&root["lake"]),
         kept: rows_of(&root["kept"]),
         trodden: rows_of(&root["trodden"]),
+        cities: rows_of(&root["cities"]),
         lore: lore::read(&root["lore"]),
         markets: market::read(&root["markets"]),
         charts: charts::read(&root["charts"]),
@@ -374,7 +375,7 @@ pub(super) fn write_world(snapshot: &WorldSnapshot) -> String {
         root.set("lake", place);
     }
 
-    for (name, rows) in [("kept", &snapshot.kept), ("trodden", &snapshot.trodden)] {
+    for (name, rows) in [("kept", &snapshot.kept), ("trodden", &snapshot.trodden), ("cities", &snapshot.cities)] {
         let Some(rows) = rows else { continue };
         let mut all = Value::new_array();
         rows.iter().flatten().for_each(|n| all.push((*n as i64).into()));

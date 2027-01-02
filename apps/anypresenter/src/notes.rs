@@ -14,6 +14,8 @@ use libslides::text;
 use crate::app;
 
 const HEIGHT: u32 = 112;
+/// The state of a text area whose long lines go on in the next one.
+pub const WRAPS: u32 = 3;
 
 pub struct Notes {
     panel: ui::View,
@@ -36,6 +38,7 @@ impl Notes {
         title.set_font_size(12);
         panel.add(&title);
         let field = ui::TextArea::new();
+        field.set_state(WRAPS);
         field.set_dock(ui::DOCK_FILL);
         field.set_margin(10, 0, 10, 8);
         field.on_text_changed(|_| {

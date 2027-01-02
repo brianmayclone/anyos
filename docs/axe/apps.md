@@ -311,7 +311,7 @@ this round. The other seven apps ran from staged APKs.
 | Suntimes Calendars | 0.7.1 | none | ✓ | **?** Opened. It is an addition to the app Suntimes, which was not installed. |
 | SynSound | 1.0.10 | none | ✓ | **✗** Requires WebView, which the Android 14 test build lacks (#2218). Earlier test with WebView — Opened the equalizer page. No sound was recorded or changed. |
 | Tasks.org: Open-source To-Do Lists & Reminders | 15.14.2 | x86-64 | ✓ | **✓** Added a task, the list shows it. |
-| Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✗** The setup stops because two of its files differ only in letter case. |
+| Termux | 0.119.0-beta.3 | x86-64 | ✓ | **✓** The setup completes and the command line works: listed files, wrote and read one, which was still there after a restart of the app. No package was installed. |
 | Thenfold | 0.0.16-alpha.2 | none | ✓ | **✓** Wrote a diary entry, it was still there after the second start. |
 | Thirukural Daily | 1.3.1 | none | ✓ | **✓** Showed the verse of the day in Tamil script. |
 | Thunderbird: Free Your Inbox | 26.1 | x86-64 | ✓ | **?** Installed from F-Droid through the Store on 0.6.9436 with a personal administrator account, network and sound off. **Get started** led to the page for adding an account ([#2884](https://github.com/brianmayclone/anyos/issues/2884)). No sign-in. |

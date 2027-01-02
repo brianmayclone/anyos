@@ -62,6 +62,8 @@ typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting, stretch, display;
+    unsigned paint_count;
+    Rect paint_area; // System clip, independent of application SaveDC and SelectClipRgn.
     Point brush_origin;
     u32 palette;
     Point window_org, viewport_org, position;
@@ -79,6 +81,8 @@ typedef struct {
     SavedDC saved[32];
 } Context;
 static Context contexts[32];
+// Scratch space belongs to the DC slot. Resetting the context clears its count.
+static Rect paint_parts[32][UPDATE_PARTS];
 static u32 dc_serial, dc_lock;
 // Only the thread that called GetDC releases the DC. Lock the shared slots
 // during lookup and updates, never across a host request or a flush.
@@ -164,6 +168,7 @@ static Rect overlap(Rect a, Rect b) {
 // The part of a surface that a DC may change.
 static Rect dc_bounds(const Context *d, int w, int h) {
     Rect r = {0, 0, w, h};
+    if (d->painting) r = overlap(r, d->paint_area);
     return d->clipped ? overlap(r, d->clip) : r;
 }
 
@@ -999,36 +1004,7 @@ void wxe_present_pending(void) {
     SetLastError(error);
 }
 
-typedef struct {
-    u32 dc, erase;
-    int rect[4];
-    u32 restore, update;
-    u8 reserved[32];
-} Paint;
-_Static_assert(sizeof(Paint) == 64, "PE32 PAINTSTRUCT");
 #include "erase32.h"
-u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
-    if (!window || !ps) {
-        SetLastError(87);
-        return 0;
-    }
-    Paint p = {0};
-    if (!wxe_call(0x11d, window, U(p.rect), 0, 0) || !(p.dc = GetDC(window)))
-        return 0;
-    context(p.dc)->painting = 1;
-    *ps = p;
-    ps->erase = send_erase(window, p.dc, (Rect){p.rect[0], p.rect[1], p.rect[2], p.rect[3]});
-    return p.dc;
-}
-int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
-    Context *d = ps ? context(ps->dc) : NULL;
-    if (!d || d->tid != current_tid() || !d->painting || d->owner != window) {
-        SetLastError(6);
-        return 0;
-    }
-    d->painting = 0;
-    return ReleaseDC(window, ps->dc);
-}
 
 void wxe_release_window_dc(u32 hwnd) {
     release_update_lock(hwnd);
@@ -1126,6 +1102,7 @@ typedef struct {
 } TextMetrics;
 _Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW layout");
 #include "../fixed_font.h"
+#include "../inter_metrics.h"
 static int fixed_object(u32 font) {
     const LogicalFont *f = font_object(font);
     return f && (font == STOCK + 10 || font == STOCK + 11 || font == STOCK + 16 || fixed_font(f->face, f->attr.pitch));
@@ -1143,13 +1120,9 @@ static int metrics(u32 dc, TextMetrics *m) {
         SetLastError(50);
         return 0;
     }
-    int h = a.height < 0 ? -a.height : a.height ? a.height : 16;
-    int w = a.width ? a.width : (h + 1) / 2;
-    int descent = (h * 3 + 8) / 16;
-    *m = (TextMetrics){.height = h,
-                       .ascent = h - descent,
-                       .descent = descent,
-                       .average = w,
+    int em = inter_em(a.height);
+    int w = a.width ? a.width : (em + 1) / 2;
+    *m = (TextMetrics){.average = w,
                        .maximum = w,
                        .weight = a.weight ? a.weight : 400,
                        .aspect_x = 1,
@@ -1169,6 +1142,11 @@ static int metrics(u32 dc, TextMetrics *m) {
         m->internal = m->height - x.size; // text is drawn in the size of the characters
         m->average = m->maximum = x.width;
         m->family = 0x36; // FF_MODERN, and no TMPF_FIXED_PITCH, which means the opposite
+    } else {
+        m->ascent = font_units(1984, em);
+        m->descent = font_units(494, em);
+        m->height = m->ascent + m->descent;
+        m->internal = m->height - em;
     }
     return 1;
 }
@@ -1202,8 +1180,13 @@ static int paint_part(Context *d, Rect area, u32 handle, u32 op) {
     if (!pixels) return draws_nothing(d);
     Image im = {pixels, w, h, 0};
     area = overlap(area, dc_bounds(d, w, h));
-    if (!brush_rect(d, &im, area, handle, op)) return 0;
-    collect_rect(d, area);
+    unsigned n = d->paint_count;
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+        Rect part = n ? overlap(area, paint_parts[d - contexts][i]) : area;
+        if (n && is_empty(part)) continue;
+        if (!brush_rect(d, &im, part, handle, op)) return 0;
+        collect_rect(d, part);
+    }
     wxe_dc_dirty(d->handle);
     return 1;
 }
@@ -1253,19 +1236,24 @@ static int rectangle_part(u32 dc, int l, int t, int r, int b) {
     int inset = p->style == 6 ? width : 0;
     Rect interior = {l + inset, t + inset, r - inset, b - inset};
     Rect clip = dc_bounds(d, w, h);
-    if (!brush_rect(d, &im, overlap(interior, clip), d->brush, PATCOPY)) return 0;
-    if (p->style == 6) {
+    unsigned n = d->painting ? d->paint_count : 0;
+    const Rect *parts = paint_parts[d - contexts];
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+        Rect part = n ? overlap(clip, parts[i]) : clip;
+        if (!brush_rect(d, &im, overlap(interior, part), d->brush, PATCOPY)) return 0;
+        collect_rect(d, overlap((Rect){l, t, r, b}, part));
+        if (p->style != 6) continue;
         // PS_INSIDEFRAME keeps even a wide stroke inside the given bounds.
-        fill_clipped(&im, clip, l, t, r, min_i(t + width, b), outline);
-        fill_clipped(&im, clip, l, max_i(b - width, t), r, b, outline);
-        fill_clipped(&im, clip, l, t + width, min_i(l + width, r), b - width, outline);
-        fill_clipped(&im, clip, max_i(r - width, l), t + width, r, b - width, outline);
-    } else if (p->style != 5) {
-        if (p->style && d->opaque == 2)
-            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13);
-        raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
+        fill_clipped(&im, part, l, t, r, min_i(t + width, b), outline);
+        fill_clipped(&im, part, l, max_i(b - width, t), r, b, outline);
+        fill_clipped(&im, part, l, t + width, min_i(l + width, r), b - width, outline);
+        fill_clipped(&im, part, max_i(r - width, l), t + width, r, b - width, outline);
     }
-    collect_rect(d, overlap((Rect){l, t, r, b}, clip));
+    if (p->style != 6 && p->style != 5) {
+        if (p->style && d->opaque == 2)
+            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13, parts, n);
+        raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop, parts, n);
+    }
     wxe_dc_dirty(dc);
     return 1;
 }
@@ -1290,8 +1278,9 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     // A one pixel line of an inside frame pen is an ordinary solid line.
-    raster_stroke(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
-                  opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop);
+    stroke_clipped(&im, dc_bounds(d, w, h), &d->hole, start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
+                        opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop,
+                        paint_parts[d - contexts], d->painting ? d->paint_count : 0);
     d->position = (Point){x, y};
     int pad = p->width / 2;
     Rect box = {min_i(start.x, end.x) - pad, min_i(start.y, end.y) - pad,
@@ -1311,12 +1300,7 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     Rect clip = overlap(box, dc_bounds(d, w, h));
-    for (int y = clip.top; y < clip.bottom; ++y) {
-        u32 *line = row(&im, y);
-        int edge = y == box.top || y == box.bottom - 1;
-        for (int x = clip.left; x < clip.right; ++x)
-            if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
-    }
+    focus_clipped(&im, box, clip, &d->hole, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
     wxe_dc_dirty(dc);
     return 1;
 }
@@ -1585,7 +1569,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
+        !d->local_pixels && !d->bitmap && !d->clipped && !d->hole.set && !d->painting && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
         send_frame(d->surface, w, h, (const u32 *)bits)) {
         keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);
@@ -1595,16 +1579,40 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     u32 *to = wxe_dc_pixels(dc, &dw, &dh);
     if (!to) return 0;
     u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
-    Rect bounds = dc_bounds(d, dw, dh);
-    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
-        int v = (int)((u32)j * sh / h);
+    Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
+    int direct = d->lent && size == 4 && w == sw && h == sh && !d->painting && bounds.left < bounds.right;
+    u8 *snapshot = NULL;
+    if (bits == (const u8 *)to && size == 4 && (w != sw || h != sh) &&
+        bounds.left < bounds.right && bounds.top < bounds.bottom) {
+        snapshot = malloc((size_t)sw * sh * 4);
+        if (!snapshot) { SetLastError(8); return 0; }
+        snapshot_dib_rect(snapshot, bits, stride, sx, sy, sw, sh);
+        bits = snapshot;
+        stride = sw * 4;
+        sx = sy = 0;
+    }
+    // Only top-down 32-bit sections expose the drawing buffer directly.
+    int reverse = direct && down && bits == (const u8 *)to && columns == dw && y > sy;
+    for (int offset = 0; offset < bounds.bottom - bounds.top; ++offset) {
+        int j = reverse ? bounds.bottom - 1 - offset : bounds.top + offset;
+        int v = (int)((u32)(j - y) * sh / h);
         const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
-        u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
-            const u8 *p = line + (sx + (int)((u32)i * sw / w)) * size;
-            out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (!d->lent ? 0xff000000 : size == 4 ? (u32)p[3] << 24 : 0);
+        u32 *out = to + j * dw;
+        if (direct) {
+            copy_dib_row(&d->hole, j, bounds.left, bounds.right, out + bounds.left,
+                         line + (sx + bounds.left - x) * 4);
+            continue;
+        }
+        unsigned at = 0;
+        int start, end;
+        while (copy_span(d, j, bounds.left, bounds.right, 0, &at, &start, &end)) {
+            for (int i = start; i < end; ++i) {
+                const u8 *p = line + (sx + (int)((u32)(i - x) * sw / w)) * size;
+                out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (!d->lent ? 0xff000000 : size == 4 ? (u32)p[3] << 24 : 0);
+            }
         }
     }
+    if (snapshot) free(snapshot);
     finish_blit(d);
     return sh;
 }

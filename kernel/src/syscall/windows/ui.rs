@@ -775,7 +775,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         if s.host == 0 || s.owner != scheduler::current_tid() || s.quit.is_some() {
             return 2;
         }
-        return get_message(pd, s, regs.r10, false);
+        // Older PE32 queues consume paint damage immediately. New queues
+        // acknowledge removal separately, like the Win64 queue.
+        let stage = scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
+            || regs.r8 == 1;
+        return get_message(pd, s, regs.r10, false, stage);
     }
     if desktop(pd, |d| !d.manifest_checked) == Some(true) {
         // Inspect PE resources outside the WXE process table lock.
@@ -1157,7 +1161,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         return 0;
     }
     if nr == GET_MESSAGE {
-        return get_message(pd, s, arg, true);
+        return get_message(pd, s, arg, true, false);
     }
     if s.quit.is_some() || !helpers::is_user_range_accessible(s.address, PIXELS as u64) {
         return 0;
@@ -1262,9 +1266,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                                 if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]
                             });
-                            let children = &d.children;
+                            // A control of the desktop can be lent too and is not among `children`.
                             if let Some(w) = d.windows.iter_mut().find(|w| {
-                                w.shm == s.shm && w.lent != 0 && !children.iter().any(|c| c.hwnd as u64 == w.lent)
+                                w.shm == s.shm && w.lent != 0
+                                    && removed.get((w.lent as u32).wrapping_sub(s.control_base) as usize) == Some(&true)
                             }) {
                                 (w.lent, w.embedded) = (0, 0);
                                 surface.embedded.store(0, Ordering::Release);

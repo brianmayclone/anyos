@@ -39,7 +39,9 @@ impl Air {
     /// Look at one more point, a few pictures give the whole surroundings.
     pub fn feel(&mut self, world: &World, x: f32, z: f32) {
         use crate::land::{region, Region};
-        let here = (region(world.seed, x as i32, z as i32) == Region::Desert) as u8 as f32;
+        // Nothing trembles between houses.
+        let town = world.lines.cities.iter().any(|c| c.lived(x as i32, z as i32)) || world.lines.ford.as_ref().is_some_and(|f| f.lives(x as i32, z as i32));
+        let here = (!town && region(world.seed, x as i32, z as i32) == Region::Desert) as u8 as f32;
         self.sand += (here - self.sand) * if self.low.is_none() { 1.0 } else { 0.03 };
         let rounds = if self.low.is_none() { self.grounds.len() } else { 1 };
         for _ in 0..rounds {

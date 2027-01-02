@@ -484,6 +484,8 @@ def drawn_by_card(text, whole, line, args, known):
         result = re.search(rb"MXE_GL pictures=(\d+) failures=0(?=\r?$|\[\d+\])", text, re.M)
         if not stats or min(float(stats[1]), float(stats[2])) <= 0 or not result or int(result[1]) < 2:
             return "missing OpenGL timing or incorrect pictures"
+        if getattr(args, "release", False):
+            return ""
         opened = re.findall(rb"graphics open: worker=([1-9]\d*)\r?$", text[:device.start()], re.M)
         module = opened and re.search(rb"graphics submit: worker=" + opened[-1] + rb" module=([^\r\n]+)",
                                       text[:result.start()])
@@ -497,7 +499,7 @@ def drawn_by_card(text, whole, line, args, known):
             return "Metal has no device of the card"
         # The service tells its worker, and with its trace also the module that took the work.
         opened = re.findall(rb"graphics open: worker=(\d+)", text[:device.start()])
-        if b"graphics open: worker=" in whole:
+        if b"graphics open: worker=" in whole and not getattr(args, "release", False):
             module = opened and re.search(rb"graphics submit: worker=" + opened[-1] + rb" module=([^\r\n]+)", text)
             # The stand-in card of the model passes the work on to real.dll.
             names = [args.vulkan_driver.name.lower().encode()] + [b"real.dll"] * args.rehearse
@@ -586,6 +588,8 @@ def show(guest, lines, going, args=argparse.Namespace(vulkan_driver=None), after
             said.append(f"SHOW {number + 1} FAIL, {other}")
             print(said[-1], flush=True)
         said.append(f"SHOW {number + 1} {'failed or was too short, FAIL' if early else 'shown' if ended() else 'does not end, FAIL'}: {line}")
+        # Other work on this computer slows the programs, so their speed says little without it.
+        print(f"LOAD of the computer after SHOW {number + 1}: {os.getloadavg()[0]:.0f} on {os.cpu_count()} processors", flush=True)
         print(said[-1], flush=True)
         if not ended():
             try:
@@ -718,12 +722,14 @@ def desktop(guest, args, end):
         if args.desktop_photo:
             said.append(composed(guest.log.read_bytes(), args.rehearse))
             print(said[-1], flush=True)
-        if args.desktop_photo and not args.rehearse:
+        if (args.desktop_photo or args.release) and not args.rehearse:
             text = guest.log.read_bytes()
             gave_up = GAVE_UP.findall(text)
             if gave_up or text.count(TESTED) != 1:
                 said.append(f"DESKTOP FAIL: the processor drew it {len(gave_up)} times, the card was tested {text.count(TESTED)} times")
                 said += ["   " + line.decode(errors="replace").strip()[:160] for line in gave_up[:20]]
+            elif args.release:
+                said.append("DESKTOP RELEASE PASS: the card was tested once, and the processor never took over")
     else:
         said = ["DESKTOP FAIL: it did not come to the card"]
     guest.enter("reboot")
@@ -905,6 +911,9 @@ def main():
                      "or --desktop. 0 with --desktop: until a file named end is beside the log, or --limit")
     cli.add_argument("--memory-each", action="store_true", help="with --show: the free memory after each program, not only after each round")
     cli.add_argument("--settle", type=int, default=0, help="with --show: seconds without a program before the last look at the memory")
+    cli.add_argument("--release", action="store_true", help="with --show: the image is one of a release. Its graphics "
+                     "service does not name the module that took the work, and its compositor does not count pictures. So a "
+                     "program only has to name the card, and the compositor must never tell that the processor took over")
     cli.add_argument("--desktop-photo", action="store_true", help="with --desktop and --expect: the card has to draw the desktop "
                      "itself, and a picture of it is kept. Needs the compositor with desktop-proof")
     cli.add_argument("--show", action="append", default=[], metavar="SECONDS[,KEY]:LINE",

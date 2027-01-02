@@ -290,7 +290,7 @@ fn align(tag: &Tag, style: &mut Style) {
     // 91 to 180 turn downwards, 255 is one letter below the other.
     style.align.turn = match number(tag, "textRotation").unwrap_or(0u8) {
         up @ 0..=90 => up as i8,
-        down @ 91..=180 => 90 - down as i16 as i8,
+        down @ 91..=180 => (90 - down as i16) as i8,
         _ => 0,
     };
 }

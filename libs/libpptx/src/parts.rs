@@ -47,6 +47,12 @@ impl Load<'_> {
         }
         let sheet =
             slide::parse(&self.p.read(name)?, kind, &images, &links, &mut self.deck.lists, &mut self.remaining)?;
+        if sheet.lost_change {
+            self.deck.lose(Loss::Other("Slide transition".into()));
+        }
+        if sheet.lost_builds {
+            self.deck.lose(Loss::Other("Slide animation".into()));
+        }
         Ok(sheet)
     }
 }
@@ -122,6 +128,8 @@ pub fn read(bytes: &[u8]) -> Result<(Deck, bool), Error> {
     for name in idx.slides {
         let s = load.sheet(&name, "sld")?;
         let mut slide = Slide {
+            builds: s.builds,
+            change: s.change.unwrap_or_default(),
             name: s.name,
             ground: s.ground,
             shapes: s.shapes,

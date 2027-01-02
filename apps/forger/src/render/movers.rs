@@ -30,6 +30,7 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 
 #[derive(Default)]
 pub struct Movers {
+    traffic: mesh::airlane::Traffic,
     pub study: Option<crate::demo::study::Frame>,
     pub vertices: Vec<f32>,
     pub marks: Marks,
@@ -55,6 +56,7 @@ pub struct Movers {
     pub grasp: super::grasp::Grasp,
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
+    pub damp: super::damp::Damp,
     then: u32,
     /// The place where people sit side by side.
     pub(super) bench: Option<crate::land::cove::Cove>,
@@ -73,6 +75,7 @@ impl Movers {
     /// Tell whose triangles follow, so that they are found in the next picture.
     pub fn mark(&mut self, whose: Whose) {
         self.marks.push((whose, self.vertices.len()));
+        self.grains.wet = self.damp.of(whose);
     }
 
     pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
@@ -147,6 +150,7 @@ impl Movers {
         self.marks.clear();
         self.low.clear();
         self.grains.clear();
+        self.grains.wet = self.damp.land;
         if let Some(frame) = self.study.take() {
             let simple = frame.simple;
             self.show_study(frame, now);
@@ -154,6 +158,17 @@ impl Movers {
         }
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
+        let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
+        for c in creatures {
+            let tall = c.size().1;
+            self.damp.step(Whose::Creature(c.id), super::damp::open(world, c.pos, tall), super::damp::soaked(world, c.pos, tall), dt);
+        }
+        // Seen from outside, the own figure is among the people too.
+        for (id, pos) in people.iter().filter(|p| p.id != me.0).map(|p| (p.id, p.pos)).chain([(me.0, me.1)]) {
+            self.damp.step(Whose::Person(id), super::damp::open(world, pos, 1.8), super::damp::soaked(world, pos, 1.8), dt);
+        }
+        self.damp.done();
+        self.damp.own = self.damp.of(Whose::Person(me.0));
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
             let pose = c.shown_in(world);
             let c = pose.as_ref();
@@ -207,6 +222,13 @@ impl Movers {
         self.ropes.step(world, creatures, &hands, now);
         self.mark(Whose::Group(0));
         self.ropes.draw(&mut self.vertices);
+        if let Some(town) = world.lines.ford.as_deref() {
+            let marks = &mut self.marks;
+            let gaze = self.gaze;
+            self.traffic.draw(&mut self.vertices, world, town, self.eye, now,
+                |car, offset| marks.push((car.map_or(Whose::Still, |n| Whose::Group(9 + n)), offset)),
+                |pos| gaze.misses(pos));
+        }
         self.mark(Whose::Group(1));
         self.fly(now);
         self.mark(Whose::Group(2));

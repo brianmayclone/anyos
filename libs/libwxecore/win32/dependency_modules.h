@@ -28,10 +28,20 @@ static const char *dependency_path(u32 base) {
     return NULL;
 }
 
+// No policy limits which programs may run, as in optional_services64.c.
+static u32 __stdcall WldpGetLockdownPolicy(const void *host, u32 *state, u32 flags) {
+    (void)host, (void)flags;
+    if (!state) return 0x80070057u;
+    *state = 0; // WLDP_LOCKDOWN_UNDEFINED
+    return 0;
+}
+
 static void *dependency_export(u32 base, const char *name) {
     if (base == U(&dependency_paths[0]) &&
         (U(name) == 9 || (U(name) > 65535 && equals(name, "SystemFunction036"))))
         return SystemFunction036;
+    if (base == U(&dependency_paths[5]) && U(name) > 65535 && equals(name, "WldpGetLockdownPolicy"))
+        return WldpGetLockdownPolicy;
     SetLastError(127);
     return NULL;
 }

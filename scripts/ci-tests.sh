@@ -13,7 +13,7 @@ failed=()
 # Tests inside the sources. Those in tests/ are found by themselves.
 for file in \
     apps/anymail/tests/host/lib.rs \
-    libs/libwindrivers/src/catalog.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
+    libs/libwindrivers/src/{catalog,wifi_trial}.rs apps/installer/src/progress.rs system/daemons/displayd/src/density.rs drivers/storage/ide/prd.rs \
     system/utilities/taskmanager/tests/metrics.rs bin/axe/src/session/characters.rs \
     kernel/src/fs/exfat/overwrite.rs kernel/src/drivers/framebuffer/owner.rs libs/libgpu_abi/src/lib.rs libs/libuserdirs/src/lib.rs \
     libs/libdevices/src/{model,names}.rs kernel/src/drivers/{pci_served,pci_size}.rs kernel/src/arch/x86/acpi_pm/consumption.rs libs/libzip_client/src/names.rs libs/libpixel/src/lib.rs; do
@@ -136,6 +136,9 @@ build/ci-tests/graphics_methods build/ci-tests/graphics_methods.aml
 iasl -p build/ci-tests/vendor tests/power/vendor.asl
 cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/vendor.c third_party/uacpi/source/*.c -o build/ci-tests/vendor
 build/ci-tests/vendor build/ci-tests/vendor.aml
+iasl -p build/ci-tests/ideapad tests/power/ideapad.asl
+cc -std=gnu11 -O2 -DUACPI_GPE_OBSERVER=anyos_event_source -Ithird_party/uacpi/include tests/power/ideapad.c third_party/uacpi/source/*.c -o build/ci-tests/ideapad
+build/ci-tests/ideapad build/ci-tests/ideapad.aml
 rustc --edition 2021 -Awarnings --test -O drivers/gpu/intel/backlight.rs -o build/ci-tests/backlight
 build/ci-tests/backlight
 cargo test --locked --target x86_64-unknown-linux-gnu -p liblxecore --features host --lib

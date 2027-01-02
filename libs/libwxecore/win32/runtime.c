@@ -36,6 +36,7 @@ static const char past_path[] = "C:\\Windows\\SysWOW64\\dpnhpast.dll";
 static const u32 dwmapi_module = 7;
 static const char dwmapi_path[] = "C:\\Windows\\SysWOW64\\dwmapi.dll";
 #include "dependency_modules.h"
+#include "address_modules.h"
 static u32 provider_filename(u32 mod, u16 *out, u32 n) {
     const char *path = kernel32_path;
     u32 size = sizeof kernel32_path;
@@ -43,6 +44,7 @@ static u32 provider_filename(u32 mod, u16 *out, u32 n) {
     if (dependency) path = dependency, size = strlen(path) + 1;
     if (mod == U(&past_module)) path = past_path, size = sizeof past_path;
     if (mod == U(&dwmapi_module)) path = dwmapi_path, size = sizeof dwmapi_path;
+    if (mod == U(&kernelbase_module)) path = kernelbase_path, size = sizeof kernelbase_path;
     if (!out || !n) {
         SetLastError(87);
         return 0;
@@ -59,7 +61,7 @@ static u32 provider_filename(u32 mod, u16 *out, u32 n) {
 }
 u32 __stdcall GetModuleFileNameA(u32, char *, u32);
 u32 WIN(GetModuleFileNameW, 12) GetModuleFileNameW(u32 mod, u16 *out, u32 n) {
-    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module) || dependency_path(mod)) return provider_filename(mod, out, n);
+    if (mod == U(&__ImageBase) || mod == U(&past_module) || mod == U(&dwmapi_module) || mod == U(&kernelbase_module) || dependency_path(mod)) return provider_filename(mod, out, n);
     return wxe_call(0x223, mod, U(out), n, 0);
 }
 // Win32 keeps its native handle limit. Only DOS used this request to resize it.
@@ -150,12 +152,7 @@ int __stdcall SetHandleInformation(u32, u32, u32);
 static void print(const char *s) {
     wxe_call(0x2b2, U(s), 0, 0, 0);
 }
-// The loader records dependency-ordered PE32 DLL callbacks at 0x9200.
-// Run them only in user mode. The executable's TLS list stays at 0x9000.
-typedef int (__stdcall *DllEntry)(void *, u32, void *);
-typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
-_Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
-enum { MAX_DLL_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord) };
+#include "dll_records32.h"
 typedef struct {
     u32 debug;
     int lock, depth;
@@ -164,21 +161,12 @@ typedef struct {
 void __stdcall EnterCriticalSection(CS *);
 void __stdcall LeaveCriticalSection(CS *);
 static CS loader_lock = {.lock = -1};
-static u8 no_thread_calls[MAX_DLL_RECORDS];
-static u32 attached;
-static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
-static u32 record_count(void) {
-    u32 count = 0;
-    while (count < MAX_DLL_RECORDS && __atomic_load_n(&records()[count].base, __ATOMIC_ACQUIRE))
-        ++count;
-    return count;
-}
 // Components of the running program, in the order they were loaded. A module
 // with TLS callbacks has several records. Zero ends the list.
 u32 wxe_module_at(u32 index) {
     u32 last = 0;
     for (u32 i = 0, n = record_count(); i < n; ++i) {
-        u32 base = U(records()[i].base);
+        u32 base = U(record_at(i)->base);
         if (base == UINT32_MAX || base == last) continue;
         if (!index--) return base;
         last = base;
@@ -191,7 +179,7 @@ static u32 module_reference(u32 base, u32 operation) { return wxe_call(0x323, ba
 static int application_module(u32 base) {
     if (!base || base == UINT32_MAX) return 0;
     for (u32 i = 0, n = record_count(); i < n; ++i)
-        if (U(records()[i].base) == base)
+        if (U(record_at(i)->base) == base)
             return 1;
     return 0;
 }
@@ -203,7 +191,7 @@ int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
         return 0;
     }
     for (u32 i = 0, n = record_count(); i < n; ++i)
-        if (U(records()[i].base) == base)
+        if (U(record_at(i)->base) == base)
             __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
     return 1;
 }
@@ -220,7 +208,7 @@ static int dll_notify_locked(u32 reason) {
         u32 index = attach ? i : n - 1 - i;
         if (reason >= 2 && __atomic_load_n(&no_thread_calls[index], __ATOMIC_ACQUIRE))
             continue;
-        DllRecord *dll = &records()[index];
+        DllRecord *dll = record_at(index);
         if (dll->tls)
             dll->tls(dll->base, reason, whole_process);
         if (dll->entry && !dll->entry(dll->base, reason, whole_process) && reason == 1)
@@ -1188,6 +1176,10 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     }
     if (!prefix && (app = own_module(name))) return app;
     if ((search & 0x800) && (app = dependency_module(name))) return app;
+    if ((search & 0x800) && unknown_fibers(name)) {
+        SetLastError(126);
+        return 0;
+    }
     // The core API set is provided by the single in-process PE32 runtime.
     if ((search & 0x800) &&
         (equals(name, "kernel32.dll") || equals(name, "kernelbase.dll") || equals(name, "ntdll.dll") ||
@@ -1223,6 +1215,8 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
         if (equals(name, "msi.dll")) return U(&msi_module);
         if (equals(name, "comctl32.dll")) return U(&comctl32_module);
         if (equals(name, "dwmapi.dll")) return U(&dwmapi_module);
+        if (equals(name, "kernelbase.dll") || equals(name, "api-ms-win-core-synch-l1-2-0.dll"))
+            return U(&kernelbase_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         if (equals(name, "ws2_32.dll")) return U(&ws2_32_module);
         if (equals(name, "wsock32.dll")) return U(&wsock32_module);
@@ -1316,21 +1310,23 @@ again:
         SetLastError(1114);
         return 0;
     }
-    DllRecord *record = &records()[index];
     for (u32 i = 0; i <= count; ++i) {
         __atomic_store_n(&no_thread_calls[index + i], 0, __ATOMIC_RELAXED);
-        record[i].tls = init.tls[i];
-        record[i].entry = i == count ? PTR((u32)init.entry) : NULL;
-        __atomic_store_n(&record[i].base, PTR(base), __ATOMIC_RELEASE);
+        DllRecord *record = record_at(index + i);
+        record->tls = init.tls[i];
+        record->entry = i == count ? PTR((u32)init.entry) : NULL;
+        __atomic_store_n(&record->base, PTR(base), __ATOMIC_RELEASE);
     }
     for (u32 i = 0; i < count; ++i)
         init.tls[i](PTR(base), 1, NULL);
-    if (record[count].entry && !record[count].entry(PTR(base), 1, NULL)) {
+    DllEntry entry = record_at(index + count)->entry;
+    if (entry && !entry(PTR(base), 1, NULL)) {
         // Keep indices stable if DllMain loaded another plug-in recursively.
         for (u32 i = 0; i <= count; ++i) {
-            record[i].tls = NULL;
-            record[i].entry = NULL;
-            __atomic_store_n(&record[i].base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+            DllRecord *record = record_at(index + i);
+            record->tls = NULL;
+            record->entry = NULL;
+            __atomic_store_n(&record->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
         }
         wxe_call(0x279, base, 0, 0, 0);
         SetLastError(1114);
@@ -1515,7 +1511,7 @@ u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); 
 // Called under the loader lock. Records of other DLLs keep their places.
 static void unload_plugin(u32 base) {
     for (u32 i = record_count(); i--;) {
-        DllRecord *dll = &records()[i];
+        DllRecord *dll = record_at(i);
         if (U(dll->base) != base) continue;
         if (i < attached) {
             if (dll->tls) dll->tls(dll->base, 0, NULL);
@@ -1525,8 +1521,8 @@ static void unload_plugin(u32 base) {
         dll->entry = NULL;
         __atomic_store_n(&dll->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
     }
-    for (u32 i = record_count(); i && U(records()[i - 1].base) == UINT32_MAX; --i) {
-        __atomic_store_n(&records()[i - 1].base, NULL, __ATOMIC_RELEASE);
+    for (u32 i = record_count(); i && U(record_at(i - 1)->base) == UINT32_MAX; --i) {
+        __atomic_store_n(&record_at(i - 1)->base, NULL, __ATOMIC_RELEASE);
         if (attached >= i) attached = i - 1;
     }
     module_reference(base, MODULE_UNLOAD);
@@ -1549,7 +1545,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
         base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) ||
-        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || dependency_path(base) || application_module(base))
+        base == U(&ws2_32_module) || base == U(&wsock32_module) || base == U(&dwmapi_module) || base == U(&kernelbase_module) || dependency_path(base) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1560,6 +1556,11 @@ __declspec(noreturn) void WIN(FreeLibraryAndExitThread, 8) FreeLibraryAndExitThr
 }
 void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
     if (dependency_path(base)) return dependency_export(base, name);
+    if (base == U(&kernelbase_module)) base = U(&__ImageBase);
+    else if (base == U(&__ImageBase) && address_wait(name)) {
+        SetLastError(127);
+        return NULL;
+    }
     if (base == U(&past_module)) {
         if (U(name) == 4 || (U(name) > 65535 && equals(name, "DllGetClassObject"))) return past_get;
         if (U(name) > 65535 && equals(name, "DllCanUnloadNow")) return past_unload;

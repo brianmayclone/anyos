@@ -20,7 +20,7 @@ pub const CLEAR: u32 = 512;
 /// What the settings show: a bit, its name and what it does.
 pub const ALL: [(u32, &str, &str); 10] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
-    (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
+    (CLOUDS, "Clouds with depth", "They tower in the sky and cast shadows on the land"),
     (CONTACT, "Fine shadows", "Dark right below things, soft further away"),
     (HEAT, "Hot air", "Trembles over sand in the sun"),
     (BLOWN, "Carried by the wind", "Leaves, sand, embers and dust in the light"),
@@ -66,6 +66,11 @@ impl Splendour {
     pub fn has(&self, what: u32) -> bool {
         // The others cost next to nothing.
         self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER | DEEP | FLOOR | LAYERS | CLEAR) != 0)
+    }
+
+    /// Whether the card still gets what costs much.
+    pub fn fine(&self) -> bool {
+        self.step < 2
     }
 
     /// Looks along a ray, half as many where it is tight.
@@ -171,7 +176,7 @@ pub fn hot_air(picture: &str) -> String {
     let tremble = "    vec2 look = vUv + swing * min(bend, 0.25) * 0.022;
     float remote = uLens.x / (uLens.y - behind);
     float hot = uHot.x * clamp((remote - 12.0) * 0.035, 0.0, 1.0) * clamp(1.0 - abs(vUv.y - uHot.y) * 3.2, 0.0, 1.0);
-    look += vec2(sin(vUv.y * 210.0 + uClock * 6.0) + sin(vUv.y * 330.0 - uClock * 9.0 + vUv.x * 35.0), 1.7 * sin(vUv.x * 90.0 + vUv.y * 60.0 + uClock * 8.0)) * 0.0018 * hot;";
+    look += vec2(sin(vUv.y * 210.0 + uClock * 6.0) + sin(vUv.y * 330.0 - uClock * 9.0 + vUv.x * 35.0), 1.7 * sin(vUv.x * 90.0 + vUv.y * 60.0 + uClock * 8.0)) * 0.0011 * hot;";
     picture
         .replace("uniform float uClock;", "uniform float uClock;\nuniform vec2 uHot;")
         .replace("    vec2 look = vUv + swing * min(bend, 0.25) * 0.022;", tremble)

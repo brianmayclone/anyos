@@ -217,6 +217,7 @@ pub const KEY_HOME: u32 = 0x121;
 pub const KEY_END: u32 = 0x122;
 pub const KEY_PAGE_UP: u32 = 0x123;
 pub const KEY_PAGE_DOWN: u32 = 0x124;
+pub const KEY_F4: u32 = 0x143;
 
 // Keyboard modifier flags (bitmask in event[4])
 pub const MOD_SHIFT: u32 = 1;

@@ -43,6 +43,10 @@ struct State {
     pending_confirm: Option<PendingConfirm>,
     hint_id: u32,
     ticks: u32,
+    /// Something waits for "Apply"
+    changed: bool,
+    /// The sizes and the scale that the controls were filled from
+    view: (Vec<(u32, u32)>, u32),
 }
 
 #[derive(Clone)]
@@ -359,6 +363,7 @@ fn slider_position(scale: u32) -> u32 {
 
 /// Something waits for "Apply", or nothing does any more.
 fn set_changed(changed: bool) {
+    st().changed = changed;
     for &(button, _) in &st().apply {
         ui::Control::from_id(button).set_enabled(changed);
     }
@@ -491,6 +496,7 @@ fn confirm_pending() {
             *info = live;
         }
     }
+    state.view = current_view();
     set_changed(false);
     draw();
     set_status(i18n::t("Display changes applied."));
@@ -757,7 +763,7 @@ fn select(idx: usize) {
 }
 
 /// Called again and again while the page is open. True if the displays are
-/// others than before and the page was built again.
+/// others than before, or show another size or scale, and the page was built again.
 pub(crate) fn follow() -> bool {
     let Some(state) = (unsafe { (*core::ptr::addr_of_mut!(STATE)).as_mut() }) else { return false };
     if let (Some(canvas), None) = (&state.canvas, &state.dragging) {
@@ -766,12 +772,23 @@ pub(crate) fn follow() -> bool {
         }
     }
     state.ticks = state.ticks.wrapping_add(1);
-    if state.ticks % 4 != 0 || same_displays() {
+    if state.ticks % 4 != 0 {
+        return false;
+    }
+    // A window of a virtual machine can change its size, and a trial that
+    // displayd took back reaches the scale of this program a moment later.
+    let stale = !state.changed && state.pending_confirm.is_none() && state.view != current_view();
+    if same_displays() && !stale {
         return false;
     }
     // This also closes an open question: its displays are others now.
     crate::invalidate_all_pages();
     true
+}
+
+fn current_view() -> (Vec<(u32, u32)>, u32) {
+    let sizes = display::list(16).iter().map(|info| (info.current_w, info.current_h)).collect();
+    (sizes, ui::theme::get_scale_factor())
 }
 
 fn same_displays() -> bool {
@@ -824,6 +841,8 @@ pub(crate) fn build(panel: &ui::View) {
             pending_confirm: None,
             hint_id: 0,
             ticks: 0,
+            changed: false,
+            view: current_view(),
         });
     }
     if none {

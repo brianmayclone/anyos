@@ -17,14 +17,14 @@ NOT_FOUND = 0xC0000135
 DIAGNOSTIC = b'wxe run: missing required DLL "probe3002.dll" (0xc0000135)\n'
 
 
-def verify(log, path, bits, missing):
+def verify(log, path, bits, missing, end):
     abi = {32: b"pe32", 64: b"pe32+"}[bits]
     launches = re.findall(rb"wxe spawn: '" + re.escape(path.encode()) +
                           rb"' -> T(\d+) \(" + re.escape(abi) + rb",", log)
     check(len(launches) == 1, f"missing or ambiguous launch of {path}")
     tid = launches[0]
     exits = re.findall(rb"wxe run: process (\d+) exited with (\d+)\b", log)
-    expected = NOT_FOUND if missing else 0
+    expected = NOT_FOUND if missing else end
     check(exits == [(tid, str(expected).encode())], f"{path} expected {expected:#x}, got {exits}")
     errors = re.findall(rb'wxe loader: T(\d+) missing required DLL "([^"]+)" \(0xc0000135\)', log)
     check(errors == ([(tid, b"probe3002.dll")] if missing else []), f"{path}: {errors}")
@@ -56,11 +56,13 @@ def main():
         with boot(args, disk, fresh=True, online=False) as guest:
             guest.command("wxe setup", expected_status=0)
             for bits in (32, 64):
-                for case in ("direct", "chain"):
+                for case in ("direct", "chain", "system", "call"):
                     for variant in ("control", "missing"):
                         path = f"/check/{bits}/{variant}/{case}.exe"
                         error = f"/err{bits}{variant}"
                         redirect = case == "chain"
+                        fails = variant == "missing" and case in ("direct", "chain")
+                        end = {32: 127, 64: 55}[bits] if case == "call" else 0  # only when it is called
                         log = guest.command("wxe run " + path + (" 2> " + error if redirect else ""))
                         if redirect:
                             expected[error] = DIAGNOSTIC if variant == "missing" else b""
@@ -71,8 +73,8 @@ def main():
                         if redirect and variant == "missing":
                             check(echoes <= 1, f"{path}: duplicate diagnostic")
                         else:
-                            check(echoes == int(variant == "missing"), f"{path}: stderr diagnostic")
-                        results.append((log, path, bits, variant == "missing"))
+                            check(echoes == int(fails), f"{path}: stderr diagnostic")
+                        results.append((log, path, bits, fails, end))
             guest.command("sync", expected_status=0)
         actual = read(disk, list(expected))
         check(actual == expected, f"wrong or missing redirected diagnostics: {actual!r}")

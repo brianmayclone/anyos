@@ -5,7 +5,7 @@ use anyos_std::{authorization::{Action, Approval, LinuxWork}, ipc, process, sys}
 
 use crate::config::LxeConfig;
 
-/// EX_NOPERM for the Store's non-interactive CLI progress protocol.
+/// EX_NOPERM only for a declined or expired prompt in the Store progress protocol.
 pub const APPROVAL_FAILED: u32 = 77;
 
 const PIPE_NAME: &str = "lxed";
@@ -91,7 +91,8 @@ pub(crate) fn approve(action: Action) -> Result<Approval, String> {
     action.request_for(subject).map_err(|error| {
         if crate::package::REPORT_PROGRESS.load(core::sync::atomic::Ordering::Relaxed) {
             anyos_std::eprintln!("[ERROR] {}", error);
-            process::exit(APPROVAL_FAILED);
+            let denied = error == anyos_std::authorization::NOT_APPROVED;
+            process::exit(if denied { APPROVAL_FAILED } else { 1 });
         }
         String::from(error)
     })

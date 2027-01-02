@@ -396,6 +396,9 @@ static u32 initialize(void *handle, void *context, void *parameters) {
 static u32 begin(void *adapter, void *parameters) { CHECK(adapter == &stage); return 0; }
 static void nothing(void) {}
 u32 DriverEntry(void *driver, void *registry) {
+#ifdef HANG
+	for (volatile int forever = 1; forever;) {} // the computer has to start all the same
+#endif
 	static u8 mini[0x98];
 	static void *handle;
 	AT(u32, mini, 0) = 0x0098028a;

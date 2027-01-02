@@ -390,15 +390,15 @@ fn an_attempt_that_cannot_begin_drops_the_old_reason() {
     // A new search finds another access point with this name.
     let id = scan();
     wifi::report_bss(id, &beacon(OTHER, NAME, 6), -50, 1);
-    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b""));
+    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b"", false));
     assert_eq!(wifi::refusal(), Refusal::Handshake, "still searching");
     wifi::complete_scan(id);
-    assert!(!wifi::join(NAME, Security::Open, Some(AP), b""));
+    assert!(!wifi::join(NAME, Security::Open, Some(AP), b"", false));
     assert_eq!(wifi::refusal(), Refusal::Name);
-    assert!(!wifi::join(NAME, Security::Wpa2Personal, Some(OTHER), b"password"));
+    assert!(!wifi::join(NAME, Security::Wpa2Personal, Some(OTHER), b"password", false));
     assert_eq!(wifi::refusal(), Refusal::Protection);
     RADIO.trace().unsupported = Some(Security::Open);
-    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b""));
+    assert!(!wifi::join(NAME, Security::Open, Some(OTHER), b"", false));
     assert_eq!(wifi::refusal(), Refusal::Unsupported);
 }
 
@@ -495,13 +495,15 @@ fn unpinned_selection_requires_one_profile_and_chooses_strongest_rssi() {
         NAME,
         Security::Wpa2Personal,
         Some(OTHER),
-        TEST_INPUT
+        TEST_INPUT,
+        false,
     ));
     assert!(wifi::join(
         NAME,
         Security::Wpa2Personal,
         Some(AP),
-        TEST_INPUT
+        TEST_INPUT,
+        false,
     ));
     assert_eq!(RADIO.trace().selected.as_ref().unwrap().bssid, AP);
 }
@@ -515,15 +517,16 @@ fn invalid_inputs_and_unsupported_modes_never_reach_the_driver() {
     assert!(!wifi::connect(b"", b""));
     assert!(!wifi::connect(&[b'a'; 33], TEST_INPUT));
     assert!(!wifi::connect(NAME, &[b'a'; 65]));
-    assert!(!wifi::join(NAME, Security::Wpa3Personal, None, b""));
+    assert!(!wifi::join(NAME, Security::Wpa3Personal, None, b"", false));
     assert!(!wifi::join(
         NAME,
         Security::Wpa3Personal,
         Some(OTHER),
-        TEST_INPUT
+        TEST_INPUT,
+        false,
     ));
     RADIO.trace().unsupported = Some(Security::Wpa3Personal);
-    assert!(!wifi::join(NAME, Security::Wpa3Personal, None, TEST_INPUT));
+    assert!(!wifi::join(NAME, Security::Wpa3Personal, None, TEST_INPUT, false));
     assert!(!wifi::connect(NAME, TEST_INPUT));
     assert!(RADIO.trace().selected.is_none());
     RADIO.trace().unsupported = None;
@@ -531,7 +534,8 @@ fn invalid_inputs_and_unsupported_modes_never_reach_the_driver() {
         NAME,
         Security::Wpa3Personal,
         Some(AP),
-        TEST_INPUT
+        TEST_INPUT,
+        false,
     ));
 }
 

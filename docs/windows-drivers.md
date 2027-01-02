@@ -252,6 +252,29 @@ completed.
 Intel's `e1i63x64.sys` served the emulated 82574L in the same way: DHCP and
 repeated 64 MiB downloads. It has not run on a physical card.
 
+## Wi-Fi drivers on trial
+
+A Wi-Fi driver can start and find networks but still join none. Without a
+network there is no way to get another driver, so "it runs" is not enough.
+
+- A new driver that replaces a working one stays on trial until there is a
+  connection with an address. The former package waits in
+  `/System/Drivers/nt.former`.
+- A minute after the first attempt without success, the former package returns
+  and starts without a restart, if the card can be reset. A message says so,
+  and the version is marked in `nt.tried` for later versions of anyOS as well.
+- A wrong password does not count. A saved one that has worked before, or the
+  network that the former driver was connected to, does: answers that a driver
+  loses look the same as a wrong password.
+- Nothing is decided where no known network is in reach. The trial goes on
+  after a restart.
+- A package for exactly this card that an earlier anyOS installed beside one
+  for several cards goes on trial once as well. If it fails, it is removed, and
+  the card uses the other one. Where no other package is left, nothing changes.
+
+`sysupdate wifi-trial` watches. `libs/libwindrivers/src/wifi_trial.rs` decides,
+`libs/libdevices/src/wireless.rs` keeps the packages.
+
 ## Framework and Wi-Fi drivers
 
 `class=wdf` loads drivers that are written against KMDF. So far they have to be
@@ -311,7 +334,7 @@ and stopped at the point where it looks for its own chip:
 | Qualcomm WCN6855, WCN7850 `qcwlan64.sys` (WiFiCx) | Refuses the foreign device ID |
 | Intel AX201 `NETwtw08.sys`, 7265 `NETwtw04.sys` (WDI) | Adapter opened, first register reads |
 | Intel 8265 `NETwtw06.sys` (WDI) | Same point and same status as the 7265: set up completely, then no answer from the chip |
-| MediaTek MT7921, MT7922 `mtkwl6ex.sys` (WDI) | Adapter opened, no hardware |
+| MediaTek MT7921, MT7922 `mtkwl6ex.sys` (WDI) | Joins a WPA2 network with modelled cards, no hardware |
 | Realtek 8723BE, 8822CE, 8852BE `rtwlane*.sys` (WDI) | Adapter not found |
 | Qualcomm QCA6174 `Qcamain10x64.sys` (WDI) | Refuses the foreign device ID |
 | Realtek 8168 `rt640x64.sys` (NDIS with KMDF) | Adapter not found |
@@ -331,7 +354,9 @@ a VM twice, with a WPA2 attempt in between. A complete
 exchange runs on the host only, in `libs/libwifi/tests/driver_sae.rs` and
 against hostapd in `tests/wifi/hostapd`. anyOS offers WPA3 with a WDI driver
 that announces SAE and protected management frames. In networks that offer WPA2
-and WPA3 it still joins with WPA2, unlike the drivers of anyOS. WiFiCx drivers join with
+and WPA3 it still joins with WPA2, unlike the drivers of anyOS. A driver may turn on
+protected management frames there by itself, as Intel's does; the handshake then
+follows the security element of its association request. WiFiCx drivers join with
 WPA2 for now.
 It also checks the context that a timer object passes to its function: a wrong
 offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)
@@ -376,6 +401,10 @@ registration function and the class extensions that a driver names:
 Where a maker has both kinds for a card, `image::before_wdi` makes the search
 take the older kind last, even if it is newer by date. No Broadcom card has been
 available to test this.
+
+Drivers of network cards start once all processors work, as those of graphics
+cards do. One that hangs in `DriverEntry` then keeps one processor and not the
+whole start (`nativehang.sys` of `tests/drivers/nt/build.sh`).
 
 `native.rs` runs native 802.11 drivers. It translates the messages of `wdi.rs`
 into requests of that time (`OID_DOT11_*`) and its reports back. Packets travel as
@@ -457,7 +486,9 @@ and anyOS goes back to its standard display.
   next start. `driverctl graphics-use off` ends with 3 then.
 - Each change leaves the picture memory and the buffers of the virtio driver
   behind until the next start.
-- The computer does not sleep while such a driver runs.
+- While such a driver runs, the computer uses the lighter sleep: the screen is dark and
+  programs stand still, but the devices keep their power, the card as well. The same holds
+  for a screen that only shows the picture of the firmware.
 - A driver that hangs with interrupts switched off cannot be ended: the timer
   does not reach its thread. Then only switching the computer off helps, and
   the driver does not start again.
@@ -526,7 +557,14 @@ A driver that replaces a running Windows driver starts with the next start.
   [there](install-preparation.md#graphics-cards). anyOS starts the driver by itself
   then, also in the live system.
 - System Update stores the package that Microsoft offers for the card, also at
-  the first login and without a question. It asks the catalog for the exact
+  the first login and without a question. That is for cards without any driver.
+  A card of NVIDIA or AMD that shows the picture of the firmware works already, so its
+  driver comes only with a click on it (`display::on_request`).
+  For GeForce RTX 50 and Radeon RX 9000 Microsoft had only packages for complete computers
+  (January 2027), so a card that was bought alone gets no offer.
+  If it fails, the screen may be dark, so the computer restarts with its standard display
+  as soon as somebody is there (`sight::after_failure`). Intel's is not
+  offered for such a card yet. It asks the catalog for the exact
   board first and reads there which boards a package serves, so nothing is
   loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
 
@@ -728,10 +766,10 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
 | The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
 | The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
-| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly |
+| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly. The release 0.7.12302 did the same with 11 programs, version 0.7.12626 with 12 |
 | `nvlddmkm.sys` 621.47, with a monitor | The RTX 5090 | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
 
-These runs are from 2027-01-01, with the physical card handed to a virtual machine. Only
+These runs are from 2027-01-01 and 2027-01-02, with the physical card handed to a virtual machine. Only
 the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
 
 - If the firmware has started a picture on the card, the driver takes over its output, and the monitor is lit but black.
@@ -739,8 +777,10 @@ the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
   memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
 - The driver does not stop its card in time while a monitor is connected. anyOS then cuts it off and resets the card.
   The next driver then draws right pictures in the same running system, and the card was at rest 4.4 s after the
-  restart of the computer was asked for. This works twice. Each cut leaves the image of the driver in memory, and after
-  the third one anyOS starts this driver only after a restart of the computer. A test with twelve starts did not pass.
+  restart of the computer was asked for. In version 0.7.12302 this works twice, and after the third cut anyOS starts the
+  driver only after a restart of the computer. Since then the next start gets the former place of the image and the large
+  blocks of memory: six changes in one run passed (2027-01-02), each with right pictures. About 12 MiB of memory per
+  change are still lost until the next restart. After a crash of the driver the limit of three stays.
 - In the first run of 30 minutes the processor still drew the desktop, and two programs were ended, because their
   addresses could not be changed. In a later one the card drew all 69104 pictures of the desktop with the glass effect,
   for more than 30 minutes and without a fault, while seventeen programs for Windows, Linux and macOS took turns and
@@ -750,6 +790,9 @@ the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
   of anyOS stood still at its start, because one submission held 2101 copies into textures. Our Vulkan driver now
   submits after 128 of them, and Forger draws 60 pictures per second in 1280x720.
 - The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
+- Linux programs with OpenGL stand still after about 4000 pictures. Mesa 22.3.6 of Debian leaves a semaphore behind for
+  each picture, and anyOS gives a program 4096. OpenGL of macOS programs, with a newer Mesa, drew 5130 pictures and
+  `vkcube` with Vulkan about 16000 without this.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 
 On the physical graphics unit of AMD (1002:13c0) the driver refused to start in the first run. In
@@ -765,12 +808,31 @@ The desktop stayed on a screen of the virtual machine, and the card drew the pro
 | Metal, x86_64 and ARM64 | 43, 45 | 140, 169 ms |
 | Forger | 15 to 17 | 264 ms |
 
-The values are from the first round, for Forger from both. Still open on this card:
+The values are from the first round, for Forger from both. On 2027-01-02 the release 0.7.12302 itself ran there
+for 15 minutes, with eleven programs twice each, its kernel, desktop and graphics parts unchanged. All runs passed, and every
+compared point was right. Forger, `vkcube` and `glxgears` compare no points:
+
+| Program | Pictures per second, both rounds | Longest picture |
+| --- | --- | --- |
+| Vulkan, OpenGL | 61 and 60, 60 and 56 | 40, 44 ms |
+| Direct3D 11, Direct3D 12 | 63 and 63, 62 and 63 | 25, 32 ms |
+| `vkcube`, `glxgears` in a window | 279 and 290, 125 and 149 | 23, 41 ms |
+| Forger for anyOS | 39 and 41 | 112 ms |
+| Forger for Windows | 21 and 20 | 148 ms |
+
+On the same day 0.7.12626 ran once with twelve programs, again with every compared point right. Windows programs and Forger
+were about as fast as before (Forger for Windows 16 and 21), but `vkcube` only drew 140 and `glxgears` 88 pictures per second. The reason is not known.
+Version 0.7.12623 was slower in most programs while other work ran on the computer. The card shares the memory with the
+processor, so its speed can only be compared on a computer that does nothing else.
+
+Still open on this card:
 
 - No monitor was connected. The desktop on such a card, a card that hangs and the return to the standard
   display were only tested with a model of it.
-- Forger is slow. Most of its time was spent in the program itself, the cause is not known yet.
+- Forger for Windows is slow. In the first of these two runs most of its time was spent in the program itself, the cause is not known yet.
 - After the second round 250 MB less memory was free than after the first. The file cache had grown by 246 MB.
+  In the run of the release it was 216 MiB less. At a model of the card the free memory hardly changed after the first of
+  three rounds, and 356 MiB came back after five minutes of rest, so files that the system keeps explain it there.
 - No run was longer than 18 minutes, and no other card of AMD has been tried.
 
 Intel's driver has run on a model only.
@@ -886,6 +948,9 @@ without a restart of the computer.
 3. Programs lose the memory of the card. Their fences then read as finished, as on
    Windows, so nobody waits for ever. Each further call returns an error.
 4. The system waits for the threads of the driver and resets the card.
+5. If no thread is left in the driver and the card was reset, the place of its image and its
+   large blocks (`cellar.rs`) go to the next start of the same file for the same card. Without
+   a reset, as with a card that cannot do it, they stay, and three such images are the limit.
 
 A stop during the start waits until the driver has drawn its test picture, or has ended.
 One that fails the test stops its card itself and is not cut off meanwhile.

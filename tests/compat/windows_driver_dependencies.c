@@ -5,6 +5,7 @@
 typedef uintptr_t Module;
 typedef unsigned U;
 typedef uint8_t (__stdcall *Draw)(void *, U);
+typedef U (__stdcall *Policy)(const void *, U *, U);
 #define API __declspec(dllimport)
 API void __stdcall ExitProcess(U);
 API Module __stdcall LoadLibraryA(const char *);
@@ -69,6 +70,11 @@ void start(void) {
     buffer[0] = 42;
     buffer[258] = 17;
     if (!draw(buffer + 1, 257) || buffer[0] != 42 || buffer[258] != 17) ExitProcess(73);
+    // PowerShell ends at its start if this function is missing.
+    Policy policy = (Policy)GetProcAddress(handles[5], "WldpGetLockdownPolicy");
+    U state = 7;
+    if (!policy || !missing(core, "WldpGetLockdownPolicy")) ExitProcess(74);
+    if (policy(0, &state, 0) || state || policy(0, 0, 0) != 0x80070057u) ExitProcess(75);
     for (U i = 0; i < COUNT; ++i)
         if (!FreeLibrary(handles[i]) || !FreeLibrary(handles[i])) ExitProcess(80 + i);
     ExitProcess(0);

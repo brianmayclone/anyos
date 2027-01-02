@@ -11,6 +11,10 @@ from linux_gui import boot, parser
 from run import check
 
 
+INDEX = "/System/var/apkg/index.json"
+MARKER = "offline-cache-probe"
+
+
 def exercise(g, personal):
     ready = b"apkgd: ready"
     if ready not in g.log.read_bytes():
@@ -25,6 +29,7 @@ def exercise(g, personal):
         g.command("apkg mirror remove https://anyos-pkg.web.app", expected_status=1)
         g.command("grep -q example.invalid /System/etc/apkg/mirrors.conf", expected_status=1)
         g.command("grep -q anyos-pkg /System/etc/apkg/mirrors.conf")
+    g.command(f"grep -q {MARKER} {INDEX}")
     for label, link, delay, status in [("offline", "off", 3, 1), ("online", "on", 11, 0)]:
         g.send("set_link n0 " + link)
         time.sleep(delay)
@@ -38,9 +43,10 @@ def exercise(g, personal):
         check(tids, f"{label} missing apkg process")
         result = re.search(rb"exit: tid=" + tids[-1] + rb" parent=\d+ code=(-?\d+) ", log)
         check(result and int(result[1]) == status, f"{label} wrong apkg exit")
-        if status == 0:
-            g.command("grep -q generated /System/var/apkg/index.json")
-            g.command("grep -q surf /System/var/apkg/index.json")
+        # Only a successful refresh may replace the pre-existing catalog.
+        g.command(f"grep -q {MARKER} {INDEX}", expected_status=1 if status == 0 else 0)
+        g.command(f"grep -q generated {INDEX}")
+        g.command(f"grep -q surf {INDEX}")
         print(f"PASS uid={uid.decode()} {label} apkg T{tids[-1].decode()} exit {status}", flush=True)
 
 
@@ -63,6 +69,12 @@ if __name__ == "__main__":
              for name in ("apkgd", "apkg", "svc")]
     files.append((args.config.resolve(), "/System/etc/svc/apkgd"))
     with tempfile.TemporaryDirectory() as work:
+        cached = Path(work) / "index.json"
+        catalog = json.loads(Path("sysroot/System/etc/apkg/index.json").read_text())
+        catalog["generated"] = "2024-01-01T00:00:00"
+        catalog["repository"] = MARKER
+        cached.write_text(json.dumps(catalog, indent=2))
+        files.append((cached, INDEX))
         disk = Path(work) / "test.qcow2"
         overlay(base, disk, files)
         with boot(args, disk, online=True, fresh=True, standard_user=args.personal) as guest:

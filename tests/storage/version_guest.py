@@ -3,6 +3,7 @@
   version_guest.py cuts --base BASE --kernel FLAT --output DIR
   version_guest.py full --base BASE --kernel FLAT --output DIR
   version_guest.py speed --base BASE --kernel FLAT --output DIR
+  version_guest.py open --base BASE --kernel FLAT --output DIR
 
 `cuts` logs every write of one run with QEMU. Each cut builds the disk as it
 could have been at that moment, for a simple drive and for one that sorts its
@@ -10,6 +11,8 @@ cache, and looks at it before any mount:
   - a file saved by rename is whole and not older than the last sync
   - every version is one whole generation of its file
   - no cluster has two owners, and none in use is marked free
+
+`open` has files open and mapped while they change or go into an update copy.
 
 `speed` replaces files with versions and twice without, within one start, so
 the load of the host meets all. The two without versions are compared as well:
@@ -171,20 +174,25 @@ def prepare(args):
     os.environ.update(CARGO_INCREMENTAL="0", CARGO_BUILD_JOBS="4")
     tool = build_probe(args.output, base / "buildsystem/anyelf", Path(__file__).with_suffix(".rs"), "versionguest")
     disk = args.output / "guest.qcow2"
-    overlay(base, disk, [(tool, "/System/bin/versionguest"), (args.kernel, "/System/kernel.bin")])
+    files = [(tool, "/System/bin/versionguest"), (args.kernel, "/System/kernel.bin")]
+    if args.mode == "open":
+        mapper = args.output / "linux_map_changes"
+        subprocess.run(["cc", "-static", "-O2", "-Wall", "-Werror", "-o", mapper, ROOT / "tests/compat/linux_map_changes.c"], check=True)
+        files.append((mapper, "/System/var/lxe/rootfs/opt/linux_map_changes"))
+    overlay(base, disk, files)
     inject_esp_kernel(base / "anyos-uefi.img", disk, args.kernel)
     args.persistent_overlay = True
     return disk
 
 
-def run_full(args, disk):
+def run_simple(args, disk):
     from linux_gui import boot
     with boot(args, disk, fresh=True, online=False) as guest:
-        out = guest.command("versionguest full", timeout=1500, expected_status=0)
+        out = guest.command("versionguest " + args.mode, timeout=1500, expected_status=0)
     lines = [line.decode(errors="replace").strip() for line in out.splitlines() if b"VG3203" in line]
     print("\n".join(lines))
-    if not lines or lines[-1] != "VG3203 FULL_OK":
-        raise SystemExit("the full disk failed")
+    if not lines or lines[-1] != f"VG3203 {args.mode.upper()}_OK":
+        raise SystemExit(args.mode + " failed")
 
 
 def run_speed(args, disk):
@@ -258,7 +266,7 @@ def run_cuts(args, disk):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    cli.add_argument("mode", choices=["cuts", "full", "speed"])
+    cli.add_argument("mode", choices=["cuts", "full", "open", "speed"])
     for option in ("base", "kernel", "output"):
         cli.add_argument("--" + option, type=Path, required=True)
     cli.add_argument("--cuts", type=int, default=300)
@@ -271,7 +279,7 @@ def main():
     args = cli.parse_args()
     disk = prepare(args)
     try:
-        {"cuts": run_cuts, "full": run_full, "speed": run_speed}[args.mode](args, disk)
+        {"cuts": run_cuts, "full": run_simple, "open": run_simple, "speed": run_speed}[args.mode](args, disk)
     finally:
         if not args.keep:
             disk.unlink(missing_ok=True)

@@ -38,7 +38,8 @@ fn content(owner: u32, generation: u32, bytes: usize) -> Vec<u8> {
 
 fn write(path: &str, data: &[u8]) {
     let mut file = File::create(path).unwrap();
-    file.write_all(data).unwrap();
+    // One call takes 256 MiB at most.
+    data.chunks(64 * MIB).for_each(|part| file.write_all(part).unwrap());
     file.finish().unwrap();
 }
 
@@ -82,7 +83,8 @@ fn same(file: &mut File, want: &[u8]) -> bool {
     let mut data = vec![0u8; want.len()];
     let mut at = 0;
     while at < data.len() {
-        match file.read(&mut data[at..]) {
+        let end = want.len().min(at + 64 * MIB);
+        match file.read(&mut data[at..end]) {
             Ok(n) if n > 0 => at += n,
             _ => return false,
         }
@@ -155,6 +157,125 @@ fn full() {
     assert!(same(&mut File::open(&system).unwrap(), &content(90, 1, 16 * MIB)));
     versions::drop_group("/", 7).unwrap();
     println!("VG3203 FULL_OK");
+}
+
+const LARGE: usize = 128 * MIB;
+const LARGES: u32 = 12;
+
+/// Large old versions, small new ones, and a disk on which an update of 700 MiB
+/// only fits if some of the large ones go.
+fn before_update() {
+    configure();
+    let _ = fs::mkdir(ROOT);
+    let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
+    for generation in 1..=LARGES {
+        write(&large, &content(40, generation, LARGE));
+    }
+    for generation in 1..=4 {
+        write(&note, &content(41, generation, 4096));
+    }
+    let free = space("before")[0];
+    let mut writer = File::create(&format!("{ROOT}/fill.bin")).unwrap();
+    let data = content(70, 1, 4 * MIB);
+    for _ in 0..(free - 1300 * MIB as i64) / (4 * MIB as i64) {
+        writer.write_all(&data).unwrap();
+    }
+    writer.finish().unwrap();
+    fs::sync();
+    let [free, reclaimable, _] = space("filled");
+    assert!(free - reclaimable < 700 * MIB as i64, "the update would fit without versions giving way");
+    println!("VG3203 BEFORE_OK");
+}
+
+/// After the start of the new system: what is kept is whole.
+fn after_update() {
+    let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
+    assert!(same(&mut File::open(&large).unwrap(), &content(40, LARGES, LARGE)));
+    assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
+    let history = versions::list(&note).unwrap();
+    // The reserve of 3 % is free again with the large ones alone.
+    let [free, ..] = space("started");
+    assert!(free > 500 * MIB as i64, "this disk is too full to keep any version");
+    assert_eq!(history.len(), 3, "small new versions went before large old ones");
+    for (version, generation) in history.iter().zip([3, 2, 1]) {
+        assert!(same(&mut versions::open(&note, version.id).unwrap(), &content(41, generation, 4096)));
+    }
+    let left = versions::list(&large).unwrap();
+    assert!(left.len() < LARGES as usize - 1, "nothing gave way");
+    println!("VG3203 large versions left: {}", left.len());
+    for (version, generation) in left.iter().zip((1..LARGES).rev()) {
+        assert!(same(&mut versions::open(&large, version.id).unwrap(), &content(40, generation, LARGE)));
+    }
+    // Below the reserve all versions go, and never the files.
+    let mut writer = File::create(&format!("{ROOT}/rest.bin")).unwrap();
+    let data = content(70, 2, 4 * MIB);
+    for _ in 0..(free - 200 * MIB as i64) / (4 * MIB as i64) {
+        writer.write_all(&data).unwrap();
+    }
+    writer.finish().unwrap();
+    fs::sync();
+    let start = uptime_ms();
+    while versions::usage("/").unwrap().versions != 0 {
+        assert!(uptime_ms().wrapping_sub(start) < 60_000, "versions stay below the reserve");
+        process::sleep(500);
+    }
+    space("below");
+    assert!(same(&mut File::open(&large).unwrap(), &content(40, LARGES, LARGE)));
+    assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
+    println!("VG3203 AFTER_OK");
+}
+
+/// Programs that have the file open or mapped while its content goes elsewhere
+fn open_files() {
+    const SIZE: usize = 3 * MIB + 512;
+    assert_eq!(fs::mkdir(ROOT), 0);
+    // A mapping writes back through a file that is opened for each msync. All
+    // of it is one edit, and the version is what was there before.
+    versions::configure(&versions::Settings { enabled: true, merge_seconds: 60, largest_file: 1 << 30 }).unwrap();
+    let mapped = format!("{ROOT}/mapped.txt");
+    let old = content(60, 1, SIZE);
+    write(&mapped, &old);
+    // Linux programs of the system itself do not see /Users.
+    assert!(fs::chmod_unix(ROOT, 0o777) == 0 && fs::chmod_unix(&mapped, 0o666) == 0);
+    fs::sync();
+    let task = process::spawn("/System/bin/lxe", &format!("lxe run --user /opt/linux_map_changes {mapped} 5"));
+    assert_ne!(task, u32::MAX);
+    assert_eq!(process::waitpid(task), 0, "the program with the mapping");
+    let mut new = old.clone();
+    new[4096] = 5;
+    new[SIZE - 1] = 5;
+    assert!(same(&mut File::open(&mapped).unwrap(), &new), "the changes are not in the file");
+    let history = versions::list(&mapped).unwrap();
+    assert_eq!(history.len(), 1, "versions of one edit by mapping");
+    assert!(same(&mut versions::open(&mapped, history[0].id).unwrap(), &old), "the version has changes");
+    println!("VG3203 MAPPED_OK");
+
+    // A file of an update stays the same one for who has it open, however
+    // often the step is repeated, and the new one at its place is another.
+    let system = format!("{ROOT}/system.txt");
+    let (first, second) = (content(61, 1, SIZE), content(61, 2, 8192));
+    write(&system, &first);
+    let mut reader = File::open(&system).unwrap();
+    let mut writer = File::open_with(&system, fs::O_WRITE).unwrap();
+    for _ in 0..3 {
+        versions::keep(&system, 9, 1).unwrap();
+    }
+    assert!(File::open(&system).is_err());
+    write(&system, &second);
+    assert!(versions::keep(&system, 9, 1).is_err(), "another file took the place of the kept one");
+    let change = [0xa5u8; 512];
+    writer.write_all(&change).unwrap();
+    writer.finish().unwrap();
+    let mut changed = first;
+    changed[..512].copy_from_slice(&change);
+    assert!(same(&mut reader, &changed), "the open file is another one");
+    assert!(same(&mut File::open(&system).unwrap(), &second), "a write went to the new file");
+    versions::put_back(&system, 9, 1).unwrap();
+    assert!(versions::put_back(&system, 9, 1).is_err());
+    assert!(same(&mut File::open(&system).unwrap(), &changed));
+    drop(reader);
+    versions::drop_group("/", 9).unwrap();
+    println!("VG3203 OPEN_OK");
 }
 
 /// Files of each kind in one turn of `speed`
@@ -230,8 +351,20 @@ fn main() {
         Some(("speed", rounds)) => speed(rounds.parse().unwrap()),
         Some(("load", seconds)) => load(seconds.parse().unwrap()),
         _ => {
-            assert_eq!(mode, "full");
-            full();
+            match mode.as_str() {
+                "open" => open_files(),
+                "full" => full(),
+                "before-update" => before_update(),
+                "after-update" => after_update(),
+                // What init has set, without any change of it here
+                "state" => {
+                    let _ = fs::mkdir(ROOT);
+                    let file = format!("{ROOT}/state{}.txt", uptime_ms());
+                    (1..=2).for_each(|generation| write(&file, &content(50, generation, 4096)));
+                    println!("VG3203 STATE {} of {}", versions::list(&file).unwrap().len(), versions::usage("/").unwrap().versions);
+                }
+                other => panic!("no such check: {other}"),
+            }
         }
     }
 }

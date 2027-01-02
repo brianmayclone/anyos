@@ -363,7 +363,7 @@ pub(super) unsafe extern "win64" fn mdl_free(p: *mut u8) {
     memory::free(p);
 }
 extern "win64" fn pool3(_flags: u64, bytes: usize, _tag: u32, _more: u64, _count: u32) -> *mut u8 {
-    memory::allocate(bytes)
+    super::images::allocate(bytes)
 }
 
 /// DMA_ADAPTER with its functions. Devices reach all memory directly.

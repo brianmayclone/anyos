@@ -7,6 +7,7 @@ use super::{body, Out};
 use crate::kept::Mark;
 use crate::origin::Layout;
 use crate::value::{to_colour, to_length, to_number_kind};
+use crate::Origin;
 use alloc::{format, rc::Rc, string::String, string::ToString, vec::Vec};
 use libdocument::{Block, Columns, Section, SectionStart};
 use libopc::xml::Writer;
@@ -24,6 +25,8 @@ pub struct Plan {
     /// The next part goes on below, so all columns end at the same height
     pub balanced: bool,
     pub new_column: bool,
+    /// Nothing stands before it in the document
+    pub first: bool,
 }
 
 /// Stories of the header or footer: usual, first and even pages
@@ -112,13 +115,20 @@ fn master(out: &mut Out, look: Look, section: &Section) -> String {
         return known.name.clone();
     }
     let taken = |name: &String| out.masters.iter().any(|known| known.name == *name);
-    let strange = |name: &String| out.origin.is_some_and(|o| o.masters.contains_key(name)) || taken(name);
+    let strange = |name: &String| out.origin.is_some_and(|o| o.masters.contains_key(name) && !is_own(o, name)) || taken(name);
     let name = old.clone().filter(|name| !taken(name)).unwrap_or_else(|| {
         let first = Some(String::from("Standard")).filter(|name| !strange(name));
         first.unwrap_or_else(|| (2..).map(|n| format!("anyPage{n}")).find(|name| !strange(name)).unwrap_or_default())
     });
     out.masters.push(Master { name: name.clone(), old, look });
     name
+}
+
+/// A page style that was made here when the document was saved before, and that no other
+/// one names. Such names are used again, or each time that it is saved adds one more.
+fn is_own(origin: &Origin, name: &str) -> bool {
+    let number = name.strip_prefix("anyPage").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()));
+    number && !origin.masters.values().any(|master| master.xml.contains(&format!("next-style-name=\"{name}\"")))
 }
 
 /// Whether a header has anything in it.
@@ -159,7 +169,7 @@ pub fn write(out: &mut Out) -> (String, String) {
     // Page styles that the text does not use belong to the user as well.
     if let Some(origin) = origin {
         for (name, old) in &origin.masters {
-            if masters.iter().any(|master| master.name == *name) {
+            if masters.iter().any(|master| master.name == *name) || is_own(origin, name) {
                 continue;
             }
             pages += &old.xml;

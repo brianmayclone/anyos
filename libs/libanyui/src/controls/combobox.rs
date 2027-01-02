@@ -1,7 +1,7 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 use crate::control::{
-    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_LEFT,
-    KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, MOD_CTRL, MOD_SHIFT,
+    KEY_BACKSPACE, KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_F4, KEY_HOME, KEY_LEFT,
+    KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP, MOD_ALT, MOD_CTRL, MOD_SHIFT,
 };
 use alloc::string::ToString;
 use super::textfield::{floor_boundary, next_boundary, one_line, typed};
@@ -14,6 +14,7 @@ pub struct ComboBox {
     pub(crate) items: Vec<u8>,
     pub(crate) open: bool,
     pub(crate) editable: bool,
+    pub(crate) pass_enter: bool,
     pub(crate) cursor_pos: usize,
     pub(crate) sel_anchor: usize,
     pub(crate) placeholder: Vec<u8>,
@@ -30,6 +31,7 @@ impl ComboBox {
             items: Vec::new(),
             open: false,
             editable: false,
+            pass_enter: false,
             cursor_pos: 0,
             sel_anchor: 0,
             placeholder: Vec::new(),
@@ -38,6 +40,14 @@ impl ComboBox {
             request_popup: false,
             scroll_x: 0,
         }
+    }
+
+    /// The same shortcut opens the list and commits the highlighted row.
+    pub(crate) fn toggles_list(&self, key: u32, modifiers: u32) -> bool {
+        self.pass_enter && !self.editable && matches!(
+            (key, modifiers & (MOD_ALT | MOD_CTRL | MOD_SHIFT)),
+            (KEY_F4, 0) | (KEY_DOWN | KEY_UP, MOD_ALT)
+        )
     }
 
     pub(crate) fn item_count(&self) -> usize {
@@ -334,15 +344,19 @@ impl Control for ComboBox {
 
     fn handle_key_down(&mut self, keycode: u32, char_code: u32, modifiers: u32) -> EventResponse {
         if !self.editable {
+            // The popup handles its own keys once the list is open.
+            let dialog = self.pass_enter && !self.open;
+            let open_list = dialog && self.toggles_list(keycode, modifiers);
             return match keycode {
-                KEY_DOWN => self.move_selection_by(1),
-                KEY_UP => self.move_selection_by(-1),
-                KEY_ENTER | KEY_SPACE => {
+                KEY_ENTER | KEY_ESCAPE if dialog => EventResponse::IGNORED,
+                _ if open_list || matches!(keycode, KEY_ENTER | KEY_SPACE) => {
                     self.open = true;
                     self.request_popup = true;
                     self.text_base.base.mark_dirty();
                     EventResponse::CONSUMED
                 }
+                KEY_DOWN => self.move_selection_by(1),
+                KEY_UP => self.move_selection_by(-1),
                 KEY_ESCAPE => EventResponse::CONSUMED,
                 _ => EventResponse::IGNORED,
             };

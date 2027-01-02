@@ -6,7 +6,8 @@ use libsheet::{formula::{read_or_keep, Body}, sheet::{Allow, Look, Relation, Rul
 pub fn areas(data: &mut Data, count: u16) -> Result<Vec<Area>, Error> {
     (0..count).map(|_| {
         let (first, last, left, right) = (data.u16()?, data.u16()?, data.u16()?, data.u16()?);
-        Ok(Area::new(At::new(first.min(last).into(), left.min(right).into()), At::new(first.max(last).into(), left.max(right).into())))
+        // No sheet of this format has more columns
+        Ok(Area::new(At::new(first.into(), left.min(255).into()), At::new(last.into(), right.min(255).into())))
     }).collect()
 }
 

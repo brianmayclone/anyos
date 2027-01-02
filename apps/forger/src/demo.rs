@@ -106,6 +106,8 @@ pub mod northway;
 #[cfg(feature = "scenes")]
 pub mod peaks;
 #[cfg(feature = "scenes")]
+pub mod skyline;
+#[cfg(feature = "scenes")]
 pub mod places;
 #[cfg(feature = "scenes")]
 pub mod plant;

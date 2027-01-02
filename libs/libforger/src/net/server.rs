@@ -843,6 +843,9 @@ impl Server {
         for part in sim.world.lines.trodden.rows().chunks(EDITS) {
             out.extend(ToGuest::Trodden(part.to_vec()).encode());
         }
+        for part in sim.world.city_rows().chunks(EDITS) {
+            out.extend(ToGuest::Cities(part.to_vec()).encode());
+        }
         let welcome = ToGuest::Welcome {
             id,
             seed: sim.world.seed,
@@ -885,6 +888,9 @@ impl Server {
         let edits = core::mem::take(&mut sim.world.journal);
         for part in edits.chunks(EDITS) {
             self.tell(&ToGuest::Edits(part.to_vec()), 0);
+        }
+        for part in core::mem::take(&mut sim.world.sites.news).chunks(EDITS) {
+            self.tell(&ToGuest::Cities(part.to_vec()), 0);
         }
         let changed = core::mem::take(&mut sim.world.rain.changed);
         rain(changed.into_iter().map(|c| (c, sim.world.rain.stored.get(&c).copied())), |m| self.tell(&m, 0));

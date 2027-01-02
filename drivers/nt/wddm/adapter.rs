@@ -495,10 +495,14 @@ impl Adapter {
         // One empty entry more, as the documentation asks for
         let bytes = (count as usize + 1) * abi::CHILD;
         let list = Run::new(bytes).ok_or("not enough memory")?;
-        failed(
-            "listing the outputs",
-            call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32),
-        )?;
+        let listed = call!(self.table.at(ddi::CHILD_RELATIONS), self.device(), list.ptr as u64, bytes as u32);
+        // The second card of many notebooks only draws. Its driver has nothing to list and may
+        // refuse, which is no reason to stop it.
+        if count == 0 {
+            crate::serial_println!("NT display: a card without outputs, {:#x}", listed as u32);
+            return Ok(None);
+        }
+        failed("listing the outputs", listed)?;
         let status = Run::new(4096).ok_or("not enough memory")?;
         let reported = monitors::find(self);
         let found = |first: Option<u32>| {

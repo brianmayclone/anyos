@@ -9,8 +9,8 @@ use crate::{
 
 impl PackageInfo {
     pub(super) fn source_id(&self) -> (Platform, &str) {
-        if let Some(id) = &self.windows {
-            (Platform::Windows, id)
+        if let Some(source) = &self.windows {
+            (Platform::Windows, &source.id)
         } else if let Some(app) = &self.android {
             (Platform::Android, &app.id)
         } else if let Some(mac) = &self.mac {
@@ -58,8 +58,8 @@ impl PackageInfo {
     }
 
     pub(super) fn key(&self) -> PackageKey {
-        if let Some(id) = &self.windows {
-            return PackageKey::Windows(id.clone());
+        if let Some(source) = &self.windows {
+            return PackageKey::Windows(source.clone());
         }
         if let Some(app) = &self.android {
             return PackageKey::Android(app.id.clone());
@@ -105,7 +105,7 @@ fn resolve_launcher(
 
 impl AppState {
     /// Settings can remove a Windows shortcut while the Store is in the background.
-    /// Only rebuild the catalog for a missing bundle, not on every focus change.
+    /// Limit metadata reads to the selected launcher or the visible results.
     pub(super) fn check_windows_shortcuts(&mut self) {
         if self.starting || self.install.is_some() {
             return;
@@ -131,7 +131,30 @@ impl AppState {
             self.reload();
             self.show(detail);
         } else if let Some(index) = self.detail {
-            if self.packages[index].refresh_shortcut_version() {
+            match self.packages[index].refresh_shortcut() {
+                apkg::ShortcutChange::Reload => {
+                    // A rename changes sort order but keeps the same launcher key.
+                    let bundle = self.packages[index].bundle.clone();
+                    self.reload();
+                    if let Some(key) = detail {
+                        self.detail = self.packages.iter().position(|pkg| {
+                            pkg.bundle == bundle && pkg.key() == key
+                        });
+                        if self.detail.is_some() {
+                            self.render();
+                        }
+                    }
+                }
+                apkg::ShortcutChange::Version => self.render(),
+                apkg::ShortcutChange::Unchanged => {}
+            }
+        } else if self.visible_shortcuts.iter().any(|&index| {
+            matches!(self.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload)
+        }) {
+            let page = self.page;
+            self.reload();
+            if page != 0 {
+                self.page = page;
                 self.render();
             }
         }
@@ -387,6 +410,7 @@ impl AppState {
     pub(super) fn render(&mut self) {
         // Keep only installation rings for the current page.
         self.catalog_ring = None;
+        self.visible_shortcuts.clear();
         let asking = self.place_agreement();
         self.android_filter
             .set_visible(!asking && !self.search.is_empty() && self.detail.is_none() && !self.starting);

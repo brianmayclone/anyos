@@ -1042,9 +1042,12 @@ impl Desktop {
                     }
                     _ => {}
                 }
-            } else if self.windows.iter().any(|w| w.flags & super::window::WIN_FLAG_DESKTOP != 0) {
+            } else if self.fullscreen_window.is_none()
+                && self.windows.iter().any(|w| w.flags & super::window::WIN_FLAG_DESKTOP != 0)
+            {
                 // Clicked on empty desktop, defocus the window. The setup and
                 // the installer run without a desktop and keep the keyboard.
+                // So does full screen after a click on another display.
                 if let Some(old_id) = self.focused_window {
                     self.blur(old_id, None);
                     self.focused_window = None;

@@ -29,16 +29,20 @@ static int stretch_pixels(u32 dst, int x, int y, int w, int h, u32 src, int sx, 
     Rect clip = to_dc->clip;
     int clipped = to_dc->clipped;
     while (clip_next(&to_dc->hole, &clip, &clipped, &walk)) {
-        Rect bounds = overlap((Rect){x, y, x + w, y + h}, (Rect){0, 0, dw, dh});
+        Rect bounds = overlap((Rect){x, y, x + w, y + h}, dc_bounds(to_dc, dw, dh));
         if (clipped) bounds = overlap(bounds, clip);
         for (int j = bounds.top; j < bounds.bottom; ++j) {
             int row = sy + (int)((u32)(j - y) * sh / h);
             if ((u32)row >= (u32)ih) continue;
-            for (int i = bounds.left; i < bounds.right; ++i) {
-                int col = sx + (int)((u32)(i - x) * sw / w);
-                if ((u32)col >= (u32)iw) continue;
-                u32 pixel = from[row * iw + col];
-                if (!keyed || (pixel & 0xffffff) != key) to[j * dw + i] = pixel & kept;
+            unsigned at = 0;
+            int start, end;
+            while (copy_span(to_dc, j, bounds.left, bounds.right, 0, &at, &start, &end)) {
+                for (int i = start; i < end; ++i) {
+                    int col = sx + (int)((u32)(i - x) * sw / w);
+                    if ((u32)col >= (u32)iw) continue;
+                    u32 pixel = from[row * iw + col];
+                    if (!keyed || (pixel & 0xffffff) != key) to[j * dw + i] = pixel & kept;
+                }
             }
         }
         collect_rect(to_dc, bounds);

@@ -31,15 +31,21 @@ offers this copy at the next start.
 - Font, size, colour, alignment, line spacing, bulleted and numbered lists. Tab and
   Shift+Tab change the level at the start of a line
 - Notes for each slide
+- Transitions between slides, with direction and time. A slide can go on by itself
+- Shapes appear and leave in the show, on a click, with the one before or after it
 - Undo and redo for every change, print
 
 ## Show
 
 F5 starts with the first slide, Shift+F5 with the one that is open.
 
+With a second display the slides are shown there. The first one then has the view for the
+speaker: this slide, the next one, notes, clock and the time since the start. Alt+F5 shows
+this view on a single display, to practise.
+
 | Key or mouse | Does |
 | --- | --- |
-| Click, Space, Enter, Right, Down, Page Down, N | Next slide |
+| Click, Space, Enter, Right, Down, Page Down, N | Next animation or slide |
 | Right click, Backspace, Left, Up, Page Up, P | Slide before |
 | Number and Enter | That slide |
 | Home, End | First and last slide |
@@ -48,7 +54,10 @@ F5 starts with the first slide, Shift+F5 with the one that is open.
 
 ## Limits
 
-- No transitions and animations, no view for the speaker, one display
+- The processor draws all movement, not the graphics card
+- The order of animations cannot be changed, and paragraphs of a text do not move one by one
+- A second display that is more than twice as wide or high as the first one, and over 2048
+  pixels, is not used. Displays are always next to each other, not the same picture
 - Tables, charts, films and sounds of a file are not shown or are shown as a frame. They are
   named before the file is overwritten
 - Masters and layouts are used but cannot be changed

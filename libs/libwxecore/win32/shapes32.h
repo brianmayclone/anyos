@@ -11,6 +11,7 @@ int WIN(GetClipBox, 8) GetClipBox(u32 dc, Rect *out) {
     Rect box = screen_rect();
     if (d->bitmap || d->local_pixels) box = (Rect){0, 0, (int)d->width, (int)d->height};
     else if (d->owner && !GetClientRect(d->owner, &box)) return 0;
+    if (d->painting) box = overlap(box, d->paint_area);
     if (d->clipped) box = overlap(box, d->clip);
     if (box.left >= box.right || box.top >= box.bottom) {
         *out = (Rect){0};
@@ -82,12 +83,18 @@ int WIN(RectVisible, 8) RectVisible(u32 dc, const Rect *rect) {
     Rect clip;
     if (!rect || GetClipBox(dc, &clip) != 2) return 0;
     clip = overlap(*rect, clip);
-    return clip.left < clip.right && clip.top < clip.bottom;
+    Context *d = context(dc);
+    if (!d || is_empty(clip) || !device_point(d, &clip.left, &clip.top) ||
+        !device_point(d, &clip.right, &clip.bottom)) return 0;
+    return clip_visible(clip, &d->hole, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
 }
 int WIN(PtVisible, 12) PtVisible(u32 dc, int x, int y) {
     Rect clip;
     if (!GetClipBox(dc, &clip)) return -1;
-    return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
+    Context *d = context(dc);
+    if (!d || !point_in_parts(&clip, 1, x, y) || !device_point(d, &x, &y)) return 0;
+    return clip_visible((Rect){x, y, x + 1, y + 1}, &d->hole, paint_parts[d - contexts],
+                        d->painting ? d->paint_count : 0);
 }
 
 int WIN(SetROP2, 8) SetROP2(u32 dc, int mode) {
@@ -139,9 +146,19 @@ static void fill_span(void *to, int l, int r, int y) {
     Canvas32 *c = to;
     if (!brush_rect(c->d, &c->im, overlap((Rect){l, y, r, y + 1}, c->clip), c->d->brush, PATCOPY)) c->ok = 0;
 }
+static void polygon_span(void *to, int l, int r, int y) {
+    Canvas32 *c = to;
+    Rect area = overlap((Rect){l, y, r, y + 1}, c->clip);
+    if (is_empty(area)) return;
+    unsigned at = 0;
+    int start, end;
+    while (copy_span(c->d, y, area.left, area.right, 0, &at, &start, &end))
+        fill_span(c, start, end, y);
+}
 static int fill_points(Canvas32 *c, const Point *p, const int *counts, int n) {
     if (c->d->brush == STOCK + 5) return 1;
-    if (!scan_polygons(p, counts, n, c->d->fill_mode == 2, c->clip, fill_span, c)) SetLastError(8), c->ok = 0;
+    if (!scan_polygons(p, counts, n, c->d->fill_mode == 2, c->clip,
+                       c->d->hole.set ? &c->d->hole.cut : NULL, polygon_span, c)) SetLastError(8), c->ok = 0;
     return c->ok;
 }
 static void stroke_points(Canvas32 *c, const Point *p, int n, int closed) {
@@ -149,8 +166,9 @@ static void stroke_points(Canvas32 *c, const Point *p, int n, int closed) {
     if (!pen || pen->style == 5) return;
     u32 color = opaque_color(c->d, c->d->pen == STOCK + 19 ? c->d->dc_pen : pen->color);
     for (int i = 0; i + !closed < n; ++i)
-        raster_stroke(&c->im, c->clip, p[i], p[(i + 1) % n], pen->style == 6 ? 0 : pen->style, max_i(pen->width, 1), color,
-                      c->d->rop);
+        stroke_clipped(&c->im, c->clip, &c->d->hole, p[i], p[(i + 1) % n], pen->style == 6 ? 0 : pen->style,
+                       max_i(pen->width, 1), color, c->d->rop, paint_parts[c->d - contexts],
+                       c->d->painting ? c->d->paint_count : 0);
 }
 static int paint_shape(Canvas32 *c, const Point *p, int n) {
     if (!fill_points(c, p, &n, 1)) return 0;
@@ -248,6 +266,14 @@ int WIN(LineDDA, 24) LineDDA(int x, int y, int x2, int y2, void(__stdcall *step)
     }
     return 1;
 }
+static void flood_mask_rect(u8 *seen, Rect clip, Rect area, int blocked) {
+    Rect part = overlap(clip, area);
+    if (is_empty(part)) return;
+    int stride = clip.right - clip.left;
+    for (int j = part.top; j < part.bottom; ++j)
+        __builtin_memset(seen + (j - clip.top) * stride + (part.left - clip.left), blocked, part.right - part.left);
+}
+
 // Fill from one point: up to a border colour, or over one surface colour.
 int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type) {
     Canvas32 c;
@@ -259,11 +285,22 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
     Point *stack = malloc((w * h + 1) * sizeof *stack);
     int depth = 0, painted = 0;
     if (seen && stack) {
-        __builtin_memset(seen, 0, w * h);
-        stack[depth++] = (Point){x, y};
+        // Block gaps before walking. Clipping only the final spans would
+        // still let the fill reach disconnected pieces of the update.
+        unsigned n = c.d->painting ? c.d->paint_count : 0;
+        __builtin_memset(seen, n ? 1 : 0, w * h);
+        for (unsigned i = 0; i < n; ++i)
+            flood_mask_rect(seen, c.clip, paint_parts[c.d - contexts][i], 0);
+        // Apply the exclusion last so no update rectangle can reopen it.
+        if (c.d->hole.set) flood_mask_rect(seen, c.clip, c.d->hole.cut, 1);
+        u8 *seed = seen + (y - c.clip.top) * w + (x - c.clip.left);
+        if (!*seed) {
+            *seed = 1;
+            stack[depth++] = (Point){x, y};
+        }
         while (depth) {
             Point p = stack[--depth];
-            u8 *mark = seen + (p.y - c.clip.top) * w + p.x - c.clip.left;
+            u8 *mark = seen + (p.y - c.clip.top) * w + (p.x - c.clip.left);
             int same = (row(&c.im, p.y)[p.x] & 0xffffff) == wanted;
             if (*mark == 2 || same != (int)type) continue;
             *mark = 2;
@@ -272,7 +309,7 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
             for (int i = 0; i < 4; ++i) {
                 Point q = next[i];
                 if (q.x < c.clip.left || q.x >= c.clip.right || q.y < c.clip.top || q.y >= c.clip.bottom) continue;
-                u8 *m = seen + (q.y - c.clip.top) * w + q.x - c.clip.left;
+                u8 *m = seen + (q.y - c.clip.top) * w + (q.x - c.clip.left);
                 if (*m) continue;
                 *m = 1; // queued once, so the stack never exceeds the area
                 stack[depth++] = q;

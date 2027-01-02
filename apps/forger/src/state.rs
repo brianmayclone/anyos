@@ -405,8 +405,11 @@ pub fn load_runtime_world(s: &mut GameState, mut snapshot: WorldSnapshot) {
 fn show_land(s: &mut GameState) {
     s.renderer.clear_chunks();
     let keys: Vec<(i32, i32)> = s.sim.world.chunks.keys().copied().collect();
+    let (x, _, z) = s.player.position();
+    let center = (crate::player::floor(x) >> 4, crate::player::floor(z) >> 4);
     for (cx, cz) in keys {
-        let mesh = crate::mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+        let rooms = crate::mesh::within_reach(center, (cx, cz));
+        let mesh = crate::mesh::viewed(&s.sim.world, cx, cz, rooms);
         s.renderer.upload_chunk(cx, cz, mesh);
         if let Some(chunk) = s.sim.world.chunks.get_mut(&(cx, cz)) {
             chunk.dirty = false;
@@ -480,6 +483,7 @@ pub fn snapshot(s: &GameState) -> Option<WorldSnapshot> {
         lake: None,
         kept: Some(Vec::new()),
         trodden: Some(Vec::new()),
+        cities: None,
         player: current_player_snapshot(s)?,
         inventory_counts: s.inventory.counts_snapshot(),
         inventory_hotbar: s.inventory.hotbar_snapshot(),
