@@ -182,6 +182,9 @@ pub fn of(log: &str) -> Option<String> {
     ) {
         return Some(UNREADABLE_DEB.into());
     }
+    if reason == "lxe pkg: the package is for another kind of processor" {
+        return Some("The package is for another processor.".into());
+    }
     if reason == "lxe pkg: package name does not match" {
         return Some("This file is for a different package. Choose the file for this app.".into());
     }
@@ -249,6 +252,14 @@ fn damaged_debian_metadata_keeps_the_file_retry_hint() {
         assert_eq!(of(&log).as_deref(), Some(UNREADABLE_DEB));
     }
     assert_eq!(of("[ERROR] lxe pkg: cannot read the file").as_deref(), Some("cannot read the file"));
+}
+
+#[test]
+fn processor_mismatch_takes_priority_over_earlier_transfer_errors() {
+    let log = "[ERROR] libhttp failed with status 0\n\
+               [ERROR] lxe pkg: the package is for another kind of processor\n\
+               lxe exited with code 1\nERROR: The installation failed.\n";
+    assert_eq!(of(log).as_deref(), Some("The package is for another processor."));
 }
 
 #[test]
