@@ -29,8 +29,10 @@ REQUEST = "/System/Drivers/nt.display"
 
 class Second(Guest):
     """The second card has no driver, so Settings asks about it before the desktop appears."""
+    dialog_height = 451
+
     def open_terminal(self):
-        self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=560x451\b", 60)
+        self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=560x%d\b" % self.dialog_height, 60)
         self.key("esc")
         super().open_terminal()
 

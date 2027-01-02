@@ -93,3 +93,20 @@ fn real_gaps_stay_visible() {
     assert_eq!(gap(&device(0x10de, 1, [3, 0, 0], 2)), Some(Gap::Unsupported));
     assert!(binding(&device(0x8086, 0x15bf, [8, 0x80, 0], 2)).problem());
 }
+
+#[path = "../../libs/stdlib/src/pci_roles.rs"]
+pub mod pci_roles;
+
+#[test]
+fn windows_offers_follow_the_device_role() {
+    use pci_roles::windows_update;
+    for id in [0x1911, 0xa74f, 0x15bf] {
+        assert!(!windows_update(0x8086, id, [8, 0x80, 0]));
+        assert!(windows_update(0x8086, id, [3, 0, 0]));
+        assert!(windows_update(0x1002, id, [8, 0x80, 0]));
+    }
+    assert!(windows_update(0x8086, 0x02e0, [7, 0x80, 0]));
+    assert!(windows_update(0x8086, 0x02f0, [2, 0x80, 0]));
+    assert!(windows_update(0x10de, 0x1d34, [3, 2, 0]));
+    assert!(windows_update(0x8086, 0x02f9, [8, 0x80, 0]));
+}

@@ -62,7 +62,7 @@ fn online() -> bool {
     net::get_config(&mut config) == 0 && config[..4] != [0; 4] && config[22] != 0
 }
 fn missing() -> Vec<sys::DriverTarget> {
-    let mut all = sys::driver_targets();
+    let mut all = sys::driver_update_targets();
     all.retain(|t| t.missing);
     all
 }

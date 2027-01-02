@@ -60,6 +60,7 @@ pub struct Device {
     missing: bool,
     /// It works, and only somebody who wants it gets another driver.
     on_request: bool,
+    eligible: bool,
     pub hw: model::Hardware,
     pub board: libinf::Hardware,
 }
@@ -89,6 +90,7 @@ pub fn devices() -> Result<Vec<Device>> {
             address: format!("{bus:02x}:{device:02x}.{function}"),
             at: t.place,
             id: t.id,
+            eligible: t.accepts_windows_update(),
             missing: t.missing && !t.graphics_stopped,
             on_request: display::on_request(&t),
             hw: model::Hardware::Pci { location: t.place, id: t.id, class: t.class },
@@ -260,6 +262,10 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
 /// takes a copy of exactly the package that was chosen there.
 pub fn run(address: &str) -> Result<()> {
     let d = device(address)?;
+    if !d.eligible {
+        println!("DRIVER NONE");
+        return Ok(());
+    }
     let (to, lock): (String, String) = if process::getuid() == 0 {
         // An installation uses this folder as well.
         (DOWNLOAD.into(), super::DRIVERS.into())
@@ -325,7 +331,7 @@ fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
 /// login wants only what the system may install by itself.
 pub fn list(automatic: bool) -> Result<()> {
     let mut done: Vec<[u16; 2]> = Vec::new();
-    for d in devices()? {
+    for d in devices()?.into_iter().filter(|d| d.eligible) {
         let old = windows::installed_version(d.at, &d.board);
         let asked = old.is_none() && !d.missing && d.on_request;
         if done.contains(&d.id) || old.is_none() && !d.missing && (automatic || !asked) {
@@ -401,6 +407,10 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
     }
     let _only = only_one(super::DRIVERS)?;
     let d = device(address)?;
+    if !d.eligible {
+        println!("DRIVER NONE");
+        return Ok(());
+    }
     let old = windows::installed_version(d.at, &d.board);
     let above = old.as_deref().and_then(catalog::numbers);
     if old.is_none() && !d.missing && !(chosen && d.on_request) {

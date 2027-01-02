@@ -1431,6 +1431,21 @@ pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
     all.extend(usb.iter().filter_map(UsbInterfaceInfo::driver_target));
     all
 }
+
+impl DriverTarget {
+    pub fn accepts_windows_update(&self) -> bool {
+        self.usb || crate::pci_roles::windows_update(self.id[0], self.id[1], self.class)
+    }
+}
+
+/// Only offer packages to devices that can use them. Keep manual package
+/// operations and driver status queries on the full list.
+pub fn driver_update_targets() -> alloc::vec::Vec<DriverTarget> {
+    let mut targets = driver_targets();
+    targets.retain(DriverTarget::accepts_windows_update);
+    targets
+}
+
 impl UsbInterfaceInfo {
     pub fn driver_target(&self) -> Option<DriverTarget> {
         if (self.class, self.interface, self.controller) != ([0xe0, 1, 1], 0, 3) {
