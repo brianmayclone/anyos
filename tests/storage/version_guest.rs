@@ -159,7 +159,8 @@ fn full() {
     println!("VG3203 FULL_OK");
 }
 
-const LARGE: usize = 512 * MIB;
+const LARGE: usize = 128 * MIB;
+const LARGES: u32 = 12;
 
 /// Large old versions, small new ones, and a disk on which an update of 700 MiB
 /// only fits if some of the large ones go.
@@ -167,7 +168,7 @@ fn before_update() {
     configure();
     let _ = fs::mkdir(ROOT);
     let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
-    for generation in 1..=4 {
+    for generation in 1..=LARGES {
         write(&large, &content(40, generation, LARGE));
     }
     for generation in 1..=4 {
@@ -176,7 +177,7 @@ fn before_update() {
     let free = space("before")[0];
     let mut writer = File::create(&format!("{ROOT}/fill.bin")).unwrap();
     let data = content(70, 1, 4 * MIB);
-    for _ in 0..(free - 1300 * MIB as i64) / (4 * MIB as i64) {
+    for _ in 0..(free - 950 * MIB as i64) / (4 * MIB as i64) {
         writer.write_all(&data).unwrap();
     }
     writer.finish().unwrap();
@@ -189,7 +190,7 @@ fn before_update() {
 /// After the start of the new system: what is kept is whole.
 fn after_update() {
     let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
-    assert!(same(&mut File::open(&large).unwrap(), &content(40, 4, LARGE)));
+    assert!(same(&mut File::open(&large).unwrap(), &content(40, LARGES, LARGE)));
     assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
     let history = versions::list(&note).unwrap();
     assert_eq!(history.len(), 3, "small new versions went before large old ones");
@@ -197,8 +198,9 @@ fn after_update() {
         assert!(same(&mut versions::open(&note, version.id).unwrap(), &content(41, generation, 4096)));
     }
     let left = versions::list(&large).unwrap();
-    assert!(left.len() < 3, "nothing gave way");
-    for (version, generation) in left.iter().zip([3, 2]) {
+    assert!(left.len() < LARGES as usize - 1, "nothing gave way");
+    println!("VG3203 large versions left: {}", left.len());
+    for (version, generation) in left.iter().zip((1..LARGES).rev()) {
         assert!(same(&mut versions::open(&large, version.id).unwrap(), &content(40, generation, LARGE)));
     }
     space("after");
