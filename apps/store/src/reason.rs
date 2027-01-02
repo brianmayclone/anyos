@@ -97,6 +97,10 @@ pub fn of(log: &str) -> Option<String> {
             || reason.ends_with(": missing runtime files or desktop caches"));
     // The setup summary can follow the actual error. Ignore older attempts.
     let cause = if incomplete { errors.next().unwrap_or(reason) } else { reason };
+    // A fallback transfer can run out of space after a network error.
+    if cause.starts_with("lxe apt: Not enough disk space on ") {
+        return Some(plain(cause).chars().take(180).collect());
+    }
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
         return Some(INCOMPLETE.into());
     }
@@ -218,6 +222,20 @@ fn incomplete_linux_setup_offers_a_store_retry() {
         let offline = std::format!("[ERROR] libhttp failed with status 0\n{log}");
         assert_eq!(of(&offline).as_deref(), Some(OFFLINE));
     }
+}
+
+#[test]
+fn linux_disk_space_failure_after_network_fallback() {
+    let transfer = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    let retry = "[WARN]\tdownload: falling back to wget\n";
+    let space = "Not enough disk space on /. Need at least 8 MiB, 2 MiB free. Target: /cache/file";
+    let disk = std::format!("[ERROR]\tlxe apt: {space}\n");
+    let setup = "[ERROR]\tlxe gimp: missing runtime files or desktop caches\n";
+    for suffix in ["", setup] {
+        let log = std::format!("{transfer}{retry}{disk}{suffix}");
+        assert_eq!(of(&log).as_deref(), Some(space));
+    }
+    assert_eq!(of(&std::format!("{disk}{transfer}")).as_deref(), Some(OFFLINE));
 }
 
 #[test]
