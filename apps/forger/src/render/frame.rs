@@ -101,7 +101,7 @@ impl Renderer {
         }
         self.draw_water(&frame, &terrain, mirrored);
         self.phases.mark(4);
-        self.draw_glass(&frame, &terrain.mvp);
+        self.draw_glass(&frame, &terrain);
         self.phases.mark(5);
         self.draw_particles(&frame, &terrain.mvp);
         if let Some(light) = &terrain.rich {
@@ -633,10 +633,11 @@ impl Renderer {
         self.sheet.count as i32
     }
 
-    fn draw_glass(&mut self, frame: &Frame, mvp: &Mat4) {
+    fn draw_glass(&mut self, frame: &Frame, terrain: &Terrain) {
+        let mvp = &terrain.mvp;
         let eye @ [cam_x, _, cam_z] = frame.eye;
         let sun = &frame.sun;
-        let [fog_start, fog_end] = frame.fog;
+        let [fog_start, fog_end] = terrain.rich.as_ref().map_or(frame.fog, |light| light.1);
         let post::Lens { right, up, .. } = frame.lens;
         if self.glass_in_view(eye, mvp) {
             gl::flush();

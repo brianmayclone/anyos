@@ -12,12 +12,12 @@ mod lexer;
 #[path = "../../libs/libgl/src/compiler/lower.rs"]
 mod lower;
 #[path = "../../libs/libgl/src/rasterizer/math.rs"]
-mod gl_math;
+pub mod gl_math;
 #[path = "../../libs/libforger/src/math.rs"]
 mod forger_math;
 /// libgl and Forger both call theirs `math`.
 pub mod math {
-    pub use crate::forger_math::{add, cell, length, normalize, scale, sin_cos, V3};
+    pub use crate::forger_math::{add, cell, floor, length, normalize, scale, sin_cos, V3};
     pub use crate::gl_math::*;
 }
 #[path = "../../libs/libgl/src/compiler/parser.rs"]
@@ -30,7 +30,7 @@ mod tgsi;
 mod types;
 mod rasterizer {
     pub const MAX_VARYINGS: usize = 8;
-    pub use super::math;
+    pub use super::gl_math as math;
 }
 use types::{GL_FRAGMENT_SHADER, GL_VERTEX_SHADER};
 
@@ -1250,5 +1250,38 @@ fn office_windows_have_independent_twilight_and_leave_lamps_alone() {
         assert!(shade(early, 0.0) > shade(late, 0.0));
         assert!(shade(late, 0.0) < shade(late, -0.5));
         assert_eq!(shade(0., 0.7), shade(0., -0.5));
+    }
+}
+
+#[test]
+fn rooftop_red_glass_fades_with_the_tower_even_off_axis() {
+    let p = compile(forger::FS_GLASS_REFRACT, GL_FRAGMENT_SHADER).unwrap();
+    let uniforms: Vec<_> = p.uniforms.iter().map(|u| match u.name.as_str() {
+        "uEye" => [0., 150., 0., 0.],
+        "uFog" => [0.00015, 100., 0., 0.],
+        "uBrightness" => [1.; 4],
+        "uCamRight" => [1., 0., 0., 0.],
+        "uCamUp" | "uSunDir" => [0., 1., 0., 0.],
+        _ => [0.; 4],
+    }).collect();
+    let draw = |range: f32| {
+        let inputs: Vec<_> = p.varyings.iter().map(|v| match v.name.as_str() {
+            "vSurface" => [0.6 * range, 150., 0.8 * range, 0.],
+            "vNormal" => [0., 0., -2., 0.],
+            "vPlace" => [0.4 * range, 0., 0.8 * range, 0.],
+            "vRim" => [0., 0., 0.5, 0.5],
+            _ => [0.; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, inputs.len());
+        exec.execute(&p, &[], &uniforms, Some(&inputs), |_, x, y| [x, y, 0.5, 1.]);
+        exec.frag_color
+    };
+    let near = draw(10.);
+    assert!(near[0] > near[1] + 0.2, "{near:?}");
+    let middle = draw(90.);
+    assert!(middle[1] > near[1] && middle[1] < 0.49, "{middle:?}");
+    let far = draw(101.);
+    for (got, want) in far.into_iter().zip([0.75, 0.5, 0.5, 1.]) {
+        assert!((got - want).abs() < 0.0001, "{far:?}");
     }
 }

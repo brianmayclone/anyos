@@ -247,7 +247,6 @@ varying vec4 vRim;
     float square = grazing * grazing;
     float fresnel = 0.05 + 0.95 * square * square * grazing;
     float glint = clamp((dot(ray, uSunDir) - 0.996) * 250.0, 0.0, 1.0) * uSunOpacity;
-    float haze = clamp((vPlace.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
     float open = clamp(uBrightness * 1.4, 0.15, 1.0);
     // The cut edge of the pane catches the light and looks green.
     vec2 rest = vRim.zw - abs(vRim.xy);
@@ -262,7 +261,8 @@ varying vec4 vRim;
 }
 
 /// Blended over the picture, without refraction.
-pub const FS_GLASS: &str = glass!("", "    float alpha = clamp(fresnel * open + 0.07 + dyed * 0.45 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
+pub const FS_GLASS: &str = glass!("", "    float haze = clamp((vPlace.z - uFog.x) / (uFog.y - uFog.x), 0.0, 1.0);
+    float alpha = clamp(fresnel * open + 0.07 + dyed * 0.45 + glint + rim * 0.55, 0.0, 1.0) * (1.0 - haze);
     vec3 tint = mix(vec3(0.45, 0.68, 0.62), dye, dyed) * uBrightness;
     vec3 color = mix(tint, sky + uSunColor * glint, clamp((fresnel * open + glint) / (fresnel * open + glint + 0.07 + dyed * 0.45), 0.0, 1.0));
     gl_FragColor = vec4(mix(color, cut, rim), alpha);
@@ -274,7 +274,12 @@ pub const FS_GLASS_REFRACT: &str = glass!("uniform sampler2D uBehind;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec2 uRain;
-", "    // Drops of rain stand on the pane, each a small lens. Some run down.
+", "    // Match the radial, height-dependent haze of the opaque building.
+    float range = length(vSurface - uEye);
+    float low = clamp((82.0 - vSurface.y) * 0.03, 0.35, 1.0);
+    float haze = 1.0 - pow(0.36788, range * range * uFog.x * low);
+    haze = max(haze, clamp((range - uFog.y * 0.8) / (uFog.y * 0.2), 0.0, 1.0));
+    // Drops of rain stand on the pane, each a small lens. Some run down.
     vec2 pane = (abs(n.y) > 0.6 ? vSurface.xz : vec2(vSurface.x + vSurface.z, vSurface.y)) * 17.0;
     float lane = fract(sin(floor(pane.x) * 12.9898) * 43758.5453);
     pane.y += uRain.x * 5.0 * step(0.72, lane) * (1.0 - step(0.6, abs(n.y))) + lane * 9.0;
@@ -286,8 +291,8 @@ uniform vec2 uRain;
     off = off / size * drop;
     vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
     vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;
-    vec2 at = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
-    at = clamp(at + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
+    vec2 screen = vec2(vPlace.x, -vPlace.y) / vPlace.z * 0.5 + 0.5;
+    vec2 at = clamp(screen + shift + off * vec2(-0.05, 0.07), 0.002, 0.998);
     // A long way through the glass takes more red.
     float way = 1.0 / max(1.0 - grazing, 0.3);
     vec3 through = vec3(texture2D(uBehind, at - shift * 0.06).r, texture2D(uBehind, at).g, texture2D(uBehind, at + shift * 0.06).b);
@@ -299,9 +304,12 @@ uniform vec2 uRain;
     through += mix(vec3(0.010, 0.014, 0.014), dye * 0.05, dyed) * open * way;
     fresnel = 0.06 + fresnel * 0.94;
     vec3 mirrored = sky * sky * 1.25 * open + uSunColor * glint * 7.0;
-    vec3 color = mix(through, mix(mirrored, through, haze), fresnel) + uSunColor * glint * 0.6;
+    vec3 color = mix(through, mirrored, fresnel) + uSunColor * glint * 0.6;
     cut *= mix(vec3(1.0), dye * 1.3, dyed);
-    gl_FragColor = vec4(mix(color, cut * cut + through * 0.35, rim * 0.62 * (1.0 - haze)), 1.0);
+    color = mix(color, cut * cut + through * 0.35, rim * 0.62);
+    // The background already contains the fog. Fade the entire pane,
+    // including the red tint and refraction, to that unshifted pixel.
+    gl_FragColor = vec4(mix(color, texture2D(uBehind, screen).rgb, haze), 1.0);
 ");
 
 // Same interleaved layout as the block pass. The third attribute carries
