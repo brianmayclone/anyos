@@ -26,7 +26,9 @@ fn rounded(deep: f32, wet: usize) -> f32 {
     thin(deep) - [0.25, 0.25, 0.08, 0.0, 0.0][wet]
 }
 
-pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32>) {
+/// The same shallow edge on the near mesh and distant regions. Only the
+/// near mesh needs the extra flood plain beyond the normal water level.
+pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, far: bool, out: &mut Vec<f32>) {
     let from = [cx * CHUNK_X as i32, cz * CHUNK_Z as i32];
     // Height of the ground above the usual level at a corner of the chunk.
     let above = |x: usize, z: usize| ground.point(x, z).map_or(0.0, |c| (c.height - (SEA_LEVEL + 1) as f32).clamp(0.0, 3.0));
@@ -50,6 +52,9 @@ pub fn build(world: &World, cx: i32, cz: i32, ground: &Ground, out: &mut Vec<f32
                 v[5] = v[5].min(deep * 0.125);
             }
         }
+    }
+    if far {
+        return;
     }
     let sheet = Sheet::new(world, from.map(|v| v - REACH), [CHUNK_X as i32 + REACH * 2, CHUNK_Z as i32 + REACH * 2]);
     for (x, z) in (0..CHUNK_Z as i32).flat_map(|z| (0..CHUNK_X as i32).map(move |x| (from[0] + x, from[1] + z))) {

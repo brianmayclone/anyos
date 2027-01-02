@@ -155,6 +155,8 @@ struct MaskCell {
     single: bool,
     /// Corners of a water surface that touch the land, one bit each.
     shore: u8,
+    /// Number of natural banks at each corner, two bits per corner.
+    bank: u8,
     /// Under a roof or in a cave neither rain nor the sky reach it.
     shelter: shelter::Shelter,
     /// Its light is told by `skylight` once everything is drawn.
@@ -455,10 +457,10 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         spruce::hulls(&mut hulls, world, cx, cz);
         oak::hulls(&mut hulls, world, cx, cz);
     }
+    flood::build(world, cx, cz, ground, far, &mut water_vertices);
     if !far {
         shingles::build(world, &slopes, &mut layers);
         roofs::build(world, cx, cz, &mut layers);
-        flood::build(world, cx, cz, ground, &mut water_vertices);
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
         ground.below_trees(world, &mut plants.trees);
         ground.ends(world, &mut plants.trees);
@@ -611,13 +613,15 @@ fn visible_face_cell(world: &World, wx: i32, wy: i32, wz: i32, face: usize) -> O
         _ => Face::North,
     };
 
+    let (shore, bank, beside) = if id == block::WATER { shore(world, wx, wy, wz) } else { (0, 0, false) };
     Some(MaskCell {
         block_id: id,
         tex_id: textures::face_block_id(id, tex_face),
         face,
-        single: id == block::WATER && wy == crate::world::SEA_LEVEL && (world.sea.fine || beside_land(world, wx, wy, wz)),
+        single: bank != 0 || (id == block::WATER && wy == crate::world::SEA_LEVEL && (world.sea.fine || beside)),
         water_depth: if id == block::WATER { depths(world, wx, wy, wz) } else { [0; 4] },
-        shore: if id == block::WATER { shore(world, wx, wy, wz) } else { 0 },
+        shore,
+        bank,
         shelter: shelter::Shelter::Open,
         exact: false,
     })
@@ -645,29 +649,39 @@ fn depths(world: &World, x: i32, y: i32, z: i32) -> [u8; 4] {
     })
 }
 
-fn beside_land(world: &World, x: i32, y: i32, z: i32) -> bool {
-    (0..9).any(|i| world.seen(x + i % 3 - 1, y, z + i / 3 - 1) != block::WATER)
-}
-
-/// Bit x + 2 z for each corner of the cell with land beside it.
-fn shore(world: &World, x: i32, y: i32, z: i32) -> u8 {
-    let mut land = [false; 9];
-    for (i, land) in land.iter_mut().enumerate() {
-        let id = world.seen(x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
-        // A basin with smooth walls has no foam.
-        *land = block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id);
+/// Foam, natural banks and whether this face borders anything but water.
+/// Use the same four neighbours at each shared corner, even across chunks.
+fn shore(world: &World, x: i32, y: i32, z: i32) -> (u8, u8, bool) {
+    let at = |i: usize| (x + i as i32 % 3 - 1, y, z + i as i32 / 3 - 1);
+    let ids: [_; 9] = core::array::from_fn(|i| {
+        let (x, y, z) = at(i);
+        world.seen(x, y, z)
+    });
+    if ids == [block::WATER; 9] {
+        return (0, 0, false);
     }
-    // Waves need room, a ditch lies still, and no wind gets below ground.
-    if y < world.natural(x, z) - 3 {
-        return 0;
-    }
-    if land[3] && land[5] || land[1] && land[7] {
-        return 0;
-    }
-    (0..4).fold(0, |bits, corner| {
+    let land = ids.map(|id| block::is_solid(id) && !matches!(id, block::CONCRETE | block::BRICK | block::PUMP | block::CORE | block::CORE_ON | block::MELT) && !block::is_glass(id));
+    // A ditch or a cave has no foam, but still has a shoreline.
+    let foam = y >= world.natural(x, z) - 3 && !(land[3] && land[5] || land[1] && land[7]);
+    // A placed stone is a wall even if the same material forms cliffs.
+    let basin = y != crate::world::SEA_LEVEL;
+    let grown: [bool; 9] = core::array::from_fn(|i| {
+        basin && (crate::relief::grown(ids[i]) || rock::rock(ids[i])) && !world.modifications.contains_key(&at(i))
+    });
+    let (mut shore, mut bank) = (0, 0);
+    for corner in 0..4 {
         let first = corner % 2 + corner / 2 * 3;
-        bits | (([0, 1, 3, 4].iter().any(|i| land[first + i]) as u8) << corner)
-    })
+        let cells = [first, first + 1, first + 3, first + 4];
+        if foam && cells.iter().any(|&i| land[i]) {
+            shore |= 1 << corner;
+        }
+        // Sea-level water follows the smooth height of the ground instead.
+        if basin {
+            let count = cells.iter().filter(|&&i| grown[i]).count();
+            bank |= (count as u8) << (corner * 2);
+        }
+    }
+    (shore, bank, true)
 }
 
 fn greedy_mask<F>(
@@ -785,6 +799,13 @@ fn emit_quad(
             0 => light,
             depth => f32::from(depth) / (DEEP * DEPTH_PARTS) as f32,
         };
+        let mut normal = normal;
+        if cell.bank != 0 {
+            // Water uses only x and z for wave tilt. Keep some opacity even
+            // in a stream one block wide, where every corner touches land.
+            let banks = (cell.bank >> (corner * 2)) & 3;
+            normal[1] += [0.0, 0.26, 0.58, 0.78][banks as usize];
+        }
         push_vertex(vertices, positions[i], uvs[i], light, normal, translucency);
     }
     *vertex_count += 6;

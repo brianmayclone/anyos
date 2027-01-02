@@ -333,22 +333,14 @@ void main() {
     vSurface = place;
     float wave = uPhase * 628.31853;
     vWave = vec3(place.x * 2.2 + place.z * 1.4 + wave, place.z * 3.3 - place.x * 1.2 - wave * 1.4, place.x * 5.6 + place.z * 4.8 + wave * 2.1);
-    // Long waves push the short ones about, or they would form a grid. The
-    // factors keep whole turns, so nothing jumps when the time begins anew.
-    float bend = 2.1 * sin(vWave.x * 0.11 - vWave.y * 0.05);
-    vec2 push = vec2(sin(vWave.y * 0.3 + vWave.x * 0.15), sin(vWave.x * 0.25 - vWave.y * 0.15)) * 2.4;
-    // Gusts leave calm places. Far away many waves share a point, and what
-    // they mirror gets calm as well.
-    float calm = (0.72 + 0.28 * sin(vWave.x * 0.05 + vWave.y * 0.1)) * clamp(1.25 - gl_Position.w * 0.016, 0.3, 1.0);
-    vWave += vec3(push.x + bend, push.y - bend * 1.3, 0.0);
-    // Wind makes the small waves steep, too.
-    // Level water has nothing here, waves of `render/waves.rs` how they lie.
-    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, (1.0 + 2.4 * uSwell.w) * calm);
+    // A long edge can meet several short ones. Only linear phases travel
+    // between corners. The fragment bends the waves after interpolation.
+    vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, 0.72 * (1.0 + 2.4 * uSwell.w));
     // Its thin edge is clear.
     float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     // Nothing is left of it where it ends, not even what it mirrors.
-    vRim = aTexCoord.y > 1.5 ? 1.0 : 2.2 + own * 2.75;
+    vRim = aTexCoord.y > 1.5 ? 1.0 - max(aNormal.y - 1.0, 0.0) : 2.2 + own * 2.75;
     vDist = gl_Position.w;
     // How strongly the waves gather the sun on the ground. A low sun hardly
     // gets in.
@@ -389,13 +381,16 @@ varying float vBed;
 varying float vRim;
 void main() {
     vec3 origin = vSurface;
-    float a = sin(vWave.x);
-    float b = cos(vWave.y);
+    vec2 ripple = vWave.xy;
+    float strength = vTilt.z;
+    float a = sin(ripple.x);
+    float b = cos(ripple.y);
     float c = cos(vWave.z);
     // Reduce short ripples in the distance before they turn into sparkling
     // single pixels. Keep the larger waves and their moving highlights.
     float fine = c * clamp(1.2 - vDist * 0.04, 0.0, 1.0);
-    vec3 n = normalize(vec3((0.058 * a + 0.022 * fine) * vTilt.z + vTilt.x, 1.0, (0.046 * b - 0.026 * fine) * vTilt.z + vTilt.y));
+    float wind = strength * clamp(1.25 - vDist * 0.016, 0.3, 1.0);
+    vec3 n = normalize(vec3((0.058 * a + 0.022 * fine) * wind + vTilt.x, 1.0, (0.046 * b - 0.026 * fine) * wind + vTilt.y));
     vec3 eyeRay = normalize(vSurface - uEye);
     vec3 ray = reflect(eyeRay, n);
     // A downward secondary ray at a grazing angle is hidden by the water.
@@ -443,8 +438,7 @@ macro_rules! step {
             probe = start + direction * distance;
             cell = floor(probe);
             voxel = texture2D(uTerrain, (cell.xz + 0.5 + layer * cell.y) * scale);
-            width = voxel.a * 255.0;
-            planes = ((floor(cell * (voxel.b * 1.9921875) + 0.0001) + side) * width - start) * inverse;
+            planes = ((floor(cell * (voxel.b * 1.9921875) + 0.0001) + side) * (voxel.a * 255.0) - start) * inverse;
             distance = voxel.a < 0.001 ? limit : min(min(planes.x, planes.y), planes.z) + 0.0001;
         }
 "
@@ -491,7 +485,6 @@ pub const FS_REFLECT: &str = water!(concat!(
     vec3 probe;
     vec3 cell;
     vec4 voxel;
-    float width;
     float distance;
     float limit;
     if (start.x >= 0.0 && start.x < extent.x &&

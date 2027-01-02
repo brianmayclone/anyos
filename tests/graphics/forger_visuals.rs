@@ -191,6 +191,57 @@ fn water_gets_deeper_without_steps_and_omits_submerged_voxels() {
     }
 }
 
+/// A lake above sea level with a sandy bank on one side and a built
+/// retaining wall on the other. The same edge survives the switch to a
+/// distant region, even where flat water can become one large face.
+#[test]
+fn natural_banks_fade_but_built_walls_keep_the_water() {
+    use mesh::{distant, Kind, FLOATS_PER_VERTEX as N};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    let y = world::SEA_LEVEL as usize + 12;
+    for z in 0..16 {
+        for x in 0..16 {
+            let wet = (4..12).contains(&x);
+            let floor = if wet { y - 1 - (x == 8) as usize } else { y };
+            chunk.set(x, floor, z, if x >= 12 { block::CONCRETE } else { block::SAND });
+            for h in floor + 1..=y {
+                chunk.set(x, h, z, block::WATER);
+            }
+        }
+    }
+    chunk.survey();
+    scene.chunks.insert((0, 0), chunk);
+    let check = |water: &[f32], far: bool| {
+        let mut seen = [false; 3];
+        for v in water.chunks_exact(N) {
+            let i = match v[0] as i32 {
+                4 => 0,
+                8 | 9 => 1,
+                12 => 2,
+                _ => continue,
+            };
+            assert_eq!(v[1], (y + 1) as f32);
+            assert!(v[4] >= 2.0, "no tide in a lake");
+            assert_eq!(v[7] > 1.0, i == 0, "bank {i}, far {far}, {v:?}");
+            seen[i] = true;
+        }
+        assert_eq!(seen, [true; 3], "both shores and the middle, far {far}");
+    };
+    for fine in [false, true] {
+        scene.sea.fine = fine;
+        let near = mesh::build_chunk_mesh(&scene, 0, 0);
+        let (first, count) = near.ranges.all(Kind::Water);
+        check(&near.vertices[first as usize * N..(first + count) as usize * N], false);
+        let far = distant::region(&scene, [0, 0], fine);
+        let mut water = Vec::new();
+        far.index.runs(&[Some(2); (distant::SIDE * distant::SIDE) as usize], None, Kind::Water, |first, count| {
+            water.extend_from_slice(&far.vertices[first as usize * N..(first + count) as usize * N]);
+        });
+        check(&water, true);
+    }
+}
+
 #[test]
 fn the_colour_of_a_lake_has_no_seam_between_chunks() {
     let mut scene = world::World::new(164);
@@ -1180,6 +1231,8 @@ fn it_gets_dark_below_ground_and_open_land_stays_bright() {
 /// The edge of the water crosses the cells instead of following them.
 #[test]
 fn water_ends_in_a_round_line_and_gets_clear_there() {
+    use mesh::{distant, FLOATS_PER_VERTEX as N};
+    let mut distant_checked = false;
     let mut w = world::World::with_land(42, 3);
     let (mut shores, mut between) = (0, 0);
     let places: Vec<(i32, i32)> = (0..6400).map(|i| (i % 80 * 2 - 80, i / 80 * 2 - 80)).collect();
@@ -1193,6 +1246,17 @@ fn water_ends_in_a_round_line_and_gets_clear_there() {
         let m = mesh::build_chunk_mesh(&w, cx, cz);
         for v in m.vertices.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == 65.0 && v[5] < 0.0) {
             assert!((-1.86..=0.0).contains(&v[5]));
+            if !distant_checked && v[3] >= 0.0 && v[4] == 0.0 && v[9] == 1.0 {
+                let side = distant::SIDE;
+                let far = distant::region(&w, [cx.div_euclid(side), cz.div_euclid(side)], false);
+                let mut levels = [None; (distant::SIDE * distant::SIDE) as usize];
+                levels[(cz.rem_euclid(side) * side + cx.rem_euclid(side)) as usize] = Some(2);
+                far.index.runs(&levels, None, mesh::Kind::Water, |first, count| {
+                    let part = &far.vertices[first as usize * N..(first + count) as usize * N];
+                    distant_checked |= part.chunks_exact(N).any(|p| p[..3] == v[..3] && p[5] == v[5]);
+                });
+                assert!(distant_checked, "the same shore in the coarsest region");
+            }
             shores += 1;
             between += ((v[5] + 0.8).abs() > 0.1) as i32;
         }
@@ -1207,6 +1271,7 @@ fn water_ends_in_a_round_line_and_gets_clear_there() {
     let dim = keys.iter().filter(|k| mesh::skylight::Sky::new(&w, k.0, k.1).is_some()).count();
     println!("{dim} of {} chunks with dark places, sky {:?} of {:?}", keys.len(), time(&|x, z| drop(mesh::skylight::Sky::new(&w, x, z))), time(&|x, z| drop(mesh::build_chunk_mesh(&w, x, z))));
     println!("{shores} corners at a shore, {between} off the line");
+    assert!(distant_checked);
     assert!(shores > 300 && between * 4 > shores);
 }
 

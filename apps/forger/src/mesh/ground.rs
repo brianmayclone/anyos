@@ -449,7 +449,7 @@ impl Ground {
             let (x, z) = (self.from[0] + i as i32 % 16, self.from[1] + i as i32 / 16);
             if matches!(world.get_block(x, slope.cell + 1, z), block::WOOD_LOG | block::CACTUS) {
                 let id = world.get_block(x, slope.cell, z);
-                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, shelter: super::shelter::Shelter::Open, exact: true };
+                let cell = MaskCell { block_id: id, tex_id: textures::face_block_id(id, textures::Face::Top), face: 0, water_depth: [0; 4], single: false, shore: 0, bank: 0, shelter: super::shelter::Shelter::Open, exact: true };
                 self.top(out, x, z, slope, cell);
                 socket(world, out, [x, slope.cell + 1, z], slope);
             }

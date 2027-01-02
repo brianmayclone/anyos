@@ -1086,22 +1086,60 @@ fn the_head_of_a_sunflower_swings_as_one() {
     assert!((at(0.8, 0.2)[0] - at(0.5, 0.2)[0]).abs() > 0.01);
 }
 
+/// A long edge of a merged lake face meets several little faces on the
+/// other side. Their phases and wind strength must agree all along the edge.
+#[test]
+fn ripples_agree_on_both_sides_of_a_subdivided_water_edge() {
+    let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
+    let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| match u.name.as_str() {
+        "uMVP" => vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+        _ => vec![[0.; 4]],
+    }).collect();
+    let corner = |z: f32, varying: usize| {
+        let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
+            "aPosition" => [16., 65., z, 1.],
+            "aNormal" => [0., 1., 0., 0.],
+            "aLight" => [1.; 4],
+            _ => [0.; 4],
+        }).collect();
+        let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+        exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
+        exec.varyings[varying]
+    };
+    for name in ["vWave", "vTilt"] {
+        let index = p.varyings.iter().position(|v| v.name == name).unwrap();
+        let (a, b) = (corner(0., index), corner(16., index));
+        for z in [4., 8., 12.] {
+            let at = corner(z, index);
+            for k in 0..3 {
+                let along = a[k] + (b[k] - a[k]) * (z / 16.);
+                assert!((at[k] - along).abs() < 0.0001, "{name}[{k}] at {z}: {} vs {along}", at[k]);
+            }
+        }
+    }
+}
+
 /// Nothing is left of the water where it ends, though it mirrors the sky.
 #[test]
 fn water_fades_out_at_its_edge() {
     let p = compile(forger::VS_WATER, GL_VERTEX_SHADER).unwrap();
     let rim = p.varyings.iter().position(|v| v.name == "vRim").unwrap();
-    let at = |light: f32, basin: f32| {
+    let edge = |light: f32, basin: f32, bank: f32| {
         let uniforms: Vec<[f32; 4]> = p.uniforms.iter().flat_map(|u| if u.name == "uMVP" { vec![[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]] } else { vec![[0.0; 4]] }).collect();
         let inputs: Vec<[f32; 4]> = p.attributes.iter().map(|a| match a.name.as_str() {
             "aPosition" => [8.0, 65.0, 2.0, 1.0],
             "aTexCoord" => [0.0, basin, 0.0, 1.0],
+            "aNormal" => [0., 1.0 + bank, 0., 0.],
             _ => [light; 4],
         }).collect();
         let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
         exec.execute(&p, &inputs, &uniforms, None, |_, _, _| [0.; 4]);
         exec.varyings[rim][0]
     };
+    let at = |light, basin| edge(light, basin, 0.0);
+    for basin in [2.0, 2.5, 3.0] {
+        assert!((edge(0.125, basin, 0.58) - 0.42).abs() < 0.001);
+    }
     assert!(at(-0.8, 0.0) < 0.01 && at(-1.1, 0.0) < 0.0);
     assert!(at(-0.6, 0.0) > 0.2 && at(-0.6, 0.0) < 0.8);
     assert!(at(0.1, 0.0) >= 1.0 && at(-0.8, 2.5) >= 1.0, "a basin has walls");

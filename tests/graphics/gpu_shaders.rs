@@ -225,6 +225,9 @@ fn rich_programs_translate_and_fit_one_submission() {
     let mirrored = rich::linear_water(&forger::FS_MIRRORED.replace("varying float vBed;\n", "varying float vBed;\nvarying vec3 vPlace;\nuniform sampler2D uMirror;\nuniform vec3 uAcross;\n"));
     assert!(mirrored_vs.contains("vPlace = ") && mirrored.contains("uniform sampler2D uMirror") && mirrored.contains("float glitter"));
     let plain = rich::linear_water(forger::FS_WATER);
+    for ripples in [&plain, &mirrored] {
+        assert!(ripples.contains("float bend = 2.1 * sin(vWave.x") && ripples.contains("vWave.xy + push"));
+    }
     assert!(sky.contains(rich::SKY_LINEAR));
     assert!(water.contains(rich::WATER_LINEAR) && water.contains(rich::WATER_AIR) && plain.contains(rich::WATER_AIR) && plain.contains("float glitter"));
     let [layered_vs, layered_fs] = rich::layered();

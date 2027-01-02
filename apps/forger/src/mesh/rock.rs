@@ -41,7 +41,7 @@ pub struct Rock {
     bends: Vec<Bend>,
 }
 
-fn rock(id: block::Id) -> bool {
+pub(super) fn rock(id: block::Id) -> bool {
     matches!(id, block::STONE | block::LIMESTONE | block::FLOWSTONE | block::MOSS | block::GUANO | block::CAVE_ICE | block::GRAVEL | block::SAND | block::CLAY | block::IRON_ORE | block::COAL_ORE | block::GOLD_ORE | block::DIAMOND_ORE)
 }
 

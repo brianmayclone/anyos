@@ -659,6 +659,15 @@ const MOON_GLITTER: &str = "moon * mix(0.08, glitter * glitter * 0.14, clamp(1.4
 const GLITTER: &str = "float glitter = max(sin(dot(vSurface, vec3(9.7, 0.0, 3.1)) + a * 2.0) + sin(dot(vSurface, vec3(-4.1, 0.0, 12.3)) + b * 2.0) + c - 0.7, 0.0);
     color += sparkle";
 
+/// Long waves push short ones about. Both faces at an edge sample the
+/// same gust even when one edge is divided and the other is a single span.
+const RIPPLES: &str = "    vec2 ripple = vWave.xy;
+    float strength = vTilt.z;";
+const GUSTS: &str = "    float bend = 2.1 * sin(vWave.x * 0.11 - vWave.y * 0.05);
+    vec2 push = vec2(sin(vWave.y * 0.3 + vWave.x * 0.15), sin(vWave.x * 0.25 - vWave.y * 0.15)) * 2.4;
+    vec2 ripple = vWave.xy + push + vec2(bend, -bend * 1.3);
+    float strength = vTilt.z * (1.0 + (0.28 / 0.72) * sin(vWave.x * 0.05 + vWave.y * 0.1));";
+
 /// Water for the picture in linear light. The one that follows rays through
 /// the blocks has no room left for the glitter.
 pub fn linear_water(fragment: &str) -> alloc::string::String {
@@ -666,7 +675,7 @@ pub fn linear_water(fragment: &str) -> alloc::string::String {
     if fragment.contains("vec4 voxel;") {
         return linear;
     }
-    linear.replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
+    linear.replace(RIPPLES, GUSTS).replace(MOON, MOON_GLITTER).replace("color += sparkle", GLITTER)
 }
 
 pub const VS_SCREEN: &str = "attribute vec2 aPosition;
