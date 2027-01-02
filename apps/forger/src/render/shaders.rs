@@ -337,7 +337,11 @@ void main() {
     // between corners. The fragment bends the waves after interpolation.
     vTilt = vec3(aNormal.x - tilt.x, aNormal.z - tilt.y, 0.72 * (1.0 + 2.4 * uSwell.w));
     // Its thin edge is clear.
-    float own = aLight < 0.0 ? min(aLight + uRise * (1.0 - lost) * 2.7, 0.06) : aLight;
+    float moved = uRise * (1.0 - lost);
+    float own = aLight < 0.0 ? min(aLight + moved * 2.7, 0.06) : aLight;
+    // A low level also leaves ground dry that else lies deeper, see
+    // mesh::flood::mark.
+    if (moved < 0.0 && aLight >= 0.0) own = min(aLight, (max(aLight * 8.0 - 0.3, 0.0) + moved) * 2.7);
     vDepth = own - lost * clamp(2.0 - aTexCoord.y, 0.0, 1.0) * 0.9;
     // Nothing is left of it where it ends, not even what it mirrors.
     vRim = aTexCoord.y > 1.5 ? 1.0 - max(aNormal.y - 1.0, 0.0) : 2.2 + own * 2.75;

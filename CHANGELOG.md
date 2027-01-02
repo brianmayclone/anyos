@@ -28,6 +28,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Forger
 
 - Water fades at natural banks above and below sea level. Distant shores keep their shallow edges, and ripples meet across large and small water surfaces. (#3080)
+- The edge of lakes and rivers follows the real shape of the ground, also when the level sinks in a dry summer. Water gets clear towards the sand, and foam runs along the shore in one line instead of starting anew at every block. (#2303)
 - Blocks and banks as high as the water are no longer covered with white squares of foam. Only a narrow line of it runs around them. (#2303)
 - Water no longer disappears after a while when creatures are in view. It was only missing in the picture, worlds are not damaged. (#2303)
 - With a strong card for 3D, nature has more depth: hills stand behind one another and get bluer with the distance, crowns of trees are darker inside, water is clear close by and a mirror further away, and meadows have dry and moist places with a green of their own. The page "Effects" of the settings turns this off. Compared with the old pictures on a processor only, not on a graphics card yet. (#2303)

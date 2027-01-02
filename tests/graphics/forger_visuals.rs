@@ -261,19 +261,59 @@ fn level_ground_in_the_water_is_not_covered_with_foam() {
     let near = mesh::build_chunk_mesh(&scene, 0, 0);
     let (first, count) = near.ranges.all(Kind::Water);
     let water = &near.vertices[first as usize * N..(first + count) as usize * N];
-    // A piece of land and a single stone.
-    let inside = |v: &&[f32]| v[3] <= -1.0 && [6.0..=9.0, 12.0..=13.0].iter().any(|r| r.contains(&v[0]) && r.contains(&v[2]));
+    // The level middle of a piece of land, and a single stone.
+    let inside = |v: &&[f32]| v[3] <= -1.0 && [7.0..=8.0, 12.0..=13.0].iter().any(|r| r.contains(&v[0]) && r.contains(&v[2]));
     let all: Vec<_> = water.chunks_exact(N).filter(inside).map(|v| v[5]).collect();
-    assert!(!all.is_empty(), "high water still gets there");
-    // FS_SHORE: the line is at -0.8, nothing is left of it from -1.04 on. It
-    // runs between the corners, where the ground goes down into the water.
-    assert!(all.iter().all(|light| *light <= -1.04 || *light > -0.5), "{all:?}");
-    assert!(all.iter().any(|light| *light <= -1.04));
+    assert!(all.len() >= 12, "high water still gets there");
+    // FS_SHORE: the line is at -0.8, nothing is left of it from -1.04 on.
+    assert!(all.iter().all(|light| *light <= -1.04), "{all:?}");
     assert!(render_text().contains("foam *= clamp((1.3 - vShore) * 5.0, 0.0, 1.0);"));
 }
 
 fn render_text() -> &'static str {
     include_str!("../../apps/forger/src/render/gpu_shaders.rs")
+}
+
+/// Where sloping ground comes out of the water nothing may be left of it, or it
+/// ends at a hard line. And where it is deep enough it is not lost yet.
+#[test]
+fn the_edge_of_a_lake_follows_the_ground() {
+    use mesh::{Kind, FLOATS_PER_VERTEX as N};
+    let mut scene = world::World::new(164);
+    scene.ensure_chunks_around(0, 0, 6);
+    let (mut edge, mut wrong, mut all, mut more) = ([0; 3], [0; 3], 0, 0);
+    for (cx, cz) in (-4..4).flat_map(|x| (-4..4).map(move |z| (x, z))) {
+        let ground = mesh::ground::Ground::new(&scene, cx, cz);
+        let near = mesh::build_chunk_mesh(&scene, cx, cz);
+        let (first, count) = near.ranges.all(Kind::Water);
+        all += near.vertices.len() / N;
+        more += count as usize;
+        for t in near.vertices[first as usize * N..(first + count) as usize * N].chunks_exact(N * 3) {
+            if t.chunks_exact(N).any(|v| v[4] > 1.0 || v[7] < 0.9) {
+                continue;
+            }
+            // Some points within every triangle.
+            for w in [[0.34, 0.33, 0.33], [0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8]] {
+                let [x, z] = [0, 2].map(|k| (0..3).map(|i| t[i * N + k] * w[i]).sum::<f32>());
+                let (bx, bz) = (x.floor(), z.floor());
+                let Some(high) = ground.sloping(bx as i32, bz as i32, [x - bx, z - bz]) else { continue };
+                // Also in a dry summer, when the level sinks. See VS_WATER.
+                for (i, moved) in [0.0, -0.2, -0.35f32].into_iter().enumerate() {
+                    let own = |light: f32| if light < 0.0 { light + moved * 2.7 } else if moved < 0.0 { light.min(((light * 8.0 - 0.3).max(0.0) + moved) * 2.7) } else { light };
+                    let light: f32 = (0..3).map(|i| own(t[i * N + 5]) * w[i]).sum();
+                    let deep = (world::SEA_LEVEL + 1) as f32 + moved - high;
+                    if deep.abs() < 0.5 {
+                        edge[i] += 1;
+                        // vRim, from 0 to 1.
+                        let seen = (2.2 + light * 2.75).clamp(0.0, 1.0);
+                        wrong[i] += (deep.abs() < 0.03 && seen > 0.45 || deep > 0.25 && seen < 0.5) as i32;
+                    }
+                }
+            }
+        }
+    }
+    println!("{edge:?} points at the shore, {wrong:?} wrong, water has {more} of {all} corners");
+    assert!((0..3).all(|i| edge[i] > 2000 && wrong[i] * 100 < edge[i]), "{wrong:?} of {edge:?}");
 }
 
 #[test]
@@ -287,8 +327,9 @@ fn the_colour_of_a_lake_has_no_seam_between_chunks() {
         let water = &out.vertices[out.solid_vertex_count as usize * mesh::FLOATS_PER_VERTEX..];
         // Not the hidden sheet of high water on land.
         for v in water.chunks_exact(mesh::FLOATS_PER_VERTEX).filter(|v| v[1] == (world::SEA_LEVEL + 1) as f32 && v[3] >= 0.0) {
-            let (depth, first) = *corners.entry((v[0] as i32, v[2] as i32)).or_insert((v[5], (cx, cz)));
-            assert_eq!(depth, v[5], "corner {} {}", v[0], v[2]);
+            let (depth, first) = *corners.entry(((v[0] * 4.0) as i32, (v[2] * 4.0) as i32)).or_insert((v[5], (cx, cz)));
+            // Above a step below the surface both sides have their own depth.
+            assert!((depth - v[5]).abs() < 0.05, "corner {} {}: {depth} {}", v[0], v[2], v[5]);
             across += (first != (cx, cz)) as u32;
         }
     }
