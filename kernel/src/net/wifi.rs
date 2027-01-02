@@ -133,6 +133,8 @@ pub fn detach(radio: &'static dyn Radio) {
         m.radio = None;
         m.generation = m.generation.wrapping_add(1);
         m.state = WifiState::Disconnected;
+        // It says nothing about the next driver of the card.
+        m.refusal = Refusal::None;
         m.results.clear();
     }
 }

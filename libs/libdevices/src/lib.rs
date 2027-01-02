@@ -25,6 +25,7 @@ pub mod nvidia;
 pub mod products;
 pub mod sight;
 pub mod windows;
+pub mod wireless;
 
 fn t(en: &'static str, german: &'static str) -> &'static str {
     anyos_std::i18n::either(en, german)
