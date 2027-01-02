@@ -96,10 +96,6 @@ impl Renderer {
         let terrain = self.draw_terrain(&frame);
         if let Some(pass) = self.close_shadow.as_mut().filter(|_| close) {
             pass.draw(&self.movers.low, world, &terrain.mvp, &frame.sun, eye);
-            // Water reuses the terrain arrays, including attribute zero.
-            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
-                gl::enable_vertex_attrib_array(at as u32);
-            }
             gl::bind_texture(gl::GL_TEXTURE_2D, 0);
             gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         }
@@ -477,11 +473,7 @@ impl Renderer {
         }
         gl::active_texture(gl::GL_TEXTURE0);
 
-        gl::enable_vertex_attrib_array(self.a_position as u32);
-        gl::enable_vertex_attrib_array(self.a_texcoord as u32);
-        gl::enable_vertex_attrib_array(self.a_light as u32);
-        gl::enable_vertex_attrib_array(self.a_normal as u32);
-        gl::enable_vertex_attrib_array(self.a_translucency as u32);
+        self.take_corners();
 
         gl::bind_texture(self.kind_of_tiles(), self.terrain_tex);
         if self.layered {
@@ -503,7 +495,17 @@ impl Renderer {
         gl::uniform3f(morph, 0.0, 0.0, 0.0);
     }
 
+    /// What `draw_triangles` needs. Every pass with attributes of its own, such
+    /// as creatures or the sky, switches them off at its end.
+    fn take_corners(&self) {
+        for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
+            gl::enable_vertex_attrib_array(at as u32);
+        }
+    }
+
     fn draw_water(&mut self, frame: &Frame, terrain: &Terrain, mirrored: Option<f32>) {
+        // Creatures and close shadows come before, each only now and then.
+        self.take_corners();
         let eye @ [cam_x, _, cam_z] = frame.eye;
         let sun = &frame.sun;
         let [fog_start, fog_end] = frame.fog;
@@ -640,9 +642,7 @@ impl Renderer {
             gl::flush();
             let behind = self.post.as_ref().map(|post| post.behind(self.sky_vbo));
             // The copy pass uses attributes of its own.
-            for at in [self.a_position, self.a_texcoord, self.a_light, self.a_normal, self.a_translucency] {
-                gl::enable_vertex_attrib_array(at as u32);
-            }
+            self.take_corners();
             let glass = &self.glass;
             gl::use_program(glass.program);
             glass.sky.set(sun, eye, frame.day, self.clouds);
