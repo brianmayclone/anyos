@@ -77,6 +77,8 @@ class Intel9260(Card):
             self.put(MEM_WRITE, place + 4)
         elif at == LOAD_STATE and value == 0xffffffff:
             self.runs()
+        elif at == RESET and value & 0x80:  # between two firmwares, all queues start anew
+            self.received = self.done = 0
         elif at == SENT and value >> 8 == 0:
             while self.reports and self.done != value:
                 self.command(self.done)

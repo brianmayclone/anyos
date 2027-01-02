@@ -13,6 +13,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "compat"), str(HERE.parent), str(HERE.parent / "mediatek")]
+from run import Guest  # noqa: E402, of tests/compat, before others change the path
 from card import MediaTek  # noqa: E402
 from common_base import DISK, overlay  # noqa: E402
 from intel_card import Intel9260  # noqa: E402
@@ -48,6 +50,24 @@ def settings(inf, config, work):
     return "".join(line + "\n" for line in text.splitlines() if line.startswith("value="))
 
 
+def search(guest, path, log):
+    """Sign in, and let the system search for networks."""
+    with socket.socket(socket.AF_UNIX) as monitor:
+        monitor.settimeout(8)
+        for _ in range(100):
+            if path.exists() or guest.poll() is not None:
+                break
+            time.sleep(.1)
+        try:
+            monitor.connect(str(path))
+            system = Guest(guest, monitor, log, False)
+            system.login(False)
+            for command in "wifi scan", "wifi status":
+                print(f"$ {command}", system.command(command, timeout=60).decode(errors="replace")[-1500:], sep="\n")
+        except (OSError, RuntimeError, AssertionError) as error:
+            print(f"the search did not finish: {type(error).__name__}: {error}")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--card", choices=CARDS, required=True)
@@ -61,7 +81,7 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--seconds", type=int, default=60)
     cli.add_argument("--trace", type=int, default=1)
-    cli.add_argument("--search", action="store_true", help="search for networks twice, 8 seconds after the start")
+    cli.add_argument("--search", action="store_true", help="sign in and search for networks")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -78,14 +98,7 @@ def main():
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     disk.unlink(missing_ok=True)
     base = args.base.resolve(strict=True)
-    extra = []
-    if args.search:
-        service, script = work / "service", work / "search.sh"
-        service.write_text("exec=/System/bin/sh\nargs=/System/etc/search.sh\n")
-        script.write_text("sleep 8\nwifi scan > /dev/console\nsleep 8\nwifi scan > /dev/console\nwifi status > /dev/console\n")
-        # In place of a service that starts on its own and that no card needs.
-        extra = [(service, "/System/etc/svc/crond"), (script, "/System/etc/search.sh")]
-    overlay(base, disk, [(flat, "/System/kernel.bin"), *extra,
+    overlay(base, disk, [(flat, "/System/kernel.bin"),
                          *((f, folder + f.name) for f in wanted)])
     inject_esp_kernel(base / DISK, disk, flat)
     short = Path(tempfile.mkdtemp())
@@ -98,9 +111,12 @@ def main():
                 *server.arguments(MEMORY), "-display", "none", "-vga", "std", "-no-reboot", "-nic", "none",
                 "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                 "-drive", f"if=none,id=os,format=qcow2,cache=unsafe,file={disk}",
-                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}"],
+                "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}",
+                "-monitor", f"unix:{short / 'monitor'},server=on,wait=off"],
                 stdout=(work / "qemu.log").open("w"), stderr=subprocess.STDOUT)
-            end = time.monotonic() + args.seconds
+            if args.search:
+                search(guest, short / "monitor", log)
+            end = time.monotonic() + (5 if args.search else args.seconds)
             while time.monotonic() < end and guest.poll() is None:
                 time.sleep(1)
             ran = guest.poll() is None
