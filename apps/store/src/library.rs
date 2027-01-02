@@ -105,7 +105,7 @@ fn resolve_launcher(
 
 impl AppState {
     /// Settings can remove a Windows shortcut while the Store is in the background.
-    /// Rebuild only for removed shortcuts or a replacement of the selected launcher.
+    /// Limit metadata reads to the selected launcher or the visible results.
     pub(super) fn check_windows_shortcuts(&mut self) {
         if self.starting || self.install.is_some() {
             return;
@@ -135,6 +135,15 @@ impl AppState {
                 apkg::ShortcutChange::Reload => self.reload(),
                 apkg::ShortcutChange::Version => self.render(),
                 apkg::ShortcutChange::Unchanged => {}
+            }
+        } else if self.visible_shortcuts.iter().any(|&index| {
+            matches!(self.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload)
+        }) {
+            let page = self.page;
+            self.reload();
+            if page != 0 {
+                self.page = page;
+                self.render();
             }
         }
     }
@@ -389,6 +398,7 @@ impl AppState {
     pub(super) fn render(&mut self) {
         // Keep only installation rings for the current page.
         self.catalog_ring = None;
+        self.visible_shortcuts.clear();
         let asking = self.place_agreement();
         self.android_filter
             .set_visible(!asking && !self.search.is_empty() && self.detail.is_none() && !self.starting);

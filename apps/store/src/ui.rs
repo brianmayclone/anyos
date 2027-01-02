@@ -593,6 +593,9 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
         let i = pos as u32;
         let index = state.active.as_ref().and_then(|key| group.variants.iter()
             .copied().find(|&i| state.packages[i].key() == *key)).unwrap_or(group.selected);
+        if state.packages[index].windows.is_some() && state.packages[index].product.is_none() {
+            state.visible_shortcuts.push(index);
+        }
         row(
             state,
             index,

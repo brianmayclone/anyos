@@ -17,6 +17,7 @@ def fixture(work):
     files = []
     for name, leaf in (
         ("AaaFirst", "Info.conf"), ("AaaSecond", "next"),
+        ("AaaFirst", "visible-first"), ("AaaSecond", "visible-second"),
         ("AaaFirst", "original"), ("AaaSecond", "again"),
     ):
         conf = work / leaf
@@ -72,11 +73,18 @@ def exercise(guest, mouse):
     check(second.crop(title) != first.crop(title), "old title after replacement")
     print("PASS replaced launcher closed and new details opened", flush=True)
 
-    # A list row can be stale until Open checks its identity. Restore the
-    # first fixture so the original screenshot is an independent reference.
     page("back", (278, 94))
+    replace("visible-first")
+    check(page("focused").crop(header) == listing.crop(header), "visible shortcut stale after focus")
+    replace("visible-second")
+    check(page("refocused").crop(header) == updated.crop(header), "second focus left stale row")
+    print("PASS focus refreshed the visible shortcut without a click", flush=True)
+
+    # Replace the hidden row while another app's details have focus. Back
+    # restores the previous list, so both click guards still see stale data.
+    page("other-before-open", (715, 210))
     replace("original")
-    stale = page("before-open")
+    stale = page("before-open", (278, 94))
     check(stale.crop(row) == updated.crop(row), "expected stale row before Open")
     start = guest.log.stat().st_size
     refreshed = page("after-open", (552, 210))
@@ -88,8 +96,9 @@ def exercise(guest, mouse):
     print("PASS Open refreshed the stale row without launching its replacement", flush=True)
 
     page("back-again", (278, 94))
+    page("other-before-title", (715, 210))
     replace("again")
-    stale = page("before-title")
+    stale = page("before-title", (278, 94))
     check(stale.crop(row) == listing.crop(row), "expected stale row before title click")
     refreshed = page("after-title", (340, 210))
     check(refreshed.crop(header) == updated.crop(header), "title click opened stale details")
