@@ -2559,12 +2559,15 @@ int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return own_window(h) ? (ShowW
 #ifdef _M_IX86
 #include "open_file32.h"
 int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
-    (void)erase; // The background is cleared with the next paint anyway.
-    enum { PARTS = 128 }; // Below one stack page. More parts mean the whole client area.
-    int parts[PARTS][4], box[4] = {0};
-    int count = (int)wxe_call(0x16e, h, U(parts), PARTS, 0) - 1;
+    (void)erase;
+    int parts[UPDATE_PARTS][4];
+    return wxe_update_parts(h, rect, parts) > 0;
+}
+int wxe_update_parts(u32 h, int *rect, void *storage) {
+    int (*parts)[4] = storage, box[4] = {0};
+    int count = (int)wxe_call(0x16e, h, U(parts), UPDATE_PARTS, 0) - 1;
     if (count < 0) return 0;
-    if (count > PARTS) {
+    if (count > UPDATE_PARTS) {
         if (!GetClientRect(h, box)) return 0;
     } else if (count) {
         __builtin_memcpy(box, parts[0], sizeof box);
@@ -2573,7 +2576,7 @@ int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
                 if (k < 2 ? parts[i][k] < box[k] : parts[i][k] > box[k]) box[k] = parts[i][k];
     }
     if (rect) __builtin_memcpy(rect, box, sizeof box);
-    return count > 0;
+    return count;
 }
 #endif
 

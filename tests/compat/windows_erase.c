@@ -30,6 +30,7 @@ IMPORT int C DestroyWindow(H);
 IMPORT int C SaveDC(H);
 IMPORT int C RestoreDC(H, int);
 IMPORT int C FillRect(H, const int *, H);
+IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT u32 C GetPixel(H, int, int);
 IMPORT H C CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
@@ -61,6 +62,7 @@ static H C procedure(H h, u32 m, H w, H l) {
             RestoreDC(p.dc, -1);
             FillRect(p.dc, all, blue);
         }
+        if (own == 5) CHECK(45, PatBlt(p.dc, 0, 0, 100, 100, 0x550009)); // DSTINVERT
         EndPaint(h, &p);
         return 0;
     }
@@ -162,6 +164,32 @@ void mainCRTStartup(void) {
     CHECK(34, painted == 1 && !GetUpdateRect(top, bounds, 0) && !PeekMessageW(message, top, 15, 15, 1));
     CHECK(35, pixel(top, 4, 8) == 0xff0000 && pixel(top, 9, 8) == 0xff0000 &&
               pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+#ifdef _M_IX86
+    // Same rcPaint bounds, but neither erase nor paint may fill the gap.
+    static const int first[4] = {3, 5, 6, 13}, second[4] = {8, 5, 11, 13};
+    for (int erase = 0; erase <= 1; ++erase) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
+        ReleaseDC(top, dc);
+        painted = erased = 0;
+        CHECK(39, InvalidateRect(top, first, erase) && InvalidateRect(top, second, erase));
+        UpdateWindow(top);
+        CHECK(40, painted == 1 && erased == erase);
+        CHECK(41, pixel(top, 4, 8) == 0xff0000 && pixel(top, 9, 8) == 0xff0000);
+        CHECK(42 + erase, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+        CHECK(44, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+    }
+    // A non-idempotent operation must invert the overlap only once.
+    static const int a[4] = {3, 5, 9, 13}, b[4] = {5, 5, 11, 13};
+    own = 5;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
+    ReleaseDC(top, dc);
+    CHECK(46, InvalidateRect(top, a, 0) && InvalidateRect(top, b, 0));
+    UpdateWindow(top);
+    CHECK(47, pixel(top, 4, 8) == 0xff00ff && pixel(top, 7, 8) == 0xff00ff &&
+              pixel(top, 10, 8) == 0xff00ff && pixel(top, 11, 8) == 0x00ff00);
+#endif
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

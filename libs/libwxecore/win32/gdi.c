@@ -62,6 +62,7 @@ typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting, stretch, display;
+    unsigned paint_count;
     Rect paint_area; // System clip, independent of application SaveDC and SelectClipRgn.
     Point brush_origin;
     u32 palette;
@@ -80,6 +81,8 @@ typedef struct {
     SavedDC saved[32];
 } Context;
 static Context contexts[32];
+// Scratch space belongs to the DC slot. Resetting the context clears its count.
+static Rect paint_parts[32][UPDATE_PARTS];
 static u32 dc_serial, dc_lock;
 // Only the thread that called GetDC releases the DC. Lock the shared slots
 // during lookup and updates, never across a host request or a flush.
@@ -1009,7 +1012,6 @@ typedef struct {
 } Paint;
 _Static_assert(sizeof(Paint) == 64, "PE32 PAINTSTRUCT");
 #include "erase32.h"
-int __stdcall GetUpdateRect(u32, void *, int);
 int __stdcall ValidateRect(u32, const int *);
 u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
     if (!window || !ps) {
@@ -1021,9 +1023,23 @@ u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
         return 0;
     Rect client = {p.rect[0], p.rect[1], p.rect[2], p.rect[3]}, pending;
     // Older kernels cleared the region on delivery. Keep full-client drawing there.
-    Rect area = GetUpdateRect(window, &pending, 0) ? overlap(client, pending) : client;
-    ValidateRect(window, NULL);
     Context *d = context(p.dc);
+    Rect *parts = paint_parts[d - contexts];
+    int count = wxe_update_parts(window, (int *)&pending, parts);
+    Rect area = count ? overlap(client, pending) : client;
+    // Keep the bounding clip when either list exceeds the slot or allocation fails.
+    if (count > 1 && count <= UPDATE_PARTS) {
+        // Apply each pixel only once, including for non-idempotent PatBlt.
+        const Rect *inputs[2] = {parts, NULL};
+        unsigned sizes[2] = {(unsigned)count, 0}, n = 0;
+        Rect *bands = combine_bands(inputs, sizes, 2, &n); // RGN_OR
+        if (bands && n > 1 && n <= UPDATE_PARTS) {
+            __builtin_memcpy(parts, bands, n * sizeof(Rect));
+            d->paint_count = n;
+        }
+        if (bands) band_free(bands);
+    }
+    ValidateRect(window, NULL);
     d->paint_area = area;
     d->painting = 1;
     __builtin_memcpy(p.rect, &area, sizeof area);
@@ -1213,8 +1229,13 @@ static int paint_part(Context *d, Rect area, u32 handle, u32 op) {
     if (!pixels) return draws_nothing(d);
     Image im = {pixels, w, h, 0};
     area = overlap(area, dc_bounds(d, w, h));
-    if (!brush_rect(d, &im, area, handle, op)) return 0;
-    collect_rect(d, area);
+    unsigned n = d->paint_count;
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+        Rect part = n ? overlap(area, paint_parts[d - contexts][i]) : area;
+        if (n && is_empty(part)) continue;
+        if (!brush_rect(d, &im, part, handle, op)) return 0;
+        collect_rect(d, part);
+    }
     wxe_dc_dirty(d->handle);
     return 1;
 }

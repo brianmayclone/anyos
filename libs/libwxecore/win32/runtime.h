@@ -56,6 +56,8 @@ void wxe_release_dialog_font(u32 font);
 void wxe_bind_font(u32 hwnd, u32 font);
 u32 wxe_font_message(u32 hwnd, u32 msg, u32 font);
 void wxe_release_window_dc(u32 hwnd);
+enum { UPDATE_PARTS = 128 }; // Keep the PE32 snapshot below one stack page.
+int wxe_update_parts(u32 hwnd, int *bounds, void *parts);
 void wxe_owe_erase(u32 window, const int *rect); // see erase32.h
 void wxe_window_drawn(u32 window);
 int wxe_default_erase(u32 window, u32 dc);
