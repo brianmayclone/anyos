@@ -32,7 +32,7 @@ class MediaTek(Card):
     def reset(self):
         super().reset()
         self.started, self.loaded, self.waiting, self.commands, self.raised = False, 0, [], [], False
-        self.search, self.later, self.air = None, [], air.AccessPoint(self.log)
+        self.search, self.later, self.air, self.beat = None, [], air.AccessPoint(self.log), None
         self.put(0x40200, self.chip)  # 0x70010200 through the window for other addresses
         self.put(VERSION, VERSIONS[self.chip])  # the maker's drivers wait for it after waking the radio part
         self.put(OWNER, 4)
@@ -104,6 +104,7 @@ class MediaTek(Card):
             return
         body = bytes(128) if legacy else bytes((number,)) + bytes(127)
         scan = False
+        report = self.REPORTS.get(number, 1) if legacy else 1
         if legacy and number == 2:
             self.started = True
             self.put(STATE, self.reg(STATE) | 3)
@@ -111,7 +112,12 @@ class MediaTek(Card):
             body = self.abilities()
         elif legacy and number == 3 and self.started:
             scan = True
-        self.event(self.REPORTS.get(number, 1) if legacy else 1, sequence, 36, body, p[41])
+        elif legacy and number == 7 and self.started:  # a key is in place: for which network and which station
+            body = p[74:75] + bytes(1) + p[68:74] + bytes(120)
+            report = 0x24
+        elif legacy and number == 0x13 and self.chip == 0x7922:  # the newer driver has a report for stations too
+            report = 0x0c
+        self.event(report, sequence, 36, body, p[41])
         if scan:
             # Takes its time: a driver notes only after the command that it searches.
             self.search = [time.monotonic() + .1, 2, p[64:65]]
@@ -134,15 +140,28 @@ class MediaTek(Card):
         if words[5] & 0xff:
             self.answer(EVENTS, struct.pack("<8I8x", 40, 0, 1 << 6 | 11, 0, peer << 16, words[5] << 24 & 0xff << 24, 0, 0))
         for number in (n & 0x7fff for n in numbers if n & 0x8000):
-            self.answer(EVENTS, struct.pack("<4I", 6 << 27 | 1 << 16 | 16, 0, 1 << 31 | peer << 14, number << 16 | 1))
+            self.answer(EVENTS, struct.pack("<4I", 6 << 27 | 1 << 16 | 16, 3 << 16, 1 << 31 | peer << 14, number << 16 | 1))
         for i, reply in enumerate(self.air.hear(frame, form == 0) if len(frame) > 23 else []):
             self.later.append((time.monotonic() + .02 * (i + 1), reply, peer))
+        if form == 2 and frame[0] in (0x00, 0x20):
+            self.beat = [time.monotonic() + .1, 0, frame[10:16], peer]
+        elif form == 2 and frame[0] in (0xa0, 0xc0):
+            self.beat = None
 
     def step(self):
         status = 0
         while self.later and time.monotonic() > self.later[0][0]:
             _, frame, peer = self.later.pop(0)
             self.hear(frame, peer=peer)
+        if self.beat and time.monotonic() > self.beat[0]:
+            # The network goes on announcing itself and repeats an unanswered first message.
+            _, count, station, peer = self.beat
+            self.hear(air.beacon(len(self.commands) + count))
+            if count % 10 == 9 and count < 40 and self.air.keys is None:
+                self.air.counter += 1
+                self.log("AIR message 1 of the login once more")
+                self.hear(self.air.packet(station, self.air.message(0x008a)), peer=peer)
+            self.beat = [time.monotonic() + .1, count + 1, station, peer] if count < 300 else None
         if self.search and time.monotonic() > self.search[0]:
             _, beacons, number = self.search
             if beacons:
