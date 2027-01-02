@@ -27,7 +27,17 @@ impl House {
     }
     fn size(&self, floor: i32) -> [i32; 2] {
         if floor >= self.step[0] {
-            self.half.map(|n| n - self.step[1])
+            let mut size = self.half.map(|n| n - self.step[1]);
+            // Narrow the upper penthouses on the longer axis, keeping
+            // the stair and lift core and its approach clear.
+            if self.storeys > 16 && floor >= self.storeys - 3 && self.bay == 4 {
+                let axis = usize::from(size[1] > size[0]);
+                // Limit the total setback to three cells per side.
+                if size[axis] >= 8 && self.step[1] == 2 {
+                    size[axis] -= 1;
+                }
+            }
+            size
         } else {
             self.half
         }
@@ -126,6 +136,15 @@ impl House {
             });
         }
         if h == 0 {
+            if self.storeys >= 4 && edge >= 2 {
+                if floor == 0 {
+                    let trim = u.abs() == 2 || v == -4 || v == 5;
+                    return Some(if trim { block::CLAY } else { block::SANDSTONE });
+                }
+                if floor == 1 {
+                    return Some(block::CONCRETE);
+                }
+            }
             return Some(self.wall);
         }
         if edge == 0 {
@@ -141,6 +160,15 @@ impl House {
                     self.glass
                 },
             );
+        }
+        if self.storeys >= 4
+            && floor == 0
+            && h == 4
+            && edge >= 2
+            && matches!(u.abs(), 2 | 5)
+            && matches!(v, -5 | 5)
+        {
+            return Some(block::LAMP_ON);
         }
         if edge == 1 && h == 4 {
             let (along, side) = if u.abs() == w - 1 { (v, u) } else { (u, v) };

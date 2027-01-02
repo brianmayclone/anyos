@@ -626,6 +626,11 @@ impl World {
             // The whole ring is one shape, also across the borders of chunks.
             self.reach(x, z, 4);
         }
+        // Canopies and stair flights straddle the centre of a city plot.
+        // Rebuild both halves after an edit, even across a chunk boundary.
+        if self.lines.cities.iter().any(|city| city.holds(x, z)) {
+            self.reach(x, z, 3);
+        }
         let tree = |id| block::is_leaves(id) || id == block::WOOD_LOG;
         if tree(id) || tree(self.get_block(x, y, z)) {
             // The boughs belong to the chunk with the trunk.

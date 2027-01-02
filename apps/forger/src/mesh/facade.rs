@@ -295,7 +295,7 @@ impl Floor {
     }
 }
 
-fn cell(id: block::Id, face: usize) -> MaskCell {
+pub(super) fn cell(id: block::Id, face: usize) -> MaskCell {
     let side = [
         Face::Top,
         Face::Bottom,

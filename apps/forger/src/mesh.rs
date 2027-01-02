@@ -12,6 +12,12 @@ use crate::{block, surface};
 
 #[path = "mesh/facade.rs"]
 mod facade;
+#[path = "mesh/shop.rs"]
+mod shop;
+#[path = "mesh/staircase.rs"]
+mod staircase;
+#[path = "mesh/streetlight.rs"]
+mod streetlight;
 #[path = "mesh/distant.rs"]
 pub mod distant;
 #[path = "mesh/crops.rs"]
@@ -252,9 +258,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
 
     let mut cells = cells::Cells::new(world, cx, cz, max_y);
     let mut fronts = Vec::new();
-    let rooms = if cells.windows {
+    let stairs = !far && staircase::build(world, cx, cz, rooms, &mut cells, &mut plants.trees);
+    let rooms = (if cells.windows {
         facade::build(&mut cells, [base_x, base_z], max_y as i32, rooms, far, &mut fronts, &mut glass)
-    } else { None };
+    } else { None }).or(stairs.then_some(rooms));
+    streetlight::build(world, &mut cells, [base_x, base_z], max_y as i32, ground, far, &mut fronts);
+    if !far {
+        shop::build(world, cx, cz, &mut plants.trees);
+    }
     let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
     slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
     let arches = viaduct::find(world, cx, cz, &mut cells);

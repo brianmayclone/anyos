@@ -26,10 +26,18 @@ fn sleepers([w, d]: [i32; 2], floors: i32) -> impl Iterator<Item = [i32; 2]> {
         .take(count)
 }
 
+fn counter_depth(d: i32) -> i32 {
+    if d >= 9 {
+        3 - d
+    } else {
+        1 - d
+    }
+}
+
 /// A customer can approach from the central lobby. Small houses keep the
 /// western half free for stairs, with room for one shop on the east.
 fn tills([_, d]: [i32; 2], floors: i32) -> impl Iterator<Item = [i32; 2]> {
-    let depth = if d >= 9 { 3 - d } else { 1 - d };
+    let depth = counter_depth(d);
     [[if floors < 4 { 2 } else { 3 }, depth], [-3, depth]]
         .into_iter()
         .take(if floors < 4 { 1 } else { 2 })
@@ -60,6 +68,72 @@ fn facing(item: Id, direction: u8, second: bool) -> Id {
     })
 }
 
+/// The two sides of the entrance have different coloured transoms. The
+/// centre of each joined tabletop is the address used by the shopkeeper.
+/// Leave a full aisle from the doorway to the customer side of the desk.
+fn shop([u, h, v]: [i32; 3], [w, d]: [i32; 2], tower: bool, seed: u32) -> Option<Id> {
+    let a = u.abs();
+
+    let tint = [block::AMBER_GLASS, block::GREEN_GLASS, block::RED_GLASS];
+    let colour = tint[(seed % 3 + (u > 0) as u32) as usize % 3];
+    let depth = counter_depth(d);
+    let last = if tower { 4 } else { 3 };
+    if v == depth && (2..=last).contains(&a) {
+        return match h {
+            1 => Some(block::TABLE),
+            4 => Some(if a == 2 || a == last {
+                block::WOOD_PLANKS
+            } else {
+                colour
+            }),
+            _ => None,
+        };
+    }
+    if d >= 9 && v == depth + 1 && a == last && h == 1 {
+        return Some(facing(block::CHAIR, 0, false));
+    }
+
+    // Bookcases flank low glass showcases. Keep the entrance end of each
+    // shop window clear so that the street still sees the counter.
+    if v == 1 - d && a > last {
+        if a == w - 1 {
+            return (h <= 2).then(|| facing(block::SHELF, 0, false));
+        }
+        if a > last + 1 {
+            return match h {
+                1 => Some(block::SANDSTONE),
+                2 => Some(if a % 3 == 0 { colour } else { block::GLASS }),
+                _ => None,
+            };
+        }
+    }
+    if !tower && u == w - 1 && v == -1 {
+        return (h <= 2).then(|| facing(block::SHELF, 1, false));
+    }
+    // A long reception desk facing the back hall with two seats behind
+    // it and timber bookends. Neither side reaches the lift landing.
+    if tower && d >= 9 {
+        if v == 6 && a <= 2 {
+            return match h {
+                1 => Some(if a == 2 {
+                    block::WOOD_PLANKS
+                } else {
+                    block::TABLE
+                }),
+                2 if a == 2 => Some(colour),
+                _ => None,
+            };
+        }
+        if v == 7 && a == 1 && h == 1 {
+            return Some(facing(block::CHAIR, 0, false));
+        }
+        if v == d - 1 && a == 2 && h <= 2 {
+            return Some(facing(block::SHELF, 2, false));
+        }
+    }
+    None
+}
+
 pub(super) fn room([u, up, v]: [i32; 3], [w, d]: [i32; 2], floors: i32, seed: u32) -> Option<Id> {
     let (floor, h) = (up / STOREY, up % STOREY);
     let tower = floors >= 4;
@@ -73,20 +147,25 @@ pub(super) fn room([u, up, v]: [i32; 3], [w, d]: [i32; 2], floors: i32, seed: u3
     } else if u <= 0 {
         return None;
     }
-    if floor == 0 && a <= 1 {
+    if floor == 0 && a <= 1 && v < 5 {
         return None;
     }
     let home = residence(floor, floors);
-    if h == 1 {
-        if home {
-            for [x, z] in sleepers([w, d], floors) {
-                if v == z && (u == x || u == x + x.signum()) {
-                    return Some(facing(block::BED, if x > 0 { 1 } else { 3 }, u != x));
-                }
+    if h == 1 && home {
+        for [x, z] in sleepers([w, d], floors) {
+            if v == z && (u == x || u == x + x.signum()) {
+                return Some(facing(block::BED, if x > 0 { 1 } else { 3 }, u != x));
             }
-        }
-        if floor == 0 && tills([w, d], floors).any(|p| p == [u, v]) {
-            return Some(block::TABLE);
+            if w >= 5 && v == z && u == x - x.signum() {
+                // A bedside table or bookcase, always against the wall so
+                // the row in front of the bed stays free.
+                let suite = (u > 0) as u32 + 2 * (v > 0) as u32;
+                return Some(match (seed.rotate_right(floor as u32) ^ suite) % 3 {
+                    0 => block::TABLE,
+                    1 => facing(block::SHELF, if v < 0 { 0 } else { 2 }, false),
+                    _ => block::WOOD_PLANKS,
+                });
+            }
         }
     }
     // Alternate clear and timber office screens. Leave two cells clear
@@ -116,11 +195,8 @@ pub(super) fn room([u, up, v]: [i32; 3], [w, d]: [i32; 2], floors: i32, seed: u3
     // offices. Aisles at u = ±5 and v = -4, 5 always stay clear.
     let shelves = |way| (h <= 2).then(|| facing(block::SHELF, way, false));
     if floor == 0 {
-        if v == 1 - d && a >= 2 && (a >= 4 || d >= 9) {
-            return shelves(0);
-        }
-        if !tower && u == w - 1 && v == -1 {
-            return shelves(1);
+        if let Some(id) = shop([u, h, v], [w, d], tower, seed) {
+            return Some(id);
         }
     }
     if tower && a > 5 && (-3..=4).contains(&v) {
@@ -140,12 +216,15 @@ pub(super) fn room([u, up, v]: [i32; 3], [w, d]: [i32; 2], floors: i32, seed: u3
         }
     }
     let desk = if tower { 3 } else { 2 };
-    if !home && floor > 0 && a == desk {
-        if h == 1 && v == 1 - d {
+    if !home && floor > 0 {
+        if h == 1 && v == 1 - d && (desk..=desk + 1).contains(&a) {
             return Some(block::TABLE);
         }
-        if h == 1 && v == 2 - d && (!tower || d >= 9) {
+        if h == 1 && v == 2 - d && (!tower || d >= 9) && a == desk {
             return Some(facing(block::CHAIR, 0, false));
+        }
+        if v == 1 - d && a == w - 1 && a > desk + 1 {
+            return shelves(0);
         }
     }
     if home && a == w - 1 && d >= 9 && v == 3 - d {

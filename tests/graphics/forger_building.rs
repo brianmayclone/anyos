@@ -195,6 +195,7 @@ fn from_the_street_to_every_storey_and_the_roof() {
         ([11, 9], 14, [6, 1], block::BRICK, 4),
         ([10, 11], 19, [10, 2], block::CONCRETE, 5),
         ([11, 10], 20, [12, 3], block::CONCRETE, 3),
+        ([11, 10], 26, [14, 2], block::BRICK, 4),
         ([9, 9], 30, [15, 3], block::CONCRETE, 4),
     ] {
         let house = House {
@@ -311,4 +312,139 @@ fn ride_from_a_grown_city_after_reloading_its_records() {
         }
     }
     assert_eq!(reached, h.top());
+}
+
+fn shop_with_stairs() -> (World, Cell, House) {
+    use crate::land::{
+        self,
+        city::{FIELD, SIDE},
+    };
+    let mut world = World::with_land(164, land::NEWEST);
+    world.found_cities(&Vec::new());
+    let c = std::sync::Arc::make_mut(&mut world.lines.cities[0]);
+    c.grow(9.0);
+    let (i, k, house) = (0..SIDE * SIDE)
+        .find_map(|n| {
+            let (i, k) = (n % SIDE, n / SIDE);
+            c.house(i, k)
+                .filter(|h| (4..=6).contains(&h.storeys))
+                .map(|h| (i, k, h))
+        })
+        .expect("a mid-rise shop");
+    let [a, b] = c.corner;
+    let [x, y, z] = [
+        a + i * FIELD + FIELD / 2,
+        c.lot(i, k),
+        b + k * FIELD + FIELD / 2,
+    ];
+    world.stream_around(&[(x, z, 2)], 999, |_, _| ());
+    (world, [x, y, z], house)
+}
+
+#[test]
+fn digging_out_one_tread_reverts_both_halves_of_only_that_flight() {
+    use crate::mesh::{viewed, FLOATS_PER_VERTEX};
+    let (mut world, [x, y, z], _) = shop_with_stairs();
+    let (sx, sz) = (x - 4, z - 3);
+    let flights = |world: &World, rise: f32| {
+        let mesh = viewed(world, sx >> 4, (sz + rise as i32) >> 4, true);
+        [0, 1].map(|floor| {
+            mesh.vertices.chunks_exact(FLOATS_PER_VERTEX).any(|p| {
+                p[7] > 0.99
+                    && (p[1] - (y + 5 * floor + 1) as f32 - rise).abs() < 0.01
+                    && (p[0] - (sx + 1) as f32).abs() < 1.0
+                    && (p[2] - sz as f32 - rise).abs() < 0.55
+            })
+        })
+    };
+    for rise in [1.5, 3.5] {
+        assert_eq!(flights(&world, rise), [true, true]);
+    }
+    let slab = viewed(&world, sx >> 4, sz >> 4, true);
+    for lane in sx..sx + 2 {
+        assert!(
+            slab.vertices.chunks_exact(FLOATS_PER_VERTEX * 3).any(|t| {
+                t.chunks_exact(FLOATS_PER_VERTEX).all(|p| {
+                    p[7] > 0.99
+                        && p[1] == (y + 1) as f32
+                        && (p[0] - lane as f32 - 0.5).abs() <= 0.5
+                        && (p[2] - sz as f32 - 1.5).abs() <= 0.5
+                })
+            }),
+            "missing lobby floor under tread"
+        );
+    }
+    let other = (sx >> 4, z >> 4);
+    world.chunks.get_mut(&other).unwrap().dirty = false;
+    assert_eq!(world.get_block(sx + 1, y + 1, sz + 1), block::WOOD_PLANKS);
+    world.set_block(sx + 1, y + 1, sz + 1, block::AIR);
+    assert!(world.chunks.get(&other).unwrap().dirty);
+    for rise in [1.5, 3.5] {
+        assert_eq!(flights(&world, rise), [false, true]);
+    }
+}
+
+#[test]
+fn a_player_porch_replaces_the_shop_canopy_across_the_chunk_border() {
+    use crate::mesh::{viewed, FLOATS_PER_VERTEX};
+    let (mut world, [x, y, z], house) = shop_with_stairs();
+    let front = z - house.half[1];
+    let owner = (x >> 4, front >> 4);
+    let canopy = |world: &World| {
+        let mesh = viewed(world, owner.0, owner.1, true);
+        mesh.vertices.chunks_exact(FLOATS_PER_VERTEX).any(|p| {
+            (0.96..0.995).contains(&p[7])
+                && p[8] < -0.1
+                && (p[0] - x as f32 - 0.5).abs() < 3.0
+                && (p[1] - y as f32 - 4.25).abs() < 0.5
+                && (p[2] - front as f32).abs() < 2.0
+        })
+    };
+    for u in -1..=1 {
+        assert_eq!(world.get_block(x + u, y + 4, front), house.wall);
+        for dy in 1..=3 {
+            assert_eq!(world.get_block(x + u, y + dy, front), block::AIR);
+        }
+    }
+    assert!(canopy(&world), "missing initial awning at {x},{y},{front}");
+    // A supported post reaches only the lower edge of the valance. No
+    // lighting change in the owner's chunk should be needed to redraw it.
+    for h in 1..=2 {
+        world.set_block(x - 3, y + h, front - 2, block::STONE);
+    }
+    assert!(canopy(&world));
+    world.chunks.get_mut(&owner).unwrap().dirty = false;
+    world.set_block(x - 3, y + 3, front - 2, block::STONE);
+    assert!(world.chunks.get(&owner).unwrap().dirty);
+    assert!(!canopy(&world));
+    world.set_block(x - 3, y + 3, front - 2, block::AIR);
+    assert!(canopy(&world));
+    world.set_block(x - 1, y + 4, front, block::AIR);
+    assert!(!canopy(&world));
+}
+
+#[test]
+fn the_street_light_obeys_the_clock_until_the_player_rebuilds_it() {
+    use crate::mesh::{viewed, FLOATS_PER_VERTEX};
+    let (mut world, [x, _, z], _) = shop_with_stairs();
+    let lens = |w: &World, x: i32, z: i32| {
+        let mesh = viewed(w, x >> 4, z >> 4, false);
+        mesh.vertices.chunks_exact(FLOATS_PER_VERTEX).any(|p| {
+            p[9] == -4.5 && p[5] == 2.5 && p[0].floor() as i32 == x && p[2].floor() as i32 == z
+        })
+    };
+    for (u, v) in [(-14, -6), (-6, -14), (13, 5), (5, 13)] {
+        let (x, z) = (x + u, z + v);
+        if !lens(&world, x, z) {
+            continue;
+        }
+        let y = (4..250)
+            .find(|&y| world.get_block(x, y, z) == block::LAMP_ON)
+            .unwrap();
+        world.set_block(x, y, z, block::AIR);
+        world.set_block(x, y, z, block::LAMP_ON);
+        assert!(!lens(&world, x, z));
+        return;
+    }
+    panic!("expected a street light beside a grown shop");
 }
