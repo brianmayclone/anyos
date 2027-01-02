@@ -78,21 +78,22 @@ pub fn weathered(land: &str) -> String {
             "    if (uField > 0.0) {{
         float steep = rock * clamp(2.1 - 2.6 * abs(n.y), 0.0, 1.0) * open * (1.0 - snow) * uField;
         if (steep > 0.01) {{
-            // Across the cliff, whichever way it looks. It wavers on its way down.
-            float across = dot(vWorld.xz, normalize(vec2(-n.z, n.x) + 0.0001)) + 0.5 * texture2D(uVariation, fract(vWorld.xy * 0.05 + vWorld.z * 0.03)).r;
-            float stain = texture2D(uVariation, fract(vec2(across * 0.13, vWorld.y * 0.006))).r;
-            stain = clamp((stain - 0.46) * 5.0, 0.0, 1.0) * steep;
+            // Patterns seen from above, drawn down the cliff. So they fit
+            // whichever way it looks, and waver a little on their way.
+            vec2 over = vWorld.xz + 0.5 * texture2D(uVariation, fract(vec2(vWorld.y * 0.05, (vWorld.x + vWorld.z) * 0.02))).r;
+            float stain = texture2D(uVariation, fract(over * 0.045 + vWorld.y * 0.003)).r;
+            stain = clamp((stain - 0.38) * 4.0, 0.0, 1.0) * steep;
             albedo *= 1.0 - vec3(0.42, 0.40, 0.36) * stain;
-            float thread = texture2D(uVariation, fract(vec2(across * 0.47, vWorld.y * 0.011))).r;
-            float run = texture2D(uVariation, fract(vec2(across * 0.9, vWorld.y * 0.07 + uRain.x * 0.1114085))).r;
-            float film = clamp((thread + 0.35 * stain - 0.62) * 9.0, 0.0, 1.0) * steep * wet;
+            float thread = texture2D(uVariation, fract(over * 0.19 + vWorld.y * 0.007)).r;
+            float run = texture2D(uVariation, fract(vec2((over.x + over.y) * 0.9, vWorld.y * 0.07 + uRain.x * 0.1114085))).r;
+            float film = clamp((thread + 0.25 * stain - 0.56) * 8.0, 0.0, 1.0) * steep * wet;
             albedo *= 1.0 - 0.35 * film;
             rough = mix(rough, 0.10 + 0.25 * (1.0 - run) * uRain.y, film);
             bumped = normalize(mix(bumped, n, 0.7 * film) + right * (run - 0.5) * 0.35 * film * uRain.y);
         }}
-        // Brown, not green, and nothing that has been built.
-        float earth = clamp((tex.r - tex.b) * 9.0 - 0.9, 0.0, 1.0) * (1.0 - green) * (1.0 - rock) * (1.0 - sandy) * clamp(n.y * 4.0 - 2.4, 0.0, 1.0);
-        earth *= grown ? wet * uField : 0.0;
+        // Bare soil, tile 2, as it lies there and where somebody has dug.
+        float earth = mix(abs(layers.x - 2.0) < 0.5 ? 1.0 : 0.0, abs(layers.y - 2.0) < 0.5 ? 1.0 : 0.0, share) * (1.0 - bare);
+        earth *= clamp(n.y * 4.0 - 2.4, 0.0, 1.0) * wet * uField;
         float kept = texture2D(uVariation, fract(vWorld.xz * 0.19)).r + 0.4 * texture2D(uVariation, fract(vWorld.zx * 0.83)).r;
         float slick = earth * clamp((kept - 0.52) * 4.0 + (0.5 - stuff.r) * 1.6, 0.0, 1.0);
         albedo *= 1.0 - vec3(0.24, 0.27, 0.30) * earth;

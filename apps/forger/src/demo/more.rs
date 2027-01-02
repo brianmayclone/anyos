@@ -221,6 +221,9 @@ pub(super) fn industry_and_exploration(s: &mut GameState, opts: &str) {
     if let Some(age) = value(opts, "--skyline=").and_then(|v| v.trim().parse().ok()) {
         s.demo = Some(demo::skyline::skyline(s, age));
     }
+    if has(opts, "--cliff") {
+        s.demo = Some(demo::peaks::cliff(s));
+    }
     if has(opts, "--front") {
         s.demo = Some(demo::storm::front(s));
     }

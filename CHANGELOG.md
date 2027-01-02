@@ -56,6 +56,7 @@ Focus: Stabilize.
 - With a strong card for 3D, clouds tower in the sky, bright on the side of the sun and grey below, and glow in the evening. The page "Effects" of the settings turns them off together with their shadows. (#2303)
 - Large spiders turn and go straight into a gap of one block. Before, head and abdomen stuck in the walls beside it. (#2303)
 - Drops of rain no longer stand on panes inside a house, only on those the rain can reach. (#2303)
+- With a strong card for 3D, cliffs have dark stains of water, threads run down there in the rain, and bare soil turns to slick mud. Belongs to "Deep colours". (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
 
 ### Linux programs
