@@ -748,7 +748,7 @@ int __stdcall wxe_control_a(u32 hwnd, u32 msg, u32 w, u32 l) {
     if (msg == 0xc4 && wxe_edit_line_message(hwnd, msg, w, l, 0, &result)) return (int)result;
     return wxe_control_w(hwnd, msg, w, l);
 }
-// A page shares its parent surface. Only a separate dialog owns a paint DC.
+// A hosted page may paint only on its own surface, never on its parent.
 int __stdcall FillRect(u32, const int *, u32);
 u32 __stdcall SetWindowLongW(u32, int, u32);
 static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
@@ -761,7 +761,7 @@ static int __stdcall forward(u32 hwnd, u32 message, u32 w, u32 l) {
     if (message != 0x14 && message != 0x0f) return answer;
     if (dialog_for(hwnd) != s || s->done) return 0;
     if (answer) return message == 0x14 ? (int)GetWindowLongW(hwnd, 0) : answer;
-    if (s->parent) return 0;
+    if (s->parent && wxe_call(0x118, hwnd, 0, 0, 0) != hwnd) return 0;
     if (message == 0x0f) return DefWindowProcW(hwnd, message, w, l);
     if (!w) return 0;
     u32 brush = SendMessageW(hwnd, 0x136, w, hwnd); // WM_CTLCOLORDLG

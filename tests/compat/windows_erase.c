@@ -138,6 +138,15 @@ void mainCRTStartup(void) {
     CHECK(21, previous);
     repaint(sheet, 0, 1);
     CHECK(22, pixel(sheet, 5, 5) == 0xff0000);
+    // Hosted pages use dialog parents. The page must not stain the parent DC.
+    static const u16 page[] = {0, 0x5000, 0, 0, 0, 0, 0, 30, 20, 0, 0, 0};
+    dialog_asked = 0;
+    H hosted = CreateDialogIndirectParamW(instance, page, sheet, dialog, 0);
+    CHECK(23, hosted);
+    repaint(hosted, 0, 1);
+    CHECK(24, dialog_asked);
+    CHECK(25, pixel(hosted, 5, 5) == 0x00ff00);
+    CHECK(26, pixel(sheet, 5, 5) == 0xff0000);
 #endif
     DestroyWindow(sheet);
     dialog_asked = 0;
