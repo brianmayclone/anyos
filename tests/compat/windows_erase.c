@@ -70,6 +70,8 @@ static H C procedure(H h, u32 m, H w, H l) {
         if (own == 7) CHECK(53, StretchBlt(p.dc, 0, 0, 16, 16, p.dc, 32, 32, 8, 8, copy));
         if (own == 8) CHECK(61, BitBlt(p.dc, 3, 5, 8, 8, p.dc, 0, 5, copy));
         if (own == 9) CHECK(62, StretchBlt(p.dc, 3, 5, 8, 8, p.dc, 1, 5, 4, 8, copy));
+        if (own == 10) CHECK(70, BitBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 0, copy));
+        if (own == 11) CHECK(71, StretchBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 1, 8, 4, copy));
         EndPaint(h, &p);
         return 0;
     }
@@ -231,6 +233,22 @@ void mainCRTStartup(void) {
         CHECK(64 + stretch, pixel(top, 3, 8) == 0xff0000 && pixel(top, 5, 8) == 0xff0000);
         CHECK(66 + stretch, pixel(top, 8, 8) == 0x0000ff);
         CHECK(68 + stretch, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+
+        // Moving down, row 8 needs the original row 5 (scaled: row 3).
+        // A top-to-bottom copy would already have overwritten it with blue.
+        static const int upper[4] = {5, 3, 13, 6}, lower[4] = {5, 8, 13, 11};
+        own = 10 + stretch;
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        FillRect(dc, (const int[4]){5, 0, 13, 3}, blue);
+        FillRect(dc, upper, red);
+        ReleaseDC(top, dc);
+        CHECK(72, InvalidateRect(top, upper, 0) && InvalidateRect(top, lower, 0));
+        UpdateWindow(top);
+        CHECK(73 + stretch, pixel(top, 8, 3) == 0xff0000 && pixel(top, 8, 5) == 0xff0000);
+        CHECK(75 + stretch, pixel(top, 8, 8) == 0x0000ff);
+        CHECK(77 + stretch, pixel(top, 8, 6) == 0x00ff00 && pixel(top, 8, 7) == 0x00ff00);
+        CHECK(79 + stretch, pixel(top, 8, 2) == 0xff0000 && pixel(top, 8, 11) == 0x00ff00);
     }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
