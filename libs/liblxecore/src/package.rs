@@ -105,10 +105,6 @@ fn strip_log_prefix(message: &str) -> String {
 }
 
 fn classify_log_level(action: &str) -> &'static str {
-    // A URL is transfer metadata. Its path may contain diagnostic words.
-    if action.starts_with("download: url ") {
-        return "OK";
-    }
     if contains_word(action, "panic") || contains_word(action, "corrupt") {
         return "FATAL";
     }
@@ -2444,6 +2440,13 @@ pub(crate) fn download_url(config: &LxeConfig, url: &str, dest: &str, progress: 
     download_url_with_wget(config, url, dest, progress)
 }
 
+// Addresses and local paths can contain diagnostic keywords. These two
+// lines describe an attempt, so the log level is independent of their text.
+fn log_download_attempt(tool: &str, attempt: u8, total: u8, dest: &str, url: &str) {
+    anyos_std::println!("[OK]\tdownload: {} attempt {}/{} -> {}", tool, attempt, total, dest);
+    anyos_std::println!("[OK]\tdownload: url {}", url);
+}
+
 fn download_url_with_libhttp(
     config: &LxeConfig,
     url: &str,
@@ -2460,11 +2463,7 @@ fn download_url_with_libhttp(
         let _ = fs::unlink(dest);
         reset_download_progress();
         let started = sys::uptime_ms();
-        println!(
-            "lxe download: libhttp GET attempt {}/{} -> {}",
-            attempt, config.download_attempts, dest
-        );
-        println!("lxe download: url {}", url);
+        log_download_attempt("libhttp GET", attempt, config.download_attempts, dest, url);
         let progress_ptr = progress as *mut InstallProgress as u64;
         if !libhttp_client::download_progress(url, dest, download_progress, progress_ptr) {
             let status = libhttp_client::last_status();
@@ -2525,11 +2524,7 @@ fn download_url_with_wget(
             return false;
         }
         let started = sys::uptime_ms();
-        println!(
-            "lxe download: wget attempt {}/{} -> {}",
-            attempt, config.download_attempts, dest
-        );
-        println!("lxe download: url {}", url);
+        log_download_attempt("wget", attempt, config.download_attempts, dest, url);
         let tid = process::spawn(&config.wget, &args);
         if tid == u32::MAX {
             last_error = String::from("failed to start wget");
