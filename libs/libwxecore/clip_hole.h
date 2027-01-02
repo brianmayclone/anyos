@@ -6,6 +6,14 @@
 typedef struct { Rect cut; int set; } ClipHole;
 typedef struct { Rect clip; int clipped, at; } ClipWalk;
 
+// Scaling can reuse source pixels after a write in either direction.
+// Pack just the requested 32-bit rectangle in its original row order.
+static void snapshot_dib_rect(unsigned char *dst, const unsigned char *src,
+                              int stride, int x, int y, int width, int height) {
+    for (int i = 0; i < height; ++i)
+        __builtin_memcpy(dst + i * width * 4, src + (y + i) * stride + x * 4, width * 4);
+}
+
 // A packed 32-bit DIB can supply its own source pixels. Move the far
 // span first when a rightward copy overlaps the source across the cut.
 static void copy_dib_row(const ClipHole *hole, int y, int left, int right,

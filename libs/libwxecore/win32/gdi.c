@@ -1579,6 +1579,16 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
     Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
     int direct = d->lent && size == 4 && w == sw && h == sh && !d->painting && bounds.left < bounds.right;
+    u8 *snapshot = NULL;
+    if (bits == (const u8 *)to && size == 4 && (w != sw || h != sh) &&
+        bounds.left < bounds.right && bounds.top < bounds.bottom) {
+        snapshot = malloc((size_t)sw * sh * 4);
+        if (!snapshot) { SetLastError(8); return 0; }
+        snapshot_dib_rect(snapshot, bits, stride, sx, sy, sw, sh);
+        bits = snapshot;
+        stride = sw * 4;
+        sx = sy = 0;
+    }
     // Only top-down 32-bit sections expose the drawing buffer directly.
     int reverse = direct && down && bits == (const u8 *)to && columns == dw && y > sy;
     for (int offset = 0; offset < bounds.bottom - bounds.top; ++offset) {
@@ -1600,6 +1610,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
             }
         }
     }
+    if (snapshot) free(snapshot);
     finish_blit(d);
     return sh;
 }

@@ -693,8 +693,9 @@ void mainCRTStartup(void) {
         CHECK(246, SelectObject(mem, old) && DeleteObject(bmp) && DeleteDC(mem));
     }
     // A vertical self-copy must preserve source rows across the clipped spans.
-    for (int mode = 0; mode < 4; ++mode) {
-        int up = mode & 1, bottom = mode >= 2;
+    for (int mode = 0; mode < 8; ++mode) {
+        int up = mode & 1, bottom = (mode & 2) != 0, scale = mode < 4 ? 1 : 2;
+        int sw = 16 / scale, sh = 8 / scale;
         const u32 info[10] = {40, 16, bottom ? 12u : (u32)-12, 1 | (32u << 16)};
         u32 *bits = 0;
         H mem = CreateCompatibleDC(0);
@@ -703,15 +704,21 @@ void mainCRTStartup(void) {
         H old = SelectObject(mem, bmp);
         CHECK(252, old && ExcludeClipRect(mem, 6, 4, 8, 8) == 3);
         for (int i = 0; i < 16 * 12; ++i) bits[i] = i * 0x010101u;
-        CHECK(253, StretchDIBits(mem, 0, 2, 16, 8, 0, up != bottom ? 4 : 0, 16, 8, bits, info, 0, 0xcc0020) == 8);
+        // The source touches the top or bottom, with sy measured from the first stored row.
+        int sy = up != bottom ? 12 - sh : 0;
+        CHECK(scale == 1 ? 253 : 255, StretchDIBits(mem, 0, 2, 16, 8, 0, sy, sw, sh, bits, info, 0, 0xcc0020) == sh);
         for (int y = 0; y < 12; ++y) {
             for (int x = 0; x < 16; ++x) {
                 int hole = x >= 6 && x < 8 && y >= 4 && y < 8;
-                int from = y;
-                if (!hole && y >= 2 && y < 10) from += up ? 2 : -2;
+                int from = y, col = x;
+                if (!hole && y >= 2 && y < 10) {
+                    from = (up ? 12 - sh : 0) + (y - 2) / scale;
+                    col = x / scale;
+                }
                 int row = bottom ? 11 - y : y;
                 if (bottom) from = 11 - from;
-                CHECK(247 + up + 2 * hole, (bits[row * 16 + x] & 0xffffff) == (from * 16 + x) * 0x010101u);
+                CHECK(scale == 1 ? 247 + up + 2 * hole : 255,
+                      (bits[row * 16 + x] & 0xffffff) == (from * 16 + col) * 0x010101u);
             }
         }
         CHECK(254, SelectObject(mem, old) && DeleteObject(bmp) && DeleteDC(mem));

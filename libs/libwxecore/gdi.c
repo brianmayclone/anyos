@@ -1325,11 +1325,24 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
   uint64_t coverage[MAX_EDGE / 64];
   int partial = slot && d->painting && slot->paint_count;
   int next = y0;
-  // Sample padded rows directly, without allocating a temporary DC or image.
+  // Sample padded source rows directly unless scaling into the same DIB.
   int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
   // Packed BGRA already matches the color DC. Preserve the high byte
   // and use the clipped source origin for unscaled presentation.
   int direct = !partial && n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
+  uint8_t *snapshot = NULL;
+  if (bits == target->bits && n == 4 && (dw != sw || dh != sh)) {
+    snapshot = HeapAlloc(GetProcessHeap(), 0, (size_t)sw * sh * 4);
+    if (!snapshot) {
+      if (slot) unlock_surface(slot);
+      SetLastError(8);
+      return 0;
+    }
+    snapshot_dib_rect(snapshot, bits, stride, sx, sy, sw, sh);
+    bits = snapshot;
+    stride = sw * 4;
+    sx = sy = 0;
+  }
   // For a selected DIB section, read each source row before overwriting it.
   // A bottom-up source measures sy from the bottom of the bitmap.
   int source_top = h->height < 0 ? sy : height - sy - sh;
@@ -1359,6 +1372,7 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       out[x] = sample;
     }
   }
+  if (snapshot) HeapFree(GetProcessHeap(), 0, snapshot);
   if (slot) unlock_surface(slot);
   changed(d);
   return sh;
