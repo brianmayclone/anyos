@@ -176,8 +176,9 @@ a comment. Never drop one version silently.
 The generated System32 images for `cryptbase`, `cryptnet`, `devobj`,
 `drvstore`, `msasn1` and `wldp` have independent export tables. The PE32
 runtime uses distinct, pinned handles for dynamic lookups. Only
-`cryptbase!SystemFunction036` (ordinal 9) is available in this set. It uses
-the existing system random source. A missing function fails lookup even
+`cryptbase!SystemFunction036` (ordinal 9), which uses the existing system random
+source, and `wldp!WldpGetLockdownPolicy`, which reports that no policy is set, are
+available in this set. A missing function fails lookup even
 when another module exports the same name. Loading a module establishes
 neither a driver match nor certificate, policy or driver-store support.
 

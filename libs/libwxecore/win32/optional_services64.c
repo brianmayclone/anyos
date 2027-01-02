@@ -22,6 +22,15 @@ EXPORT u32 WscRegisterForChanges(void *reserved, Handle *out, void *callback, vo
 }
 EXPORT u32 WscUnRegisterChanges(Handle registration) { return (void)registration, WRONG_ARG; }
 
+// ---- WLDP: no policy limits which scripts and programs may run ----
+// PowerShell asks at its start and ends when wldp.dll lacks the function.
+EXPORT u32 WldpGetLockdownPolicy(const void *host, u32 *state, u32 flags) {
+    (void)host, (void)flags;
+    if (!state) return WRONG_ARG;
+    *state = 0; // WLDP_LOCKDOWN_UNDEFINED
+    return 0;
+}
+
 // ---- NTDSAPI ----
 // The name of a service on a server, as Kerberos and Negotiate take it. This
 // needs no directory: it is "class/server".

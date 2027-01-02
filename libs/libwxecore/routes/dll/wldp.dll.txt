@@ -1,0 +1,1 @@
+WldpGetLockdownPolicy=forward:wxegdi.dll!WldpGetLockdownPolicy
