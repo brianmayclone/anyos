@@ -10,6 +10,7 @@
 static const Card cards[] = {{{0, 2, 0}, 0x1234, 0x1111}, {{1, 0, 0}, 0x10de, 0x2b85}, {{2, 3, 1}, 0x10de, 0x2b85}};
 static int opened, failed;
 u32 wxe_display_registry(const Card *card, void *data, u32 bytes) { return (void)card, (void)data, bytes; }
+u32 wxe_display_library(const Card *card, u32 type, void *data, u32 bytes, const void *caller) { return (void)caller, (void)card, (void)type, (void)data, bytes; }
 u32 WxeDisplayDriver(u32 call, void *data) {
     if (call == CALL_CloseAdapter) return opened--, 0;
     if (call == CALL_EnumAdapters2) {

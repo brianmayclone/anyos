@@ -15,6 +15,9 @@ static const struct { const u16 *path, *name; u32 type; const u16 *value; u32 by
     {MODEL L"\\1", L"Driver", 1, L"{4d36e968-e325-11ce-bfc1-08002be10318}\\0001", 88},
     {MODEL L"\\1", L"Service", 1, L"nvlddmkm", 18},
     {CLASS, L"VulkanDriverName", 7, L"C:\\a.json\0C:\\b.json\0", 42},
+    {CLASS, L"OpenGLDriverName", 7, L"C:\\store\\gl.dll\0", 34},
+    {CLASS, L"OpenGLFlags", 4, L"\3", 4},
+    {CLASS, L"UserModeDriverName", 7, L"C:\\9.dll\0C:\\10.dll\0", 42},
     {CLASS, L"Short", 4, L"\x1234", 4},
     {L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm", L"Start", 4, L"\3", 4},
 };
@@ -63,6 +66,29 @@ long RegQueryValueExW(Key key, const u16 *name, u32 *r, u32 *type, void *data, u
     return 2;
 }
 
+// Files with their numbers. The store is a link to the folder of the driver.
+static const struct { const u16 *path; u32 number; } files[] = {
+    {L"C:\\store\\gl.dll", 7}, {L"C:\\nt\\gl.dll", 7}, {L"C:\\program\\gl.dll", 8}};
+static const u16 *const modules[] = {L"C:\\nt\\vk.dll", L"C:\\program\\a.exe", L"C:\\other\\a.exe"};
+static u16 long_name[UNITS + 8];
+int GetModuleHandleExA(u32 flags, const char *at, uintptr_t *out) {
+    return flags == 6 && at ? *out = (uintptr_t)at, 1 : 0;
+}
+u32 GetModuleFileNameW(uintptr_t module, u16 *out, u32 units) {
+    const u16 *name = module == 9 ? long_name : modules[module - 1];
+    u32 n = length(name) < units ? length(name) : units;
+    return memcpy(out, name, 2 * n), n;
+}
+static int locked;
+uintptr_t CreateFileW(const u16 *name, u32 a, u32 b, void *c, u32 d, u32 e, uintptr_t f) {
+    if (locked) return ~(uintptr_t)0;
+    (void)a, (void)b, (void)c, (void)d, (void)e, (void)f;
+    for (u32 i = 0; i < 3; i++) if (equal(name, files[i].path)) return opened++, i;
+    return ~(uintptr_t)0;
+}
+int GetFileInformationByHandle(uintptr_t file, void *out) { return ((u32 *)out)[7] = 1, ((u32 *)out)[11] = 0, ((u32 *)out)[12] = files[file].number, 1; }
+int CloseHandle(uintptr_t file) { return (void)file, opened--, 1; }
+
 static union { Query q; uint8_t bytes[sizeof(Query) + 64]; } ask;
 static u32 run(Card card, const u16 *name, u32 kind, u32 type, u32 bytes) {
     memset(&ask, 0xaa, sizeof ask);
@@ -90,6 +116,39 @@ int main(void) {
     CHECK(wxe_display_registry(&card, &ask, sizeof ask) == INVALID);
     memset(&ask, 0xaa, sizeof ask), ask.q.query = 1, ask.q.card = 0;
     CHECK(wxe_display_registry(&card, &ask, sizeof ask) == INVALID);
+    const void *caller = NULL;
+    struct { u16 name[260]; u32 version, flags; } gl;
+    struct { u32 version; u16 name[260]; } direct = {.version = 1};
+    CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\store\\gl.dll"));
+    CHECK(gl.version == 1 && gl.flags == 3 && !gl.name[259]);
+    CHECK(wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl - 4, caller) == INVALID);
+    CHECK(wxe_display_library(&other, LIBRARY_OPENGL, &gl, sizeof gl, caller) == NOT_FOUND);
+    CHECK(!wxe_display_library(&card, LIBRARY_DIRECT3D, &direct, sizeof direct, caller) && equal(direct.name, L"C:\\10.dll"));
+    direct.version = 0;
+    CHECK(!wxe_display_library(&card, LIBRARY_DIRECT3D, &direct, sizeof direct, caller) && equal(direct.name, L"C:\\9.dll"));
+    direct.version = 2;
+    CHECK(wxe_display_library(&card, LIBRARY_DIRECT3D, &direct, sizeof direct, caller) == NOT_FOUND);
+    direct.version = ~0u;
+    CHECK(wxe_display_library(&card, LIBRARY_DIRECT3D, &direct, sizeof direct, caller) == NOT_FOUND);
+    // Who runs from the folder behind the link is told that one, everybody else the store.
+    caller = (void *)1;
+    locked = 1; // No file may be opened, and nobody has compared them yet.
+    CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\store\\gl.dll"));
+    locked = 0;
+    CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\nt\\gl.dll") && !gl.name[259]);
+    locked = 1; // Afterwards the answer stays.
+    CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\nt\\gl.dll") && !gl.name[259]);
+    u16 below[UNITS] = L"C:\\store\\sub\\gl.dll"; // Another folder was never compared.
+    beside(caller, below);
+    CHECK(equal(below, L"C:\\store\\sub\\gl.dll"));
+    locked = 0;
+    for (uintptr_t other_one = 2; other_one <= 3; other_one++) {
+        caller = (void *)other_one;
+        CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\store\\gl.dll"));
+    }
+    for (u32 i = 0; i < UNITS + 7; i++) long_name[i] = i % 9 ? 'a' : '\\';
+    caller = (void *)9;
+    CHECK(!wxe_display_library(&card, LIBRARY_OPENGL, &gl, sizeof gl, caller) && equal(gl.name, L"C:\\store\\gl.dll"));
     CHECK(!opened);
     puts("registry query of the Vulkan loader: ok");
 }

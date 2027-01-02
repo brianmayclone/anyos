@@ -14,6 +14,11 @@ long API RegOpenKeyExW(Key, const u16 *, u32, u32, Key *);
 long API RegEnumKeyExW(Key, u32, u16 *, u32 *, u32 *, u16 *, u32 *, u32 *);
 long API RegQueryValueExW(Key, const u16 *, u32 *, u32 *, void *, u32 *);
 long API RegCloseKey(Key);
+DISPATCH_IMPORT int API GetModuleHandleExA(u32, const char *, uintptr_t *);
+DISPATCH_IMPORT u32 API GetModuleFileNameW(uintptr_t, u16 *, u32);
+DISPATCH_IMPORT uintptr_t API CreateFileW(const u16 *, u32, u32, void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int API GetFileInformationByHandle(uintptr_t, void *);
+DISPATCH_IMPORT int API CloseHandle(uintptr_t);
 
 enum { MACHINE = 0x80000002u, READ = 0x20019, TEXT = 1, MORE = 234, UNITS = 260, HEAD = 544, MOST = 1 << 20 };
 enum { SERVICE_KEY = 0, ADAPTER_KEY = 1 };         // D3DDDI_QUERYREGISTRY_TYPE
@@ -112,4 +117,104 @@ u32 wxe_display_registry(const Card *card, void *data, u32 bytes) {
     }
     RegCloseKey(key);
     return result;
+}
+
+// KMTQAITYPE_UMDRIVERNAME and KMTQAITYPE_UMOPENGLINFO: the same names from the same key.
+// Microsoft does not say whether the names may have a folder. The registry has whole paths.
+enum { LIST = 7, NUMBER = 4, PATHS = 4 * UNITS };
+enum { DIRECT3D_BYTES = 4 + 2 * UNITS, OPENGL_BYTES = 2 * UNITS + 8 };
+#ifdef _M_IX86
+#define THIS_WIDTH(name) name L"Wow"
+#else
+#define THIS_WIDTH(name) name
+#endif
+typedef union { Query query; uint8_t bytes[HEAD + 2 * PATHS]; } Answer;
+static int value_of(const Card *card, const u16 *name, u32 type, Answer *out) {
+    Text key = {{0}, 0};
+    add(&key, name);
+    *out = (Answer){{.query = ADAPTER_KEY, .type = type}};
+    for (u32 i = 0; i < key.units; ++i) out->query.name[i] = key.text[i];
+    return !wxe_display_registry(card, out, sizeof *out) && out->query.status == FOUND;
+}
+// The text with this position in a list, without what does not fit
+static int entry(const Answer *list, u32 index, u16 *out) {
+    const u16 *at = (const u16 *)(list->bytes + HEAD), *end = at + list->query.bytes / 2;
+    for (; index && at < end; index--) {
+        while (at < end && *at) at++;
+        at++;
+    }
+    u32 n = 0;
+    while (at + n < end && at[n] && n < UNITS) n++;
+    if (!n || n == UNITS) return 0;
+    for (u32 i = 0; i < UNITS; ++i) out[i] = i < n ? at[i] : 0;
+    return 1;
+}
+// Which file this is: its volume and its number there
+static int which(const u16 *path, u32 *volume, u32 *high, u32 *low) {
+    u32 info[13]; // BY_HANDLE_FILE_INFORMATION
+    uintptr_t file = CreateFileW(path, 0, 7, NULL, 3, 0, 0); // shared with all, must exist
+    if (file == ~(uintptr_t)0) return 0;
+    int good = GetFileInformationByHandle(file, info);
+    CloseHandle(file);
+    *volume = info[7], *high = info[11], *low = info[12];
+    return good;
+}
+// A driver compares the folder in the answer with the one it runs from, and gives up
+// if they differ. The registry has the one in the driver store, which is a link, and
+// the graphics service loads from the folder behind it. So whoever is in that folder
+// gets the name there. It has to be the same file. A process that draws for a program
+// may not open files any more, so the two folders are kept once they were compared.
+static struct { Text store, own; } kept;
+static int keeping; // 1 while they are written, 2 afterwards
+static int same_folders(const u16 *store, u32 length, const u16 *own) {
+    return __atomic_load_n(&keeping, __ATOMIC_ACQUIRE) == 2 && length == kept.store.units && begins(store, kept.store.text) && begins(own, kept.own.text)
+        && begins(kept.own.text, own);
+}
+static void beside(const void *caller, u16 *name) {
+    uintptr_t module;
+    Text path = {{0}, 0};
+    u32 a[3], b[3], file = 0;
+    if (!GetModuleHandleExA(4 | 2, caller, &module)) return; // by address, not counted
+    path.units = GetModuleFileNameW(module, path.text, UNITS);
+    if (!path.units || path.units >= UNITS) return;
+    while (path.units && path.text[path.units - 1] != '\\') path.units--;
+    for (u32 i = 0; name[i]; i++) if (name[i] == '\\') file = i + 1;
+    u32 length = 0;
+    while (name[file + length]) length++;
+    if (!path.units || !file || path.units + length >= UNITS) return;
+    path.text[path.units] = 0;
+    if (!same_folders(name, file, path.text)) {
+        Text own = path;
+        int expected = 0;
+        add(&path, name + file);
+        if (!which(name, a, a + 1, a + 2) || !which(path.text, b, b + 1, b + 2) || a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) return;
+        if (__atomic_compare_exchange_n(&keeping, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+            for (u32 i = 0; i < file; i++) kept.store.text[i] = name[i];
+            kept.store.units = file;
+            kept.own = own;
+            __atomic_store_n(&keeping, 2, __ATOMIC_RELEASE);
+        }
+    } else {
+        add(&path, name + file);
+    }
+    for (u32 i = 0; i < UNITS; i++) name[i] = i < path.units ? path.text[i] : 0;
+}
+u32 wxe_display_library(const Card *card, u32 type, void *data, u32 bytes, const void *caller) {
+    Answer answer;
+    if (!data) return INVALID;
+    if (type == LIBRARY_DIRECT3D) {
+        struct { u32 version; u16 name[UNITS]; } *out = data; // D3DKMT_UMDFILENAMEINFO
+        if (bytes != DIRECT3D_BYTES) return INVALID;
+        if (!value_of(card, THIS_WIDTH(L"UserModeDriverName"), LIST, &answer) || !entry(&answer, out->version, out->name)) return NOT_FOUND;
+        beside(caller, out->name);
+        return 0;
+    }
+    struct { u16 name[UNITS]; u32 version, flags; } *out = data; // D3DKMT_OPENGLINFO
+    if (bytes != OPENGL_BYTES) return INVALID;
+    if (!value_of(card, THIS_WIDTH(L"OpenGLDriverName"), LIST, &answer) || !entry(&answer, 0, out->name)) return NOT_FOUND;
+    beside(caller, out->name);
+    // Makers write 1. Bit 0 of the flags is always set.
+    out->version = value_of(card, THIS_WIDTH(L"OpenGLVersion"), NUMBER, &answer) ? *(u32 *)answer.query.value : 1;
+    out->flags = value_of(card, THIS_WIDTH(L"OpenGLFlags"), NUMBER, &answer) ? *(u32 *)answer.query.value : 1;
+    return 0;
 }
