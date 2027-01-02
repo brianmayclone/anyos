@@ -32,6 +32,9 @@ pub const NAMES: [&str; 24] = [
 /// Houses players have built count from here.
 const NEW: u8 = 100;
 
+/// The second one of a family in the town at the ford counts from here.
+const FAMILY: u8 = 50;
+
 /// The village and the number of the house in it.
 pub type Address = (Cell, u8);
 
@@ -204,7 +207,27 @@ impl Life {
         let Some(town) = world.lines.ford.as_ref().filter(|t| t.lives(floor(p.pos[0]), floor(p.pos[2]))) else { return };
         let site = town.well();
         let homes: Vec<Home> = (0..land::ford::PLOTS.len()).filter_map(|n| town.doorway(n).map(|[step, bed]| Home { address: (site, n as u8), step, bed })).collect();
-        self.move_in(world, site, &homes, p, |_, home| name(home.address));
+        // Most houses have room for two.
+        let second = homes.iter().filter(|h| h.address.1 % 3 != 0).map(|h| {
+            let beside = [1, -1].map(|d| [h.bed[0] + d, h.bed[1], h.bed[2]]).into_iter().find(|c| super::path::stands(world, *c, 2)).unwrap_or(h.bed);
+            Home { address: (site, h.address.1 + FAMILY), step: h.step, bed: beside }
+        });
+        let all: Vec<Home> = homes.iter().copied().chain(second).collect();
+        self.move_in(world, site, &all, p, |_, home| name(home.address));
+        // Hens run about between the wagons, and deer graze where nothing
+        // rolls any more.
+        let (species, most) = match town.era() {
+            1 | 2 => (Species::Hen, 7),
+            land::ford::LAST => (Species::Deer, 4),
+            _ => return,
+        };
+        let close = |at: V3| length(sub(at, p.pos)) < AWAKE;
+        let here = self.creatures.iter().filter(|c| c.species == species && close(c.pos)).count();
+        let door = homes.iter().filter(|h| h.address.1 % 4 == 1).map(|h| h.step).filter(|c| super::path::stands(world, *c, 2)).map(crate::physics::centre);
+        let door = door.filter(|at| close(*at) && length(sub(*at, p.pos)) > 14.0).nth(here);
+        if let (true, Some(at)) = (here < most, door) {
+            self.add(species, at);
+        }
     }
 
     pub(super) fn mourn(&mut self, c: &Creature) {
