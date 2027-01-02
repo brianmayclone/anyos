@@ -25,9 +25,7 @@ _Static_assert(sizeof(WinMessage) == (sizeof(uintptr_t) == 8 ? 48 : 28), "MSG AB
 typedef struct {
     u32 tid, category, seen, hook, sender;
     u32 internal_paint;
-#ifdef _M_X64
     u32 released; // see released_modifiers
-#endif
     WinMessage data;
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
@@ -46,10 +44,8 @@ enum { BUTTONS_KNOWN = 0x10000 };
 static u32 queue_buttons[THREADS], menu_key[THREADS];
 static uintptr_t menu_target[THREADS];
 static int queue_button(int vk);
-#ifdef _M_X64
 static unsigned char queue_keys[THREADS][256];
 static unsigned char queue_flips[THREADS][3]; // Caps, Num and Scroll Lock, see SetKeyboardState
-#endif
 // The input association is symmetric. Keep the edges, not just the
 // current groups, so detaching a link can split a group again.
 static unsigned char attached[THREADS][THREADS];
@@ -181,10 +177,8 @@ static int ensure_queue(void) {
         last_message_time[free_slot] = last_device[free_slot] = 0;
         last_position[free_slot] = native_position[free_slot] = 0;
         queue_buttons[free_slot] = menu_key[free_slot] = 0;
-#ifdef _M_X64
         __builtin_memset(queue_keys[free_slot], 0, 256);
         __builtin_memset(queue_flips[free_slot], 0, sizeof queue_flips[free_slot]);
-#endif
     }
     leave();
     return free_slot >= 0 ? 1 : fail(8);
@@ -946,15 +940,12 @@ int WIN(EnumWindows, 8) EnumWindows(EnumChildProc callback, intptr_t data) {
 int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback, intptr_t data) {
     return enumerate_windows(0, tid ? tid : me(), callback, data);
 }
-// Keys follow the native keyboard, not each queued message. Mouse buttons do.
 short __stdcall GetAsyncKeyState(int);
-short WIN(GetKeyState, 4) GetKeyState(int vk) {
-    int down = vk > 0 && vk != 3 && vk < 7 ? queue_button(vk) : -1;
-    if (down < 0) down = GetAsyncKeyState(vk) < 0;
-    // The async low bit records a recent press, not the native lock state.
-    int toggle = vk == 0x14 || vk == 0x90 || vk == 0x91 ? wxe_call(0x13b, vk, 0, 0, 0) & 1 : 0;
-    return (short)((down ? -128 : 0) | toggle); // Qt also reads bit 7.
+static short WxeGetKeyState(int vk) {
+    if (vk > 0 && vk != 3 && vk < 7) return GetAsyncKeyState(vk);
+    return (short)wxe_call(0x13b, vk, 0, 0, 0);
 }
+#include "queue_keyboard.h"
 #include "window_state32.h"
 #include "window_enable32.h"
 int __stdcall GetClientRect(u32, void *);
@@ -1155,8 +1146,6 @@ static unsigned queue_slot(u32 tid) {
 }
 
 static int shared_input(u32 a, u32 b);
-#ifdef _M_X64
-DISPATCH_IMPORT short WxeGetKeyState(int);
 // Another window, as a file dialog, may have seen the end of a key. Modifiers
 // that neither the event nor the keyboard still names, as bits of 0x10 + n.
 static u32 released_modifiers(void) {
@@ -1175,7 +1164,6 @@ static void release_keys(u32 tid, u32 up, int others) {
         }
     }
 }
-#endif
 int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
     if (!a || !b || a == b) return fail(87);
     enter();
@@ -1184,12 +1172,10 @@ int WIN(AttachThreadInput, 12) AttachThreadInput(u32 a, u32 b, int attach) {
         leave();
         return fail(87);
     }
-#ifdef _M_X64
     // Reset both input groups before the link is changed.
     for (unsigned i = 0; i < THREADS; ++i)
         if (threads[i] && (shared_input(a, threads[i]) || shared_input(b, threads[i])))
             __builtin_memset(queue_keys[i], 0, 256), __builtin_memset(queue_flips[i], 0, sizeof queue_flips[i]);
-#endif
     attached[x][y] = attached[y][x] = !!attach;
     leave();
     return 1;
@@ -1752,12 +1738,10 @@ static int poll_native(uintptr_t painting, int mail) {
             point[1] = (int16_t)(native_position[slot] >> 16);
         }
     }
-#ifdef _M_X64
     // SendInput and posted keys do not come this way.
     const int pressed = msg == 0x100 || msg == 0x104, active = msg == 6 && (u16)event[2];
     const u32 up = pressed || active ? released_modifiers() : 0;
     if (active) release_keys(me(), up, 1);
-#endif
     u32 start = count;
     if (msg == 6 && !(u16)event[2]) app_left(slot, me(), GetTickCount());
     else if (msg == 6 && app_entered(slot, me())) tell_activation(1, 0); // the thread before is not known
@@ -1777,9 +1761,7 @@ static int poll_native(uintptr_t painting, int mail) {
     const u32 ticks = GetTickCount();
     if (!raw_only(msg))
         queue[count++] = (Message){.tid = me(), .category = category,
-#ifdef _M_X64
                                    .released = pressed ? up : 0,
-#endif
                                    .data = {.h = event[0], .msg = msg + 2 * twice, .w = event[2], .l = event[3], .ticks = ticks}};
 #ifdef _M_X64
     if (category < 8) last_input_ticks = ticks;
@@ -2260,7 +2242,6 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
             menu_key_removed(tid, out->msg);
-#ifdef _M_X64
             // Only native input changes the synchronous keyboard state.
             // Posted WM_KEYDOWN and non-removing peeks leave it unchanged.
             if (m->category == 1 && out->w < 256 &&
@@ -2278,7 +2259,6 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                         }
                     }
             }
-#endif
             if (m->category == 2 || m->category == 4) {
                 for (unsigned j = 0; j < THREADS; ++j)
                     if (threads[j] && shared_input(tid, threads[j]))

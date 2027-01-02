@@ -3,7 +3,48 @@
 #include <windows.h>
 #define CHECK(x) do { if (!(x)) ExitProcess(256 + __LINE__); } while (0)
 
-#ifdef TEST_HELD
+#ifdef TEST_CTRL
+static unsigned state(void) {
+    BYTE keys[256];
+    CHECK(GetKeyboardState(keys));
+    return (GetKeyState(VK_CONTROL) < 0) | ((GetKeyState('O') < 0) << 1) |
+           ((keys[VK_CONTROL] >> 7) << 2) | ((keys['O'] >> 7) << 3);
+}
+
+// Send Ctrl down, O down, O up, Ctrl up together after CTRL_READY.
+// The synchronous state should follow removal, even with releases queued.
+static unsigned chord(HWND h) {
+    static const UINT vk[] = {VK_CONTROL, 'O', 'O', VK_CONTROL};
+    static const unsigned expected[] = {0, 5, 15, 5, 0};
+    OutputDebugStringA("CTRL_READY\n");
+    Sleep(250);
+    DWORD start = GetTickCount();
+    unsigned errors = 0;
+    for (unsigned edge = 0; edge < 4;) {
+        MSG peek, m;
+        if (GetTickCount() - start >= 12000) ExitProcess(513 + edge);
+        if (!PeekMessageW(&peek, NULL, 0, 0, PM_NOREMOVE)) {
+            Sleep(5);
+            continue;
+        }
+        int watched = (peek.message == WM_KEYDOWN || peek.message == WM_KEYUP) &&
+                      (peek.wParam == VK_CONTROL || peek.wParam == 'O');
+        if (watched && state() != expected[edge]) errors |= 1u << (2 * edge);
+        if (!PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            CHECK(!watched);
+            continue;
+        }
+        if (watched) {
+            CHECK(m.hwnd == h && peek.hwnd == h && m.wParam == vk[edge] && m.wParam == peek.wParam);
+            CHECK(m.message == peek.message && m.message == (edge < 2 ? WM_KEYDOWN : WM_KEYUP));
+            if (state() != expected[edge + 1]) errors |= 2u << (2 * edge);
+            ++edge;
+        }
+        DispatchMessageW(&m);
+    }
+    return errors;
+}
+#elif defined(TEST_HELD)
 // Send one edge per marker. The sender waits for LOCK_RELEASE before
 // releasing the key, even if the guest takes a long time to dispatch it.
 static unsigned held(HWND h, const char *marker, UINT vk, unsigned toggle) {
@@ -103,7 +144,9 @@ void start(void) {
                              80, 96, 240, 160, NULL, NULL, cls.hInstance, NULL);
     CHECK(h);
     ShowWindow(h, SW_SHOW);
-#ifdef TEST_HELD
+#ifdef TEST_CTRL
+    unsigned mask = chord(h);
+#elif defined(TEST_HELD)
     unsigned mask = held(h, "LOCK_CAPS_ON\n", VK_CAPITAL, 1);
     mask |= held(h, "LOCK_CAPS_OFF\n", VK_CAPITAL, 0);
     mask |= held(h, "LOCK_NUM_OFF\n", VK_NUMLOCK, 0) << 4;
