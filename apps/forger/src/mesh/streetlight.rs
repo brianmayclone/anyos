@@ -14,7 +14,8 @@ pub(super) fn build(
     far: bool,
     out: &mut Vec<f32>,
 ) {
-    let mut visit = |[x, z]: [i32; 2], ford: bool| {
+    let mut visit = |[x, z]: [i32; 2], era: u8| {
+        let ford = era >= 2;
         if !(x0..x0 + 16).contains(&x) || !(z0..z0 + 16).contains(&z) {
             return;
         }
@@ -31,10 +32,11 @@ pub(super) fn build(
             }
             let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
             let base = ground.height(x, y, z);
+            let rings = profile(era, far);
             if far {
-                column::<4>(out, x, base, z, &FAR);
+                column::<4>(out, x, base, z, rings);
             } else {
-                column::<6>(out, x, base, z, &NEAR);
+                column::<6>(out, x, base, z, rings);
             }
             break;
         }
@@ -54,7 +56,7 @@ pub(super) fn build(
             }
         };
         for (u, v) in [(2, 10), (10, 2)] {
-            visit([x0 + step(a, u), z0 + step(b, v)], false);
+            visit([x0 + step(a, u), z0 + step(b, v)], 0);
         }
     }
     // Identify posts by their actual blocks, even when the square changes
@@ -67,7 +69,7 @@ pub(super) fn build(
                         world.get_block(x, town.pos[1] + 4, z),
                         block::LANTERN | block::LAMP_ON
                     ) {
-                        visit([x, z], true);
+                        visit([x, z], town.era());
                     }
                 }
             }
@@ -124,6 +126,52 @@ const FAR: [Ring; 4] = [
     (3.73, 0.32, textures::LAMP_LIT),
     (3.96, 0.0, IRON),
 ];
+
+// The city and gaslit ford keep the cast lantern. Later the market gets
+// a milk-glass globe, a flat reflector, then a pair of tall luminous bands.
+// The distant outlines keep the same light span with just three segments.
+fn profile(era: u8, far: bool) -> &'static [Ring] {
+    const GLOBE: [Ring; 7] = [
+        NEAR[0],
+        NEAR[2],
+        (3.09, 0.06, IRON),
+        (3.19, 0.24, textures::LAMP_LIT),
+        (3.43, 0.36, textures::LAMP_LIT),
+        (3.67, 0.24, textures::LAMP_LIT),
+        (3.77, 0.0, textures::LAMP_LIT),
+    ];
+    const DISC: [Ring; 6] = [
+        NEAR[0],
+        NEAR[2],
+        (3.48, 0.055, IRON),
+        (3.65, 0.46, textures::LAMP_LIT),
+        (3.73, 0.46, IRON),
+        (3.82, 0.0, IRON),
+    ];
+    const BEACON: [Ring; 8] = [
+        NEAR[0],
+        NEAR[2],
+        (2.76, 0.1, IRON),
+        (3.18, 0.17, textures::LAMP_LIT),
+        (3.33, 0.17, IRON),
+        (3.84, 0.17, textures::LAMP_LIT),
+        (3.89, 0.18, IRON),
+        (3.97, 0.0, IRON),
+    ];
+    const ROUND: [Ring; 4] = [FAR[0], GLOBE[2], GLOBE[4], GLOBE[6]];
+    const FLAT: [Ring; 4] = [FAR[0], DISC[2], DISC[3], DISC[5]];
+    const TALL: [Ring; 4] = [FAR[0], BEACON[2], BEACON[5], BEACON[7]];
+    match (era, far) {
+        (3, false) => &GLOBE,
+        (3, true) => &ROUND,
+        (4, false) => &DISC,
+        (4, true) => &FLAT,
+        (5, false) => &BEACON,
+        (5, true) => &TALL,
+        (_, false) => &NEAR,
+        (_, true) => &FAR,
+    }
+}
 
 fn column<const N: usize>(out: &mut Vec<f32>, x: f32, y: f32, z: f32, rings: &[Ring]) {
     let rim: [_; N] = core::array::from_fn(|i| sin_cos((i as f32 + 0.5) * TAU / N as f32));
@@ -211,5 +259,30 @@ fn ford_posts_follow_the_street_and_square_but_leave_edits_alone() {
                 assert_eq!(lit, !edited);
             }
         }
+    }
+}
+
+#[test]
+fn ford_lamp_silhouettes_change_without_adding_triangles() {
+    for far in [false, true] {
+        let span = |era| {
+            let rings = profile(era, far);
+            let mut out = Vec::new();
+            if far {
+                column::<4>(&mut out, 0., 0., 0., rings);
+            } else {
+                column::<6>(&mut out, 0., 0., 0., rings);
+            }
+            assert!(out.len() <= (if far { 20 } else { 102 }) * 3 * super::FLOATS_PER_VERTEX);
+            out.chunks_exact(super::FLOATS_PER_VERTEX)
+                .filter(|v| v[9] == -4.5 && v[5] == 2.5)
+                .fold((4.0_f32, 0.0_f32), |(lo, hi), v| {
+                    (lo.min(v[1]), hi.max(v[1]))
+                })
+        };
+        let [gas, globe, disc, beacon] = [2, 3, 4, 5].map(span);
+        assert_eq!(gas, span(0));
+        assert!(beacon.0 < globe.0 && globe.0 < gas.0 && gas.0 < disc.0);
+        assert!(disc.1 > disc.0 && beacon.1 > globe.1 && globe.1 > gas.1);
     }
 }

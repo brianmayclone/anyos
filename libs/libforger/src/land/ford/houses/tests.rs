@@ -302,3 +302,14 @@ fn the_market_changes_from_wooden_porches_to_lit_signs_and_landing_pads() {
     assert_eq!(cell(Role::Store, 5, [9, 9, 1], 4), Some(block::LEAVES));
     assert_eq!(cell(Role::Store, 5, [9, 10, 1], 4), Some(block::MOSS));
 }
+
+#[test]
+fn the_marquee_has_an_opaque_unlit_back() {
+    for (role, w, h, half) in [(Role::Inn, 8, 6, 7), (Role::Show, 10, 9, 9)] {
+        for x in w - half..=w + half {
+            for y in h..=h + 6 {
+                assert_eq!(cell(role, 3, [x, y, 1], 0), Some(block::BASALT));
+            }
+        }
+    }
+}

@@ -136,11 +136,15 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
     }
     if era == 3
         && (show || inn)
-        && v == 0
+        && v <= 1
         && a <= if show { 9 } else { 7 }
         && (height..=height + 6).contains(&y)
     {
-        return Some(marquee(show, u, y - height - 1));
+        return Some(if v == 0 {
+            marquee(show, u, y - height - 1)
+        } else {
+            BASALT
+        });
     }
     // A row of counter stools under the diner windows.
     if inn && era == 3 && (2..=6).contains(&u) && y == 1 {

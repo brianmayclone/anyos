@@ -21,7 +21,7 @@ pub(super) fn vehicle(
         close,
     };
     match era {
-        1 => model.wagon(travel),
+        1 | 2 => model.wagon(travel, era == 1),
         3 | 4 => model.electric(era, tram),
         _ => {}
     }
@@ -123,7 +123,7 @@ impl Model<'_> {
         }
     }
 
-    fn wagon(&mut self, travel: f32) {
+    fn wagon(&mut self, travel: f32, canvas: bool) {
         self.wheels(0.9, -2.14, 0.52, true, travel);
         self.wheels(0.9, -0.43, 0.52, true, travel);
         self.layer(
@@ -131,22 +131,37 @@ impl Model<'_> {
             [1.13, 0.77, -2.72, 0.23],
             WOOD_PLANKS,
         );
-        // Rolled canvas over curved ribs, open at both ends.
-        let count = if self.close { 10 } else { 4 };
-        let bow = |i, z| {
-            let (s, c) = sin_cos(i as f32 * TAU / (2 * count) as f32);
-            [0.79 * c, 1.08 + 1.23 * s, z]
-        };
-        for i in 0..count {
-            let p = [
-                bow(i, -2.71),
-                bow(i + 1, -2.71),
-                bow(i + 1, -0.16),
-                bow(i, -0.16),
-            ];
-            self.face(p, WOOL, 1.);
-            if self.close {
-                self.face([p[3], p[2], p[1], p[0]], WOOL, 0.7);
+        if !canvas {
+            // Glazed station carriage with a dark projecting roof.
+            self.layer(
+                [1.13, 0.74, -2.61, 0.06],
+                [1.84, 0.66, -2.51, -0.03],
+                AMBER_GLASS,
+            );
+            self.layer([1.84, 0.82, -2.74, 0.15], [1.95, 0.76, -2.67, 0.1], BASALT);
+            for x in [-0.69, 0.69] {
+                for z in [-2.57, -1.30, 0.] {
+                    self.beam([x, 1.08, z], [x, 1.85, z], 0.06, 0.07, WOOD_LOG);
+                }
+            }
+        } else {
+            // Rolled canvas over curved ribs, open at both ends.
+            let count = if self.close { 10 } else { 4 };
+            let bow = |i, z| {
+                let (s, c) = sin_cos(i as f32 * TAU / (2 * count) as f32);
+                [0.79 * c, 1.08 + 1.23 * s, z]
+            };
+            for i in 0..count {
+                let p = [
+                    bow(i, -2.71),
+                    bow(i + 1, -2.71),
+                    bow(i + 1, -0.16),
+                    bow(i, -0.16),
+                ];
+                self.face(p, WOOL, 1.);
+                if self.close {
+                    self.face([p[3], p[2], p[1], p[0]], WOOL, 0.7);
+                }
             }
         }
         let phase = travel * (TAU / (0.52 * TAU / 2.));
