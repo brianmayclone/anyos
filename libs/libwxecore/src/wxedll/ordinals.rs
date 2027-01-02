@@ -41,6 +41,9 @@ pub(super) fn slots(dll_name: &str, exports: &[ExportDef]) -> Vec<usize> {
                 _ => 4096 + idx,
             } - 1;
         }
+    } else if dll_name.eq_ignore_ascii_case("wldp.dll") {
+        // Only by name. A low number belongs to another function.
+        slots.iter_mut().for_each(|slot| *slot += 4095);
     } else if dll_name.eq_ignore_ascii_case("shlwapi.dll") {
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {
