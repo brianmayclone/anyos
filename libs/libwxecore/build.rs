@@ -155,7 +155,7 @@ fn main() {
     for part in [
         "pending", "kept", "mapping", "shapes", "curves", "frames", "raster", "wgl", "text", "large_text",
         "draw_ex", "ellipsis", "selected", "font_files", "mono_metrics", "ext_text", "record",
-        "dib_brush", "record_text", "extra", "rop", "layered", "unseen",
+        "dib_brush", "record_text", "extra", "copy", "paint", "rop", "layered", "unseen",
     ] {
         println!("cargo:rerun-if-changed=gdi_{part}.h");
     }
