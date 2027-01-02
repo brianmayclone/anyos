@@ -468,7 +468,7 @@ impl Ford {
             3 => (block::BASALT, block::CONCRETE, block::COBBLESTONE),
             4 => (block::BASALT, block::LIMESTONE, block::LIMESTONE),
             // Nothing rolls any more, so the streets have become meadows.
-            _ => (block::GRASS, block::LIMESTONE, block::BASALT),
+            _ => (block::GRASS, block::LIMESTONE, block::CONCRETE),
         };
         // Stripes lead over the paved square to the hall, and rings around the well.
         let round = u * u + (v - 66) * (v - 66);
@@ -478,7 +478,7 @@ impl Ford {
             2 if stripe => block::BRICK,
             3 if stripe => block::BRICK,
             4 if stripe => block::COBBLESTONE,
-            LAST if stripe => block::LIMESTONE,
+            LAST if stripe => block::GREEN_GLASS,
             _ => square,
         };
         let wide = |far: i32| match far {
