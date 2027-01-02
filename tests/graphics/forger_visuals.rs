@@ -2259,3 +2259,6 @@ fn undergrowth_costs_no_more_than_grass() {
         assert!(high(&rich) > high(&plain) + 200, "{cx}: {} {}", high(&plain), high(&rich));
     }
 }
+
+#[path = "forger_building.rs"]
+mod building_tests;

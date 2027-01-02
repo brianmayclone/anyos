@@ -2,6 +2,8 @@
 //! stone, rivers that cut through them, and places people built long ago.
 //! Everything follows from the seed, so chunks can be made in any order.
 
+#[path = "land/building.rs"]
+pub mod building;
 #[path = "land/line.rs"]
 pub mod line;
 #[path = "land/cabin.rs"]

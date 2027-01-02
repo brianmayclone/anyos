@@ -1,0 +1,231 @@
+//! Exercise the generated cells rather than a separate floor plan. Keep the
+//! original relative coordinates so the building straddles four chunks.
+use crate::{
+    block,
+    land::building::House,
+    machines::lift::Lifts,
+    physics::Cell,
+    world::{Chunk, World},
+};
+use std::collections::{BTreeSet, VecDeque};
+
+const STEPS: [[i32; 2]; 4] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+fn place(house: &House, seed: u32) -> World {
+    let mut city = World::new(seed);
+    for cx in -1..=0 {
+        for cz in -1..=0 {
+            let mut chunk = Chunk::new();
+            for x in 0..16 {
+                for z in 0..16 {
+                    let (u, v) = (16 * cx + x, 16 * cz + z);
+                    if !house.covers(u, v) {
+                        continue;
+                    }
+                    for h in 0..=house.top() + 4 {
+                        if let Some(id) = house.cell([u, h, v], seed) {
+                            chunk.set(x as usize, h as usize, z as usize, id);
+                        }
+                    }
+                }
+            }
+            chunk.survey();
+            city.chunks.insert((cx, cz), chunk);
+        }
+    }
+    city
+}
+
+/// A two-cell tall walker can open a door and climb one tread. Do not
+/// jump over counters, use a lift, or escape via the street or a window.
+/// Each accepted step works in both directions, including head clearance.
+fn walk(city: &World, house: &House) -> BTreeSet<Cell> {
+    let clear = |x, y, z| {
+        matches!(
+            block::item(city.get_block(x, y, z)),
+            block::AIR | block::LADDER | block::DOOR
+        )
+    };
+    let stands = |x, y, z| {
+        let below = city.get_block(x, y - 1, z);
+        block::is_solid(below)
+            && !block::is_furniture(below)
+            && !block::is_barrier(below)
+            && clear(x, y, z)
+            && clear(x, y + 1, z)
+    };
+    let start = [0, 1, -house.half[1]];
+    assert!(stands(start[0], start[1], start[2]), "front door {house:?}");
+    let mut queue = VecDeque::from([start]);
+    let mut seen = BTreeSet::from([start]);
+    while let Some([x, y, z]) = queue.pop_front() {
+        for [dx, dz] in STEPS {
+            let (a, b) = (x + dx, z + dz);
+            for h in [y, y + 1, y - 1] {
+                if seen.contains(&[a, h, b]) || !stands(a, h, b) {
+                    continue;
+                }
+                if h > y && !clear(x, y + 2, z) || h < y && !clear(a, h + 2, b) {
+                    continue;
+                }
+                seen.insert([a, h, b]);
+                queue.push_back([a, h, b]);
+            }
+        }
+    }
+    seen
+}
+
+fn beside(visited: &BTreeSet<Cell>, [x, y, z]: Cell) -> bool {
+    STEPS
+        .iter()
+        .any(|[dx, dz]| visited.contains(&[x + dx, y, z + dz]))
+}
+
+fn furniture(city: &World, house: &House, visited: &BTreeSet<Cell>) {
+    let beds = house.beds();
+    let counters = house.counters();
+    assert!(!beds.is_empty() && !counters.is_empty(), "{house:?}");
+    let mut used = BTreeSet::new();
+    for bed @ [x, y, z] in beds {
+        assert!(used.insert(bed));
+        let foot = block::set(city.get_block(x, y, z)).expect("bed foot");
+        assert!(foot.item == block::BED && !foot.second);
+        let [dx, dz] = STEPS[foot.direction as usize];
+        let head = block::Set {
+            second: true,
+            ..foot
+        };
+        assert_eq!(block::set(city.get_block(x + dx, y, z + dz)), Some(head));
+        assert!(
+            beside(visited, bed),
+            "cannot reach bed {bed:?} in {house:?}"
+        );
+    }
+    for till @ [x, y, z] in counters {
+        assert!(used.insert(till));
+        assert_eq!(city.get_block(x, y, z), block::TABLE);
+        assert!(
+            beside(visited, till),
+            "cannot reach counter {till:?} in {house:?}"
+        );
+    }
+}
+
+fn shafts(city: &World, house: &House, visited: &BTreeSet<Cell>) {
+    let mut cells = Vec::new();
+    for x in -house.half[0]..=house.half[0] {
+        for z in -house.half[1]..=house.half[1] {
+            for y in 0..house.top() {
+                if city.get_block(x, y, z) == block::LIFT {
+                    cells.push([x, y, z]);
+                }
+            }
+        }
+    }
+    let mut lifts = Lifts::default();
+    lifts.look(city, cells);
+    let mut anchors = house.lifts();
+    anchors.sort_by_key(|p| p[1]);
+    let expected = match house.storeys {
+        1..=3 => 0,
+        4..=19 => 1,
+        _ => 2,
+    };
+    assert_eq!(anchors.len(), expected, "{house:?}");
+    assert_eq!(lifts.cabs.len(), expected);
+    for (i, &anchor) in anchors.iter().enumerate() {
+        let cab = lifts
+            .cabs
+            .iter()
+            .find(|cab| cab.cells.contains(&anchor))
+            .expect("lift anchor");
+        assert!(
+            cab.powered && cab.cells.len() == 4,
+            "unpowered or incomplete lift at {anchor:?}"
+        );
+        let end = anchors.get(i + 1).map_or(house.top(), |p| p[1]);
+        let stops = cab.stops(city);
+        assert_eq!(
+            stops,
+            (0..=end - anchor[1]).step_by(5).collect::<Vec<_>>(),
+            "stops at {anchor:?} in {house:?}"
+        );
+        for rise in stops {
+            assert!(
+                cab.cells
+                    .iter()
+                    .any(|&[x, y, z]| beside(visited, [x, y + rise + 1, z])),
+                "no landing at {anchor:?} + {rise} in {house:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn from_the_street_to_every_storey_and_the_roof() {
+    // All six ages, including both sides of the piston limit. Retain the
+    // smallest possible upper floor after a three-cell setback.
+    for (half, storeys, step, wall, bay) in [
+        ([4, 4], 1, [99, 0], block::WOOD_PLANKS, 3),
+        ([5, 7], 2, [99, 0], block::BRICK, 4),
+        ([11, 7], 3, [99, 0], block::CLAY, 5),
+        ([9, 11], 4, [99, 0], block::SANDSTONE, 3),
+        ([11, 9], 14, [6, 1], block::BRICK, 4),
+        ([10, 11], 19, [10, 2], block::CONCRETE, 5),
+        ([11, 10], 20, [12, 3], block::CONCRETE, 3),
+        ([9, 9], 30, [15, 3], block::CONCRETE, 4),
+    ] {
+        let house = House {
+            half,
+            storeys,
+            step,
+            wall,
+            glass: block::GLASS,
+            bay,
+        };
+        assert_eq!(house.top(), 5 * storeys);
+        let city = place(&house, storeys as u32 * 73);
+        let visited = walk(&city, &house);
+        for floor in 0..=storeys {
+            let y = floor * 5 + 1;
+            assert!(
+                visited.contains(&[0, y, 1 - half[1].min(5)]),
+                "landing {floor} in {house:?}"
+            );
+        }
+        furniture(&city, &house, &visited);
+        shafts(&city, &house, &visited);
+    }
+}
+
+/// Rooftop planting and outbuildings must leave the west doors of the last
+/// cab open across the full width, even if another side offers an exit.
+#[test]
+fn the_top_landing_is_clear_for_every_roof_design() {
+    for storeys in [19, 20] {
+        let house = House {
+            half: [9, 9],
+            storeys,
+            step: [10, 3],
+            wall: block::CONCRETE,
+            glass: block::GLASS,
+            bay: 4,
+        };
+        let [x, _, z] = *house.lifts().last().unwrap();
+        for seed in 0..64 {
+            for v in [z, z + 1] {
+                for h in 1..=4 {
+                    let id = house
+                        .cell([x - 1, house.top() + h, v], seed)
+                        .unwrap_or(block::AIR);
+                    assert_eq!(
+                        id,
+                        block::AIR,
+                        "blocked roof exit at {v} for seed {seed} in {house:?}"
+                    );
+                }
+            }
+        }
+    }
+}
