@@ -504,9 +504,34 @@ impl Ford {
             chunk.wall(lx, lz);
             return;
         }
-        // Three old trees, higher in every age.
-        for [a, b] in [[12, 56], [-13, 70], [15, 82]] {
-            let tall = 3 + era as i32;
+        // Beds of flowers around the well, once there is time for them.
+        if era >= 2 && (5..=7).contains(&far) && u.abs() >= 3 && (v - 66).abs() >= 3 {
+            put(0, block::GRASS);
+            let kind = (u * 3 + v * 5).rem_euclid(7) as Id;
+            put(1, if far == 6 || era == LAST { block::FLOWERS + kind } else { block::FERN });
+            return;
+        }
+        // Stalls of the market, with cloth over them.
+        for [a, b] in [[22, 74], [-24, 72], [28, 88]] {
+            let (du, dv) = (u - a, v - b);
+            if (0..5).contains(&du) && (0..3).contains(&dv) {
+                let corner = (du == 0 || du == 4) && dv != 1;
+                if corner {
+                    (1..=3).for_each(|up| put(up, block::FENCE));
+                } else if dv == 0 {
+                    put(1, if du == 2 { block::HAY } else { block::WOOD_PLANKS });
+                }
+                put(4, if du % 2 == 0 { block::WOOL } else { block::WOOLS + [0, 4, 3][(a + b).rem_euclid(3) as usize] });
+                chunk.wall(lx, lz);
+                return;
+            }
+        }
+        // Old trees, higher in every age, and rows of younger ones.
+        for (n, [a, b]) in [[12, 53], [-13, 76], [15, 84], [-17, 47], [19, 47], [-22, 58], [25, 59], [33, 74], [41, 88]].into_iter().enumerate() {
+            if n > 2 && era < 2 {
+                break;
+            }
+            let tall = if n > 2 { 2 + era as i32 / 2 } else { 3 + era as i32 };
             let (du, dv) = ((u - a).abs(), (v - b).abs());
             if du + dv == 0 {
                 put(0, block::GRASS);
@@ -519,7 +544,7 @@ impl Ford {
                 }
             }
         }
-        if era >= 2 && [[20, 60], [-20, 60], [20, 92], [-18, 92], [12, 42], [-12, 42]].contains(&[u, v]) {
+        if era >= 2 && [[19, 64], [-20, 65], [20, 93], [-18, 93], [12, 40], [-12, 40]].contains(&[u, v]) {
             (1..=3).for_each(|up| put(up, block::FENCE));
             put(4, if era == 2 { block::LANTERN } else { block::LAMP_ON });
             chunk.span(lx, lz);

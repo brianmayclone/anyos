@@ -71,7 +71,7 @@ fn walk(s: &mut GameState, second: u32) {
     w.set(w.season, Kind::Clear, 0.0, 0.0);
     w.settle();
     let Some(town) = s.sim.world.lines.ford.clone() else { return };
-    let (from, up, to, high) = [([2, -34], 9.0, [0, 100], 7.0), ([9, 38], 2.2, [-6, 110], 9.0), ([-95, -45], 62.0, [0, 80], 0.0)][part % 3];
+    let (from, up, to, high) = [([2, -34], 9.0, [0, 100], 7.0), ([7, 34], 4.5, [-8, 110], 8.0), ([-95, -45], 62.0, [0, 80], 0.0)][part % 3];
     let (at, aim) = (town.world(from), town.world(to));
     s.sim.world.ensure_chunks_around(at[0], at[1], 3);
     let y = town.pos[1] as f32 + up;
