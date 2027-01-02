@@ -59,13 +59,19 @@ pub fn has_windows(program: &[u8]) -> bool {
     false
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DebianFormat {
+    Supported,
+    UnsupportedCompression,
+}
+
 /// Check the archive boundaries before requesting Linux setup. Leave decoding
 /// and package identity checks to the installer.
 #[cfg(not(feature = "host"))]
-pub fn debian_archive(path: &str) -> bool {
+pub fn debian_archive(path: &str) -> Option<DebianFormat> {
     use anyos_std::fs::{self, Read};
-    let Ok(mut file) = fs::File::open(path) else { return false };
-    let Ok([0, size, ..]) = file.metadata() else { return false };
+    let mut file = fs::File::open(path).ok()?;
+    let [0, size, ..] = file.metadata().ok()? else { return None };
     let length = fs::full_size_fd(file.fd(), size);
     let mut read = |offset: u64, mut buf: &mut [u8]| -> Option<()> {
         if fs::lseek64(file.fd(), offset.try_into().ok()?, fs::SEEK_SET)? != offset {
@@ -80,18 +86,18 @@ pub fn debian_archive(path: &str) -> bool {
         }
         Some(())
     };
-    debian_members(length, &mut read).is_some()
+    debian_members(length, &mut read)
 }
 
 #[cfg(any(not(feature = "host"), test))]
-fn debian_members(length: u64, mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option<()> {
+fn debian_members(length: u64, mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option<DebianFormat> {
     let mut magic = [0; 8];
     read(0, &mut magic)?;
     if &magic != b"!<arch>\n" {
         return None;
     }
     let mut offset = 8;
-    let mut control = false;
+    let mut control = None;
     // Allow optional members without scanning an unbounded number of headers.
     for index in 0..64 {
         let mut header = [0; 60];
@@ -114,8 +120,15 @@ fn debian_members(length: u64, mut read: impl FnMut(u64, &mut [u8]) -> Option<()
                     return None;
                 }
             }
-            "control.tar.gz" | "control.tar.xz" => control = size != 0,
-            "data.tar.gz" | "data.tar.xz" => return (control && size != 0).then_some(()),
+            "control.tar.gz" | "control.tar.xz" => control = (size != 0).then_some(DebianFormat::Supported),
+            "control.tar.zst" | "control.tar" => {
+                control = (size != 0).then_some(DebianFormat::UnsupportedCompression);
+            }
+            "data.tar.gz" | "data.tar.xz" if size != 0 => return control,
+            "data.tar.zst" | "data.tar" | "data.tar.bz2" | "data.tar.lzma" if size != 0 => {
+                control?;
+                return Some(DebianFormat::UnsupportedCompression);
+            }
             _ => {}
         }
         offset = end.checked_add((size & 1) as u64)?;
@@ -209,13 +222,14 @@ mod tests {
     #[test]
     fn debian_members_require_complete_control_and_data() {
         let mut bytes = b"!<arch>\n".to_vec();
-        let complete = |archive: &[u8]| {
+        let format = |archive: &[u8]| {
             debian_members(archive.len() as u64, |offset, buf| {
                 let start = offset as usize;
                 buf.copy_from_slice(archive.get(start..start + buf.len())?);
                 Some(())
-            }).is_some()
+            })
         };
+        let complete = |archive: &[u8]| format(archive) == Some(DebianFormat::Supported);
         for (name, size) in [("debian-binary", 4), ("control.tar.gz/", 3), ("data.tar.xz", 8)] {
             let header = format!("{name:<16}{:32}{size:<10}`\n", "");
             bytes.extend_from_slice(header.as_bytes());
@@ -232,8 +246,16 @@ mod tests {
         for end in 0..bytes.len() {
             assert!(!complete(&bytes[..end]));
         }
+        let mut unsupported = bytes.clone();
+        let data = unsupported.len() - 68;
+        unsupported[data..data + 12].copy_from_slice(b"data.tar.zst");
+        assert_eq!(format(&unsupported), Some(DebianFormat::UnsupportedCompression));
+        unsupported.pop();
+        assert_eq!(format(&unsupported), None);
+        bytes[72..87].copy_from_slice(b"control.tar.zst");
+        assert_eq!(format(&bytes), Some(DebianFormat::UnsupportedCompression));
         bytes[66] = 0;
-        assert!(!complete(&bytes));
+        assert_eq!(format(&bytes), None);
     }
 
     #[test]

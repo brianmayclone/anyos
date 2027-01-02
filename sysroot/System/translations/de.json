@@ -1736,6 +1736,7 @@
   "The file path is too long.": "Der Dateipfad ist zu lang.",
   "Invalid Debian package name.": "Ungültiger Debian-Paketname.",
   "This file is for a different package. Choose the file for this app.": "Die Datei enthält ein anderes Paket. Wähle die Datei für diese App aus.",
+  "Choose a .deb package that uses gzip or xz compression.": "Wähle ein .deb-Paket mit gzip- oder xz-Komprimierung.",
   "Cannot read this package. Download the .deb file again or choose another one.": "Dieses Paket lässt sich nicht lesen. Lade die .deb-Datei erneut herunter oder wähle eine andere aus.",
   "Choose a local .deb file.": "Wähle eine lokale .deb-Datei aus.",
   "Could not save the application files.": "Die Programmdateien konnten nicht gespeichert werden.",
