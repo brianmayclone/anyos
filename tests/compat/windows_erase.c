@@ -48,6 +48,8 @@ IMPORT int C Polygon(H, const int (*)[2], int);
 IMPORT int C Polyline(H, const int (*)[2], int);
 #ifndef _WIN64
 IMPORT int C ExtFloodFill(H, int, int, u32, u32);
+IMPORT int C IntersectClipRect(H, int, int, int, int);
+IMPORT int C ExcludeClipRect(H, int, int, int, int);
 #endif
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
@@ -492,6 +494,24 @@ void mainCRTStartup(void) {
             for (int x = 3; x < 6; ++x) CHECK(157, GetPixel(dc, x, y) == (own < 26 ? 0x0000ffu : 0x00ff00u));
             for (int x = 8; x < 11; ++x) CHECK(158, GetPixel(dc, x, y) == 0x00ff00);
         }
+        ReleaseDC(top, dc);
+    }
+    // Outside WM_PAINT, a hole allows a detour but a full-height cut blocks it.
+    for (int test = 0; test < 3; ++test) {
+        int barrier = test == 0, inside = test == 2;
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        CHECK(160, SaveDC(dc) && SelectObject(dc, red));
+        CHECK(161, IntersectClipRect(dc, 3, 5, 11, 13) == 2);
+        CHECK(162, ExcludeClipRect(dc, 6, barrier ? 5 : 6, 8, barrier ? 13 : 12) == 3);
+        int filled = ExtFloodFill(dc, inside ? 6 : 4, 8, 0x00ff00, 1);
+        CHECK(163, RestoreDC(dc, -1));
+        CHECK(159, GetPixel(dc, 6, 8) == 0x00ff00 && GetPixel(dc, 7, 8) == 0x00ff00);
+        CHECK(164, !!filled == !inside);
+        CHECK(165, GetPixel(dc, 4, 8) == (inside ? 0x00ff00u : 0x0000ffu));
+        u32 far = barrier || inside ? 0x00ff00 : 0x0000ff;
+        CHECK(166, GetPixel(dc, 9, 8) == far && GetPixel(dc, 6, 5) == far && GetPixel(dc, 7, 12) == far);
+        CHECK(167, GetPixel(dc, 2, 8) == 0x00ff00 && GetPixel(dc, 4, 13) == 0x00ff00);
         ReleaseDC(top, dc);
     }
 #endif

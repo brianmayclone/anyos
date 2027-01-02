@@ -259,6 +259,14 @@ int WIN(LineDDA, 24) LineDDA(int x, int y, int x2, int y2, void(__stdcall *step)
     }
     return 1;
 }
+static void flood_mask_rect(u8 *seen, Rect clip, Rect area, int blocked) {
+    Rect part = overlap(clip, area);
+    if (is_empty(part)) return;
+    int stride = clip.right - clip.left;
+    for (int j = part.top; j < part.bottom; ++j)
+        __builtin_memset(seen + (j - clip.top) * stride + (part.left - clip.left), blocked, part.right - part.left);
+}
+
 // Fill from one point: up to a border colour, or over one surface colour.
 int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type) {
     Canvas32 c;
@@ -274,12 +282,10 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
         // still let the fill reach disconnected pieces of the update.
         unsigned n = c.d->painting ? c.d->paint_count : 0;
         __builtin_memset(seen, n ? 1 : 0, w * h);
-        for (unsigned i = 0; i < n; ++i) {
-            Rect part = overlap(c.clip, paint_parts[c.d - contexts][i]);
-            if (is_empty(part)) continue;
-            for (int j = part.top; j < part.bottom; ++j)
-                __builtin_memset(seen + (j - c.clip.top) * w + (part.left - c.clip.left), 0, part.right - part.left);
-        }
+        for (unsigned i = 0; i < n; ++i)
+            flood_mask_rect(seen, c.clip, paint_parts[c.d - contexts][i], 0);
+        // Apply the exclusion last so no update rectangle can reopen it.
+        if (c.d->hole.set) flood_mask_rect(seen, c.clip, c.d->hole.cut, 1);
         u8 *seed = seen + (y - c.clip.top) * w + (x - c.clip.left);
         if (!*seed) {
             *seed = 1;
