@@ -59,6 +59,59 @@ pub fn has_windows(program: &[u8]) -> bool {
     false
 }
 
+/// Check the archive boundaries before requesting Linux setup. Leave decoding
+/// and package identity checks to the installer.
+#[cfg(not(feature = "host"))]
+pub fn debian_archive(path: &str) -> bool {
+    use anyos_std::fs::{self, Read};
+    let Ok(mut file) = fs::File::open(path) else { return false };
+    let Ok([0, size, ..]) = file.metadata() else { return false };
+    let length = fs::full_size_fd(file.fd(), size);
+    let mut read = |offset: u64, mut buf: &mut [u8]| -> Option<()> {
+        if fs::lseek64(file.fd(), offset.try_into().ok()?, fs::SEEK_SET)? != offset {
+            return None;
+        }
+        while !buf.is_empty() {
+            let count = file.read(buf).ok()?;
+            if count == 0 {
+                return None;
+            }
+            buf = &mut buf[count..];
+        }
+        Some(())
+    };
+    debian_members(length, &mut read).is_some()
+}
+
+#[cfg(any(not(feature = "host"), test))]
+fn debian_members(length: u64, mut read: impl FnMut(u64, &mut [u8]) -> Option<()>) -> Option<()> {
+    let mut magic = [0; 8];
+    read(0, &mut magic)?;
+    if &magic != b"!<arch>\n" {
+        return None;
+    }
+    let mut offset = 8;
+    let mut control = false;
+    // Allow optional members without scanning an unbounded number of headers.
+    for index in 0..64 {
+        let mut header = [0; 60];
+        read(offset, &mut header)?;
+        let (name, size) = crate::vendor_archive::ar_header(&header)?;
+        let end = offset.checked_add(60)?.checked_add(size as u64)?;
+        if end > length || (index == 0 && name != "debian-binary") {
+            return None;
+        }
+        match name {
+            "debian-binary" if size < 4 => return None,
+            "control.tar.gz" | "control.tar.xz" => control = size != 0,
+            "data.tar.gz" | "data.tar.xz" => return (control && size != 0).then_some(()),
+            _ => {}
+        }
+        offset = end.checked_add((size & 1) as u64)?;
+    }
+    None
+}
+
 /// What a Debian package says about itself.
 #[cfg(not(feature = "host"))]
 pub fn package(config: &LxeConfig, path: &str) -> Result<PackageInfo, &'static str> {
@@ -140,6 +193,29 @@ mod tests {
         head[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', class, 1]);
         head[18] = machine;
         head
+    }
+
+    #[test]
+    fn debian_members_require_complete_control_and_data() {
+        let mut bytes = b"!<arch>\n".to_vec();
+        let complete = |archive: &[u8]| {
+            debian_members(archive.len() as u64, |offset, buf| {
+                let start = offset as usize;
+                buf.copy_from_slice(archive.get(start..start + buf.len())?);
+                Some(())
+            }).is_some()
+        };
+        for (name, size) in [("debian-binary", 4), ("control.tar.gz/", 3), ("data.tar.xz", 8)] {
+            let header = format!("{name:<16}{:32}{size:<10}`\n", "");
+            bytes.extend_from_slice(header.as_bytes());
+            bytes.resize(bytes.len() + size + size % 2, 0);
+        }
+        assert!(complete(&bytes));
+        for end in 0..bytes.len() {
+            assert!(!complete(&bytes[..end]));
+        }
+        bytes[66] = 0;
+        assert!(!complete(&bytes));
     }
 
     #[test]

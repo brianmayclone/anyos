@@ -546,30 +546,13 @@ fn remove(app: &Entry) -> Result {
     Ok(())
 }
 
-// Reject an obvious wrong file before asking to set up Linux. LXE still
-// checks the archive and the requested package ID at installation time.
-fn debian_header(path: &str) -> bool {
-    use fs::Read;
-    let mut head = [0; local_file::HEAD];
-    let Ok(mut input) = fs::File::open(path) else { return false };
-    let mut remaining = &mut head[..];
-    while !remaining.is_empty() {
-        let n = match input.read(remaining) {
-            Ok(0) | Err(_) => return false,
-            Ok(n) => n,
-        };
-        remaining = &mut remaining[n..];
-    }
-    local_file::kind(&head) == local_file::Kind::Debian
-}
-
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || local_file::strip_deb_suffix(path).is_none()
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
         || !file(path)
-        || !debian_header(path)
+        || !local_file::debian_archive(path)
     {
         return Err("Choose a local .deb file.");
     }
