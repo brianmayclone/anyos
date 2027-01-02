@@ -4,7 +4,7 @@ use libpdf::{layout::*, Command, Document, Picture, Segment};
 const SHEET: Sheet = Sheet { size: (400., 300.), range: None };
 
 /// Letters are squares, 0.6 wide; blanks show nothing.
-fn square(c: char) -> Glyph {
+fn square(c: char, _emoji: bool) -> Glyph {
     let path = if c.is_whitespace() { vec![] } else { vec![Segment::Move([0., 0.]), Segment::Line([0.5, 0.]), Segment::Line([0.5, 0.7]), Segment::Close] };
     Glyph { advance: 0.6, path, picture: None }
 }
@@ -37,13 +37,27 @@ fn lines_wrap_between_words() {
 #[test]
 fn emoji_are_pictures_in_the_line() {
     let picture = Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 255].into(), stencil: false };
-    let find = |c| match c {
+    let find = |c, emoji| match c {
         '😀' => Glyph { advance: 1.2, picture: Some((picture.clone(), [0., -0.2, 1.2, 1.])), ..Default::default() },
-        c => square(c),
+        c => square(c, emoji),
     };
     let d = Document::open(text_pages("Title", "a😀b😀", 10., 4, &SHEET, find).unwrap()).unwrap();
     assert_eq!(letters(&d, 0).iter().map(|p| (p.0 - MARGIN).round()).collect::<Vec<_>>(), [0., 6., 18., 24.]);
     assert_eq!(d.draw(0).iter().filter(|c| **c == Command::Picture(picture.clone())).count(), 2);
+}
+
+/// A heart is a sign of the text unless the selector behind it asks for the emoji.
+#[test]
+fn a_selector_asks_for_the_emoji() {
+    let picture = Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 255].into(), stencil: false };
+    let find = |c, emoji| match (c, emoji) {
+        ('\u{fe0f}', _) => Glyph::default(),
+        ('❤', true) => Glyph { advance: 1.2, picture: Some((picture.clone(), [0., -0.2, 1.2, 1.])), ..Default::default() },
+        (c, _) => square(c, emoji),
+    };
+    let d = Document::open(text_pages("Title", "❤❤\u{fe0f}❤1\u{fe0f}", 10., 4, &SHEET, find).unwrap()).unwrap();
+    assert_eq!(letters(&d, 0).iter().map(|p| (p.0 - MARGIN).round()).collect::<Vec<_>>(), [0., 6., 18., 24.]);
+    assert_eq!(d.draw(0).iter().filter(|c| **c == Command::Picture(picture.clone())).count(), 1);
 }
 
 #[test]

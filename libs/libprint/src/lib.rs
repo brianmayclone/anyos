@@ -139,9 +139,13 @@ pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Opti
     if !libfont_client::init() {
         return None;
     }
-    let emoji = |c: char| {
-        let picture = coloured(FONTS[0], c)?;
-        let width = libfont_client::measure_fine(FONTS[0], 100, c.encode_utf8(&mut [0; 4])).0;
+    let emoji = |c: char, asked: bool| {
+        let picture = coloured(FONTS[0], c, asked)?;
+        let mut shown = String::from(c);
+        if asked {
+            shown.push('\u{fe0f}');
+        }
+        let width = libfont_client::measure_fine(FONTS[0], 100, &shown).0;
         Some(Glyph { advance: width as f64 / 25600., path: Vec::new(), picture: Some(picture) })
     };
     let glyph = |c: char| FONTS.iter().find_map(|font| outline(*font, c));
@@ -149,8 +153,8 @@ pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Opti
     let blank = Glyph { advance: outline(FONTS[0], ' ').map_or(0.6, |g| g.advance), path: Vec::new(), picture: None };
     // Joiners and the selectors of emoji show nothing.
     let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
-    layout::text_pages(title, text, TEXT_SIZE, tab, &sheet(options), |c| {
-        if hidden(c) { Glyph::default() } else if c.is_control() { blank.clone() } else { emoji(c).or_else(|| glyph(c)).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
+    layout::text_pages(title, text, TEXT_SIZE, tab, &sheet(options), |c, asked| {
+        if hidden(c) { Glyph::default() } else if c.is_control() { blank.clone() } else { emoji(c, asked).or_else(|| glyph(c)).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
     })
 }
 fn outline(font: u32, c: char) -> Option<Glyph> {
@@ -159,8 +163,8 @@ fn outline(font: u32, c: char) -> Option<Glyph> {
     Some(Glyph { advance: outline.advance as f64 * scale, path: layout::truetype(&outline.points, scale), picture: None })
 }
 /// A letter that is a picture in the font of the system, as emoji are.
-fn coloured(font: u32, c: char) -> Option<(libpdfwrite::Picture, libpdfwrite::Rect)> {
-    let c = libfont_client::coloured(font, c, false)?;
+fn coloured(font: u32, c: char, emoji: bool) -> Option<(libpdfwrite::Picture, libpdfwrite::Rect)> {
+    let c = libfont_client::coloured(font, c, emoji)?;
     Some((libpdfwrite::Picture { width: c.width, height: c.height, pixels: c.pixels.into(), stencil: false }, c.area))
 }
 

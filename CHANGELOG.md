@@ -22,6 +22,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
 
+### PDF and printing
+
+- Signs such as ❤️ and ☀️ are in color in PDF files and on paper from Notepad and other programs that print plain text. Before, they were black. (#3094)
+
 ### Network
 
 - A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)

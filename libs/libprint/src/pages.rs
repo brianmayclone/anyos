@@ -103,7 +103,7 @@ impl Page {
             return *known;
         }
         self.pictures.insert((font, letter), false);
-        let Some((picture, area)) = coloured(font, letter) else { return false };
+        let Some((picture, area)) = coloured(font, letter, false) else { return false };
         if self.charge(picture.pixels.len()).is_none() {
             return false;
         }

@@ -137,9 +137,9 @@ Notepad and Image Viewer have **File → Print…**, also with Ctrl+P. Choose pa
 copies and paper, then **Print**, or **Save as PDF…** for a file. The printer must
 take PDF; with another driver only the file is available. The first start of an
 app asks for permission to print; change it later in **Settings → Apps**. Notepad prints what the
-window shows, saved or not. Letters are drawn as shapes, so text in these PDF
-files cannot be selected or searched. Emoji are missing. At most 500 pages can be
-printed at once; choose a range for longer texts.
+window shows, saved or not. Text in these PDF files can be searched and copied, and
+emoji are in color. At most 500 pages can be printed at once; choose a range for
+longer texts.
 
 ### Print from a program
 

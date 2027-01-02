@@ -8,7 +8,7 @@ use libpdf::{
 
 /// The PDF stores outlines. Encode each test character in the triangle width
 /// so the reader can tell two equally long messages apart without system fonts.
-pub(super) fn glyph(c: char) -> Glyph {
+pub(super) fn glyph(c: char, _emoji: bool) -> Glyph {
     assert!(c as u32 <= 255);
     let width = c as u32 as f64 / 1000.;
     let path = vec![

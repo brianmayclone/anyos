@@ -30,34 +30,39 @@ impl Sheet {
     }
 }
 
+/// The letters of a text, and whether the selector behind one asks for its emoji.
+fn letters(text: &str) -> impl Iterator<Item = (usize, char, bool)> + '_ {
+    text.char_indices().map(|(at, c)| (at, c, c > '\u{a0}' && text[at + c.len_utf8()..].starts_with('\u{fe0f}')))
+}
+
 struct Letters<F> {
     find: F,
     /// Width and the kept outline, if there is something to see.
-    known: BTreeMap<char, (f64, Option<usize>)>,
+    known: BTreeMap<(char, bool), (f64, Option<usize>)>,
     writer: Writer,
 }
-impl<F: FnMut(char) -> Glyph> Letters<F> {
-    fn letter(&mut self, c: char) -> (f64, Option<usize>) {
-        if let Some(known) = self.known.get(&c) {
+impl<F: FnMut(char, bool) -> Glyph> Letters<F> {
+    fn letter(&mut self, c: char, emoji: bool) -> (f64, Option<usize>) {
+        if let Some(known) = self.known.get(&(c, emoji)) {
             return *known;
         }
-        let glyph = (self.find)(c);
+        let glyph = (self.find)(c, emoji);
         let shape = match &glyph.picture {
             Some((picture, area)) => Some(self.writer.stamp(picture, *area)),
             None => (!glyph.path.is_empty()).then(|| self.writer.shape(&glyph.path, false)),
         };
-        self.known.insert(c, (glyph.advance, shape));
+        self.known.insert((c, emoji), (glyph.advance, shape));
         (glyph.advance, shape)
     }
     fn width(&mut self, text: &str, size: f64) -> f64 {
-        text.chars().map(|c| self.letter(c).0 * size).sum()
+        letters(text).map(|(_, c, emoji)| self.letter(c, emoji).0 * size).sum()
     }
     /// One line. A tab leads to the next multiple of `tab` columns.
     fn show(&mut self, text: &str, size: f64, tab: usize, mut x: f64, y: f64) {
         let (mut column, mut words) = (0, Vec::new());
-        for c in text.chars() {
+        for (_, c, emoji) in letters(text) {
             let (c, cells) = if c == '\t' { (' ', tab.max(1) - column % tab.max(1)) } else { (c, 1) };
-            let (advance, shape) = self.letter(c);
+            let (advance, shape) = self.letter(c, emoji);
             if let Some(shape) = shape {
                 self.writer.place(shape, [size, 0., 0., size, x, y]);
             }
@@ -71,8 +76,9 @@ impl<F: FnMut(char) -> Glyph> Letters<F> {
 
 /// Text with a fixed or proportional font, wrapped at the edge of the paper.
 /// Each page has its title above and its number below. Nothing if the range
-/// has no page or there are more than [`MOST_PAGES`].
-pub fn text_pages(title: &str, text: &str, size: f64, tab: usize, sheet: &Sheet, find: impl FnMut(char) -> Glyph) -> Option<Vec<u8>> {
+/// has no page or there are more than [`MOST_PAGES`]. `find` also learns whether
+/// the text asks for the emoji of a sign that is usually text.
+pub fn text_pages(title: &str, text: &str, size: f64, tab: usize, sheet: &Sheet, find: impl FnMut(char, bool) -> Glyph) -> Option<Vec<u8>> {
     let mut l = Letters { find, known: BTreeMap::new(), writer: Writer::new() };
     let (width, height) = sheet.size;
     let room = width - 2. * MARGIN;
@@ -94,12 +100,12 @@ pub fn text_pages(title: &str, text: &str, size: f64, tab: usize, sheet: &Sheet,
         let (mut from, mut x, mut column) = (start, 0., 0);
         // Where the line may end, and the width and columns up to there.
         let mut gap = None;
-        for (at, c) in body.char_indices().map(|(i, c)| (start + i, c)) {
+        for (at, c, emoji) in letters(body).map(|(i, c, emoji)| (start + i, c, emoji)) {
             let (cells, advance) = if c == '\t' {
                 let cells = tab.max(1) - column % tab.max(1);
-                (cells, l.letter(' ').0 * cells as f64 * size)
+                (cells, l.letter(' ', false).0 * cells as f64 * size)
             } else {
-                (1, l.letter(c).0 * size)
+                (1, l.letter(c, emoji).0 * size)
             };
             // Blanks may stick out, nobody sees them.
             if x + advance > room && at > from && !c.is_whitespace() {
