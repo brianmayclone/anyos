@@ -64,6 +64,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - With Intel's Windows driver, programs now find the card for Vulkan. Before, the driver refused and the processor drew. Checked on a model that cannot draw itself, not on a real card. (#3105)
 - If a graphics card does not come back after a reset, programs draw with another card or the processor. Before, anyOS tried the same card again every second. (#3105)
+- The second graphics card of a notebook has no outputs of its own. Its Windows driver now stays if it refuses to list them. Before, anyOS stopped the card again. Checked with a modelled card. (#3105)
 
 ## 0.7.12302 (2027-01-02)
 
