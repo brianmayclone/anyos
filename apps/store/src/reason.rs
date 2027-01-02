@@ -12,7 +12,7 @@ const UPDATE_NOT_APPROVED: &str = "Administrator approval was not granted. Choos
 const FILE_NOT_APPROVED: &str = "Administrator approval was not granted. Select the file again to retry.";
 pub const APPROVAL_MISSING: &str = "Administrator approval was not granted.";
 
-// LXE reports all unsuccessful approval requests with the same status.
+// A declined or expired prompt offers a retry without a failure alert.
 pub fn approval_missing(error: &str) -> bool {
     matches!(error, NOT_APPROVED | UPDATE_NOT_APPROVED | FILE_NOT_APPROVED | APPROVAL_MISSING)
 }
@@ -199,11 +199,15 @@ fn a_different_package_requires_another_file() {
 }
 
 #[test]
-fn busy_mac_approval_is_an_error_and_keeps_its_reason() {
-    let log = "mxe: Authorization service is busy.\nmxe exited with code 1\n";
-    let reason = of(log).unwrap();
-    assert_eq!(reason, "Authorization service is busy.");
-    assert!(!approval_missing(&reason));
+fn busy_approval_is_an_error_and_keeps_its_reason() {
+    for log in [
+        "mxe: Authorization service is busy.\nmxe exited with code 1\n",
+        "[ERROR] Authorization service is busy.\nlxe exited with code 1\n",
+    ] {
+        let reason = of(log).unwrap();
+        assert_eq!(reason, "Authorization service is busy.");
+        assert!(!approval_missing(&reason));
+    }
 }
 
 #[test]
