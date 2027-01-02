@@ -1,47 +1,67 @@
-//! Two elevated one-way lanes above the future market. This is local scenery,
+//! A street circuit that takes to the air in the last era. This is local scenery,
 //! like swifts over a roof. It never writes vehicles into the saved world.
+#[path = "airlane/vehicles.rs"]
+mod vehicles;
 use super::{block, castle::quad, textures, Vec, World, FLOATS_PER_VERTEX};
 use crate::{
-    land::ford::Ford,
+    land::ford::{Ford, SIDE},
     math::{add, cross, dot, normalize, scale, sin_cos, sub, Turn, V3},
 };
 use core::f32::consts::TAU;
+
+// Ford::pave has two avenues at v=27 and 129, crossed by streets
+// at u=±SIDE. Both lanes round the same four centres, two blocks to
+// either side of the road axis. The bend stays over the intersection.
+const MID: i32 = (27 + 129) / 2;
+const BEND: f32 = 8.;
+const A: f32 = SIDE as f32 - BEND;
+const B: f32 = (129 - MID) as f32 - BEND;
 
 struct Loop {
     centre: V3,
     across: V3,
     along: V3,
+    radius: f32,
 }
 
 impl Loop {
     fn new(town: &Ford, lane: usize) -> Self {
-        let [x, z] = town.world([0, 66]);
-        let axis = |p, size| {
+        let [x, z] = town.world([0, MID]);
+        let axis = |p| {
             let [a, b] = town.world(p);
-            scale([(a - x) as f32, 0., (b - z) as f32], size)
+            [(a - x) as f32, 0., (b - z) as f32]
         };
-        let outer = lane as f32;
         Self {
-            centre: [
-                x as f32 + 0.5,
-                town.pos[1] as f32 + 19. + outer * 4.,
-                z as f32 + 0.5,
-            ],
-            across: axis([1, 66], 58. + outer * 8.),
-            along: axis([0, 67], 37. + outer * 6.),
+            centre: [x as f32 + 0.5, town.pos[1] as f32 + 14., z as f32 + 0.5],
+            across: axis([1, MID]),
+            along: axis([0, MID + 1]),
+            radius: BEND + if lane == 0 { -2. } else { 2. },
         }
     }
 
-    fn at(&self, angle: f32) -> (V3, V3) {
-        let (s, c) = sin_cos(angle);
-        let point = add(
-            self.centre,
-            add(scale(self.across, c), scale(self.along, s)),
-        );
-        (
-            point,
-            normalize(sub(scale(self.along, c), scale(self.across, s))),
-        )
+    // Sample by distance so the vehicles neither brake nor snap at the
+    // junction of a straight with a quarter circle. The second half of
+    // the circuit is the first half turned through 180 degrees.
+    fn at(&self, phase: f32) -> (V3, V3) {
+        let r = self.radius;
+        let bend = r * TAU / 4.;
+        let half = 2. * (A + B + bend);
+        let t = phase - crate::math::floor(phase) as f32;
+        let (sign, start) = if t < 0.5 { (1., 0.) } else { (-1., 0.5) };
+        let d = (t - start) * 2. * half;
+        let (x, z, dx, dz) = if d < 2. * A {
+            (d - A, -B - r, 1., 0.)
+        } else if d < 2. * A + bend {
+            let (s, c) = sin_cos((d - 2. * A) / r);
+            (A + r * s, -B - r * c, c, s)
+        } else if d < half - bend {
+            (A + r, d - 2. * A - bend - B, 0., 1.)
+        } else {
+            let (s, c) = sin_cos((d - half + bend) / r);
+            (A + r * c, B + r * s, -s, c)
+        };
+        let orient = |u, v| add(scale(self.across, u * sign), scale(self.along, v * sign));
+        (add(self.centre, orient(x, z)), orient(dx, dz))
     }
 }
 
@@ -143,25 +163,35 @@ pub struct Traffic {
 // index by column also covers changes outside the currently loaded chunks.
 fn blocked(world: &World, path: &Loop) -> bool {
     let [x, y, z] = path.centre.map(crate::math::floor);
-    let r = crate::math::length(path.across);
-    let s = crate::math::length(path.along);
-    let (a, b) = if path.across[0] == 0. { (s, r) } else { (r, s) };
+    // Distance from the inner rectangle measures clearance along both
+    // straight sections and bends. Include the cell corners and the swing
+    // of the engines on the tighter turn.
+    let (a, b) = if path.across[0] == 0. { (B, A) } else { (A, B) };
+    let road = path.centre[1]
+        == world
+            .lines
+            .ford
+            .as_ref()
+            .map_or(-1., |town| town.pos[1] as f32 + 1.);
+    let (bottom, top) = if road { (y, y + 3) } else { (y - 2, y + 1) };
+    let low = path.radius - 2.5;
+    let high = path.radius + 2.5;
     if world.modifications.is_empty() {
         return false;
     }
-    let extent = a as i32 + 3;
+    let extent = (a + high) as i32;
     (x - extent..=x + extent).any(|i| {
         world
             .modifications
-            .range((i, y - 2, i32::MIN)..=(i, y + 1, i32::MAX))
+            .range((i, bottom, i32::MIN)..=(i, top, i32::MAX))
             .any(|(&(_, _, k), &id)| {
                 if id == block::AIR {
                     return false;
                 }
-                let dx = (i - x) as f32 / a;
-                let dz = (k - z) as f32 / b;
+                let dx = ((i - x).abs() as f32 - a).max(0.);
+                let dz = ((k - z).abs() as f32 - b).max(0.);
                 let d = dx * dx + dz * dz;
-                (0.8..=1.22).contains(&d)
+                (low * low..=high * high).contains(&d)
             })
     })
 }
@@ -177,7 +207,8 @@ impl Traffic {
         mut mark: impl FnMut(Option<u8>, usize),
         misses: impl Fn(V3) -> bool,
     ) {
-        if town.era() != 5 {
+        let era = town.era();
+        if era == 2 {
             return;
         }
         let first = Loop::new(town, 0);
@@ -193,11 +224,47 @@ impl Traffic {
             }
         }
         for lane in 0..2 {
-            let path = Loop::new(town, lane);
+            let mut path = Loop::new(town, lane);
+            if era != 5 {
+                path.centre[1] = town.pos[1] as f32 + 1.;
+                path.radius = BEND + if lane == 0 { -1.23 } else { 1.23 };
+            }
             if blocked(world, &path) {
                 continue;
             }
             let direction = if lane == 0 { 1. } else { -1. };
+            if era != 5 {
+                let tram = lane == 0;
+                let period = if era == 1 {
+                    134000
+                } else if tram {
+                    62000
+                } else {
+                    46000
+                };
+                let count = if era == 1 || tram { 2 } else { 4 };
+                for i in 0..count {
+                    let phase = direction * (now % period) as f32 / period as f32
+                        + i as f32 / count as f32
+                        + lane as f32 / 8.;
+                    let (p, forward) = path.at(phase);
+                    let d = sub(p, eye);
+                    if misses(p) || dot(d, d) > 145. * 145. {
+                        continue;
+                    }
+                    mark(Some((lane * 4 + i) as u8), out.len());
+                    vehicles::vehicle(
+                        out,
+                        p,
+                        Turn::facing(scale(forward, -direction)),
+                        era,
+                        tram,
+                        now as f32 * 0.001,
+                        dot(d, d) < 52. * 52.,
+                    );
+                }
+                continue;
+            }
             let guide = if lane == 0 {
                 block::GREEN_GLASS
             } else {
@@ -206,7 +273,7 @@ impl Traffic {
             let strip = &mut self.guides[lane];
             if strip.is_empty() {
                 for i in 0..64 {
-                    let (p, f) = path.at(TAU * i as f32 / 64.);
+                    let (p, f) = path.at(i as f32 / 64.);
                     let up = [0., 1., 0.];
                     let across = scale(cross(f, up), 0.16);
                     let centre = sub(p, up);
@@ -234,11 +301,10 @@ impl Traffic {
             out.extend_from_slice(strip);
             let period = if lane == 0 { 32000 } else { 40000 };
             for i in 0..4 {
-                let angle = TAU
-                    * (direction * (now % period) as f32 / period as f32
-                        + i as f32 / 4.
-                        + lane as f32 / 8.);
-                let (p, forward) = path.at(angle);
+                let phase = direction * (now % period) as f32 / period as f32
+                    + i as f32 / 4.
+                    + lane as f32 / 8.;
+                let (p, forward) = path.at(phase);
                 let d = sub(p, eye);
                 let turn = Turn::facing(scale(forward, direction));
                 let paint = [
@@ -268,16 +334,32 @@ impl Traffic {
 #[test]
 fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
     let mut scene = crate::world::World::with_land(44, 9);
-    let mut town = crate::land::ford::find(&scene.lines, None, None).unwrap();
+    scene.found_cities(&Vec::new());
+    let mut town = scene.lines.ford.as_deref().unwrap().clone();
     let eye = Loop::new(&town, 0).centre;
     let mut mesh = Vec::new();
     let mut traffic = Traffic::default();
     let mut draw = |out: &mut Vec<f32>, town: &Ford, eye, now| {
         traffic.draw(out, &scene, town, eye, now, |_, _| {}, |_| false)
     };
-    town.grow(4.9);
-    draw(&mut mesh, &town, eye, 0);
-    assert!(mesh.is_empty());
+    for age in [1.5, 2.5, 3.5, 4.5] {
+        town.grow(age);
+        mesh.clear();
+        draw(&mut mesh, &town, eye, 0);
+        if town.era() == 2 {
+            assert!(mesh.is_empty());
+            continue;
+        }
+        assert!(!mesh.is_empty());
+        for v in mesh.chunks_exact(FLOATS_PER_VERTEX) {
+            assert!(v.iter().all(|n| n.is_finite()));
+            assert!((0.85..5.5).contains(&(v[1] - town.pos[1] as f32)));
+        }
+        let mut next = Vec::new();
+        draw(&mut next, &town, eye, 1000);
+        assert!(mesh != next);
+    }
+    mesh.clear();
     town.grow(9.);
     draw(&mut mesh, &town, add(eye, [500., 0., 0.]), 0);
     assert!(mesh.is_empty());
@@ -290,13 +372,13 @@ fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
         assert!(!mesh.is_empty() && mesh.len() <= 4096 * 3 * super::FLOATS_PER_VERTEX);
         for p in mesh.chunks_exact(super::FLOATS_PER_VERTEX) {
             assert!(p.iter().all(|n| n.is_finite()));
-            assert!(p[1] > town.pos[1] as f32 + 17.);
+            assert!(p[1] > town.pos[1] as f32 + 12.);
             assert!((p[0] - x as f32 - 0.5).abs() > 4.5 || (p[2] - z as f32 - 0.5).abs() > 4.5);
         }
     }
     let path = Loop::new(&town, 0);
-    assert_ne!(path.at(0.).0, path.at(1.).0);
-    let delta = sub(path.at(0.).0, path.at(TAU).0);
+    assert_ne!(path.at(0.).0, path.at(0.5).0);
+    let delta = sub(path.at(0.).0, path.at(1.).0);
     assert!(dot(delta, delta) < 0.001);
     let [x, y, z] = path.at(0.).0.map(crate::math::floor);
     let mut cars = |world: &World, now| {
@@ -337,4 +419,48 @@ fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
     assert_eq!(cars(&scene, 0), start);
     scene.modifications.insert((x, y - 2, z), block::STONE);
     assert!(blocked(&scene, &path));
+}
+
+#[test]
+fn lanes_track_all_four_streets_and_clear_the_square() {
+    let mut scene = World::with_land(164, 9);
+    scene.found_cities(&Vec::new());
+    let town = scene.lines.ford.as_deref().unwrap().clone();
+    let [x, z] = town.world([0, MID]);
+    for lane in 0..2 {
+        let path = Loop::new(&town, lane);
+        let mut streets = [false; 4];
+        let mut last = path.at(-1. / 512.);
+        for i in 0..512 {
+            let (p, f) = path.at(i as f32 / 512.);
+            let rel = sub(p, path.centre);
+            let u = dot(rel, path.across);
+            let v = dot(rel, path.along) + MID as f32;
+            assert_eq!(p[1], town.pos[1] as f32 + 14.);
+            assert!(
+                (u.abs() - SIDE as f32).abs() <= 4.
+                    || (v - 27.).abs() <= 4.
+                    || (v - 129.).abs() <= 4.
+            );
+            if u.abs() < 1. {
+                streets[usize::from(v > MID as f32)] = true;
+            }
+            if (v - MID as f32).abs() < 1. {
+                streets[2 + usize::from(u > 0.)] = true;
+            }
+            let step = sub(p, last.0);
+            assert!((0.56..0.78).contains(&dot(step, step)) && dot(f, last.1) > 0.98);
+            let cell = p.map(crate::math::floor);
+            let at = (cell[0], cell[1], cell[2]);
+            scene.modifications.insert(at, block::STONE);
+            assert!(blocked(&scene, &path));
+            scene.modifications.remove(&at);
+            last = (p, f);
+        }
+        assert!(streets.into_iter().all(|s| s));
+        scene
+            .modifications
+            .insert((x, town.pos[1] + 14, z), block::STONE);
+        assert!(!blocked(&scene, &path));
+    }
 }

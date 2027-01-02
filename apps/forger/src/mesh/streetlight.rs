@@ -14,6 +14,31 @@ pub(super) fn build(
     far: bool,
     out: &mut Vec<f32>,
 ) {
+    let mut visit = |[x, z]: [i32; 2], ford: bool| {
+        if !(x0..x0 + 16).contains(&x) || !(z0..z0 + 16).contains(&z) {
+            return;
+        }
+        for y in (1..high - 4).rev() {
+            let lamp = cells.get(x, y + 4, z);
+            if !(lamp == block::LAMP_ON || ford && lamp == block::LANTERN)
+                || !intact(cells, x, y, z, ford)
+                || (0..=4).any(|n| world.modifications.contains_key(&(x, y + n, z)))
+            {
+                continue;
+            }
+            for i in 1..=4 {
+                cells.hide(x, y + i, z);
+            }
+            let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
+            let base = ground.height(x, y, z);
+            if far {
+                column::<4>(out, x, base, z, &FAR);
+            } else {
+                column::<6>(out, x, base, z, &NEAR);
+            }
+            break;
+        }
+    };
     for city in &world.lines.cities {
         let [a, b] = [x0 - city.corner[0], z0 - city.corner[1]];
         if ![a, b].iter().all(|v| (0..FIELD * SIDE).contains(v)) {
@@ -29,32 +54,33 @@ pub(super) fn build(
             }
         };
         for (u, v) in [(2, 10), (10, 2)] {
-            let (x, z) = (x0 + step(a, u), z0 + step(b, v));
-            for y in (1..high - 4).rev() {
-                if cells.get(x, y + 4, z) != block::LAMP_ON
-                    || !intact(cells, x, y, z)
-                    || (0..=4).any(|n| world.modifications.contains_key(&(x, y + n, z)))
-                {
-                    continue;
+            visit([x0 + step(a, u), z0 + step(b, v)], false);
+        }
+    }
+    // Identify posts by their actual blocks, even when the square changes
+    // layout. Bridge lanterns lack the three fence sections and paving.
+    if let Some(town) = &world.lines.ford {
+        if town.era() >= 2 && (town.lives(x0, z0) || town.lives(x0 + 15, z0 + 15)) {
+            for x in x0..x0 + 16 {
+                for z in z0..z0 + 16 {
+                    if matches!(
+                        world.get_block(x, town.pos[1] + 4, z),
+                        block::LANTERN | block::LAMP_ON
+                    ) {
+                        visit([x, z], true);
+                    }
                 }
-                for i in 1..=4 {
-                    cells.hide(x, y + i, z);
-                }
-                let (x, z) = (x as f32 + 0.5, z as f32 + 0.5);
-                let base = ground.height(x, y, z);
-                if far {
-                    column::<4>(out, x, base, z, &FAR);
-                } else {
-                    column::<6>(out, x, base, z, &NEAR);
-                }
-                break;
             }
         }
     }
 }
 
-fn intact(c: &Cells, x: i32, y: i32, z: i32) -> bool {
-    if !matches!(c.get(x, y, z), block::LIMESTONE | block::CONCRETE)
+fn intact(c: &Cells, x: i32, y: i32, z: i32, ford: bool) -> bool {
+    let paving = |id| {
+        matches!(id, block::LIMESTONE | block::CONCRETE)
+            || ford && matches!(id, block::GRAVEL | block::COBBLESTONE | block::BRICK)
+    };
+    if !paving(c.get(x, y, z))
         || c.get(x, y - 1, z) != block::COBBLESTONE
         || c.get(x, y + 5, z) != block::AIR
         || !(1..=3).all(|n| c.get(x, y + n, z) == block::FENCE)
@@ -67,7 +93,7 @@ fn intact(c: &Cells, x: i32, y: i32, z: i32) -> bool {
             let next = c.get(x + i, y + n, z + j);
             next == block::AIR
                 || block::is_leaves(next)
-                || n == 1 && matches!(next, block::BASALT | block::LIMESTONE | block::CONCRETE)
+                || n == 1 && (next == block::BASALT || paving(next))
         })
     })
 }
@@ -127,6 +153,58 @@ fn column<const N: usize>(out: &mut Vec<f32>, x: f32, y: f32, z: f32, rings: &[R
                 vertex(b, (w, t));
                 vertex(c, (u, v));
                 vertex(d, (w, v));
+            }
+        }
+    }
+}
+
+#[test]
+fn ford_posts_follow_the_street_and_square_but_leave_edits_alone() {
+    for age in [2.8, 3.8, 4.8, 5.8] {
+        let mut world = World::with_land(44, crate::land::NEWEST);
+        world.found_cities(&Vec::new());
+        let mut town = (**world.lines.ford.as_ref().unwrap()).clone();
+        town.grow(age);
+        let y = town.pos[1];
+        let head = if town.era() == 2 {
+            block::LANTERN
+        } else {
+            block::LAMP_ON
+        };
+        let street = town.world([10, 125]);
+        let square = town.world([13, 47]);
+        world.lines.ford = Some(town.into());
+        for [x, z] in [street, square] {
+            let (cx, cz) = (x >> 4, z >> 4);
+            world.generate_chunk(cx, cz);
+            let high = world.chunks.get(&(cx, cz)).unwrap().max_y + 1;
+            let ground = Ground::new(&world, cx, cz);
+            assert_eq!(world.get_block(x, y + 4, z), head);
+            for (far, edited) in [(false, false), (true, false), (false, true)] {
+                if edited {
+                    world.modifications.insert((x, y + 2, z), block::FENCE);
+                }
+                let mut cells = Cells::new(&world, cx, cz, high);
+                let mut out = Vec::new();
+                build(
+                    &world,
+                    &mut cells,
+                    [cx * 16, cz * 16],
+                    high as i32,
+                    &ground,
+                    far,
+                    &mut out,
+                );
+                for up in 1..=4 {
+                    assert_eq!(cells.may_show(x, y + up, z, 0), edited);
+                }
+                let lit = out.chunks_exact(super::FLOATS_PER_VERTEX).any(|p| {
+                    (p[0] - x as f32 - 0.5).abs() < 0.5
+                        && (p[2] - z as f32 - 0.5).abs() < 0.5
+                        && p[5] == 2.5
+                        && p[9] == -4.5
+                });
+                assert_eq!(lit, !edited);
             }
         }
     }

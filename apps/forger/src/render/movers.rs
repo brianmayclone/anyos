@@ -208,7 +208,7 @@ impl Movers {
         self.ropes.step(world, creatures, &hands, now);
         self.mark(Whose::Group(0));
         self.ropes.draw(&mut self.vertices);
-        if let Some(town) = world.lines.ford.as_deref().filter(|town| town.era() == 5) {
+        if let Some(town) = world.lines.ford.as_deref() {
             let marks = &mut self.marks;
             let gaze = self.gaze;
             self.traffic.draw(&mut self.vertices, world, town, self.eye, now,
