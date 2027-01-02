@@ -130,9 +130,9 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     let deep = splendour::deep_colours(&hot);
     assert_eq!(deep.matches("uDeep").count(), 5);
     let layers = natural::layers(&deep);
-    assert!(layers.contains("uniform vec3 uBlue;") && layers.contains("color = color * clear + uBlue"));
+    assert!(layers.contains("uniform vec3 uBlue;") && layers.contains("color = mix(color, uBlue"));
     let crowns = natural::crowns(&sheer);
-    assert!(crowns.contains("uniform float uCrown;") && crowns.contains("(1.0 - inside) +"));
+    assert!(crowns.contains("uniform float uCrown;") && crowns.contains("max(1.0 - inside, 0.2) +"));
 }
 
 /// Water is changed four times by its text, and once more for traced light.

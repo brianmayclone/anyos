@@ -768,7 +768,7 @@ impl Renderer {
             hot: if own.has(HEAT) { self.air.sand() * day * smoothstep(0.35, 0.8, sun.elevation) * (1.0 - w.wet) } else { 0.0 },
             deep: if own.has(DEEP) && !self.under { 0.3 + 0.7 * smoothstep(-0.05, 0.25, sun.elevation) } else { 0.0 },
             // Rain and thick fog hide the hills by themselves.
-            layers: [self.natural(LAYERS, frame.eye) * 1.5 * (1.0 - w.fall) * (1.0 - self.mist).max(0.0) / self.reach(), self.air.low(), self.reach()],
+            layers: [self.natural(LAYERS, frame.eye) * 1.5 * smoothstep(-0.05, 0.2, sun.elevation) * (1.0 - w.fall) * (1.0 - self.mist).max(0.0) / self.reach(), self.air.low(), self.reach()],
             blue: [fog[0] * 0.50, fog[1] * 0.66, fog[2] * 0.86],
         }
     }

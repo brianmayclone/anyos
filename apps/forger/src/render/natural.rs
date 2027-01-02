@@ -26,11 +26,14 @@ pub fn layers(picture: &str) -> String {
             "    // Sixteen neighbours hide the pattern of the samples.",
             "    if (uLayers.x > 0.0) {
         float high = uSlant.x + distance * (uSlant.y - uSlant.z * (vUv.y - 0.5));
-        float valley = 0.55 + 0.9 * clamp(1.0 - (high - uLayers.y) * 0.022, 0.0, 1.0);
+        float valley = clamp(1.0 - (high - uLayers.y) * 0.022, 0.0, 1.0);
         // The last of the land is gone in the haze of the horizon already.
         float land = clamp(3.0 - 3.2 * distance / uLayers.z, 0.0, 1.0);
-        vec3 clear = exp(vec3(-0.45, -0.80, -1.35) * (max(distance - 24.0, 0.0) * uLayers.x * valley * land));
-        color = color * clear + uBlue * (1.0 - clear);
+        float through = max(distance - 40.0, 0.0) * uLayers.x * land;
+        // The haze of the land has made it pale before, so this mostly takes
+        // light away. Only the valleys get some of it back.
+        color *= exp(vec3(-0.85, -0.52, -0.22) * through);
+        color = mix(color, uBlue, 0.28 * valley * (1.0 - exp(-through)));
     }
     // Sixteen neighbours hide the pattern of the samples.",
         )
@@ -42,8 +45,8 @@ pub fn crowns(sprays: &str) -> String {
     sprays.replace("uniform vec2 uGround;", "uniform vec2 uGround;\nuniform float uCrown;").replace(
         "    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) +",
         "    float inside = clamp(1.35 - 1.35 * sunlit / max(vSurface.w, 0.05), 0.0, 1.0);
-    inside = uCrown * step(0.5, vSurface.y) * (0.42 * inside + 0.30 * max(-n.y, 0.0));
-    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) * (1.0 - inside) +",
+    inside = uCrown * step(0.5, vSurface.y) * (0.62 * inside + 0.38 * max(-n.y, 0.0));
+    vec3 rgb = pigment * vSurface.x * (mix(uBounce, uSkyLight, skyward) * max(1.0 - inside, 0.2) +",
     )
 }
 
