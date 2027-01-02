@@ -18,13 +18,26 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 | Device | Computer | Driver starts | Screen output | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-programs-20270101) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12954 |
+| [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-release-20270102) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-02 | 0.7.12302 |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
 | [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-release-20270102) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-02 | 0.7.12302 |
 
-<a id="radeon13c0-programs-20270101"></a>
+<a id="radeon13c0-release-20270102"></a>
 ### AMD Radeon Graphics (Ryzen processor), with a Windows driver in Desktop PC
+
+Kernel, desktop and all graphics parts of the release build, without switches for tests, with AMD's unmodified Windows driver 32.0.21042.62. The card was given to a virtual machine, without a monitor, and the driver was started by a test program, not by the automatic setup. Eleven programs took turns twice, all runs passed with the card, none with the processor. The test programs for Vulkan, OpenGL, Direct3D and Metal compared their points, and all were right. Pictures per second in the two rounds: Vulkan 61 and 60, OpenGL 60 and 56, Direct3D 11 63 and 63, Direct3D 12 62 and 63, vkcube 279 and 290, glxgears 125 and 149, Metal 49 to 58, OpenGL for macOS 346 to 422, Shotcut about 24, Forger for anyOS 39 and 41, Forger for Windows 21 and 20, whose longest picture took 148 ms. No error, reset or fallback of the card in 15 minutes, and the driver stopped the card by itself. After the second round 216 MiB less memory was free than after the first, the reason was not looked into. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
+
+- **Device ID** `1002:13C0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12302, `95327a4f14`, tested on 2027-01-02
+- **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+<details><summary>Older tests: 1</summary>
+
+**2027-01-01: Driver starts ✓, 3D acceleration ✓**
 
 Development build with AMD's unmodified Windows driver 32.0.21042.62, card given to a virtual machine, without a monitor. Thirteen programs took turns twice, all 26 runs drew correctly: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal and Shotcut for macOS. No error, reset or fallback of the card in 18 minutes, and the driver stopped the card by itself. Forger was slow with 15 to 17 pictures per second. After the second round 250 MB less memory was free than after the first, and the file cache, which anyOS gives back when memory is short, had grown by 246 MB. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
 
@@ -34,6 +47,8 @@ Development build with AMD's unmodified Windows driver 32.0.21042.62, card given
 - **Build** 0.7.12954, `4eb15f8965`, tested on 2027-01-01
 - **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+</details>
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
