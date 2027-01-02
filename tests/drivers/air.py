@@ -2,11 +2,15 @@
 """The network that the modelled Wi-Fi cards hear and join. Nothing is sent by radio."""
 import hashlib
 import hmac
+import os
 import struct
 
 BSSID = bytes((0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x01))
 NAME, PASSWORD, CHANNEL = b"anyOS model", b"model password", 6
 RSN = bytes.fromhex("0100000fac040100000fac040100000fac020000")  # WPA2 with a password, CCMP
+MIXED = os.environ.get("AIR") == "mixed"  # also WPA3, and management frames may be protected
+if MIXED:
+    RSN = bytes.fromhex("0100000fac040100000fac040200000fac02000fac0880000000000fac06")
 
 
 def part(number, data):
@@ -88,6 +92,8 @@ class AccessPoint:
             return []
         from cryptography.hazmat.primitives.keywrap import aes_key_wrap
         data = part(48, RSN) + part(0xdd, bytes.fromhex("000fac010100") + self.group)
+        if MIXED:
+            data += part(0xdd, bytes.fromhex("000fac090400000000000000") + self.group[::-1])
         data += b"\xdd" + bytes(-len(data) % 8 - 1) if len(data) % 8 else b""
         self.counter += 1
         return [self.packet(station, self.message(0x13ca, aes_key_wrap(self.keys[16:32], data)))]
