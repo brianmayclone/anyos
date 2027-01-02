@@ -33,25 +33,34 @@ pub fn linux_install(error: &'static str, local_file: bool, update: bool) -> &'s
     }
 }
 
-// Read each LXE transfer backwards. A successful download cancels only
-// failures connected to it by explicit downloader switches. Bootstrap may
-// continue with another package even when the previous one failed.
+// wget returns 8 for an HTTP error or a redirect without a location.
+fn server_answered(failure: &str) -> bool {
+    failure.ends_with(": wget exited with status 8")
+        || failure.split_once(": libhttp failed with status ")
+            .and_then(|(_, tail)| tail.split_whitespace().next())
+            .and_then(|status| status.parse::<u16>().ok())
+            .is_some_and(|status| (100..600).contains(&status))
+}
+
+// Read transfers backwards. A response supersedes earlier attempts only
+// across explicit downloader switches. Keep the final error itself.
 fn recent_lines(log: &str) -> impl Iterator<Item = &str> {
-    let mut received = false;
+    let mut answered = false;
     let mut fallback = false;
     log.lines().rev().filter(move |line| {
         let (level, text) = line.split_once(char::is_whitespace).unwrap_or(("", ""));
         let text = text.trim_start();
         if level == "[OK]" && text.starts_with("download: received ") {
-            received = true;
+            answered = true;
         } else if level == "[ERROR]" && text.starts_with("download: failed after ") {
-            received = fallback;
+            let superseded = fallback;
+            answered = superseded || server_answered(text);
             fallback = false;
-            return !received;
+            return !superseded;
         } else if !text.starts_with("download: ") {
-            received = false;
+            answered = false;
         }
-        fallback = received && level == "[WARN]" && text.starts_with("download: falling back to ");
+        fallback = answered && level == "[WARN]" && text.starts_with("download: falling back to ");
         true
     })
 }
@@ -236,6 +245,24 @@ fn linux_disk_space_failure_after_network_fallback() {
         assert_eq!(of(&log).as_deref(), Some(space));
     }
     assert_eq!(of(&std::format!("{disk}{transfer}")).as_deref(), Some(OFFLINE));
+}
+
+#[test]
+fn a_server_response_on_fallback_supersedes_the_initial_network_failure() {
+    let offline = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    let wget = "[WARN]\tdownload: falling back to wget\n";
+    let server = "[ERROR]\tdownload: failed after 4 attempts: wget exited with status 8\n";
+    let retry = "[ERROR]\tdownload: failed after 4 attempts: wget exited with status 4\n\
+                 [WARN]\tdownload: falling back to libhttp\n";
+    let response = "[ERROR]\tdownload: failed after 4 attempts: libhttp failed with status 404 error 1\n";
+    let setup = "[ERROR]\tlxe init: bootstrap incomplete; see diagnostics above\n";
+    for result in [server.into(), std::format!("{retry}{response}")] {
+        let log = std::format!("{offline}{wget}{result}{setup}");
+        assert_eq!(of(&log).as_deref(), Some(INCOMPLETE));
+        assert_eq!(of(&std::format!("{offline}{log}")).as_deref(), Some(OFFLINE));
+    }
+    let log = std::format!("{offline}{wget}{retry}{offline}{setup}");
+    assert_eq!(of(&log).as_deref(), Some(OFFLINE));
 }
 
 #[test]
