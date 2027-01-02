@@ -6,6 +6,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Desktop
 
+- Notebooks of the IdeaPad family: the key for the microphone is no longer taken for the key for favourites, and the key for the radio is recognized. Checked with a model of the firmware only. (#3074)
 - Finder shows the destination when it asks for approval to copy into shared folders. A single item is named when its path fits. Approval lasts through the transfer, and Finder distinguishes an unanswered question from a cancellation. (#2813, #3199)
 
 ### Forger

@@ -1396,7 +1396,7 @@ ThinkPad and IdeaPad keys for volume, brightness, microphone and similar functio
 - **Models** `IBM0068`, `LEN0068`, `LEN0268`, `VPC2004`, `INT33D5`, `INTC1051`, `INTC1054`, `INTC1070`, `INTC1076`, `INTC1077`, `INTC1078`, `INTC107B`, `INTC10CB`, `INTC10CC`, `INTC10F1`, `INTC10F2`, `INT33D6`, `PNP0C14`, `MAT0012`, `MAT0013`, `MAT0018`, `MAT0019`, `TOS6200`, `TOS6207`, `TOS6208`, `TOS1900`, `FUJ02E3`, `HPQ6001`, `WSTADEF`, `AMDI0051`, `LGEX0815`, `10251229`, `ATK4001`, `ATK4002`
 - **License** MIT
 - **Source** [drivers/platform/acpi_events.h](../drivers/platform/acpi_events.h)
-- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.asl](../tests/power/events.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/wmi.asl](../tests/power/wmi.asl), [tests/power/wmi.c](../tests/power/wmi.c), [tests/power/vendor.asl](../tests/power/vendor.asl), [tests/power/vendor.c](../tests/power/vendor.c), [tests/power/keys_guest.py](../tests/power/keys_guest.py)
+- **Evidence** [tests/power/README.md](../tests/power/README.md), [tests/power/events.asl](../tests/power/events.asl), [tests/power/events.c](../tests/power/events.c), [tests/power/wmi.asl](../tests/power/wmi.asl), [tests/power/wmi.c](../tests/power/wmi.c), [tests/power/vendor.asl](../tests/power/vendor.asl), [tests/power/vendor.c](../tests/power/vendor.c), [tests/power/ideapad.asl](../tests/power/ideapad.asl), [tests/power/ideapad.c](../tests/power/ideapad.c), [tests/power/keys_guest.py](../tests/power/keys_guest.py)
 
 <a id="driver-input-ps2"></a>
 ### PS/2 controller

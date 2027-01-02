@@ -5636,6 +5636,8 @@
       "tests/power/wmi.c",
       "tests/power/vendor.asl",
       "tests/power/vendor.c",
+      "tests/power/ideapad.asl",
+      "tests/power/ideapad.c",
       "tests/power/keys_guest.py"
     ],
     "basis": "anyos",
