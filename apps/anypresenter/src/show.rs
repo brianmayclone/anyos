@@ -139,7 +139,7 @@ pub fn begin(from: usize, practice: bool) {
             }
         }
     }));
-    canvas.on_wheel(|delta| with(|show| show.go(if delta < 0 { -1 } else { 1 })));
+    canvas.on_wheel(|delta| with(|show| show.go(if delta > 0 { -1 } else { 1 })));
     // The system can end full screen by itself.
     win.on_fullscreen_exit(|_| with(|show| show.over = true));
     win.on_close_request(|_| with(|show| show.over = true));
