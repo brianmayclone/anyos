@@ -95,7 +95,10 @@ pub fn calibrate_tsc() {
     }
 
     // Method 2: PIT channel 2 polled readback (hardware calibration)
-    let mut tsc_hz_value = unsafe { calibrate_tsc_pit() };
+    let mut tsc_hz_value = unsafe { count_tsc_pit() };
+    if tsc_hz_value < 100_000_000 {
+        tsc_hz_value = unsafe { calibrate_tsc_pit() };
+    }
 
     // Method 3: recent computers switch the old timer off. Without a clock
     // nothing would ever be scheduled.
@@ -204,6 +207,91 @@ pub(crate) fn test_stated_rate(ctx: &mut crate::kunit::TestContext) {
     ctx.expect_true(stated_tsc_hz(2, 176, 0, 2100) == Some(2_112_000_000), "crystal left out");
     ctx.expect_true(stated_tsc_hz(0, 0, 0, 2100) == Some(2_100_000_000), "base clock only");
     ctx.expect_true(stated_tsc_hz(0, 0, 0, 0).is_none(), "nothing stated");
+}
+
+/// The rate from two looks at a timer that runs down with `PIT_FREQUENCY`: (cycles, count).
+/// Whatever happens between the two does not matter, as both go on.
+fn rate_between(first: (u64, u16), last: (u64, u16)) -> u64 {
+    let passed = u64::from(first.1.saturating_sub(last.1));
+    if passed == 0 { 0 } else { last.0.saturating_sub(first.0) * PIT_FREQUENCY as u64 / passed }
+}
+
+/// PIT channel 2, from its count at two moments. 0 if that does not work here.
+///
+/// A host can take the processor away at any time. Who waits for the end of the timer then
+/// sees it too late, and every clock and deadline of the system is too slow until the next
+/// start: on a busy host 11111 instead of 4300 MHz were measured. So only the looks
+/// themselves must not be disturbed, and that shows.
+///
+/// # Safety
+/// Accesses I/O ports 0x42, 0x43, 0x61 directly.
+unsafe fn count_tsc_pit() -> u64 {
+    /// So much of the count has to pass, about 41 ms, and so much may pass at most.
+    const SPAN: u16 = 0xc000;
+    const MOST: u16 = 0xf000;
+    /// A look takes a few microseconds.
+    const SHORT: u64 = 60_000;
+    let look = || {
+        let before = rdtsc();
+        outb(PIT_CMD, 0x80); // keeps the count of channel 2 for the two reads
+        let after = rdtsc();
+        let count = u16::from(inb(0x42)) | u16::from(inb(0x42)) << 8;
+        (after - before < SHORT).then_some((before + (after - before) / 2, count))
+    };
+    let saved = inb(0x61);
+    let mut hz = 0;
+    for _ in 0..5 {
+        outb(0x61, saved & 0xfc);
+        outb(PIT_CMD, 0xb0);
+        outb(0x42, 0xff);
+        outb(0x42, 0xff);
+        outb(0x61, (saved | 1) & !2);
+        let begun = rdtsc();
+        let mut first = None;
+        loop {
+            // It stands still, or every look takes long here. Another try changes nothing.
+            if rdtsc() - begun > 1_000_000_000 {
+                outb(0x61, saved);
+                return 0;
+            }
+            let Some(now) = look() else { continue };
+            let Some(start) = first else {
+                first = Some(now);
+                continue;
+            };
+            // Over already, and the count began anew
+            if inb(0x61) & 0x20 != 0 {
+                break;
+            }
+            let passed = start.1.saturating_sub(now.1);
+            if passed >= SPAN {
+                if passed <= MOST {
+                    hz = rate_between(start, now);
+                }
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        if hz != 0 {
+            break;
+        }
+    }
+    outb(0x61, saved);
+    crate::serial_verbose_println!("  PIT ch2: {} kHz from its count", hz / 1000);
+    hz
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_rate_between(ctx: &mut crate::kunit::TestContext) {
+    let close = |hz: u64, wanted: u64| hz.abs_diff(wanted) < wanted / 10_000;
+    // 4300 MHz, 0xc000 counts are 41.195 ms
+    ctx.expect_true(close(rate_between((1000, 0xffff), (177_140_000, 0x3fff)), 4_300_000_000), "the usual span");
+    ctx.expect_true(rate_between((5, 100), (9, 100)) == 0, "a timer that stands still");
+    ctx.expect_true(rate_between((5, 100), (9, 200)) == 0, "one that began anew");
+    // The same timer again, now for real: both ways agree unless a host disturbs the second.
+    let hz = unsafe { count_tsc_pit() };
+    let used = tsc_hz();
+    ctx.expect_true(hz == 0 || hz.abs_diff(used) < used / 200, "the same rate as at the start");
 }
 
 /// PIT channel 2 polled calibration. Returns TSC frequency in Hz.
