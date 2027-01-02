@@ -37,6 +37,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - OBS Studio no longer stops after its first page on a computer without a sound card. Mac programs then have a silent output, "No Sound Device". (#2979)
 
+### anyPage
+
+- Saving a text a second time writes the same file again. Before, an OpenDocument text (ODT) could get other list signs, other letters or frames instead of pictures, mostly after it had been opened in one format and saved in another. (#3108)
+- A page break at the very start of a text, for an empty first page, stays in ODT files. Files no longer grow each time they are saved. Notes inside of comments, which ODT cannot hold, are named before saving. (#3108)
+
 ### Windows programs
 
 - The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)

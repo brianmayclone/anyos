@@ -12,7 +12,7 @@ mod table;
 use crate::kept::{files, Mark};
 use crate::{Error, Origin, FORMAT, NAMES};
 use alloc::{collections::BTreeMap, collections::BTreeSet, format, rc::Rc, string::String, vec::Vec};
-use libdocument::{Block, Document, FieldKind, Kept, Loss, Object};
+use libdocument::{Block, Document, FieldKind, Kept, Loss, NoteKind, Object};
 use libopc::{xml::Writer, Builder};
 
 const TEXT: &str = "application/vnd.oasis.opendocument.text";
@@ -310,6 +310,34 @@ pub fn losses(document: &Document) -> Vec<Loss> {
     let stories = document.stories.iter().map(|story| &story.blocks);
     for blocks in core::iter::once(&document.body).chain(stories) {
         each_loss(blocks, &mut lose);
+    }
+    found.extend(lost_notes(document));
+    found
+}
+
+/// Notes stand only in the text, and no comment stands in another one.
+fn lost_notes(document: &Document) -> Vec<Loss> {
+    let stories = || document.stories.iter().map(|story| &story.blocks);
+    let mut comments = alloc::vec![false; document.stories.len()];
+    for blocks in core::iter::once(&document.body).chain(stories()) {
+        body::each_object(blocks, &mut |object| {
+            if let Object::Note { kind: NoteKind::Comment, story } = object {
+                comments.get_mut(*story).map(|own| *own = true);
+            }
+        });
+    }
+    let mut found = Vec::new();
+    for (blocks, in_comment) in stories().zip(&comments) {
+        body::each_object(blocks, &mut |object| {
+            let loss = match object {
+                Object::Note { kind: NoteKind::Comment, .. } if *in_comment => Loss::Comments,
+                Object::Note { kind: NoteKind::Foot | NoteKind::End, .. } => Loss::Notes,
+                _ => return,
+            };
+            if !found.contains(&loss) {
+                found.push(loss);
+            }
+        });
     }
     found
 }

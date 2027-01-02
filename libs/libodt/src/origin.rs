@@ -29,7 +29,8 @@ pub(crate) struct Master {
     pub xml: String,
 }
 
-/// Keeps the file for [`crate::write`].
+/// Keeps the file for [`crate::write`]. It belongs to the document that was read with it,
+/// as that one refers to it by names and numbers, and stays with it after saving.
 pub struct Origin {
     pub(crate) package: Package,
     /// By family and name

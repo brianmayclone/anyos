@@ -268,6 +268,54 @@ fn changes_are_written() {
 }
 
 #[test]
+fn a_break_at_the_very_start_leaves_an_empty_page() {
+    let mut doc = Document::new();
+    let mut first = Paragraph::default();
+    first.push_object(Object::PageBreak, Span::default());
+    first.push("Titel", Span::default());
+    doc.body = vec![Block::Paragraph(first.into()), Block::text("Ende")];
+    let (again, _) = read(&write(&doc, None).unwrap()).unwrap();
+    let p = paragraphs(&again.body);
+    assert_eq!(p.iter().map(|p| p.text()).collect::<Vec<_>>(), ["", "Titel", "Ende"]);
+    assert_eq!((p[0].own.page_before, p[1].own.page_before, p[2].own.page_before), (None, Some(true), None));
+}
+
+#[test]
+fn saving_again_and_again_does_not_let_the_file_grow() {
+    let mut doc = Document::new();
+    let part = Section { page: PageSetup { width: 20 * CENTIMETRE, ..Default::default() }, ..Default::default() };
+    let mut first = Paragraph::new("eins");
+    first.section = Some(part.into());
+    doc.body = vec![Block::Paragraph(first.into()), Block::text("zwei")];
+    let (mut origin, mut sizes) = (None, Vec::new());
+    for _ in 0..6 {
+        let bytes = write(&doc, origin.as_ref()).unwrap();
+        sizes.push(text(&bytes, "styles.xml").matches("<style:master-page ").count());
+        origin = Some(read(&bytes).unwrap().1);
+    }
+    assert_eq!(sizes[1..], [sizes[1]; 5]);
+}
+
+#[test]
+fn notes_inside_of_notes_are_named() {
+    let with = |kind, story| {
+        let mut p = Paragraph::new("x");
+        p.push_object(Object::Note { kind, story }, Span::default());
+        vec![Block::Paragraph(p.into())]
+    };
+    let lost = |outer, inner| {
+        let mut doc = Document::new();
+        doc.body = with(outer, 0);
+        doc.stories = vec![Story { blocks: with(inner, 1), ..Default::default() }, Story { blocks: vec![Block::text("innen")], ..Default::default() }];
+        losses(&doc)
+    };
+    assert_eq!(lost(NoteKind::Comment, NoteKind::End), [Loss::Notes]);
+    assert_eq!(lost(NoteKind::Foot, NoteKind::Foot), [Loss::Notes]);
+    assert_eq!(lost(NoteKind::Comment, NoteKind::Comment), [Loss::Comments]);
+    assert_eq!(lost(NoteKind::Foot, NoteKind::Comment), []);
+}
+
+#[test]
 fn a_new_document_can_be_written() {
     let mut doc = Document::new();
     let mut p = Paragraph::new("  zwei  Leerzeichen ");
