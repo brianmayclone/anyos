@@ -15,6 +15,8 @@ printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nKeBugCheckEx\n' > "$out/kernel.def"
 for name in ndis kernel; do llvm-dlltool -m i386:x86-64 -d "$out/$name.def" -l "$out/$name.lib"; done
 clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -mno-stack-arg-probe -w -c "$here/wdisim.c" -o "$out/wdisim.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/wdisim.sys" "$out/wdisim.obj" "$out/ndis.lib" "$out/kernel.lib"
+clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-stack-protector -mno-stack-arg-probe -w -DSLOW_RADIO -c "$here/wdisim.c" -o "$out/wdiradio.obj"
+lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/wdiradio.sys" "$out/wdiradio.obj" "$out/ndis.lib" "$out/kernel.lib"
 # A Wi-Fi driver from before WDI, without hardware
 printf 'LIBRARY ndis.sys\nEXPORTS\nNdisMRegisterMiniportDriver\nNdisMSetMiniportAttributes\nNdisMOidRequestComplete\nNdisMIndicateStatusEx\nNdisMIndicateReceiveNetBufferLists\nNdisMSendNetBufferListsComplete\nNdisAllocateMemoryWithTagPriority\nNdisFreeMemory\n' > "$out/native.def"
 llvm-dlltool -m i386:x86-64 -d "$out/native.def" -l "$out/native.lib"
