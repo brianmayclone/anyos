@@ -101,7 +101,18 @@ Kernel, desktop and all graphics parts of the release build, without switches fo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 7</summary>
+<details><summary>Older tests: 8</summary>
+
+**2027-01-02: Driver starts ✓**
+
+Development build after 0.7.12302 with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was replaced six times in the same running system. It never stopped its card by itself, so anyOS cut it off each time, reset the card and started it again. All seven starts drew right pictures. Each start got the former place of the driver and its 471 large blocks with 81 MiB again. Free memory fell by 214 MiB with the first change, for a reason not known yet, and by less than 64 MiB with the five after it together. About 12 MiB per change, memory in one piece for the card, are not given back. Programs did not draw in this run, and nobody looked at the monitor (#3105).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12302, `c002cd77c5`, tested on 2027-01-02
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py), [tests/drivers/nt/power_cut.py](../tests/drivers/nt/power_cut.py)
 
 **2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
 
