@@ -65,6 +65,12 @@ void main() {
     vDist = gl_Position.w;
     vShadowCoord = uLightMVP * worldPos;
     vTranslucency = aTranslucency;
+    if (aTranslucency <= -4.0 && aTranslucency > -5.0 && own > 2.4) {
+        float key = -4.0 - aTranslucency;
+        float on = clamp((0.18 - key * 0.30 - uSunDir.y) * 18.0, 0.0, 1.0);
+        vLighting = mix(0.24, 0.68 + 0.45 * fract(key * 13.0), on);
+        vTranslucency = 0.0;
+    }
 }
 ";
 

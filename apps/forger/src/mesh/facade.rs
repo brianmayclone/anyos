@@ -162,6 +162,17 @@ impl Floor {
                 (top - y) as usize,
                 cell(id, face),
             );
+            // The same switch time and warmth at both distances. The sign
+            // distinguishes a window backing from a real lamp in the room.
+            if id == block::LAMP_ON {
+                let key = (x as u32).wrapping_mul(0x9e3779b9)
+                    ^ (z as u32).wrapping_mul(0x85ebca6b)
+                    ^ (y as u32).wrapping_mul(0xc2b2ae35);
+                let phase = (key.wrapping_mul(0x27d4eb2d) >> 24) as f32 / 256.0;
+                for v in out[first..].chunks_exact_mut(FLOATS_PER_VERTEX) {
+                    v[9] = -4.0 - phase;
+                }
+            }
             if recess > 0.0 {
                 for v in out[first..].chunks_exact_mut(FLOATS_PER_VERTEX) {
                     v[0] -= v[6] * recess;

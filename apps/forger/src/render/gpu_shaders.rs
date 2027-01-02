@@ -127,7 +127,17 @@ void main() {
     vNormal = normal;
     // Beyond the shadow map trees and houses still make the land dark.
     float away = clamp((length(place.xz - uEye.xz) - 50.0) * 0.03, 0.0, 1.0);
-    vSurface = vec4(light, aTranslucency, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    float substance = aTranslucency;
+    vec4 surface = vec4(light, substance, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
+    // A lit window in a street facade, see mesh/facade.rs. Rooms are
+    // occupied at different times around sunset, without another upload.
+    if (aTranslucency <= -4.0 && aTranslucency > -5.0 && light > 2.4) {
+        float key = -4.0 - aTranslucency;
+        float on = clamp((0.18 - key * 0.30 - uSunDir.y) * 18.0, 0.0, 1.0);
+        surface.x = mix(0.25, 2.16 + 0.32 * fract(key * 13.0), on);
+        surface.y = -0.09 - 0.38 * fract(key * 7.0);
+    }
+    vSurface = surface;
     // Little light gets to the heart of a shoot or through it, see
     // mesh::foliage::heart. Leaves stay above 0.5 and keep their season.
     if (aTexCoord.x < 0.0 && (abs(aTranslucency - 0.47) < 0.005 || abs(aTranslucency - 0.67) < 0.005)) {
@@ -474,8 +484,8 @@ void main() {
     float gloss = pow(max(dot(bumped, halfway), 0.001), 28.0) * (1.0 - material.a * 0.75) * 0.35 * polish;
     vec3 sky = mix(uBounce, uSkyLight, bumped.y * 0.5 + 0.5) * min(vSurface.x, 1.25);
     vec3 light = sky + sun * lit * (direct + through) + vec3(1.0, 0.46, 0.15) * warm * 1.5;
-    // Only flames have a light value above that of the brightest leaf.
-    light += vec3(6.0, 3.4, 1.4) * clamp(vSurface.x - 2.0, 0.0, 1.0);
+    // A cool lamp behind polished glass, warm fire elsewhere.
+    light += mix(vec3(6.0, 3.4, 1.4), vec3(2.6, 4.0, 6.0), step(vSurface.y, -0.36)) * clamp(vSurface.x - 2.0, 0.0, 1.0);
     vec3 color = albedo * light + sun * lit * gloss * direct;
 
     // Polished things have a negative value here: lacquer up to a half, then

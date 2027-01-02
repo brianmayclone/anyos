@@ -1219,3 +1219,36 @@ fn nested_discard_skips_only_selected_fragments() {
         assert!(error.contains(reason), "{error}");
     }
 }
+
+#[test]
+fn office_windows_have_independent_twilight_and_leave_lamps_alone() {
+    for (source, slot) in [(forger_gpu::VS_TERRAIN, "vSurface"), (forger::VS_BLOCK, "vLighting")] {
+        let p = compile(source, GL_VERTEX_SHADER).unwrap();
+        let shade = |mark: f32, sun: f32| {
+            let mut uniforms = Vec::new();
+            for u in &p.uniforms {
+                match u.name.as_str() {
+                    "uMVP" | "uLightMVP" => uniforms.extend([[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]]),
+                    "uSunDir" => uniforms.push([0., sun, 1., 0.]),
+                    "uSunBrightness" => uniforms.push([0.6,0.,0.,0.]),
+                    _ => uniforms.push([0.;4]),
+                }
+            }
+            let inputs: Vec<_> = p.attributes.iter().map(|a| match a.name.as_str() {
+                "aLight" => [2.5, 0., 0., 0.],
+                "aTranslucency" => [mark, 0., 0., 0.],
+                "aNormal" => [1.,0.,0.,0.],
+                _ => [0.;4],
+            }).collect();
+            let mut exec = backend_sw::ShaderExec::new(p.num_regs, p.varyings.len());
+            exec.execute(&p, &inputs, &uniforms, None, |_,_,_| [0.;4]);
+            exec.varyings[p.varyings.iter().position(|v| v.name == slot).unwrap()][0]
+        };
+        let early = -4.1;
+        let late = -4.9;
+        assert!(shade(early, 0.7) < shade(early, 0.0), "{slot} {} {} {}", shade(early, 0.7), shade(early, 0.0), shade(late, -0.5));
+        assert!(shade(early, 0.0) > shade(late, 0.0));
+        assert!(shade(late, 0.0) < shade(late, -0.5));
+        assert_eq!(shade(0., 0.7), shade(0., -0.5));
+    }
+}
