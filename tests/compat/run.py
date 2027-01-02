@@ -148,7 +148,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False, tools=F
         subprocess.run([build / "buildsystem/mkimage", "--uefi", "--bootloader",
                         build / "bootx64.efi", "--kernel",
                         build / "kernel/x86_64-anyos/release/anyos_kernel.elf",
-                        "--output", disk, "--image-size", "12288" if self_host else "8192" if tools else "4096",
+                        "--output", disk, "--image-size", "12288" if self_host else "8192" if tools else "6144",
                         "--sysroot", root],
                        stdout=log, check=True)
 
