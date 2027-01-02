@@ -1330,7 +1330,13 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
   // Packed BGRA already matches the color DC. Preserve the high byte
   // and use the clipped source origin for unscaled presentation.
   int direct = !partial && n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
-  for (int y = y0; y < y1; y++) {
+  // For a selected DIB section, read each source row before overwriting it.
+  // A bottom-up source measures sy from the bottom of the bitmap.
+  int source_top = h->height < 0 ? sy : height - sy - sh;
+  int reverse = direct && bits == target->bits && h->width == target->w &&
+                height == target->h && (h->height > 0) == target->bottom_up && dy > source_top;
+  for (int i = 0; i < y1 - y0; ++i) {
+    int y = reverse ? y1 - 1 - i : y0 + i;
     if (partial && y == next)
       next = paint_row(slot, (Rect){x0, y0, x1, y1}, y, coverage);
     int v = direct ? y - dy : (int)((int64_t)(y - dy) * sh / dh);

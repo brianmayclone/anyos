@@ -692,6 +692,30 @@ void mainCRTStartup(void) {
         }
         CHECK(246, SelectObject(mem, old) && DeleteObject(bmp) && DeleteDC(mem));
     }
+    // A vertical self-copy must preserve source rows across the clipped spans.
+    for (int mode = 0; mode < 4; ++mode) {
+        int up = mode & 1, bottom = mode >= 2;
+        const u32 info[10] = {40, 16, bottom ? 12u : (u32)-12, 1 | (32u << 16)};
+        u32 *bits = 0;
+        H mem = CreateCompatibleDC(0);
+        H bmp = CreateDIBSection(mem, info, 0, &bits, 0, 0);
+        CHECK(251, mem && bmp && bits);
+        H old = SelectObject(mem, bmp);
+        CHECK(252, old && ExcludeClipRect(mem, 6, 4, 8, 8) == 3);
+        for (int i = 0; i < 16 * 12; ++i) bits[i] = i * 0x010101u;
+        CHECK(253, StretchDIBits(mem, 0, 2, 16, 8, 0, up != bottom ? 4 : 0, 16, 8, bits, info, 0, 0xcc0020) == 8);
+        for (int y = 0; y < 12; ++y) {
+            for (int x = 0; x < 16; ++x) {
+                int hole = x >= 6 && x < 8 && y >= 4 && y < 8;
+                int from = y;
+                if (!hole && y >= 2 && y < 10) from += up ? 2 : -2;
+                int row = bottom ? 11 - y : y;
+                if (bottom) from = 11 - from;
+                CHECK(247 + up + 2 * hole, (bits[row * 16 + x] & 0xffffff) == (from * 16 + x) * 0x010101u);
+            }
+        }
+        CHECK(254, SelectObject(mem, old) && DeleteObject(bmp) && DeleteDC(mem));
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

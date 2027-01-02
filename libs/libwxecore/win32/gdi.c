@@ -1578,11 +1578,15 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     if (!to) return 0;
     u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
     Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
-    for (int j = bounds.top; j < bounds.bottom; ++j) {
+    int direct = d->lent && size == 4 && w == sw && h == sh && !d->painting && bounds.left < bounds.right;
+    // Only top-down 32-bit sections expose the drawing buffer directly.
+    int reverse = direct && down && bits == (const u8 *)to && columns == dw && y > sy;
+    for (int offset = 0; offset < bounds.bottom - bounds.top; ++offset) {
+        int j = reverse ? bounds.bottom - 1 - offset : bounds.top + offset;
         int v = (int)((u32)(j - y) * sh / h);
         const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
         u32 *out = to + j * dw;
-        if (d->lent && size == 4 && w == sw && h == sh && !d->painting && bounds.left < bounds.right) {
+        if (direct) {
             copy_dib_row(&d->hole, j, bounds.left, bounds.right, out + bounds.left,
                          line + (sx + bounds.left - x) * 4);
             continue;
