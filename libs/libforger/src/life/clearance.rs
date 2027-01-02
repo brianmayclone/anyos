@@ -166,7 +166,34 @@ impl Creature {
         }
     }
 
+    /// The way through a gap of one block where a large spider is or which it
+    /// is about to enter.
+    fn gap(&self, world: &World) -> Option<V3> {
+        let size = self.outline()[3];
+        // It comes at a slant, the gap itself never lies at one.
+        let [ax, _, az] = self.ahead;
+        let along = if ax.abs() > az.abs() { [ax.signum(), 0.0, 0.0] } else { [0.0, 0.0, az.signum()] };
+        [0.0, 0.45, 0.9].into_iter().find_map(|far| {
+            let [x, y, z] = cell(add(self.pos, add([0.0, 0.05, 0.0], scale(along, far * size))));
+            let wall = |dx, dz| relief::blocks(world, x + dx, y, z + dz);
+            if wall(0, 0) {
+                return None;
+            }
+            match (wall(-1, 0) && wall(1, 0), wall(0, -1) && wall(0, 1)) {
+                (true, false) => Some([0.0, 0.0, if self.ahead[2] < 0.0 { -1.0 } else { 1.0 }]),
+                (false, true) => Some([if self.ahead[0] < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0]),
+                _ => None,
+            }
+        })
+    }
+
     pub(super) fn settle(&mut self, world: &World, last: V3, facing: V3) {
+        // Its legs bend in a gap, its head and its abdomen do not. So it goes
+        // in straight, whatever it looks at, and never gets stuck by that.
+        if let Some(way) = (self.species == Species::Spider && self.growth() > 1.2).then(|| self.gap(world)).flatten() {
+            self.ahead = normalize(add(scale(self.ahead, 0.45), scale(way, 0.55)));
+            return;
+        }
         if self.clear(world, self.pos, self.ahead) {
             return;
         }
@@ -271,6 +298,31 @@ mod tests {
             world.set_block(0, 151, -1, block::set_cell(gate));
             assert_eq!(c.clear(&world, c.pos, c.ahead), open);
         }
+    }
+
+    #[test]
+    fn a_large_spider_goes_straight_into_a_gap() {
+        let mut world = field();
+        for x in -2..=2 {
+            for (y, z) in [(151, -1), (152, -1), (151, 1), (152, 1)] {
+                world.set_block(x, y, z, block::STONE);
+            }
+        }
+        let mut c = Creature::shown(1, Species::Spider, [0.5, 151.0, 0.5]);
+        c.nature.stage = 3;
+        assert!(c.growth() > 2.0);
+        for (x, slant) in [(0.5, [0.6, 0.0, 0.8]), (0.5, [-0.6, 0.0, -0.8]), (-3.1, [0.8, 0.0, 0.6])] {
+            (c.pos, c.ahead) = ([x, 151.0, 0.5], slant);
+            for _ in 0..6 {
+                c.settle(&world, c.pos, slant);
+            }
+            assert_eq!(c.pos, [x, 151.0, 0.5], "it stays where it is");
+            assert!(c.ahead[0] * slant[0].signum() > 0.99, "{:?}", c.ahead);
+        }
+        // In the open it looks wherever it likes.
+        (c.pos, c.ahead) = ([0.5, 151.0, 9.5], [0.6, 0.0, 0.8]);
+        c.settle(&world, c.pos, c.ahead);
+        assert_eq!(c.ahead, [0.6, 0.0, 0.8]);
     }
 
     #[test]
