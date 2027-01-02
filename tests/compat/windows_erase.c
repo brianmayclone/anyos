@@ -84,6 +84,20 @@ static H C procedure(H h, u32 m, H w, H l) {
                 bits[i] = i % n < n / 2 ? 0x00ff0000 : 0x000000ff;
             CHECK(87, StretchDIBits(p.dc, 0, 0, 16, 16, 0, 0, n, n, bits, info, 0, copy) == n);
         }
+        if (own == 15) {
+            // Bottom-up 24-bit BI_RGB. Seven BGR triples and three padding bytes per row.
+            static const u32 info[10] = {40, 7, 8, 1 | (24u << 16)};
+            unsigned char bits[8][24];
+            for (int row = 0; row < 8; ++row) {
+                for (int col = 0; col < 7; ++col) {
+                    bits[row][3 * col] = 0x40 + col;
+                    bits[row][3 * col + 1] = 0x20 + row;
+                    bits[row][3 * col + 2] = 0x10;
+                }
+                bits[row][21] = bits[row][22] = bits[row][23] = 0xee;
+            }
+            CHECK(94, StretchDIBits(p.dc, 0, 0, 14, 16, 0, 0, 7, 8, bits, info, 0, copy) == 8);
+        }
         EndPaint(h, &p);
         return 0;
     }
@@ -292,6 +306,17 @@ void mainCRTStartup(void) {
         CHECK(90 + stretch, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
         CHECK(92 + stretch, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     }
+    // At 2x scale, destination rows 5 and 12 read stored rows 5 and 1.
+    own = 15;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    CHECK(95, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(96, pixel(top, 4, 5) == 0x422510 && pixel(top, 9, 5) == 0x442510);
+    CHECK(97, pixel(top, 4, 12) == 0x422110 && pixel(top, 9, 12) == 0x442110);
+    CHECK(98, pixel(top, 6, 5) == 0x00ff00 && pixel(top, 7, 12) == 0x00ff00);
+    CHECK(99, pixel(top, 4, 4) == 0x00ff00 && pixel(top, 9, 13) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
