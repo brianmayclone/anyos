@@ -465,9 +465,10 @@ impl Ford {
         let (road, walk, square) = match era {
             1 => (block::GRAVEL, block::DIRT, block::GRAVEL),
             2 => (block::COBBLESTONE, block::GRAVEL, block::COBBLESTONE),
-            3 => (block::BASALT, block::CONCRETE, block::LIMESTONE),
+            3 => (block::BASALT, block::CONCRETE, block::COBBLESTONE),
             4 => (block::BASALT, block::LIMESTONE, block::LIMESTONE),
-            _ => (block::CONCRETE, block::LIMESTONE, block::CONCRETE),
+            // Nothing rolls any more, so the streets have become meadows.
+            _ => (block::GRASS, block::LIMESTONE, block::BASALT),
         };
         // Stripes lead over the paved square to the hall, and rings around the well.
         let round = u * u + (v - 66) * (v - 66);
@@ -475,7 +476,8 @@ impl Ford {
         let square = match era {
             1 => square,
             2 if stripe => block::BRICK,
-            3 | 4 if stripe => block::COBBLESTONE,
+            3 if stripe => block::BRICK,
+            4 if stripe => block::COBBLESTONE,
             LAST if stripe => block::LIMESTONE,
             _ => square,
         };

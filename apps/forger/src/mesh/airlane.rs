@@ -268,7 +268,7 @@ impl Traffic {
 #[test]
 fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
     let mut scene = crate::world::World::with_land(44, 9);
-    let mut town = crate::land::ford::find(&scene.lines).unwrap();
+    let mut town = crate::land::ford::find(&scene.lines, None, None).unwrap();
     let eye = Loop::new(&town, 0).centre;
     let mut mesh = Vec::new();
     let mut traffic = Traffic::default();
