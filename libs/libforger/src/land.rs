@@ -48,6 +48,8 @@ pub mod volcano;
 pub mod castle;
 #[path = "land/cove.rs"]
 pub mod cove;
+#[path = "land/city.rs"]
+pub mod city;
 #[path = "land/clearing.rs"]
 pub mod clearing;
 
@@ -250,6 +252,7 @@ impl Lines {
         if let Some(cove) = self.cove() {
             cove.shape(x, z, &mut c);
         }
+        self.cities.iter().for_each(|city| city.shape(x, z, &mut c));
         c
     }
 
@@ -386,6 +389,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
     if let Some(cove) = lines.cove() {
         cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
+    lines.cities.iter().for_each(|city| city.build(x0, z0, chunk));
 }
 
 /// How high caves may reach in a column, and whether lava stands in them.

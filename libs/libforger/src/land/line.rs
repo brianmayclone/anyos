@@ -400,11 +400,13 @@ pub struct Lines {
     /// Where somebody had changed something before sunflowers led to the lake.
     pub trodden: Kept,
     wayside: OnceCell<Wayside>,
+    /// Towns that grow. None in worlds that have not asked for them.
+    pub cities: Vec<super::city::City>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default(), cities: Vec::new() }
     }
 
     /// The place whose ground reaches this column.
