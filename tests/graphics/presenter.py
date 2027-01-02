@@ -225,6 +225,41 @@ def builds(args):
         guest.key("left")
         shot("taken-back", 1.5)
         guest.key("esc")
+        # A second slide with a transition. Both have to be there again after saving.
+        time.sleep(1)
+        guest.key("ctrl-m")
+        mouse.drag(905, 165)
+        time.sleep(1)
+        mouse.drag(845, 482)
+        time.sleep(1)
+        for _ in range(3):
+            guest.key("down")
+        guest.key("ret")
+        mouse.drag(890, 557)
+        guest.key("ctrl-a")
+        guest.text("6")
+        guest.key("ret")
+        shot("transition")
+        guest.key("ctrl-s")
+        time.sleep(2)
+        guest.key("ret")
+        shot("saved", 3)
+        guest.key("ctrl-q")
+        time.sleep(2)
+        guest.open_terminal()
+        guest.enter("open /Users/root/Desktop/Untitled.pptx")
+        shot("opened", 6)
+        guest.key("f5")
+        shot("again-before", 3)
+        guest.key("right")
+        for number in range(3):
+            shot(f"again-step-{number}", .5)
+        shot("again-after", 5)
+        guest.key("right")
+        for number in range(3):
+            shot(f"again-transition-{number}", .5)
+        shot("again-second", 5)
+        guest.key("esc")
 
 
 def speaker(args):
