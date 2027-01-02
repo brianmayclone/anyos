@@ -312,6 +312,11 @@ static int video(const char *args)
 }
 #endif
 
+/* The driver has no card any more, not even for a new process. Such a worker ends with
+ * NO_CARD. While a driver is replaced, its card is away for about ten seconds. */
+static bool no_card;
+enum { NO_CARD = 2, NO_CARD_MS = 30000 };
+
 /* Opens the driver and a device of it, so that it has read all its files. */
 static bool load(const char *description, bool early, bool *cpu)
 {
@@ -329,6 +334,7 @@ static bool load(const char *description, bool early, bool *cpu)
    VkResult result = vkCreateInstance ? vkCreateInstance(&info, NULL, &instance) : VK_ERROR_INITIALIZATION_FAILED;
    if (result) {
       fprintf(stderr, "graphics service: the driver makes no instance, %d\n", result);
+      no_card = result == VK_ERROR_DEVICE_LOST;
       return false;
    }
    /* A worker makes a second device. Its card can be lost while the first one ends, and then
@@ -397,7 +403,7 @@ static int worker(HANDLE taken, const char *description, bool plain)
    vkr_ray_tracing_works = rays_for_programs;
    no_rays = plain;
    if (!load(description, true, NULL))
-      return 1;
+      return no_card ? NO_CARD : 1;
    if (!no_rays) /* the driver reads its files for it while it still can */
       no_rays = !rays("in the worker");
    if (!vkr_renderer_init(VKR_RENDERER_THREAD_SYNC | VKR_RENDERER_ASYNC_FENCE_CB, &callbacks) ||
@@ -497,6 +503,7 @@ static int service(const char *description)
    }
    /* For each spare worker its process and the event that it has work. */
    HANDLE wait[2 * SPARE] = { 0 };
+   ULONGLONG gone = 0, last = 0; /* since when no new worker finds the card, and the latest */
    for (int i = 0; i < SPARE; i++)
       if (!(wait[SPARE + i] = CreateEventA(NULL, FALSE, FALSE, NULL)))
          return 1;
@@ -520,8 +527,25 @@ static int service(const char *description)
       const DWORD which = WaitForMultipleObjects(2 * SPARE, wait, FALSE, INFINITE) - WAIT_OBJECT_0;
       if (which >= 2 * SPARE)
          return 1;
-      if (which < SPARE)
+      if (which < SPARE) {
+         /* A card that did not come back after a reset draws for nobody. The kernel
+          * then asks the driver once more and lets another card or the processor draw. */
+         DWORD status = 0;
+         GetExitCodeProcess(wait[which], &status);
+         const ULONGLONG now = GetTickCount64();
+         if (status != NO_CARD) {
+            gone = 0;
+         } else if (!gone || now - last >= NO_CARD_MS) { /* workers that wait do not tell that all is well */
+            gone = now;
+         } else if (now - gone >= NO_CARD_MS) {
+            say("the card is gone");
+            return 1;
+         }
+         last = now;
          Sleep(1000); /* a worker that cannot start must not keep the processor busy */
+      } else {
+         gone = 0;
+      }
       /* One that has work ends by itself or by the kernel. */
       CloseHandle(wait[which % SPARE]);
       wait[which % SPARE] = NULL;
@@ -547,6 +571,8 @@ int main(void)
    if (!strncmp(line, "/video ", 7))
       return video(line + 7);
 #endif
+   /* DXGI then lists the cards of running drivers, for the Vulkan driver of Intel. */
+   SetEnvironmentVariableA("WXE_DRIVER_CARDS", "1");
    door = (Door)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "WxeGraphicsWorker");
    if (!door)
       return 1;
