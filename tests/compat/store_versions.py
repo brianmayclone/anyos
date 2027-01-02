@@ -146,7 +146,7 @@ def exercise(guest, mouse):
     print("PASS omitted, blank, explicit zero, older, equal and newer versions")
 
 
-def run_guest(description, fixture, exercise, *, case=""):
+def run_guest(description, fixture, exercise, *, case="", online=False):
     cli = parser()
     cli.description = description
     cli.add_argument("--base", type=Path, default=ROOT / "clean")
@@ -168,7 +168,7 @@ def run_guest(description, fixture, exercise, *, case=""):
         disk = work / "test.qcow2"
         overlay(base, disk, files)
         socket = str(work / "qmp")
-        with boot(args, disk, online=False, fresh=True, qmp=socket, standard_user=True) as guest:
+        with boot(args, disk, online=online, fresh=True, qmp=socket, standard_user=True) as guest:
             with pointer(guest, socket) as mouse:
                 exercise(guest, mouse)
 
