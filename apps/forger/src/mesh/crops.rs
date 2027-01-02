@@ -3,6 +3,7 @@
 use super::vegetation::{hash, limb, unit, RING};
 use super::{block, push_vertex, textures, Vec};
 use crate::math::*;
+use crate::world::World;
 
 /// How much something moves in the wind, see `VS_TERRAIN`.
 const SWAYS: f32 = 0.35;
@@ -69,6 +70,68 @@ fn field(out: &mut Vec<f32>, [x, y, z]: [i32; 3], wet: bool) {
     }
     quad([(0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 0.9, 1.0), (0.0, 0.9, 1.0)], [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)], [0.0, 0.0, 1.0], [light; 4]);
     quad([(1.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.9, 0.0), (1.0, 0.9, 0.0)], [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)], [0.0, 0.0, -1.0], [light; 4]);
+}
+
+/// A field or its wheat as seen from some distance. Fields go on for whole
+/// chunks, single stalks with all of their leaves are for those beside them.
+/// Returns whether it was one.
+pub fn apart(out: &mut Vec<f32>, world: &World, [x, y, z]: [i32; 3], id: block::Id, far: bool) -> bool {
+    let beside = |like: fn(block::Id) -> bool| {
+        [(0, 1), (0, -1), (1, 0), (-1, 0)].map(|(dx, dz)| {
+            let id = world.get_block(x + dx, y, z + dz);
+            !like(id) && !!block::is_transparent(id)
+        })
+    };
+    if block::is_field(id) {
+        let light = if id == block::WET_FIELD { 0.34 } else { 0.64 };
+        bed(out, [x, y, z], 0.95, block::DIRT, light, beside(block::is_field));
+        return true;
+    }
+    let Some(stage) = block::wheat(id) else { return false };
+    let part = (stage as f32 + 1.0) / (block::RIPE as f32 + 1.0);
+    if far {
+        if stage > 1 {
+            let tile = if stage + 1 >= block::RIPE { textures::STRAW } else { block::GRASS };
+            bed(out, [x, y, z], (0.1 + 0.88 * part) * 0.86, tile, 0.9, beside(|id| block::wheat(id).is_some()));
+        }
+        return true;
+    }
+    let seed = hash(x, y, z);
+    for i in 0..8u32 {
+        let own = hash(x * 5 + i as i32, y, z * 7 - i as i32) ^ seed;
+        let (row, place) = (i / 2, i % 2);
+        let root = [x as f32 + (place as f32 + 0.1 + unit(own, 0) * 0.8) / 2.0, y as f32 - 0.05, z as f32 + (row as f32 * 2.0 + 1.0) / 8.0 + (unit(own, 8) - 0.5) * 0.12];
+        let tall = (0.1 + 0.88 * part) * (0.84 + unit(own, 16) * 0.3);
+        let [dx, dz] = RING[(own >> 5) as usize % 8];
+        let lean = 0.05 + 0.13 * part * unit(own, 3);
+        let top = add(root, [dx * lean, tall, dz * lean]);
+        let gold = stage == block::RIPE || stage + 1 == block::RIPE && own % 3 != 0 || stage + 2 == block::RIPE && own % 5 == 0;
+        let tile = if gold { textures::STRAW } else { block::GRASS };
+        let light = |k: f32| 0.46 + 0.62 * k * part.max(0.35);
+        let side = [dz, 0.0, -dx];
+        blade(out, root, top, side, [0.03, 0.022], [light(0.0), light(1.0)], tile);
+        if stage + 3 >= block::RIPE {
+            blade(out, top, add(top, [dx * 0.05, 0.13, dz * 0.05]), side, [0.034, 0.02], [light(1.0) * 1.08, light(1.0) * 1.15], tile);
+        }
+    }
+    true
+}
+
+/// A level top and the sides that are open: towards +z, -z, +x and -x.
+fn bed(out: &mut Vec<f32>, [x, y, z]: [i32; 3], high: f32, tile: block::Id, light: f32, open: [bool; 4]) {
+    let (u0, v0, u1, v1) = textures::block_uv(tile);
+    let mut quad = |p: [[f32; 3]; 4], n: V3, light: f32| {
+        let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
+        for i in [0, 1, 2, 0, 2, 3] {
+            push_vertex(out, add(p[i], [x as f32, y as f32, z as f32]), uv[i], light, n, 0.0);
+        }
+    };
+    quad([[0.0, high, 1.0], [1.0, high, 1.0], [1.0, high, 0.0], [0.0, high, 0.0]], [0.0, 1.0, 0.0], light);
+    let sides = [([0.0, 1.0], [1.0, 1.0]), ([1.0, 0.0], [0.0, 0.0]), ([1.0, 1.0], [1.0, 0.0]), ([0.0, 0.0], [0.0, 1.0])];
+    let normals = [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]];
+    for (((a, b), n), _) in sides.into_iter().zip(normals).zip(open).filter(|s| s.1) {
+        quad([[a[0], 0.0, a[1]], [b[0], 0.0, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], n, light * 0.85);
+    }
 }
 
 fn wheat(out: &mut Vec<f32>, [x, y, z]: [i32; 3], stage: u8) {

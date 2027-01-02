@@ -37,6 +37,10 @@ pub(super) struct Plants<'a> {
     pub waters: Option<Waters>,
     /// Without what is too small to be seen from afar.
     far: bool,
+    /// Whether somebody is close enough for single ears of wheat.
+    pub close: bool,
+    /// Whether there is anything that looks different up close.
+    pub crops: bool,
     /// Without cutout shoots, see `foliage::without_shoots`.
     bare: bool,
     corners: Corners,
@@ -81,7 +85,7 @@ impl<'a> Plants<'a> {
     }
 
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool, bare: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, waters: (!far).then(|| Waters::new(world, cx, cz)), far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), devices: Default::default(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, waters: (!far).then(|| Waters::new(world, cx, cz)), far, close: false, crops: false, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), devices: Default::default(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -111,6 +115,11 @@ impl<'a> Plants<'a> {
             id if block::is_shaped(id) => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
+                    let crop = block::is_field(id) || block::wheat(id).is_some();
+                    self.crops |= crop;
+                    if crop && !self.close && super::crops::apart(&mut self.devices[y as usize / 16], world, [x, y, z], id, self.far) {
+                        return None;
+                    }
                     super::devices::device(&mut self.devices[y as usize / 16], world, [x, y, z], id);
                 }
                 return None;
