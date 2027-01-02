@@ -74,7 +74,7 @@ Vorwarnzeit verkürzt.
 
 | Angebot | Stärke | Preis und Grenze |
 | --- | --- | --- |
-| Mobiler Reparaturdienst | Für den Einstieg, abgelegene Inseln und Auftragsspitzen. Bringt Teile selbst mit. | 120 Kronen je Auftrag, Ankunft nach 30 Sekunden, danach normale Arbeitszeit. Eine externe Kolonne je Insel. |
+| Mobiler Reparaturdienst | Für den Einstieg, abgelegene Inseln und Auftragsspitzen. Bringt Teile selbst mit. | 120 Kronen je Auftrag, Ankunft nach 30 Sekunden, danach normale Arbeitszeit. Eine externe Kolonne je Insel. Ist sie unterwegs, kommen weitere Aufträge auf eine Liste und werden nacheinander erledigt. Bezahlt wird beim Bestellen, Wartende lassen sich gegen volle Erstattung abbestellen. |
 | Mechanische Werkstatt | Eine Dampfkolonne wartet Maschinen, Kessel und Rohre automatisch. | Baufläche, zwei Arbeitskräfte, Straßenanschluss und Teile aus dem angebundenen Depot. |
 | Elektrodienst | Ausbau der Werkstatt ab Signaltechnik. Schaltet Kabel und Windräder für die eigene Kolonne frei. | Zusätzliche Baukosten. Für parallele Einsätze braucht es eine zweite Werkstatt. |
 | Kommunaler Bauhof | Spätere Verbindung zur Stadtverwaltung. Organisiert vor einem Sturm eine zusätzliche Schicht. | Belegt ein öffentliches Vorhaben für eine Saison und verbraucht normale Ersatzteile. |

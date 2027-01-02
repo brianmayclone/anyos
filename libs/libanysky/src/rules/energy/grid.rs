@@ -15,9 +15,11 @@ pub const fn reach(voltage: u8) -> i32 {
     }
 }
 
+/// The upper wire of the highest masts, well above roofs and trees.
+pub(crate) const HIGHEST: f32 = 5.4;
 /// Height of the upper wire on a mast of this voltage, in fields.
 pub(crate) fn wire_height(voltage: u8) -> f32 {
-    if voltage & (HIGH | LEGACY) != 0 { 4.0 } else if voltage & MEDIUM != 0 { 3.35 } else { 2.6 }
+    if voltage & (HIGH | LEGACY) != 0 { HIGHEST } else if voltage & MEDIUM != 0 { 3.35 } else { 2.6 }
 }
 /// The lower wire hangs so far below it.
 const LOWER: f32 = 0.35;

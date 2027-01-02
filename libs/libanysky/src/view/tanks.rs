@@ -87,11 +87,7 @@ pub(super) fn pipe(s: &mut Shape, way: &[V3], r: f32) {
 }
 
 pub(super) fn dial(s: &mut Shape, at: V3, r: f32) {
-    s.within(moved(at), |s| {
-        s.paint(BRASS).tube([0.0, 0.0, -0.03], [0.0, 0.0, 0.02], r, r * 1.1, 10);
-        s.paint([0.80, 0.75, 0.60, 1.10]).tube([0.0, 0.0, 0.02], [0.0, 0.0, 0.024], r * 0.88, r * 0.88, 10);
-        s.paint(COAL).of(PLAIN).within(turned(2, 0.8), |s| { s.block([0.0, 0.0, 0.026], [r * 0.12, r * 0.7, 0.005]); });
-    });
+    super::dials::mounted(s, super::dials::Dial::Steam, 0, at, r);
 }
 
 fn handwheel(s: &mut Shape, at: V3, r: f32) {

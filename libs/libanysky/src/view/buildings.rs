@@ -5,12 +5,20 @@ mod print;
 
 pub(super) use print::delivered;
 
+use super::dials::{mounted, Dial};
 use super::shape::*;
 use super::tanks;
 use crate::math::*;
 use crate::rules::Kind;
 
 const UP: M4 = ONE;
+/// The shaft of a windmill. Its sails clear the highest pylon.
+const HUB: f32 = 4.7;
+
+/// How far a building goes from its middle on the ground, for what is in sight.
+pub(super) fn reach(kind: Kind) -> f32 {
+    if kind == Kind::Wind { HUB + 1.6 } else { super::scene::REACH }
+}
 
 pub(super) fn plinth(s: &mut Shape, w: f32, d: f32) {
     s.paint(STONE).taper([0.0, 0.0, 0.0], [w - 0.06, 0.12, d - 0.06], 0.97);
@@ -126,13 +134,9 @@ pub(super) fn stack(s: &mut Shape, at: V3, h: f32, r: f32, paint: Paint) {
     let top = [at[0], at[1] + h - 0.04, at[2]];
     s.paint(BRASS).ring(top, r * 0.86, r * 0.2, 10).ring([at[0], at[1] + h * 0.45, at[2]], r * 0.92, r * 0.12, 10);
 }
-/// A dial on a wall that looks to +z.
+/// A steam gauge on a wall, like the one in the bar above.
 pub(super) fn gauge(s: &mut Shape, side: u8, at: V3, r: f32) {
-    s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
-        s.paint(BRASS).tube([0.0, 0.0, 0.0], [0.0, 0.0, 0.06], r, r, 10);
-        s.paint([0.80, 0.75, 0.60, 1.10]).tube([0.0, 0.0, 0.06], [0.0, 0.0, 0.065], r * 0.8, r * 0.8, 10);
-        s.paint(IRON).within(turned(2, 0.7), |s| { s.block([0.0, 0.0, 0.07], [r * 0.12, r * 0.66, 0.01]); });
-    });
+    mounted(s, Dial::Steam, side, at, r);
 }
 /// A standing kettle with hoops and a round top.
 pub(super) fn kettle(s: &mut Shape, at: V3, r: f32, h: f32, paint: Paint) {
@@ -369,19 +373,24 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
             s.paint(IRON).block([0.0, 0.1, 0.0], [1.5, 0.18, 0.7]);
             s.paint(DARK_WOOD).block([-0.45, 0.1, 0.72], [0.7, 0.5, 0.24]);
             gauge(s, 0, [-0.62, 0.45, 0.84], 0.1);
-            gauge(s, 0, [-0.35, 0.45, 0.84], 0.1);
+            mounted(s, Dial::Power, 0, [-0.35, 0.45, 0.84], 0.1);
             for x in [0.35, 0.6] {
                 s.paint(COPPER).post([x, 0.1, -0.7], 0.75, 0.05, 6);
                 s.paint(PLASTER).ball([x, 0.9, -0.7], [0.09, 0.12, 0.09], 8);
             }
         }
         Kind::Wind => {
-            s.paint(STONE).tube([0.0, 0.1, 0.0], [0.0, 0.8, 0.0], 0.6, 0.45, 12);
-            s.paint(WOOD).tube([0.0, 0.8, 0.0], [0.0, 2.9, 0.0], 0.36, 0.2, 10);
-            s.paint(BRASS).ring([0.0, 0.8, 0.0], 0.45, 0.05, 14).ring([0.0, 2.0, 0.0], 0.29, 0.03, 12);
-            s.paint(COPPER).dome([0.0, 2.9, 0.0], [0.32, 0.3, 0.4], 12);
-            door(s, 0, [0.0, 0.1, 0.56]);
-            windows(s, 0, [0.0, 1.5, 0.28], 1, 1.0, [0.14, 0.24]);
+            let top = HUB - 0.1;
+            s.paint(STONE).tube([0.0, 0.1, 0.0], [0.0, 1.0, 0.0], 0.66, 0.48, 12);
+            s.paint(WOOD).tube([0.0, 1.0, 0.0], [0.0, top, 0.0], 0.40, 0.2, 10);
+            s.paint(BRASS).ring([0.0, 1.0, 0.0], 0.48, 0.05, 14);
+            for y in [2.2, 3.4] {
+                s.ring([0.0, y, 0.0], 0.47 - y * 0.055, 0.03, 12);
+            }
+            s.paint(COPPER).dome([0.0, top, 0.0], [0.32, 0.3, 0.4], 12);
+            door(s, 0, [0.0, 0.1, 0.61]);
+            windows(s, 0, [0.0, 1.55, 0.35], 1, 1.0, [0.14, 0.24]);
+            windows(s, 0, [0.0, 2.65, 0.29], 1, 1.0, [0.14, 0.24]);
         }
         Kind::Solar => {
             for (x, z) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
@@ -575,7 +584,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
             s.within(mul(&moved([0.82, 0.62, 0.0]), &turned(1, PI / 2.0)), |s| { s.within(turned(2, t * 6.0), |s| { s.paint(BRASS).wheel(0.34, 0.1, 5); }); });
         }
         Kind::Wind => {
-            s.within(mul(&moved([0.0, 3.0, 0.42]), &turned(2, t * 1.8)), |s| {
+            s.within(mul(&moved([0.0, HUB, 0.42]), &turned(2, t * 1.8)), |s| {
                 s.paint(BRASS).ball([0.0; 3], [0.12; 3], 8);
                 for k in 0..6 {
                     s.within(turned(2, k as f32 * TAU / 6.0), |s| {

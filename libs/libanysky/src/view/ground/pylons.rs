@@ -3,12 +3,14 @@
 
 use crate::math::*;
 pub(crate) use crate::rules::energy::wire_height;
-use crate::rules::energy::SAG;
+use crate::rules::energy::{HIGHEST, SAG};
 use crate::rules::island::{HIGH, LEGACY, MEDIUM, STATION};
 use crate::rules::World;
+use crate::view::dials::Dial;
 use crate::view::shape::*;
 
-pub const MAST_HEIGHT: f32 = 4.5;
+/// With the beacon above the wires.
+pub const MAST_HEIGHT: f32 = HIGHEST + 0.5;
 
 const RED: Paint = [1.0, 0.055, 0.018, 1.98];
 
@@ -40,7 +42,7 @@ pub(super) fn spans(s: &mut Shape, world: &World, x: i32, y: i32) {
 pub(crate) fn tower(s: &mut Shape, flags: u8) {
     let h = wire_height(flags);
     if flags & (HIGH | LEGACY) != 0 {
-        lattice(s);
+        lattice(s, h - 0.54);
     } else {
         let medium = flags & MEDIUM != 0;
         let y = h - 0.56;
@@ -87,16 +89,21 @@ fn bushing(s: &mut Shape, x: f32, y: f32, discs: usize) {
     s.paint(BRASS).ball([x, y + height, 0.0], [0.077; 3], 6);
 }
 
-fn lattice(s: &mut Shape) {
+/// Four legs that lean towards each other, up to `top`.
+fn lattice(s: &mut Shape, top: f32) {
+    const FOOT: f32 = 0.16;
+    const PARTS: usize = 4;
+    let (tall, lean) = ((top - FOOT) / PARTS as f32, 0.07);
     s.paint(STONE).taper([0.0; 3], [0.88, 0.16, 0.88], 0.9);
-    s.paint(COPPER).post([0.0, 0.16, 0.0], 3.38, 0.07, 6);
-    for (h, r) in [(0.16, 0.36), (1.26, 0.27), (2.36, 0.18)] {
+    s.paint(COPPER).post([0.0, FOOT, 0.0], top + 0.08 - FOOT, 0.07, 6);
+    for k in 0..PARTS {
+        let (h, r) = (FOOT + k as f32 * tall, 0.38 - k as f32 * lean);
         s.paint(BRASS)
             .block([0.0, h, 0.0], [2.0 * r + 0.08, 0.06, 2.0 * r + 0.08]);
         for a in [-1.0, 1.0] {
             for b in [-1.0, 1.0] {
                 let foot = [a * r, h, b * r];
-                let head = [a * (r - 0.09), h + 1.1, b * (r - 0.09)];
+                let head = [a * (r - lean), h + tall, b * (r - lean)];
                 s.paint(IRON).tube(foot, head, 0.047, 0.035, 4);
                 if !s.far() {
                     s.paint(VERDIGRIS)
@@ -106,7 +113,7 @@ fn lattice(s: &mut Shape) {
             }
         }
     }
-    s.paint(BRASS).block([0.0, 3.46, 0.0], [0.36, 0.08, 0.36]);
+    s.paint(BRASS).block([0.0, top, 0.0], [0.36, 0.08, 0.36]);
 }
 
 /// Pair of coils in a closed iron core. The high side carries a taller
@@ -130,7 +137,7 @@ pub(crate) fn station(s: &mut Shape, flags: u8) {
         bushing(s, x, cap + 0.13, if high { 5 } else { 2 });
     }
     s.paint(VERDIGRIS).block([0.0, 0.31, 0.21], [0.48, 0.36, 0.18]);
-    super::super::buildings::gauge(s, 0, [0.0, 0.50, 0.30], 0.14);
+    super::super::dials::mounted(s, Dial::Power, 0, [0.0, 0.50, 0.30], 0.14);
     if high {
         for i in 0..7 {
             s.paint(IRON).block([-0.36 + i as f32 * 0.12, 0.31, -0.29], [0.055, 0.73, 0.21]);

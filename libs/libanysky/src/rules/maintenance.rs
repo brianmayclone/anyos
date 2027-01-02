@@ -9,6 +9,8 @@ use super::research::Topic;
 use super::world::Building;
 use super::{Good, Kind, Refused, World};
 
+mod calls;
+
 const AREA: u16 = (SIDE * SIDE) as u16;
 const MOBILE: u16 = u16::MAX;
 const HELP: u16 = MOBILE - 1;
@@ -117,6 +119,8 @@ pub struct Maintenance {
     wear: BTreeMap<u16, Wear>,
     shops: BTreeMap<u16, Shop>,
     jobs: Vec<Job>,
+    /// Who waits for the contractor. All of them have paid.
+    calls: Vec<u16>,
     forecast: Vec<u16>,
     warned: u64,
 }
@@ -287,6 +291,7 @@ impl World {
         self.maintenance.wear.remove(&n);
         self.maintenance.shops.remove(&n);
         self.maintenance.forecast.retain(|&k| k != n);
+        let _ = self.cancel_call(n);
         let mut jobs = core::mem::take(&mut self.maintenance.jobs);
         jobs.retain(|job| {
             if job.target != n && job.crew != n { return true; }
@@ -460,7 +465,7 @@ impl World {
     }
 
     pub fn repair_busy(&self, n: u16) -> bool {
-        self.maintenance.jobs.iter().any(|job| job.target == n)
+        self.maintenance.jobs.iter().any(|job| job.target == n) || self.repair_place(n).is_some()
     }
 
     pub fn repair_status(&self, n: u16) -> Option<(&'static str, u64, u16)> {
@@ -471,6 +476,9 @@ impl World {
                 let until = self.maintenance.wear[&n].waiting.saturating_add(PATCH_TIME);
                 return Some(("Baustelle", until.saturating_sub(self.now).div_ceil(1000), n));
             }
+        }
+        if job.is_none() && self.repair_place(n).is_some() {
+            return Some(("Wartet auf Fremddienst", self.call_eta(n).div_ceil(1000), n));
         }
         let j = job?;
         if self.now >= j.arrival && self.check_repair_crew(j.target).is_err() {
@@ -515,6 +523,7 @@ impl World {
             }
             return Ok(());
         }
+        if action == 5 { return self.cancel_call(n); }
         if !self.maintainable(n) || self.condition(n) > 50 { return Err(Refused::Nothing); }
         if self.repair_busy(n) { return Err(Refused::Busy); }
         self.check_repair_crew(n)?;
@@ -523,11 +532,7 @@ impl World {
                 let (crew, travel) = self.own_crew(n, true)?;
                 self.send_repair(n, crew, travel);
             }
-            1 => {
-                if self.maintenance.jobs.iter().any(|j| j.crew == MOBILE) { return Err(Refused::Busy); }
-                self.pay(PRICE, &[])?;
-                self.send_repair(n, MOBILE, 30_000);
-            }
+            1 => self.call(n)?,
             2 if self.condition(n) < 40 => {
                 if self.maintenance.jobs.iter().any(|j| j.crew == HELP) { return Err(Refused::Busy); }
                 self.send_repair(n, HELP, 0);
@@ -649,7 +654,7 @@ impl World {
             self.stock[Good::Tool as usize] -= 1;
             if let Some(good) = extra { self.stock[good as usize] -= 1; }
         }
-        let duration = if crew == HELP { PATCH_TIME } else if extra.is_some() { 45_000 } else { 20_000 };
+        let duration = if crew == HELP { PATCH_TIME } else { self.repair_time(target) };
         let arrival = self.now + travel;
         let finish = arrival + duration;
         let back = if crew < AREA { finish + travel } else { finish };
@@ -690,6 +695,7 @@ impl World {
         }
         jobs.retain(|j| j.target != MOBILE || j.back > self.now);
         self.maintenance.jobs = jobs;
+        self.next_call();
         if reopened { self.refresh_traffic(); }
     }
 }
@@ -729,6 +735,8 @@ pub fn encode(m: &Maintenance) -> Vec<u8> {
         out.extend(job.back.to_le_bytes());
         out.push(job.extra.map_or(0, |g| g as u8 + 1));
     }
+    out.extend((m.calls.len() as u16).to_le_bytes());
+    for &id in &m.calls { out.extend(id.to_le_bytes()); }
     out
 }
 
@@ -788,6 +796,14 @@ pub fn decode(mut bytes: &[u8]) -> Option<Maintenance> {
         if m.jobs.iter().any(|j| j.crew == crew || (target != MOBILE && j.target == target)) { return None; }
         if !matches!(extra, None | Some(Good::Gear | Good::Alloy | Good::Steel)) { return None; }
         m.jobs.push(Job { road, crew, target, arrival, finish, back, extra });
+    }
+    // Before version 25 nobody could wait for the contractor.
+    if !bytes.is_empty() {
+        for _ in 0..u16::from_le_bytes(take(&mut bytes)?) {
+            let id = u16::from_le_bytes(take(&mut bytes)?);
+            if !World::valid_call(&m, id) { return None; }
+            m.calls.push(id);
+        }
     }
     bytes.is_empty().then_some(m)
 }

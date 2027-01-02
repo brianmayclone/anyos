@@ -858,7 +858,8 @@ impl Bot {
                 // Hire the mobile crew for worn equipment and request emergency help for failures.
                 for target in self.w.repair_list() {
                     if self.w.condition(target) <= 50 && !self.w.repair_busy(target) {
-                        if self.w.repair_action(target, 2).is_err() {
+                        // One call at a time: each costs money that the next step needs.
+                        if self.w.repair_action(target, 2).is_err() && self.w.call_eta(target) <= 30_000 {
                             let _ = self.w.repair_action(target, 1);
                         }
                     }

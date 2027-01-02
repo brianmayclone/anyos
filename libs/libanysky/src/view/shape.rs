@@ -136,7 +136,7 @@ impl Shape {
         Shape { fine: how.fine, dot: how.dot, thrift: if how.fine { 1.0 } else { THRIFT }, ..Shape::default() }
     }
     /// How large something is on the screen, in pixels.
-    fn pixels(&self, size: f32) -> f32 {
+    pub fn pixels(&self, size: f32) -> f32 {
         if self.dot <= 0.0 { 1e6 } else { self.thrift * size * length([self.m[0], self.m[1], self.m[2]]) / self.dot }
     }
     /// Nobody would see it. Lamps are always seen.

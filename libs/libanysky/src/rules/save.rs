@@ -37,7 +37,8 @@ mod springs;
 mod waste;
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 24;
+/// 25 added those who wait for the contractor, see `maintenance::decode`.
+pub const VERSION: u16 = 25;
 /// Families, schools and apprenticeships.
 const FAMILIES: u16 = 24;
 /// Heaps, sweepers and the town office.

@@ -25,9 +25,26 @@ fn at(v: f32, r: f32, z: f32) -> V3 {
     [cos(a) * r, sin(a) * r, z]
 }
 
+/// One on a wall, alone and at rest. Turned by quarters, 0 looks to +z.
+pub fn mounted(s: &mut Shape, dial: Dial, side: u8, at: V3, r: f32) {
+    s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
+        face(s, dial, r);
+        needle(s, dial, r, match dial { Steam => 0.62, Power => 0.48, Load => 0.36 });
+    });
+}
+
 /// The case, its face and what belongs beside it.
 pub fn case(s: &mut Shape, dial: Dial, r: f32) {
     beside(s, dial, r);
+    face(s, dial, r);
+    // The lamp that says all is well.
+    if !s.far() {
+        s.paint(BRASS).tube([r * 0.86, r * 0.86, -0.02], [r * 0.86, r * 0.86, 0.035], r * 0.19, r * 0.19, 10);
+        s.paint([0.20, 1.0, 0.45, 1.65]).ball([r * 0.86, r * 0.86, 0.04], [r * 0.13; 3], 8);
+    }
+}
+
+fn face(s: &mut Shape, dial: Dial, r: f32) {
     s.paint(BRASS).tube([0.0, 0.0, -0.03], [0.0, 0.0, 0.045], r, r, 16);
     if dial == Load {
         s.paint([0.36, 0.42, 0.34, 0.6]).of(skin::PATINA).within(moved([0.0, 0.0, 0.025]), |s| { s.gear(r * 1.15, 0.035, 20); });
@@ -36,7 +53,8 @@ pub fn case(s: &mut Shape, dial: Dial, r: f32) {
     s.paint(face).of(skin::PLAIN).tube([0.0, 0.0, 0.045], [0.0, 0.0, 0.048], r * 0.82, r * 0.82, 20);
     // The ring that holds the glass.
     s.within(mul(&moved([0.0, 0.0, 0.05]), &turned(0, PI / 2.0)), |s| { s.paint(BRASS).ring([0.0; 3], r * 0.91, r * 0.10, 18); });
-    if s.far() {
+    // Large ones are read from afar, small ones only close by.
+    if s.pixels(r) < 7.0 {
         return;
     }
     let count = match dial { Steam => 8, Power => 24, Load => 6 };
@@ -52,7 +70,7 @@ pub fn case(s: &mut Shape, dial: Dial, r: f32) {
         s.paint(if v >= RED - 0.001 { [0.80, 0.14, 0.08, 0.0] } else {
             match dial { Steam => [0.22, 0.46, 0.30, 0.0], Power => [0.62, 0.42, 0.14, 0.0], Load => [0.50, 0.38, 0.20, 0.0] }
         }).of(skin::PLAIN);
-        s.quad([at(w, r * 0.66, 0.050), at(v, r * 0.66, 0.050), at(v, r * 0.77, 0.050), at(w, r * 0.77, 0.050)]);
+        s.quad([at(v, r * 0.66, 0.050), at(w, r * 0.66, 0.050), at(w, r * 0.77, 0.050), at(v, r * 0.77, 0.050)]);
     }
     for k in 0..=10 {
         let (v, long) = (k as f32 / 10.0, k % 2 == 0);
@@ -77,9 +95,6 @@ pub fn case(s: &mut Shape, dial: Dial, r: f32) {
             s.paint(BRASS).within(moved([0.0, low, 0.054]), |s| { s.gear(r * 0.20, 0.006, 9); });
         }
     }
-    // The lamp that says all is well.
-    s.paint(BRASS).tube([r * 0.86, r * 0.86, -0.02], [r * 0.86, r * 0.86, 0.035], r * 0.19, r * 0.19, 10);
-    s.paint([0.20, 1.0, 0.45, 1.65]).ball([r * 0.86, r * 0.86, 0.04], [r * 0.13; 3], 8);
 }
 
 fn beside(s: &mut Shape, dial: Dial, r: f32) {

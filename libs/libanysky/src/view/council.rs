@@ -41,6 +41,14 @@ pub(super) fn model(s: &mut Shape, level: u8) {
     notices(s);
 }
 
+/// A clock on another house, which always shows the same hour.
+pub(super) fn clock(s: &mut Shape, side: u8, at: V3, r: f32) {
+    s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
+        dial(s, r);
+        hands(s, r, 0.0);
+    });
+}
+
 fn dial(s: &mut Shape, r: f32) {
     s.paint(BRASS).of(BRUSHED).tube([0.0; 3], [0.0, 0.0, 0.035], r, r, 18);
     s.paint([1.0, 0.84, 0.52, 2.45]).of(PLAIN).tube([0.0, 0.0, 0.035], [0.0, 0.0, 0.040], r * 0.85, r * 0.85, 18);

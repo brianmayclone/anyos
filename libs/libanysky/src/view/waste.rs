@@ -5,6 +5,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::buildings::{door, gauge, hall, lantern, plinth, stack, windows};
+use super::dials::{mounted, Dial};
 use super::models::Looker;
 use super::scene::{middle, quarter_matrix, upon};
 use super::shape::*;
@@ -80,7 +81,7 @@ fn plant(s: &mut Shape) {
     windows(s, 2, [-0.42, 0.52, -1.20], 3, 0.52, [0.28, 0.70]);
     windows(s, 3, [-1.295, 0.52, -0.35], 3, 0.50, [0.28, 0.70]);
     door(s, 0, [-1.04, 0.1, 0.50]);
-    gauge(s, 0, [0.28, 1.12, 0.50], 0.12);
+    mounted(s, Dial::Power, 0, [0.28, 1.12, 0.50], 0.12);
     s.paint(BRASS).of(BRUSHED).ring([-0.42, 1.66, 0.52], 0.10, 0.02, 14);
     s.within(mul(&moved([-0.42, 0.72, 0.505]), &turned(0, PI / 2.0)), |s| {
         s.paint(BRASS).ring([0.0; 3], 0.315, 0.045, 22).rivets([0.0, 0.03, 0.0], 0.315, 0.022, 14);

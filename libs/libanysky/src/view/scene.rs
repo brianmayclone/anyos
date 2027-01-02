@@ -386,7 +386,7 @@ impl Painter {
         let mut panes: Vec<(u32, i32, i32, V3, [f32; 2], f32)> = Vec::new();
         for (n, b) in world.all() {
             let m = middle(world, b);
-            let Some(dot) = by.dot(m, REACH) else { continue };
+            let Some(dot) = by.dot(m, buildings::reach(b.kind)) else { continue };
             let mesh = self.models.kind(gl, (b.kind, b.level, look_of(b)), dot);
             let [c, s] = quarter(b.turn);
             gl.set(program, "uPlace", &[m[0], m[1], m[2], 1.0]);

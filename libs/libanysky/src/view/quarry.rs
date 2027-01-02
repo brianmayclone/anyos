@@ -2,6 +2,7 @@
 //! the stone crusher and the vats in which algae rot to soil.
 
 use super::buildings::*;
+use super::dials::{mounted, Dial};
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
@@ -29,7 +30,7 @@ pub(super) fn model(s: &mut Shape, kind: Kind) {
             for (x, z, r) in [(0.42, 0.42, 0.17), (0.68, 0.38, 0.13), (0.58, 0.66, 0.16), (0.34, 0.70, 0.11)] {
                 s.paint(RUBBLE).of(ROCK).ball([x, 0.16, z], [r, r * 0.85, r * 0.95], 7);
             }
-            gauge(s, 1, [0.20, 0.42, -0.25], 0.10);
+            mounted(s, Dial::Load, 1, [0.20, 0.42, -0.25], 0.10);
             lantern(s, [-0.80, 0.1, 0.80]);
         }
         Kind::Crusher => {
@@ -49,7 +50,7 @@ pub(super) fn model(s: &mut Shape, kind: Kind) {
             for (x, y, z) in [(0.85, 0.1, -0.20), (1.15, 0.1, -0.20), (1.00, 0.28, -0.20), (0.85, 0.1, 0.10), (1.15, 0.1, 0.10), (1.00, 0.28, 0.10), (1.00, 0.46, -0.05)] {
                 s.paint(STONE).of(ASHLAR).block([x, y, z], [0.27, 0.17, 0.26]);
             }
-            gauge(s, 0, [-0.22, 0.72, 0.50], 0.10);
+            mounted(s, Dial::Load, 0, [-0.22, 0.72, 0.50], 0.10);
             lantern(s, [1.30, 0.1, 0.80]);
         }
         _ => {

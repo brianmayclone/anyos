@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 mod grid;
 
 pub use grid::{connected, reach};
-pub(crate) use grid::{wire_height, SAG};
+pub(crate) use grid::{wire_height, HIGHEST, SAG};
 use grid::{Grid, Posts};
 use super::island::{self, index, inside, place, CABLE, LEGACY, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use super::kinds::Kind;

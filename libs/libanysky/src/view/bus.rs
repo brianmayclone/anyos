@@ -1,7 +1,7 @@
 //! The steam omnibus: a kettle in front, two decks behind it, open above. And
 //! the yard it belongs to. Looks to +x like all that drives.
 
-use super::buildings::{door, gauge, hall, lantern, stack, windows};
+use super::buildings::{door, hall, lantern, stack, windows};
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
@@ -83,7 +83,7 @@ pub fn yard(s: &mut Shape) {
     }
     windows(s, 3, [-1.36, 0.45, -0.2], 2, 0.5, [0.24, 0.34]);
     stack(s, [-1.05, 1.35, -0.45], 0.6, 0.08, BRICK);
-    gauge(s, 0, [-0.35, 1.32, 0.56], 0.16);
+    super::council::clock(s, 0, [-0.35, 1.32, 0.56], 0.16);
     // Where one waits: roof, bench and a sign.
     for z in [-0.55, 0.45] {
         s.paint(IRON).post([1.30, 0.1, z], 0.95, 0.025, 6);

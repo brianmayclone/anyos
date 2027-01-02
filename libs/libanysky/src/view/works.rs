@@ -3,6 +3,7 @@
 //! As in `buildings`, `model` stands still and `moving` is alive.
 
 use super::buildings::*;
+use super::dials::{mounted, Dial};
 use super::shape::*;
 use super::{skin, tanks};
 use crate::math::*;
@@ -60,7 +61,7 @@ pub fn home(s: &mut Shape, level: u8, look: u32) {
         }
         s.paint(COAL).tube([0.42, 2.32, -0.45], [-0.2, 0.55 + tall, 0.0], 0.008, 0.008, 3);
         s.paint(GREEN_LIGHT).ball([0.55, 2.54, -0.45], [0.05; 3], 6).post([0.62, 0.98, 0.5], 0.42, 0.025, 6);
-        gauge(s, 0, [0.35, 1.0, 0.62], 0.13);
+        mounted(s, Dial::Power, 0, [0.35, 1.0, 0.62], 0.13);
         return;
     }
     // A dome of glass and copper on a round tower.
@@ -161,7 +162,7 @@ pub fn model(s: &mut Shape, kind: Kind) {
                 s.paint(BRASS).post([x, 1.0, z], 0.12, 0.10, 8).ball([x, 1.17, z], [0.06; 3], 6);
             }
             s.paint(COPPER).tube([-0.52, 1.17, -0.33], [0.52, 1.17, -0.33], 0.028, 0.028, 6).tube([-0.52, 1.17, 0.33], [0.52, 1.17, 0.33], 0.028, 0.028, 6).tube([0.52, 1.17, -0.33], [0.52, 1.17, 0.33], 0.028, 0.028, 6);
-            gauge(s, 0, [0.0, 0.21, 0.70], 0.09);
+            mounted(s, Dial::Power, 0, [0.0, 0.21, 0.70], 0.09);
         }
         Kind::WaterWheel => {
             s.paint(STONE).block([-0.45, 0.1, 0.0], [0.9, 0.35, 1.4]);

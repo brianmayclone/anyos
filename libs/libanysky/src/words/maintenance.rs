@@ -1,9 +1,10 @@
 //! Service desk, parts and repairs.
 
-pub static WORDS: [(&str, &str); 48] = [
+pub static WORDS: [(&str, &str); 51] = [
     ("1 Werkzeug und 1 {} für 45 s Arbeit", "1 tool and 1 {} for 45 s of work"),
     ("4 Buntmetall, 2 Werkzeuge · Signaltechnik", "4 alloy, 2 tools - Signals"),
     ("Ab 50 %. Zwei Werkzeuge bleiben für Notfälle.", "At 50 %. Keep two tools for emergencies."),
+    ("Abbestellen · 120 zurück", "Cancel - refund 120"),
     ("Alle Anlagen in Ordnung.", "All plants in good order."),
     ("Alle Aufträge", "All jobs"),
     ("Anlage", "Plant"),
@@ -18,7 +19,8 @@ pub static WORDS: [(&str, &str); 48] = [
     ("Elektrodienst für Windräder, Kabel, Masten und Umspannwerke bereit", "Electrical service ready for wind turbines, cables, pylons and substations"),
     ("Elektrodienst · 200 Kronen", "Electrical service - 200 crowns"),
     ("Fehlt: {}", "Missing: {}"),
-    ("Fremddienst in 30 s da. Danach bleiben {} Kronen.", "Contractor arrives in 30 s. {} crowns left."),
+    ("Fremddienst bestellt · Platz {} · da in {} s", "Contractor called - no. {} in line - here in {} s"),
+    ("Fremddienst in {} s da. Danach bleiben {} Kronen.", "Contractor arrives in {} s. {} crowns left."),
     ("Fremddienst · 120 Kronen", "Contractor - 120 crowns"),
     ("Für Masten und Umspannwerke braucht jeder Dienst Fachpersonal.", "All pylon and substation repairs require qualified staff."),
     ("In Arbeit", "At work"),
@@ -36,6 +38,7 @@ pub static WORDS: [(&str, &str); 48] = [
     ("Unterwegs", "On the way"),
     ("Vorausschauend", "Preventive"),
     ("Wartet auf Fachpersonal", "Waiting for specialists"),
+    ("Wartet auf Fremddienst", "Waiting for contractor"),
     ("Wartung kostet 1 Werkzeug und 20 s Arbeit.", "Service takes 1 tool and 20 s of work."),
     ("Wartung und Reparaturen", "Maintenance and repairs"),
     ("Werkstatt", "Workshop"),

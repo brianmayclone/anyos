@@ -314,7 +314,7 @@ pub fn station(s: &mut Shape) {
     s.paint(BRASS).ball([0.52, 2.27, -0.42], [0.04; 3], 8);
     for side in 0..4 {
         let [a, b] = AROUND[side as usize].map(|v| v as f32 * 0.28);
-        super::buildings::gauge(s, (5 - side) % 4, [0.52 + a, 1.36, -0.42 + b], 0.17);
+        super::council::clock(s, (5 - side) % 4, [0.52 + a, 1.36, -0.42 + b], 0.17);
     }
     // The roof of the platform.
     for x in [-1.75, -0.95, -0.15, 0.65] {

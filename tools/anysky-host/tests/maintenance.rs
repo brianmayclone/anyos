@@ -168,3 +168,76 @@ fn a_repair_only_counts_work_done_with_a_specialist_present() {
     assert_eq!(loaded.condition(mast), 100);
     assert!(!loaded.repair_busy(mast));
 }
+
+/// Two more mills beside the one that is already worn.
+fn three_mills() -> (World, [u16; 3]) {
+    let (mut w, first) = mill();
+    let [b, c] = [[4, 2], [6, 2]].map(|[x, y]| {
+        w.run(Command::Build { kind: Kind::Wind, x, y, turn: 0 }).unwrap();
+        w.run(Command::Cable { x, y: 1 }).unwrap();
+        w.field(x, y).building - 1
+    });
+    w.advance(85 * MINUTE);
+    (w, [first, b, c])
+}
+
+#[test]
+fn the_contractor_works_through_the_calls_one_after_another() {
+    let (mut w, ids) = three_mills();
+    let before = w.crowns;
+    for id in ids {
+        assert!(w.condition(id) < 40);
+        w.repair_action(id, 1).unwrap();
+        assert!(w.repair_action(id, 1).is_err(), "nobody pays twice");
+    }
+    assert_eq!(w.crowns, before - 3 * PRICE);
+    assert_eq!(ids.map(|id| w.repair_place(id)), [None, Some(1), Some(2)]);
+    // 30 seconds on the way and 45 on site for everybody before.
+    assert_eq!(ids.map(|id| w.repair_status(id).unwrap().1), [30, 105, 180]);
+    let mut loaded = save::read(&save::write(&mut w)).unwrap();
+    assert_eq!(loaded.maintenance, w.maintenance);
+    for w in [&mut w, &mut loaded] {
+        for done in 1..=3 {
+            w.advance(80_000);
+            let whole = ids.map(|id| w.condition(id) > 90);
+            assert_eq!(whole, [0, 1, 2].map(|i| i < done));
+        }
+        assert!(ids.iter().all(|&id| !w.repair_busy(id)));
+    }
+    assert_eq!(loaded.crowns, w.crowns);
+}
+
+#[test]
+fn who_waits_for_the_contractor_gets_the_money_back() {
+    let (mut w, [first, second, third]) = three_mills();
+    for id in [first, second, third] { w.repair_action(id, 1).unwrap(); }
+    let before = w.crowns;
+    w.repair_action(second, 5).unwrap();
+    assert_eq!(w.crowns, before + PRICE);
+    assert!(w.repair_action(second, 5).is_err());
+    assert!(w.repair_action(first, 5).is_err(), "already on the way");
+    assert_eq!(w.repair_place(third), Some(1));
+    // A demolished building leaves the line too.
+    let (price, _) = w.demolition_value(third).unwrap();
+    let before = w.crowns;
+    w.run(Command::Clear { x: 6, y: 2 }).unwrap();
+    assert_eq!(w.crowns, before + price + PRICE);
+    assert_eq!(w.repair_place(third), None);
+}
+
+#[test]
+fn a_game_from_before_the_line_of_calls_still_opens() {
+    let (mut w, ids) = three_mills();
+    w.repair_action(ids[0], 1).unwrap();
+    let bytes = encode(&w.maintenance);
+    assert_eq!(decode(&bytes[..bytes.len() - 2]).as_ref(), Some(&w.maintenance));
+    // Nobody waits for a crew that is already there, or twice.
+    let with = |calls: &[u16]| {
+        let mut b = bytes[..bytes.len() - 2].to_vec();
+        b.extend((calls.len() as u16).to_le_bytes());
+        for c in calls { b.extend(c.to_le_bytes()); }
+        decode(&b)
+    };
+    assert!(with(&[ids[1], ids[2]]).is_some());
+    for bad in [&[ids[0]][..], &[ids[1], ids[1]], &[u16::MAX], &[999]] { assert!(with(bad).is_none()); }
+}

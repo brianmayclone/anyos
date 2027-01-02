@@ -2,7 +2,8 @@
 //! a wedge of riveted copper whose roof reaches over the cab, wheels taller
 //! than a man and a clear bed for the load. And the shed where it is loaded.
 
-use super::buildings::{door, gauge, lantern};
+use super::buildings::{door, lantern};
+use super::dials::{mounted, Dial};
 use super::shape::*;
 use super::skin::*;
 use super::{tractor, vehicles};
@@ -361,7 +362,7 @@ pub(super) fn shed(s: &mut Shape) {
         s.paint(vehicles::good_paint(good)).of(ROUGH).dome([x, 1.45, -0.51], [0.32, 0.17, 0.28], 12);
         // The chute swings out over the truck.
         s.paint(COPPER).of(PLATE).tube([x, 0.92, -0.45], [x, 1.02, -0.20], 0.11, 0.10, 8);
-        gauge(s, 0, [x + 0.20, 1.30, -0.165], 0.06);
+        mounted(s, Dial::Load, 0, [x + 0.20, 1.30, -0.165], 0.06);
     }
     s.paint(BRICK).of(BRICKS).block([1.25, 0.1, -0.62], [0.34, 0.80, 0.56]);
     s.paint(COPPER_ROOF).taper([1.25, 0.90, -0.62], [0.44, 0.24, 0.66], 0.35);

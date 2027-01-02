@@ -21,7 +21,9 @@ impl Draw<'_> {
             let r = 10.0 * k;
             if x < r || y < r || x > self.p.size[0] - r || y > self.p.size[1] - r { continue; }
             let a = Area::new(x - r, y - r, 2.0 * r, 2.0 * r);
-            let (icon, color) = if w.repair_busy(n) { ("+", GREEN) }
+            let place = w.repair_place(n).map(|p| format!("{p}"));
+            let (icon, color) = if let Some(place) = &place { (place.as_str(), GOLD) }
+                else if w.repair_busy(n) { ("+", GREEN) }
                 else if w.forecast_damage(n) > 0 { ("!", GOLD) }
                 else if w.condition(n) < 40 || w.fusion_locked(n) { ("!", RED) } else { ("%", PALE) };
             self.p.dot([x, y], r + 2.0 * k, color);
@@ -149,14 +151,20 @@ impl Draw<'_> {
             self.text(Font::Text, x, y+50.0*k, RED, why.text());
             return;
         }
+        if let Some(place) = w.repair_place(n) {
+            self.text(Font::Text, x, y+50.0*k, GREEN, &say!("Fremddienst bestellt · Platz {} · da in {} s", place, w.call_eta(n).div_ceil(1000)));
+            self.button(Area::new(x+428.0*k,y+47.0*k,208.0*k,26.0*k), Act::Repair(n,5), false, "Abbestellen · 120 zurück");
+            return;
+        }
         if w.repair_busy(n) || health > 50 { return; }
         let eta = w.repair_eta(n);
         let own = eta.map_or_else(|_| String::from("Werkstatt"), |ms| say!("Werkstatt · {} s Anfahrt", ms/1000));
         self.deed(Area::new(x,y+47.0*k,205.0*k,26.0*k), Act::Repair(n,0), eta.map(|_| ()), &own);
-        self.button(Area::new(x+213.0*k,y+47.0*k,207.0*k,26.0*k), Act::Repair(n,1), false, "Fremddienst · 120 Kronen");
+        let afford = if w.crowns < PRICE { Err(Refused::Crowns) } else { Ok(()) };
+        self.deed(Area::new(x+213.0*k,y+47.0*k,207.0*k,26.0*k), Act::Repair(n,1), afford, "Fremddienst · 120 Kronen");
         if health < 40 {
             self.button(Area::new(x+428.0*k,y+47.0*k,208.0*k,26.0*k), Act::Repair(n,2), false, "Behelf · 2 min auf 40 %");
         }
-        self.text(Font::Small, x, y+80.0*k, PALE, &say!("Fremddienst in 30 s da. Danach bleiben {} Kronen.", number(w.crowns - PRICE)));
+        self.text(Font::Small, x, y+80.0*k, PALE, &say!("Fremddienst in {} s da. Danach bleiben {} Kronen.", w.call_eta(n).div_ceil(1000), number(w.crowns - PRICE)));
     }
 }
