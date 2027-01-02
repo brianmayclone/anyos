@@ -18,6 +18,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - With a newer Mesa (23.3 or later) in the Linux folder, OpenGL programs can use the graphics card. Before, the processor drew them. Checked in a virtual machine with Mesa 25.0.7, not with a real card. (#3105)
 
+### Mac programs
+
+- OBS Studio no longer stops after its first page on a computer without a sound card. Mac programs then have a silent output, "No Sound Device". (#2979)
+
 ### Windows programs
 
 - The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)
