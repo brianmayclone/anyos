@@ -24,6 +24,7 @@ def main():
             ("mixedprobe", "mixedprobe_1_all.Deb"),
             ("plainprobe", "probe.deb"),
             ("renamedprobe", "download_copy.Deb"),
+            ("misnamedprobe", "misnamedprobe_1_amd64.deb"),
         ]
         files = [(binary, "/System/bin/lxe")]
         for name, filename in cases:
@@ -31,14 +32,26 @@ def main():
             files.append((archive, f"/{filename}"))
         overlay(base, disk, files)
         with boot(args, disk, fresh=True, online=False) as guest:
-            for name, filename in cases:
-                guest.command(f"lxe pkg install-for {name} /{filename}", timeout=90)
+            def check_status(name, filename):
                 status = guest.command(f"lxe run /usr/bin/dpkg-query -s {name}").splitlines()
                 check(f"Package: {name}".encode() in status, "missing package record")
                 check(b"Architecture: all" in status, f"wrong architecture for {filename}")
+
+            for name, filename in cases:
+                guest.command(f"lxe pkg install-for {name} /{filename}", timeout=90)
+                check_status(name, filename)
                 payload = guest.command(f"/System/bin/cat /System/var/lxe/rootfs/opt/{name}")
                 check(name.encode() in payload, f"missing payload for {filename}")
                 print(f"PASS {filename} installed with architecture all")
+
+            # Only the private overlay is changed. Shell startup reconstructs
+            # dpkg status from the installation records.
+            db = "/System/var/lxe/rootfs/var/lib/dpkg/status"
+            guest.command(f"/System/bin/mv {db} {db}.before-test")
+            guest.command("lxe shell -c true", timeout=90)
+            for name, filename in cases:
+                check_status(name, filename)
+            print("PASS rebuilt package records preserve the declared architecture")
 
 
 if __name__ == "__main__":
