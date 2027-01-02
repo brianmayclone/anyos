@@ -298,10 +298,12 @@ fn the_edge_of_a_lake_follows_the_ground() {
                 let (bx, bz) = (x.floor(), z.floor());
                 let Some(high) = ground.sloping(bx as i32, bz as i32, [x - bx, z - bz]) else { continue };
                 // Also in a dry summer, when the level sinks. See VS_WATER.
-                for (i, moved) in [0.0, -0.2, -0.35f32].into_iter().enumerate() {
-                    let own = |light: f32| if light < 0.0 { light + moved * 2.7 } else if moved < 0.0 { light.min(((light * 8.0 - 0.3).max(0.0) + moved) * 2.7) } else { light };
-                    let light: f32 = (0..3).map(|i| own(t[i * N + 5]) * w[i]).sum();
-                    let deep = (world::SEA_LEVEL + 1) as f32 + moved - high;
+                for (i, rise) in [0.0, -0.2, -0.35f32].into_iter().enumerate() {
+                    // High water on land moves less and lies a little lower.
+                    let moved = |k: usize| rise * (1.0 - t[k * N + 4].clamp(0.0, 1.0));
+                    let own = |light: f32, moved: f32| if light < 0.0 { light + moved * 2.7 } else if moved < 0.0 { light.min(((light * 8.0 - 0.3).max(0.0) + moved) * 2.7) } else { light };
+                    let light: f32 = (0..3).map(|k| own(t[k * N + 5], moved(k)) * w[k]).sum();
+                    let deep = (0..3).map(|k| (t[k * N + 1] + moved(k)) * w[k]).sum::<f32>() - high;
                     if deep.abs() < 0.5 {
                         edge[i] += 1;
                         // vRim, from 0 to 1.
@@ -313,7 +315,7 @@ fn the_edge_of_a_lake_follows_the_ground() {
         }
     }
     println!("{edge:?} points at the shore, {wrong:?} wrong, water has {more} of {all} corners");
-    assert!((0..3).all(|i| edge[i] > 2000 && wrong[i] * 100 < edge[i]), "{wrong:?} of {edge:?}");
+    assert!((0..3).all(|i| edge[i] > 2000 && wrong[i] == 0), "{wrong:?} of {edge:?}");
 }
 
 #[test]

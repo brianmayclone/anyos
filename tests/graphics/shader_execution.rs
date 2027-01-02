@@ -1168,9 +1168,13 @@ fn foam_follows_high_water_onto_the_land() {
         exec.varyings[slot][0]
     };
     // The bank of the river has foam as long as the water does not leave it.
-    for rise in [-0.5, 0.0, 0.05] {
+    for rise in [-0.05, 0.0, 0.05] {
         assert!((shore(rise, [1.0, 0.0]) - 1.0).abs() < 0.001 && shore(rise, [-1.0, 0.5]).abs() < 0.001, "{rise}");
     }
+    // The light of 0.06 stands for 0.48 blocks of water. The line gets there
+    // when the level has sunk that far, and comes closer on the way.
+    let low = [-0.2, -0.3, -0.35, -0.476].map(|rise| shore(rise, [0.0, 0.0]));
+    assert!(low.windows(2).all(|w| w[0] < w[1]) && low[0] < 0.1 && (low[3] - 1.0).abs() < 0.01, "{low:?}");
     // On level ground it lies where the water gets thin, on a slope where the
     // slope comes out of it.
     for rise in [0.1, 0.2, 0.5, 0.9] {
