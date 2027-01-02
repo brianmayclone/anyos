@@ -4,10 +4,37 @@ use crate::block::{self, Id};
 
 #[path = "houses/civic.rs"]
 mod civic;
+#[path = "houses/storeys.rs"]
+mod storeys;
+
+// Amber bulbs set into a dark enamel panel. When looking into the
+// entrance, increasing local x is to the viewer's left.
+fn marquee(cinema: bool, u: i32, row: i32) -> block::Id {
+    let film = [
+        [5, 5, 6, 5, 5],
+        [7, 2, 2, 2, 7],
+        [5, 7, 7, 7, 5],
+        [7, 5, 5, 5, 7],
+    ];
+    let diner = [[6, 5, 6, 5, 6], [2, 5, 7, 5, 5], [6, 5, 6, 5, 5]];
+    let word: &[[u8; 5]] = if cinema { &film } else { &diner };
+    let col = 2 * word.len() as i32 - 1 - u;
+    if (0..5).contains(&row)
+        && col >= 0
+        && col % 4 < 3
+        && word
+            .get((col / 4) as usize)
+            .is_some_and(|glyph| glyph[4 - row as usize] & (4 >> (col % 4)) != 0)
+    {
+        block::LAMP_ON
+    } else {
+        block::BASALT
+    }
+}
 
 /// Front at v=0. Translate the left edge to a centred aisle just once.
 pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
-    if !(0..=31).contains(&y) || !(1..=5).contains(&era) {
+    if !(0..=52).contains(&y) || !(1..=5).contains(&era) {
         return None;
     }
     let [width, depth] = role.size();
@@ -36,6 +63,13 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
     let show = role == Role::Show;
     let station = role == Role::Station;
     let home = role == Role::Home;
+    let upper = era >= 2 && (home || role == Role::Store);
+    if upper && (y >= 5 || u == -3 && v == 11 && y > 0) {
+        return storeys::above(pos, era, seed, home);
+    }
+    if upper && u == -3 && v == 12 && y > 0 {
+        return Some(BRICK);
+    }
     let smith = role == Role::Smith;
     let inn = role == Role::Inn;
     let height = if show {
@@ -72,7 +106,9 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
     let front = if station { 5 } else { 2 };
     let edge = a == w || v == end || v == front;
     if y == 0 {
-        return Some(if v < front || station {
+        return Some(if era == 1 {
+            WOOD_PLANKS
+        } else if v < front || station {
             COBBLESTONE
         } else if era < 3 || home {
             WOOD_PLANKS
@@ -81,6 +117,39 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
         } else {
             LIMESTONE
         });
+    }
+    if era == 1 && !station && !home {
+        // Stepped false front above the porch, with a projecting cornice.
+        let top = height + 1 + i32::from(a <= w - 2) + i32::from(a <= 2);
+        if v == 0 && y >= height && y <= top {
+            return Some(if y == top || a == w {
+                WOOD_LOG
+            } else if y == height + 1 && a <= 2 {
+                CLAY
+            } else {
+                WOOD_PLANKS
+            });
+        }
+        if y == 4 && v <= front {
+            return Some(WOOD_PLANKS);
+        }
+    }
+    if era == 3
+        && (show || inn)
+        && v == 0
+        && a <= if show { 9 } else { 7 }
+        && (height..=height + 6).contains(&y)
+    {
+        return Some(marquee(show, u, y - height - 1));
+    }
+    // A row of counter stools under the diner windows.
+    if inn && era == 3 && (2..=6).contains(&u) && y == 1 {
+        if v == 4 {
+            return Some(facing(CHAIR, 2));
+        }
+        if v == 5 {
+            return Some(TABLE);
+        }
     }
     if smith && u == w - 1 && v == end - 1 && (1..=height + 4).contains(&y) {
         return Some(BRICK);

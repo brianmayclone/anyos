@@ -66,7 +66,7 @@ impl Role {
     /// Width of the front, and depth.
     pub fn size(self) -> [i32; 2] {
         match self {
-            Role::Hall => [31, 23],
+            Role::Hall => [39, 25],
             Role::Belfry => [9, 9],
             Role::Inn => [17, 15],
             Role::Smith => [15, 13],
