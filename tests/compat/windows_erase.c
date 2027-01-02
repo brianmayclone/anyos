@@ -32,6 +32,7 @@ IMPORT int C RestoreDC(H, int);
 IMPORT int C FillRect(H, const int *, H);
 IMPORT int C FrameRect(H, const int *, H);
 IMPORT int C DrawFocusRect(H, const int *);
+IMPORT int C InvertRect(H, const int *);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
@@ -126,6 +127,7 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(116, RestoreDC(p.dc, -1) && DeleteObject(pen));
         }
         if (own == 19) CHECK(123, DrawFocusRect(p.dc, partial));
+        if (own == 20) CHECK(128, InvertRect(p.dc, partial));
         EndPaint(h, &p);
         return 0;
     }
@@ -399,6 +401,15 @@ void mainCRTStartup(void) {
             }
         }
         ReleaseDC(top, dc);
+    }
+    // Invert the restored green area twice, leaving the two gap columns intact.
+    own = 20;
+    for (int restore = 0; restore <= 1; ++restore) {
+        CHECK(129, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        CHECK(127, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+        u32 expected = restore ? 0x00ff00 : 0xff00ff;
+        CHECK(130 + restore, pixel(top, 4, 8) == expected && pixel(top, 9, 8) == expected);
     }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};

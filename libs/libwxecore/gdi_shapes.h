@@ -209,11 +209,20 @@ EXPORT int InvertRect(Handle id, const Rect *r) {
   if (!im || !r) return 0;
   Rect box = *r;
   if (!map_bounds(d, &box, 0)) return 0;
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   box = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  for (int y = box.top; y < box.bottom; ++y) {
+  // Use the same union as DSTINVERT so overlapping damage is inverted once.
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && d->painting && slot->paint_count;
+  int next = box.top;
+  for (int y = box.top; box.left < box.right && y < box.bottom; ++y) {
+    if (partial && y == next) next = paint_row(slot, box, y, coverage);
     Color *line = row(im, y);
-    for (int x = box.left; x < box.right; ++x) line[x] ^= 0xffffff;
+    for (int x = box.left; x < box.right; ++x)
+      if (!partial || (coverage[x / 64] & ((uint64_t)1 << (x & 63)))) line[x] ^= 0xffffff;
   }
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }
