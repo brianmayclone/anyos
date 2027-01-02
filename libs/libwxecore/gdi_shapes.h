@@ -84,15 +84,16 @@ static int paint_paths(Context *d, const Point *points, const int *counts, int n
   FillTarget target = {d, im, clip, slot ? slot->paint_parts : NULL,
                        slot && d->painting ? slot->paint_count : 0};
   int ok = !closed || d->selected[BRUSH]->style == 5 ||
-           scan_polygons(points, counts, n, d->fill_mode == 2, clip, fill_span, &target);
+           scan_polygons(points, counts, n, d->fill_mode == 2, clip,
+                         d->hole.set ? &d->hole.cut : NULL, fill_span, &target);
   Object *pen = d->selected[PEN];
   if (ok && pen->style != 5) {
     Color color = dc_color(d, pen);
     for (int k = 0; k < n; points += counts[k++]) {
       int len = counts[k];
       for (int i = 0; i + !closed < len; ++i)
-        raster_stroke_parts(im, clip, points[i], points[(i + 1) % len], pen->style,
-                            pen->width, color, d->rop, target.parts, target.count);
+        stroke_clipped(im, clip, &d->hole, points[i], points[(i + 1) % len], pen->style,
+                       pen->width, color, d->rop, target.parts, target.count);
     }
   }
   if (slot) unlock_surface(slot);

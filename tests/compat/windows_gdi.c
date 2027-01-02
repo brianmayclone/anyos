@@ -261,6 +261,13 @@ static void test_shapes(void) {
   assert(GetPixel(dc, 2, 2) == 255 && GetPixel(dc, 10, 2) == 0 && GetPixel(dc, 2, 6) == 0);
   // A square inside another is a hole only in alternate mode.
   const Point two[] = {{0, 0}, {8, 0}, {8, 8}, {0, 8}, {2, 2}, {6, 2}, {6, 6}, {2, 6}};
+  // The cut removes four pixels of the ring and twelve of the solid square.
+  for (int mode = 1; mode <= 2; ++mode) {
+    CLEAR();
+    assert(SaveDC(dc) && ExcludeClipRect(dc, 3, 1, 5, 7) == 3);
+    assert(SetPolyFillMode(dc, mode) && PolyPolygon(dc, two, (int[]){4, 4}, 2));
+    assert(RestoreDC(dc, -1) && painted(dc, 255) == (mode == 1 ? 44 : 52));
+  }
   CLEAR();
   assert(GetPolyFillMode(dc) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 48);
   assert(SetPolyFillMode(dc, 2) == 1 && PolyPolygon(dc, two, (int[]){4, 4}, 2) && painted(dc, 255) == 64);

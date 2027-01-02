@@ -157,7 +157,8 @@ static void polygon_span(void *to, int l, int r, int y) {
 }
 static int fill_points(Canvas32 *c, const Point *p, const int *counts, int n) {
     if (c->d->brush == STOCK + 5) return 1;
-    if (!scan_polygons(p, counts, n, c->d->fill_mode == 2, c->clip, polygon_span, c)) SetLastError(8), c->ok = 0;
+    if (!scan_polygons(p, counts, n, c->d->fill_mode == 2, c->clip,
+                       c->d->hole.set ? &c->d->hole.cut : NULL, polygon_span, c)) SetLastError(8), c->ok = 0;
     return c->ok;
 }
 static void stroke_points(Canvas32 *c, const Point *p, int n, int closed) {
@@ -165,9 +166,9 @@ static void stroke_points(Canvas32 *c, const Point *p, int n, int closed) {
     if (!pen || pen->style == 5) return;
     u32 color = opaque_color(c->d, c->d->pen == STOCK + 19 ? c->d->dc_pen : pen->color);
     for (int i = 0; i + !closed < n; ++i)
-        raster_stroke_parts(&c->im, c->clip, p[i], p[(i + 1) % n], pen->style == 6 ? 0 : pen->style,
-                            max_i(pen->width, 1), color, c->d->rop, paint_parts[c->d - contexts],
-                            c->d->painting ? c->d->paint_count : 0);
+        stroke_clipped(&c->im, c->clip, &c->d->hole, p[i], p[(i + 1) % n], pen->style == 6 ? 0 : pen->style,
+                       max_i(pen->width, 1), color, c->d->rop, paint_parts[c->d - contexts],
+                       c->d->painting ? c->d->paint_count : 0);
 }
 static int paint_shape(Canvas32 *c, const Point *p, int n) {
     if (!fill_points(c, p, &n, 1)) return 0;

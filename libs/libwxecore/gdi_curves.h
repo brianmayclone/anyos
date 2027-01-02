@@ -9,7 +9,7 @@ static int nearest(double v) { return (int)(v < 0 ? v - .5 : v + .5); }
 
 // Each scan line samples the pixel centre. Alternate mode toggles, winding
 // mode sums the edge directions. False if there is no memory.
-static int scan_polygons(const Point *points, const int *counts, int n, int winding, Rect clip,
+static int scan_polygons(const Point *points, const int *counts, int n, int winding, Rect clip, const Rect *cut,
                          void (*span)(void *to, int left, int right, int y), void *to) {
   int total = 0, top = INT32_MAX, bottom = INT32_MIN;
   for (int i = 0; i < n; ++i) total += counts[i];
@@ -40,7 +40,16 @@ static int scan_polygons(const Point *points, const int *counts, int n, int wind
     int inside = 0;
     for (int i = 0; i + 1 < hits; ++i) {
       inside = winding ? inside + cross[i].turn : !inside;
-      if (inside) span(to, cross[i].x, cross[i + 1].x, y);
+      if (!inside) continue;
+      // Split only the filled span. The cut is not a polygon edge and
+      // must not change winding or produce a new outline.
+      int l = cross[i].x, r = cross[i + 1].x;
+      if (!cut || y < cut->top || y >= cut->bottom || r <= cut->left || l >= cut->right) {
+        span(to, l, r, y);
+      } else {
+        if (l < cut->left) span(to, l, cut->left, y);
+        if (r > cut->right) span(to, cut->right, r, y);
+      }
     }
   }
   band_free(cross);

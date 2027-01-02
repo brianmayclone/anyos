@@ -64,6 +64,7 @@ IMPORT int C SetBkMode(H, int);
 static H red, green, blue;
 static int own, erased, painted, flag, dialog_asked;
 static const int partial[4] = {3, 5, 11, 13};
+static const int points[][2] = {{3, 5}, {10, 5}, {10, 12}, {3, 12}};
 static H C procedure(H h, u32 m, H w, H l) {
     if (m == 0x14) {
         ++erased;
@@ -145,7 +146,6 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(135, RestoreDC(p.dc, -1) && DeleteObject(pen));
         }
         if (own == 22 || own == 23) {
-            static const int points[][2] = {{3, 5}, {10, 5}, {10, 12}, {3, 12}};
             H pen = CreatePen(0, 1, 0xff0000);
             CHECK(141, pen && SaveDC(p.dc) && SelectObject(p.dc, pen) && SelectObject(p.dc, red));
             CHECK(142, own == 22 ? Polygon(p.dc, points, 4) : Polyline(p.dc, points, 4));
@@ -568,6 +568,27 @@ void mainCRTStartup(void) {
     }
     CHECK(193, end[0] == 13 && end[1] == 8);
     ReleaseDC(top, dc);
+    // The cut crosses the top and the interior, leaving the bottom stroke intact.
+    for (int open = 0; open <= 1; ++open) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        H pen = CreatePen(0, 1, 0xff0000);
+        CHECK(195, pen && SaveDC(dc) && SelectObject(dc, pen) && SelectObject(dc, red));
+        CHECK(196, IntersectClipRect(dc, 2, 3, 12, 14) == 2 && ExcludeClipRect(dc, 6, 4, 8, 10) == 3);
+        CHECK(197, open ? Polyline(dc, points, 4) : Polygon(dc, points, 4));
+        CHECK(198, RestoreDC(dc, -1) && DeleteObject(pen));
+        for (int y = 5; y < 10; ++y)
+            CHECK(194, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+        for (int y = 5; y <= 12; ++y) {
+            for (int x = 3; x <= 10; ++x) {
+                if (y < 10 && (x == 6 || x == 7)) continue;
+                int edge = y == 5 || x == 10 || (y == 12 && x > 3) || (!open && x == 3);
+                u32 expected = edge ? 0xff0000 : open ? 0x00ff00 : 0x0000ff;
+                CHECK(199 + open, GetPixel(dc, x, y) == expected);
+            }
+        }
+        ReleaseDC(top, dc);
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
