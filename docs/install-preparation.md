@@ -22,7 +22,11 @@ Download: [releases that start with `preptool-`](https://github.com/brianmayclon
    without important data.
 3. **Rights**: the user confirms to have the rights for the drivers. This does
    not settle legal questions, and the program does not claim that it does.
-4. **Drivers** by class: Wi-Fi, Bluetooth, wired network, touchpad, storage.
+4. **Drivers**: first the graphics cards of this computer, each with the version and
+   size of the driver that Microsoft offers. None is chosen by itself, since the stick
+   can be for another computer. Versions of anyOS up to 0.7.10701 do not start such a
+   driver, so they do not get one. macOS shows no cards.
+   Then the others by class: Wi-Fi, Bluetooth, wired network, touchpad, storage.
    *Details* selects single models and shows which were tested with anyOS.
 5. **Target**: a USB stick or an ISO file. A stick needs a second confirmation
    with its name and size.
@@ -175,9 +179,10 @@ Without a window, for tests:
 
 | Command | Effect |
 |---------|--------|
-| `make <file> <model>…` | Whole job into an ISO file |
+| `make <file> <model>… card=<card>…` | Whole job into an ISO file |
 | `add <iso> <folder> <place>` | Add a folder to an ISO |
 | `drives` | Drives that would be offered |
+| `cards` | Graphics cards of this computer that anyOS can start a driver for |
 | `graphics <cache> <card> [iso]` | What Microsoft offers for a card, `vendor:device:vendor:board@revision`, and add it to an ISO |
 | `probe <cache> [model]` | Look up the package of each device |
 | `pictures <folder> [scale] [dark]` | Pictures of all pages |

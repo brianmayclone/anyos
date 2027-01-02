@@ -91,6 +91,11 @@ static U event(H h, U m, void *p) {
 }
 static int frame(H h, U m, H l) {
     if (m == 1) CHECK(11, IsWindow(h) && !l);
+    if (m == 1 && stage == 0) {
+        H tabs = SendMessageW(h, 0x474, 0, 0); // PSM_GETTABCONTROL
+        CHECK(41, tabs && GetParent(tabs) == h && SendMessageW(tabs, 0x1304, 0, 0) == 3);
+        CHECK(42, !(GetWindowLongPtrW(tabs, -16) & 0x10010000)); // no WS_VISIBLE or WS_TABSTOP
+    }
     if (m == 2) CHECK(12, !h && *(U *)l & 0x80000000);
     if (m == 3) pressed |= 1u << l;
     return 0;
@@ -139,6 +144,8 @@ static H page(H h, U m, H w, H l) {
         ++shown[me];
         CHECK(15, SendMessageW(n->from, 0x481, h, 0) == me); // PSM_HWNDTOINDEX
         if (stage == 0) { // wizard: forward, one step back, forward, finish
+            H tabs = SendMessageW(n->from, 0x474, 0, 0);
+            CHECK(43, tabs && SendMessageW(tabs, 0x130b, 0, 0) == me); // TCM_GETCURSEL
             SendMessageW(n->from, 0x470, 0, me == 2 ? 5 : me ? 3 : 2);
             CHECK(16, !!IsWindowEnabled(GetDlgItem(n->from, 0x3023)) == !!me);
             if (me == 2 && shown[1] == 1) PRESS(h, 0);

@@ -7,22 +7,8 @@ use crate::rootfs::{
 use alloc::string::String;
 use anyos_std::fs;
 
-const EI_CLASS: usize = 4;
-const ELFCLASS32: u8 = 1;
-const ELFCLASS64: u8 = 2;
-const EI_DATA: usize = 5;
-const ELFDATA2LSB: u8 = 1;
-const ET_DYN: u16 = 3;
-const PT_INTERP: u32 = 3;
-const ELF64_E_TYPE: usize = 16;
-const ELF64_E_ENTRY: usize = 24;
-const ELF64_E_PHOFF: usize = 32;
-const ELF64_E_PHENTSIZE: usize = 54;
-const ELF64_E_PHNUM: usize = 56;
-const ELF64_PH_TYPE: usize = 0;
-const ELF64_PH_OFFSET: usize = 8;
-const ELF64_PH_FILESZ: usize = 32;
-const ELF64_PH_SIZE: usize = 56;
+pub(crate) mod header;
+use header::*;
 
 pub(crate) fn diagnose_linux_binary(config: &LxeConfig, label: &str, path: &str) {
     let read_path =
@@ -99,30 +85,7 @@ fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
     let len = (file.metadata().ok()?[1] as usize).min(header.len());
     let data = &mut header[..len];
     read_at(file, 0, data)?;
-    if data.len() < 52 || &data[..4] != b"\x7FELF" || data[EI_DATA] != ELFDATA2LSB {
-        return None;
-    }
-    let i386 = match (data[EI_CLASS], read_u16(data, 18)?) {
-        (ELFCLASS32, 3) => true,
-        (ELFCLASS64, 62) if data.len() >= 64 => false,
-        _ => return None,
-    };
-    let width = |data: &[u8], off| {
-        if i386 {
-            read_u32(data, off).map(u64::from)
-        } else {
-            read_u64(data, off)
-        }
-    };
-    let phoff = width(data, if i386 { 28 } else { ELF64_E_PHOFF })?;
-    let phentsize = read_u16(data, if i386 { 42 } else { ELF64_E_PHENTSIZE })? as usize;
-    let phnum = read_u16(data, if i386 { 44 } else { ELF64_E_PHNUM })? as usize;
-    let min_size = if i386 { 32 } else { ELF64_PH_SIZE };
-    let table_len = phentsize.checked_mul(phnum)?;
-    if phentsize < min_size || phnum == 0 || table_len > 65536 {
-        return None;
-    }
-
+    let Layout { i386, phoff, phentsize, table_len } = layout(data)?;
     let mut table = alloc::vec![0; table_len];
     read_at(file, phoff, &mut table)?;
     let mut interp_path = None;
@@ -130,8 +93,8 @@ fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
         if read_u32(ph, ELF64_PH_TYPE)? != PT_INTERP {
             continue;
         }
-        let offset = width(ph, if i386 { 4 } else { ELF64_PH_OFFSET })?;
-        let size = width(ph, if i386 { 16 } else { ELF64_PH_FILESZ })?;
+        let offset = width(i386, ph, if i386 { 4 } else { ELF64_PH_OFFSET })?;
+        let size = width(i386, ph, if i386 { 16 } else { ELF64_PH_FILESZ })?;
         if size == 0 || size > 512 {
             continue;
         }
@@ -150,43 +113,8 @@ fn inspect_elf(file: &fs::File) -> Option<ElfDiag> {
 
     Some(ElfDiag {
         i386,
-        entry: width(data, ELF64_E_ENTRY)?,
+        entry: width(i386, data, ELF64_E_ENTRY)?,
         is_dyn: read_u16(data, ELF64_E_TYPE)? == ET_DYN,
         interp_path,
     })
-}
-
-fn read_u16(data: &[u8], off: usize) -> Option<u16> {
-    if off + 2 > data.len() {
-        return None;
-    }
-    Some(u16::from_le_bytes([data[off], data[off + 1]]))
-}
-
-fn read_u32(data: &[u8], off: usize) -> Option<u32> {
-    if off + 4 > data.len() {
-        return None;
-    }
-    Some(u32::from_le_bytes([
-        data[off],
-        data[off + 1],
-        data[off + 2],
-        data[off + 3],
-    ]))
-}
-
-fn read_u64(data: &[u8], off: usize) -> Option<u64> {
-    if off + 8 > data.len() {
-        return None;
-    }
-    Some(u64::from_le_bytes([
-        data[off],
-        data[off + 1],
-        data[off + 2],
-        data[off + 3],
-        data[off + 4],
-        data[off + 5],
-        data[off + 6],
-        data[off + 7],
-    ]))
 }

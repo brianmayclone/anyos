@@ -3,6 +3,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 extern crate alloc;
 mod access;
+mod cards;
 mod drivers;
 mod graphics;
 mod job;
@@ -29,6 +30,13 @@ fn pictures(folder: &str, scale: f32, dark: bool) {
         all.draw(&mut c);
         c.map.save_png(format!("{folder}/{name}.png")).unwrap();
     }
+}
+/// `vendor:device:vendor:board@revision`, all but the first two can be left out
+fn card(text: &str) -> libprep::graphics::Card {
+    let number = |n: &str| u16::from_str_radix(n, 16).expect("number");
+    let (id, revision) = text.split_once('@').unwrap_or((text, "0"));
+    let n: Vec<u16> = id.split(':').map(number).collect();
+    libprep::graphics::Card { vendor: n[0], device: n[1], board: (n.len() == 4).then(|| [n[2], n[3]]), revision: number(revision) }
 }
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -59,11 +67,7 @@ fn main() {
         // `vendor:device:vendor:board`, a revision behind `@`, and an ISO file that gets the driver.
         // Without a file only what Microsoft offers.
         Some("graphics") => {
-            let (id, revision) = a[2].split_once('@').unwrap_or((&a[2], "0"));
-            let revision = u16::from_str_radix(revision, 16).expect("number");
-            let n: Vec<u16> = id.split(':').map(|n| u16::from_str_radix(n, 16).expect("number")).collect();
-            let board = (n.len() == 4).then(|| [n[2], n[3]]);
-            let card = libprep::graphics::Card { vendor: n[0], device: n[1], board, revision };
+            let card = card(&a[2]);
             let stop = net::Stop::default();
             let all = libprep::graphics::offers(&stop, &card).expect("catalog");
             all.iter().for_each(|o| println!("{} | {} | {} | {} MB", o.title, o.version, o.date, o.bytes / 1_000_000));
@@ -94,8 +98,9 @@ fn main() {
             }
         }
         // The whole job without a window: file or `stick:` with the name of a
-        // drive that is offered, then parts of chip names. A tag among them
-        // chooses another version than the newest Stable one
+        // drive that is offered, then parts of chip names and graphics cards as
+        // `card=` with the numbers of `graphics`. A tag among them chooses
+        // another version than the newest Stable one
         Some("make") => {
             let (all, _) = release::list(&cache()).unwrap();
             let chips = libprep::chips::CHIPS.iter().filter(|c| a[2..].iter().any(|k| c.key.contains(k.as_str()))).collect();
@@ -106,7 +111,13 @@ fn main() {
             let wanted = a[2..].iter().find_map(|t| all.iter().find(|r| r.tag == *t));
             let release = wanted.unwrap_or(&all[release::newest(&all)]).clone();
             println!("{} testing={}", release.tag, release.preview);
-            let plan = job::Plan { cache: cache(), release, chips, target };
+            let graphics = a[2..].iter().filter_map(|k| k.strip_prefix("card=")).map(|k| {
+                let card = card(k);
+                let offers = libprep::graphics::offers(&net::Stop::default(), &card).expect("catalog");
+                graphics::Wanted { card, name: k.into(), offers }
+            });
+            let graphics = graphics.collect();
+            let plan = job::Plan { cache: cache(), release, chips, graphics, target };
             // What was chosen, to compare systems
             let chosen = || {
                 for c in &plan.chips {
@@ -133,6 +144,7 @@ fn main() {
                 }
             });
         }
+        Some("cards") => cards::list().iter().for_each(|c| println!("{c:?}")),
         Some("drives") => stick::list().iter().for_each(|d| println!("{d:?}")),
         Some("pictures") => pictures(&a[1], a.get(2).map_or(1.0, |s| s.parse().unwrap()), a.get(3).is_some()),
         _ => {

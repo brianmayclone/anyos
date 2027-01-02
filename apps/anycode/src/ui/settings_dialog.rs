@@ -111,8 +111,8 @@ impl Form {
         self.format_on_save.set_state(config.format_on_save as u32);
         self.reopen.set_state(config.reopen_last_project as u32);
         for (field, path) in self.tools.iter().zip([
-            &config.crust_path,
-            &config.ccargo_path,
+            &config.rustc_path,
+            &config.cargo_path,
             &config.make_path,
             &config.cc_path,
             &config.cxx_path,
@@ -143,8 +143,8 @@ impl Form {
         config.format_on_save = self.format_on_save.get_state() != 0;
         config.reopen_last_project = self.reopen.get_state() != 0;
         for (field, path) in self.tools.iter().zip([
-            &mut config.crust_path,
-            &mut config.ccargo_path,
+            &mut config.rustc_path,
+            &mut config.cargo_path,
             &mut config.make_path,
             &mut config.cc_path,
             &mut config.cxx_path,
@@ -214,8 +214,8 @@ fn open(initial: usize) {
         format_on_save: editor.switch("Format on Save"),
         ai: AiForm::new(&assistant.page, LABEL_X, FIELD_X, FIELD_W, assistant.y),
         tools: [
-            "Rust Compiler",
-            "Cargo Build",
+            "Rust Compiler (LXE)",
+            "Cargo (LXE)",
             "Make",
             "C Compiler",
             "C++ Compiler",

@@ -61,6 +61,7 @@ mod logic {
 #[path="../../../../apps/anycode/src/logic/driver_project.rs"] pub mod driver_project;
 #[path="../../../../apps/anycode/src/logic/dotnet.rs"] pub mod dotnet;
 #[path="../../../../apps/anycode/src/logic/python.rs"] pub mod python;
+#[path="../../../../apps/anycode/src/logic/rust_settings.rs"] pub mod rust_settings;
 #[path="../go.rs"] pub mod go;
 #[path="../../../../apps/anycode/src/logic/go_tests.rs"] pub mod go_tests;
 #[path="../java.rs"] pub mod java;

@@ -1,15 +1,15 @@
-use crate::logic::subsystem;
+use crate::logic::{subsystem, workloads};
 use anyos_std::i18n::t;
 use libanyui_client as ui;
 
 /// Show the installed development tools beside the start page. Tool
 /// discovery no longer holds the application behind a timed splash.
-pub fn build() -> ui::ScrollView {
+pub fn build(config: &crate::logic::config::Config) -> ui::ScrollView {
     let tc = ui::theme::colors();
     let list = ui::ScrollView::new();
     list.set_dock(ui::DOCK_FILL);
     list.set_color(tc.sidebar_bg);
-    fill(&list);
+    fill(&list, config);
     list
 }
 
@@ -17,10 +17,10 @@ pub fn build() -> ui::ScrollView {
 pub fn refresh() {
     let list = &crate::app().tools;
     list.clear();
-    fill(list);
+    fill(list, &crate::app().config);
 }
 
-fn fill(list: &ui::ScrollView) {
+fn fill(list: &ui::ScrollView, config: &crate::logic::config::Config) {
     let tc = ui::theme::colors();
     let body = ui::View::new();
     body.set_dock(ui::DOCK_TOP);
@@ -57,6 +57,7 @@ fn fill(list: &ui::ScrollView) {
     line.set_margin(16, 0, 16, 0);
     body.add(&line);
     let sdk_hint = subsystem::missing_sdk();
+    let rust_available = subsystem::rust(config);
     let mut groups = alloc::vec![
         (
             "anyOS",
@@ -92,7 +93,7 @@ fn fill(list: &ui::ScrollView) {
         ("Gradle", "gradle"),
     ] {
         let available = match binary {
-            "rustc" | "cargo" => subsystem::rust(),
+            "rustc" | "cargo" => rust_available,
             "dotnet" => crate::logic::dotnet::installed(),
             "go" => crate::logic::go::installed(),
             "javac" | "mvn" => crate::logic::java::installed(),
@@ -120,6 +121,14 @@ fn fill(list: &ui::ScrollView) {
         header.set_font(1);
         header.set_text_color(tc.text);
         body.add(&header);
+        if source == "Linux" && !rust_available {
+            let rust = super::welcome_tab::action("download", tc.accent, t("Install Rust..."), "");
+            rust.set_tooltip(t(
+                "Downloading Rust and Cargo for LXE requires an internet connection.",
+            ));
+            rust.on_click(|_| super::workloads_dialog::offer(workloads::RUST_TOOLS));
+            body.add(&rust);
+        }
         let missing = entries.iter().filter(|e| !e.2).count();
         let hidden = ui::View::new();
         hidden.set_dock(ui::DOCK_TOP);
@@ -137,8 +146,6 @@ fn fill(list: &ui::ScrollView) {
             }
             let (glyph, color) = if available {
                 ("circle-check", tc.success)
-            } else if ["crust", "ccargo", "anyrc"].contains(&name) {
-                ("alert-circle", tc.warning)
             } else {
                 ("circle-dashed", tc.text_secondary)
             };

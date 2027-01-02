@@ -156,16 +156,20 @@ fn show_dialog(
     win.add(&footer);
     let count = buttons.len() as u32;
     let btn_w = ((w - 32 - 10 * (count - 1)) / count).min(96);
+    let mut choices = anyos_std::Vec::new();
     for (i, &(id, title)) in buttons.iter().enumerate() {
         let btn = anyui::Button::new(title);
         let x = w - 16 + 10 - (btn_w + 10) * (count - i as u32);
         btn.set_position(x as i32, 12);
         btn.set_size(btn_w, 32);
-        if id == default {
-            btn.set_color(tc.accent);
-        }
         btn.on_click(move |_| finish(id));
         footer.add(&btn);
+        if id == default {
+            btn.set_color(tc.accent);
+            // Start Tab traversal at the default, even when it isn't the first button.
+            btn.focus();
+        }
+        choices.push(btn);
     }
     let body = anyui::ScrollView::new();
     body.set_dock(anyui::DOCK_FILL);
@@ -182,6 +186,13 @@ fn show_dialog(
     win.on_key_down(move |k| match k.keycode {
         anyui::KEY_ENTER => finish(default),
         anyui::KEY_ESCAPE if cancel != 0 => finish(cancel),
+        anyui::KEY_LEFT | anyui::KEY_RIGHT if k.modifiers == 0 => {
+            if let Some(i) = choices.iter().position(|button| button.has_focus()) {
+                let n = choices.len();
+                let step = if k.keycode == anyui::KEY_LEFT { n - 1 } else { 1 };
+                choices[(i + step) % n].focus();
+            }
+        }
         _ => {}
     });
     true

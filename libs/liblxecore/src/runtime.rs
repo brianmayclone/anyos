@@ -1,4 +1,5 @@
 use crate::config::LxeConfig;
+pub use crate::elf::header::is_x86_64_executable;
 
 /// Settings of anyOS that can change after lxed prepared the root: the name
 /// server when DHCP completes or renews, and the time zone. Packages can bring

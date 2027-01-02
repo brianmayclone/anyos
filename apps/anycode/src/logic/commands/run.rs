@@ -54,6 +54,12 @@ pub fn offer_missing_tools() -> bool {
         // The folder may have been deleted meanwhile.
         driver_project::provide_interface(&project.root, &running_kernel());
     }
+    if s.current_project.as_ref().is_some_and(|p| subsystem::rust_project(p) || active_rust_file(s))
+        && !subsystem::rust(&s.config)
+    {
+        crate::ui::workloads_dialog::offer(crate::logic::workloads::RUST_TOOLS);
+        return true;
+    }
     let missing = s.current_project.as_ref().and_then(crate::logic::subsystem::missing_for);
     let Some(index) = missing.filter(|_| s.task_mgr.hint.is_some()) else { return false };
     crate::ui::workloads_dialog::offer(index);
@@ -79,7 +85,7 @@ pub fn build() {
     if offer_missing_tools() {
         return;
     }
-    if let Some(hint) = s.task_mgr.hint {
+    if let Some(hint) = s.task_mgr.hint.filter(|_| !active_rust_file(s)) {
         s.output.show_output();
         s.output.append_line(anyos_std::i18n::t(hint));
         return;
@@ -101,7 +107,7 @@ pub fn build() {
         s.output
             .append_line("[Build] No valid build task was detected for this project.");
         s.output
-            .append_line("[Build] Open Settings > Toolchains and configure ccargo/crust/cc.");
+            .append_line("[Build] Choose Build > Install Tools to set up a compiler.");
         return;
     }
     // Legacy fallback
@@ -120,6 +126,12 @@ pub fn build() {
                 .build_command(active_file, &proj.root, &s.config)
         {
             ca
+        } else if active_file.ends_with(".rs") {
+            s.output.show_output();
+            s.output.append_line(t(
+                "Open a short Rust project path without spaces in your home or Linux folder.",
+            ));
+            return;
         } else {
             build::build_command(proj.build_type, &s.config)
         };
@@ -140,7 +152,7 @@ pub fn build() {
 fn with_arguments(mut task: tasks::Task) -> tasks::Task {
     let own = task.program.as_ref().map_or("", |p| app().debug.arguments(p).trim());
     if !own.is_empty() {
-        let cargo = task.display_label.contains(" cargo ");
+        let cargo = task.toolchain == tasks::ToolchainKind::Cargo;
         let own = format!("{}{own}", if cargo { " -- " } else { " " });
         task.args.push_str(&own);
         task.display_label.push_str(&own);
@@ -319,6 +331,12 @@ pub fn run_project() {
                 .run_command(active_file, &proj.root, &s.config)
         {
             ca
+        } else if active_file.ends_with(".rs") {
+            s.output.show_output();
+            s.output.append_line(t(
+                "Open a short Rust project path without spaces in your home or Linux folder.",
+            ));
+            return;
         } else {
             build::run_command(proj.build_type, &s.config)
         };
@@ -336,6 +354,7 @@ pub fn run_project() {
 }
 
 pub fn test() {
+    if offer_missing_tools() { return; }
     let s = app();
     if s.current_project.is_none() {
         s.status
@@ -362,12 +381,13 @@ pub fn test() {
         s.output
             .append_line("[Test] No test task was detected for this project.");
         s.output
-            .append_line("[Test] Run task discovery or configure a ccargo test target.");
+            .append_line("[Test] Run task discovery or configure a cargo test target.");
         update_action_state();
     }
 }
 
 pub fn check() {
+    if offer_missing_tools() { return; }
     let s = app();
     if s.current_project.is_none() {
         s.status
@@ -391,7 +411,7 @@ pub fn check() {
         s.output
             .append_line("[Check] No check task was detected for this project.");
         s.output
-            .append_line("[Check] Configure ccargo/crust in Settings > Toolchains.");
+            .append_line("[Check] Install Rust and Cargo via Build > Install Tools.");
         update_action_state();
     }
 }
@@ -616,7 +636,15 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     update_action_state();
 }
 
+fn active_rust_file(s: &AppState) -> bool {
+    s.current_project.as_ref().is_some_and(|p| p.project_type == project::ProjectType::Generic && p.dotnet.is_none())
+        && s.task_mgr.tasks.is_empty()
+        && s.file_mgr.active_file().is_some_and(|file| file.path.ends_with(".rs"))
+}
+
 pub(super) fn can_use_legacy_build_fallback(s: &AppState) -> bool {
+    if active_rust_file(s) { return true; }
+    if s.current_project.as_ref().is_some_and(subsystem::rust_project) { return false; }
     if s.current_project
         .as_ref()
         .is_some_and(crate::logic::subsystem::managed)

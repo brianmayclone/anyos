@@ -1,7 +1,8 @@
 use super::driver_project::TESTER;
 use crate::logic::config::Config;
 use crate::logic::project::BuildType;
-use crate::logic::tasks::Task;
+use crate::logic::tasks::{Task, TaskCategory};
+use crate::logic::{subsystem, workspace};
 use crate::util::path;
 use alloc::format;
 use alloc::string::String;
@@ -244,19 +245,7 @@ impl BuildRules {
         config: &Config,
     ) -> Option<(String, String)> {
         let rule = self.find_match(active_file, project_root)?;
-        if rule.build_cmd.is_empty() {
-            return None;
-        }
-        let expanded = Self::expand_cmd(&rule.build_cmd, active_file);
-        let (cmd, args) = match expanded.find(' ') {
-            Some(i) => (&expanded[..i], &expanded[i + 1..]),
-            None => (expanded.as_str(), ""),
-        };
-        let cmd_path = resolve_tool(cmd, config);
-        if cmd_path.is_empty() {
-            return None;
-        }
-        Some((cmd_path, String::from(args)))
+        rule.command(TaskCategory::Build, active_file, project_root, config)
     }
 
     /// Get the run command based on rules and active file.
@@ -267,14 +256,50 @@ impl BuildRules {
         config: &Config,
     ) -> Option<(String, String)> {
         let rule = self.find_match(active_file, project_root)?;
-        if rule.run_cmd.is_empty() {
-            return None;
-        }
-        let expanded = Self::expand_cmd(&rule.run_cmd, active_file);
-        let (cmd, args) = match expanded.find(' ') {
-            Some(i) => (&expanded[..i], &expanded[i + 1..]),
-            None => (expanded.as_str(), ""),
+        rule.command(TaskCategory::Run, active_file, project_root, config)
+    }
+}
+
+impl BuildRule {
+    fn command(
+        &self,
+        category: TaskCategory,
+        active_file: &str,
+        root: &str,
+        config: &Config,
+    ) -> Option<(String, String)> {
+        let template = if category == TaskCategory::Run {
+            &self.run_cmd
+        } else {
+            &self.build_cmd
         };
+        let template = super::config::migrate_rust_command(template.trim());
+        let tool = template.split_ascii_whitespace().next()?;
+        // A binary built with rustc must also run inside LXE.
+        let rust_output = tool.starts_with("./")
+            && super::config::migrate_rust_command(&self.build_cmd)
+                .split_ascii_whitespace()
+                .next()
+                == Some("rustc");
+        let linux = matches!(tool, "cargo" | "rustc") || rust_output;
+        let file = if linux && (template.contains("$FILE") || template.contains("$OUT")) {
+            workspace::rust_path(active_file)?
+        } else {
+            active_file
+        };
+        let expanded = BuildRules::expand_cmd(&template, file);
+        let (cmd, args) = expanded
+            .split_once(char::is_whitespace)
+            .unwrap_or((&expanded, ""));
+        if linux {
+            let program = match cmd {
+                "cargo" => &config.cargo_path,
+                "rustc" => &config.rustc_path,
+                _ => cmd,
+            };
+            let task = subsystem::rust_task(config, root, category, cmd, program, args)?;
+            return Some((task.command, task.args));
+        }
         let cmd_path = resolve_tool(cmd, config);
         if cmd_path.is_empty() {
             return None;
@@ -289,8 +314,6 @@ fn resolve_tool(name: &str, config: &Config) -> String {
         "make" => config.make_path.clone(),
         "cc" | "gcc" | "clang" => config.cc_path.clone(),
         "c++" | "g++" | "clang++" => config.cxx_path.clone(),
-        "crust" | "rustc" | "anyrc" => config.crust_path.clone(),
-        "ccargo" | "cargo" | "acargo" => config.ccargo_path.clone(),
         "git" => config.git_path.clone(),
         "node" => config.node_path.clone(),
         "npm" => config.npm_path.clone(),
@@ -336,14 +359,7 @@ pub struct ToolStatus {
 /// Check which development tools are installed.
 pub fn check_prerequisites() -> Vec<ToolStatus> {
     let mut results = Vec::new();
-    let tools: [(&str, &str, &[&str]); 11] = [
-        ("crust", "Rust Compiler", &["crust", "rustc"]),
-        (
-            "ccargo",
-            "Cargo Build System",
-            &["ccargo", "cargo", "acargo"],
-        ),
-        ("anyrc", "anyRC Compiler Library", &["anyrc"]),
+    let tools: [(&str, &str, &[&str]); 8] = [
         ("cc", "C Compiler", &["cc", "gcc", "clang"]),
         ("c++", "C++ Compiler", &["c++", "g++", "clang++"]),
         ("make", "Make Build Tool", &["make"]),
@@ -367,14 +383,6 @@ pub fn check_prerequisites() -> Vec<ToolStatus> {
     results
 }
 
-/// Check if the essential Rust-first tools (crust, ccargo, anyrc) are all available.
-pub fn has_essential_tools(statuses: &[ToolStatus]) -> bool {
-    let essential = ["crust", "ccargo", "anyrc"];
-    essential
-        .iter()
-        .all(|name| statuses.iter().any(|s| s.name == *name && s.available))
-}
-
 fn find_first_available_tool(names: &[&str]) -> String {
     for name in names {
         let path = crate::logic::config::find_tool(name);
@@ -383,4 +391,30 @@ fn find_first_available_tool(names: &[&str]) -> String {
         }
     }
     String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rust_rules_use_linux_source_paths() {
+        let file = workspace::rust_path("/System/var/lxe/rootfs/home/src/main.rs").unwrap();
+        assert_eq!(
+            BuildRules::expand_cmd("rustc $FILE -o $OUT", file),
+            "rustc /home/src/main.rs -o main"
+        );
+        assert_eq!(
+            workspace::rust_path("/Users/test/main.rs"),
+            Some("/Users/test/main.rs")
+        );
+        for invalid in [
+            "/UsersElse/main.rs",
+            "/Users/../main.rs",
+            "/Users/test/my file.rs",
+            "/System/bin/main.rs",
+        ] {
+            assert_eq!(workspace::rust_path(invalid), None);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! The work after the last question, on its own thread
 use crate::{
     drivers,
+    graphics::{self, Ready, Wanted},
     net::{self, Error, Result, Stop},
     release::{Kept, Release},
     stick::{self, Drive, Order},
@@ -28,6 +29,8 @@ pub struct Plan {
     pub cache: PathBuf,
     pub release: Release,
     pub chips: Vec<&'static Chip>,
+    /// Drivers of graphics cards
+    pub graphics: Vec<Wanted>,
     pub target: Target,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,7 +64,7 @@ pub enum Failure {
 pub enum Event {
     At(Stage, f32),
     /// Packages that were added and chips without one
-    Done(usize, Vec<&'static str>),
+    Done(usize, Vec<String>),
     Failed(Failure),
 }
 impl From<Error> for Failure {
@@ -119,24 +122,31 @@ const PACKAGE: u64 = 12 << 20;
 /// is an estimate, so the result is measured again before it is written.
 fn ready(plan: &Plan, folder: &Path) -> std::result::Result<(), Failure> {
     let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache.join("drivers"), c)).count() as u64 * PACKAGE;
+    let grows = plan.graphics.iter().map(Wanted::grows).sum::<u64>();
+    // The archive and its files are in the cache at the same time.
+    let cached = plan.graphics.iter().map(|w| w.missing(&plan.cache) * 4).sum::<u64>();
     let load = if plan.release.kept(&plan.cache) { 0 } else { plan.release.bytes - plan.release.begun(&plan.cache) };
     let copy = match &plan.target {
         Target::Stick(d) => {
-            fits(plan.release.bytes, d)?;
-            if plan.chips.is_empty() { 0 } else { plan.release.bytes + missing }
+            fits(plan.release.bytes + grows, d)?;
+            if plan.chips.is_empty() && plan.graphics.is_empty() { 0 } else { plan.release.bytes + missing + grows }
         }
-        Target::File(_) => plan.release.bytes + missing,
+        Target::File(_) => plan.release.bytes + missing + grows,
     };
     if same_disk(&plan.cache, folder) {
-        return room(folder, load + missing + copy);
+        return room(folder, load + missing + cached + copy);
     }
-    room(&plan.cache, load + missing)?;
+    room(&plan.cache, load + missing + cached)?;
     room(folder, copy)
 }
 fn fits(bytes: u64, drive: &Drive) -> std::result::Result<(), Failure> {
     if bytes.next_multiple_of(4096) > drive.bytes { Err(Failure::Small(bytes)) } else { Ok(()) }
 }
 
+/// Megabytes of graphics drivers to load
+fn cards(plan: &Plan) -> f32 {
+    plan.graphics.iter().map(|w| w.missing(&plan.cache) as f32 / 1e6 + 1.0).sum()
+}
 /// How long the parts take, in megabytes of a download
 struct Weights([f32; 6]);
 impl Weights {
@@ -145,7 +155,7 @@ impl Weights {
         let load = if plan.release.kept(&plan.cache) { size * 0.1 } else { size - plan.release.begun(&plan.cache) as f32 / 1e6 * 0.9 };
         let missing = plan.chips.iter().filter(|c| !drivers::is_kept(&plan.cache.join("drivers"), c)).count();
         let stick = if matches!(plan.target, Target::Stick(_)) { size } else { 0.0 };
-        Self([load, missing as f32 * 30.0 + plan.chips.len() as f32, size * 0.15, 0.0, stick * 2.0, stick])
+        Self([load, missing as f32 * 30.0 + plan.chips.len() as f32 + cards(plan), size * 0.15, 0.0, stick * 2.0, stick])
     }
     fn at(&self, stage: Stage, part: f32) -> f32 {
         let n = stage as usize;
@@ -154,7 +164,7 @@ impl Weights {
     }
 }
 
-type Packages = (BTreeMap<String, Vec<u8>>, usize, Vec<&'static str>);
+type Packages = (BTreeMap<String, Vec<u8>>, usize, Vec<String>);
 fn collect(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Stage, f32) + Sync)) -> Result<Packages> {
     let next = AtomicUsize::new(0);
     let state = Mutex::new((vec![0f32; plan.chips.len()], BTreeMap::new(), 0, Vec::new(), None));
@@ -182,7 +192,7 @@ fn collect(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Stage, f32) + Sync)) -> Resu
                             s.2 += 1;
                             s.1.extend(package.files.into_iter().map(|(name, b)| (format!("{STORE}/{}/{name}", chip.key), b)));
                         }
-                        Ok(None) => s.3.push(chip.name),
+                        Ok(None) => s.3.push(chip.name.to_string()),
                         Err(e) => s.4 = Some(e),
                     }
                 }
@@ -195,7 +205,7 @@ fn collect(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Stage, f32) + Sync)) -> Resu
 }
 
 /// Copy the installer and add the packages.
-fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, stop: &Stop, tell: &dyn Fn(f32)) -> Result<()> {
+fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, cards: &[Ready], stop: &Stop, tell: &dyn Fn(f32)) -> Result<()> {
     let disk = Error::Disk;
     let mut source = fs::File::open(from).map_err(disk)?;
     let all = source.metadata().map_err(disk)?.len().max(1);
@@ -214,6 +224,15 @@ fn build(from: &Path, to: &Path, files: &BTreeMap<String, Vec<u8>>, stop: &Stop,
     }
     if !files.is_empty() {
         iso::add(&mut net::Image(&mut out), files).map_err(disk)?;
+    }
+    // One file after another: a driver has gigabytes.
+    for card in cards {
+        let paths = card.paths();
+        iso::add_each(&mut net::Image(&mut out), paths.iter(), &mut |p| {
+            stop.check().map_err(|_| io::ErrorKind::Interrupted)?;
+            card.load(p)
+        })
+        .map_err(|e| stop.check().err().unwrap_or(disk(e)))?;
     }
     out.sync_all().map_err(disk)?;
     tell(1.0);
@@ -310,7 +329,7 @@ pub fn run(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) {
         Err(e) => Event::Failed(e),
     });
 }
-fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result::Result<(usize, Vec<&'static str>), Failure> {
+fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result::Result<(usize, Vec<String>), Failure> {
     let weights = Weights::of(plan);
     let at = |stage, part| tell(Event::At(stage, weights.at(stage, part)));
     at(Stage::Installer, 0.0);
@@ -330,22 +349,38 @@ fn work(plan: &Plan, stop: &Stop, tell: &(dyn Fn(Event) + Sync)) -> std::result:
     let _ = fs::remove_file(&work);
     ready(plan, &folder)?;
     let installer = plan.release.get(&plan.cache, stop, &mut |load, check| at(Stage::Installer, load * 0.9 + check * 0.1))?;
-    let (files, count, missing) = if plan.chips.is_empty() {
+    if !plan.chips.is_empty() || !plan.graphics.is_empty() {
+        at(Stage::Drivers, 0.0);
+    }
+    // The part of the small packages in this stage
+    let small = 1.0 - cards(plan) / weights.0[Stage::Drivers as usize].max(1.0);
+    let (files, mut count, mut missing) = if plan.chips.is_empty() {
         Default::default()
     } else {
-        at(Stage::Drivers, 0.0);
-        collect(plan, stop, &at)?
+        collect(plan, stop, &|stage, part| at(stage, part * small))?
     };
+    let mut ready = Vec::new();
+    for (i, w) in plan.graphics.iter().enumerate() {
+        let step = (1.0 - small) / plan.graphics.len() as f32;
+        let found = graphics::first(&plan.cache, &w.card, &w.offers, stop, &mut |n, all| {
+            at(Stage::Drivers, small + step * (i as f32 + n as f32 / all.max(1) as f32))
+        })?;
+        match found {
+            Some(r) => ready.push(r),
+            None => missing.push(w.name.clone()),
+        }
+    }
+    count += ready.len();
     at(Stage::Building, 0.0);
-    let need = plan.release.bytes + files.values().map(|b| b.len() as u64 + 4096).sum::<u64>();
+    let need = plan.release.bytes + files.values().map(|b| b.len() as u64 + 4096).sum::<u64>() + ready.iter().map(Ready::bytes).sum::<u64>();
     if let Target::Stick(drive) = &plan.target {
         fits(need, drive)?;
     }
-    let unchanged = files.is_empty() && matches!(plan.target, Target::Stick(_));
+    let unchanged = files.is_empty() && ready.is_empty() && matches!(plan.target, Target::Stick(_));
     let end = (|| {
         if !unchanged {
             room(&folder, need)?;
-            build(&installer, &work, &files, stop, &|part| at(Stage::Building, part))?;
+            build(&installer, &work, &files, &ready, stop, &|part| at(Stage::Building, part))?;
         }
         match &plan.target {
             Target::File(to) => Ok(fs::rename(&work, to).map_err(Error::Disk)?),
@@ -368,9 +403,9 @@ mod tests {
         fs::create_dir_all(cache.join("iso")).unwrap();
         let nowhere = "http://127.0.0.1:9/".to_string();
         let release = Release { tag: "v1".into(), version: "1".into(), date: String::new(), preview: false, bytes, image: nowhere.clone(), sums: nowhere };
-        Plan { target: target(&cache), cache, release, chips: Vec::new() }
+        Plan { target: target(&cache), cache, release, chips: Vec::new(), graphics: Vec::new() }
     }
-    fn end(plan: &Plan) -> std::result::Result<(usize, Vec<&'static str>), Failure> {
+    fn end(plan: &Plan) -> std::result::Result<(usize, Vec<String>), Failure> {
         let result = work(plan, &Stop::default(), &|_| {});
         fs::remove_dir_all(&plan.cache).unwrap();
         result

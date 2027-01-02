@@ -1359,14 +1359,14 @@ Interrupt lines of touchpads, lids and buttons. Free source that may be ported. 
 <a id="driver-win-intel-i2c"></a>
 ### Intel Serial IO I2C drivers
 
-The unmodified drivers run a touchpad behind an emulated controller: pointer, clicks and precision mode. This is no proof for a physical notebook. anyOS also has its own driver for these controllers. The package comes from the maker and is not part of anyOS.
+The unmodified drivers run a touchpad behind an emulated controller: pointer, clicks and precision mode. If a driver fails or stands still, the built-in one takes over. This is no proof for a physical notebook. anyOS also has its own driver for these controllers. The package comes from the maker and is not part of anyOS.
 
-- **Models** `iaLPSS2_I2C_CNL.sys`, `iaLPSS2_I2C_ADL.sys`
-- **Device IDs** `8086:02E8`, `8086:51E8`
+- **Models** `iaLPSS2_I2C_CNL.sys`, `iaLPSS2_I2C_ADL.sys`, `iaLPSS2_I2C_ICL.sys`, `iaLPSS2_I2C_TGL.sys`, `iaLPSS2_I2C_MTL.sys`, `iaLPSS2_I2C_LNL.sys`, `iaLPSS2_I2C of the package for Skylake`
+- **Device IDs** `8086:02E8`, `8086:34E8`, `8086:43E8`, `8086:51E8`, `8086:7E78`, `8086:9D60`, `8086:A0E8`, `8086:A160`, `8086:A878`
 - **License** Intel license, text not checked
 - **Source** [drivers/nt/spb.rs](../drivers/nt/spb.rs)
 - **Origin** <https://catalog.update.microsoft.com/>
-- **Evidence** [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py), [docs/windows-drivers.md](../docs/windows-drivers.md)
+- **Evidence** [tests/drivers/i2c_pad.py](../tests/drivers/i2c_pad.py), [tests/drivers/i2c_several.py](../tests/drivers/i2c_several.py), [docs/windows-drivers.md](../docs/windows-drivers.md)
 
 <a id="driver-win-intel-i2c-more"></a>
 ### Intel Serial IO I2C drivers for further controllers

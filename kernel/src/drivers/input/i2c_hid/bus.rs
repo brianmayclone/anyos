@@ -4,7 +4,7 @@
 //! the first one opens it, and it is given back when the last one is done.
 use super::{amd_pad, amd_platform, designware, lpss, sleep, window, FIRMWARE_BAR};
 use crate::arch::x86::{pad_aml, pad_host::DeviceMapping, pit};
-use crate::drivers::{hal, nt::spb, pci};
+use crate::drivers::{hal, nt::{self, spb}, pci};
 use crate::sync::mutex::Mutex;
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -48,18 +48,23 @@ impl Use {
                 let at = (0, slot, function);
                 // Drivers start one after another, so this may take a while.
                 for _ in 0..300 {
-                    if spb::ready(at) || gone() {
+                    if spb::ready(at) || spb::broken(at) || gone() || !windows(slot, function) {
                         break;
                     }
                     sleep(100);
                 }
-                if !spb::ready(at) {
-                    crate::serial_println!("I2C-HID: the Windows driver of the controller offers no bus");
+                if spb::ready(at) {
+                    crate::serial_println!("I2C-HID: using the bus of the Windows driver");
+                    let bus = Bus { place, own: None, arbiter: None, pci: None, bound: AtomicBool::new(false) };
+                    return Some(Self(Some(Arc::new(bus))));
+                }
+                if gone() {
                     return None;
                 }
-                crate::serial_println!("I2C-HID: using the bus of the Windows driver");
-                let bus = Bus { place, own: None, arbiter: None, pci: None, bound: AtomicBool::new(false) };
-                return Some(Self(Some(Arc::new(bus))));
+                crate::serial_println!("I2C-HID: the Windows driver of the controller offers no bus");
+                if !nt::give_up(at) {
+                    return None;
+                }
             }
         }
         let mut open = OPEN.lock();

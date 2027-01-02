@@ -703,6 +703,12 @@ work:
 | Built into anyOS | AMD, AMDI0010 in ACPI |
 | Intel `iaLPSS2_I2C_CNL.sys` 30.100.2132.2 | Comet Lake, 8086:02E8 |
 | Intel `iaLPSS2_I2C_ADL.sys` | Alder and Raptor Lake, 8086:51E8 |
+| Intel packages for Skylake, Ice, Tiger, Meteor and Lunar Lake | 8086:9D60, A160, 34E8, A0E8, 43E8, 7E78, A878 |
+
+If the Windows driver does not start, hangs, or no device works behind it, its
+controller is reset and the built-in driver has it until the next start. The
+same happens when the driver stops working later. Verified in a VM with
+`tests/drivers/i2c_several.py --windows`.
 
 The emulation follows public register descriptions and the needs of the drivers,
 so this is no proof for a physical notebook. Not done yet: Windows drivers for
@@ -934,7 +940,7 @@ this is not known.
 | `tests/drivers/nt/wddm_methods.rs`, `tests/power/graphics.c` | Methods of the firmware: the structures of the driver, and the interpreter with a model of a notebook, on the host |
 | `tests/drivers/nt/rtl.rs` | Runtime routines that the drivers of NVIDIA and Intel import, on the host |
 | `tests/drivers/nt/card.py` | A driver on a real card that is given to a VM, or a rehearsal without one. With `--forger` the game Forger plays on it through the graphics service |
-| `tests/drivers/nt/power_cut.py` | Power cuts, crashes, hangs, stops and new starts of a driver in a VM. The case `held` needs a kernel with the feature `display-held-test`. `lit` has a monitor that has to sleep before the driver stops. `spins` and `begins` let a routine run for ever, `asked` stops a driver during its start, `firmware` gives the BIOS of the card only through ACPI (needs `iasl`), `taken` lets a driver take over the picture of the firmware and needs a kernel with `display-firmware-picture-test`, `moved` compares both test pictures |
+| `tests/drivers/nt/power_cut.py` | Power cuts, crashes, hangs, stops and new starts of a driver in a VM. The case `held` needs a kernel with the feature `display-held-test`. `lit` has a monitor that has to sleep before the driver stops. `spins` and `begins` let a routine run for ever, `asked` stops a driver during its start, `firmware` gives the BIOS of the card only through ACPI (needs `iasl`), `taken` lets a driver take over the picture of the firmware and needs a kernel with `display-firmware-picture-test`, `moved` compares both test pictures. `hybrid` is a notebook: the driver of the second card fails and the desktop stays on the first. It needs `--cards` with the numbers of both cards, and a kernel with `display-disguise-test` built with the same numbers in `ANYOS_TEST_CARDS` |
 | `tests/drivers/nt/display.py` | An unmodified viogpudo.sys on a second card in a VM |
 | `tests/drivers/nt/wddm_memory.rs`, `wddm_paging.rs`, `wddm_schedule.rs`, `wddm_work.rs`, `wddm_full.rs` | The parts of the engine, on the host |
 | `tests/drivers/nt/wddm_driver.rs` | The engine with the test driver `gpusim.c`, whose card exists only in memory, on the host |

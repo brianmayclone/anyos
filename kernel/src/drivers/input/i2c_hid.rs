@@ -49,6 +49,8 @@ struct Pad {
     online: AtomicBool,
     /// Not a touchpad
     other: AtomicBool,
+    /// Its worker has no hope left.
+    failed: AtomicBool,
 }
 static PADS: Spinlock<Vec<Arc<Pad>>> = Spinlock::new(Vec::new());
 /// Those whose worker is about to start
@@ -156,9 +158,19 @@ pub(crate) fn wake() {
     HOLD.store(false, Ordering::Release);
 }
 
+/// A driver from Windows has the controller, and no device there works with it.
+/// Only the last one that fails finds all of them failed.
+fn windows_failed(pad: &Pad) -> bool {
+    let place = |p: &Pad| (p.device.amd_base, p.device.slot, p.device.function);
+    pad.device.amd_base.is_none()
+        && bus::windows(pad.device.slot, pad.device.function)
+        && !any(|p| place(p) == place(pad) && (!on(&p.failed) || on(&p.other)))
+}
+
 fn serve(pad: &Pad) {
     let mut short = 0;
     pad.served.store(false, Ordering::Release);
+    pad.failed.store(false, Ordering::Release);
     loop {
         let start = pit::get_ticks();
         let _ = run(pad);
@@ -187,6 +199,13 @@ fn serve(pad: &Pad) {
         sleep(100 << short);
     }
     crate::serial_verbose_println!("I2C-HID: device {:#04x} is not served any more", pad.device.address);
+    pad.failed.store(true, Ordering::Release);
+    if windows_failed(pad) {
+        crate::serial_println!("I2C-HID: nothing works with the Windows driver of the controller");
+        if crate::drivers::nt::give_up((0, pad.device.slot, pad.device.function)) {
+            bus_ready();
+        }
+    }
 }
 
 pub(crate) fn has_controller() -> bool {
@@ -532,6 +551,7 @@ pub extern "C" fn worker() {
                         served: off(),
                         online: off(),
                         other: off(),
+                        failed: off(),
                     })
                 })
                 .collect();

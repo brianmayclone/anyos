@@ -29,6 +29,9 @@ pub fn check_command(file_path: &str, ctx: &ServiceContext<'_>) -> Option<CheckC
         return eslint_check_command(file_path, ctx);
     }
 
+    if lang.id == LanguageId::Rust && !ctx.config.rust_check_on_save {
+        return None;
+    }
     if let Some(task) = ctx
         .task_mgr
         .tasks
@@ -45,14 +48,15 @@ pub fn check_command(file_path: &str, ctx: &ServiceContext<'_>) -> Option<CheckC
 
     match lang.id {
         LanguageId::Rust => {
-            if !ctx.config.rust_check_on_save || ctx.config.ccargo_path.is_empty() {
-                return None;
-            }
+            let root = project_root_or_parent(file_path, ctx.project);
+            let task = super::subsystem::rust_task(ctx.config,
+                &root, TaskCategory::Check, "Check", &ctx.config.cargo_path, "check",
+            )?;
             Some(CheckCommand {
-                command: ctx.config.ccargo_path.clone(),
-                args: String::from("check"),
-                working_dir: project_root_or_parent(file_path, ctx.project),
-                label: String::from("ccargo check"),
+                command: task.command,
+                args: task.args,
+                working_dir: root,
+                label: task.display_label,
             })
         }
         LanguageId::Python => {

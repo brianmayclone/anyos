@@ -19,6 +19,14 @@ const LIST: &str = "/System/retired-files";
 const DONE: &str = "/System/.retired-files";
 /// The updater's lock. `init` removes it if the power fails here.
 const LOCK: &str = "/System/.sysupdate";
+/// Links of earlier releases and the program each of them led to. A manifest
+/// has no links, so the list cannot name them.
+const LINKS: &[(&str, &str)] = &[
+    ("/System/bin/acargo", "ccargo"),
+    ("/System/bin/anyrc", "crust"),
+    ("/System/bin/cargo", "ccargo"),
+    ("/System/bin/rustc", "crust"),
+];
 
 pub fn remove() -> Result<()> {
     let Some(list) = read(LIST)? else { return Ok(()) };
@@ -65,6 +73,12 @@ fn work(list: &str) -> Result<()> {
             Err(_) => failed = true,
         }
     }
+    for &(path, program) in LINKS {
+        match retire_link(path, program) {
+            Ok(removed) => gone += removed as usize,
+            Err(_) => failed = true,
+        }
+    }
     if gone + kept != 0 {
         log_info!("Removed {} files of earlier releases, kept {}, {} ms", gone, kept, sys::uptime_ms().wrapping_sub(start));
     }
@@ -90,6 +104,26 @@ fn retire(same: &[FileEntry], buf: &mut [u8]) -> Result<Option<bool>> {
         }
     }
     Ok(Some(false))
+}
+
+/// Only a link that still leads to our program, and only if that is gone.
+fn retire_link(path: &str, program: &str) -> Result<bool> {
+    let mut target = [0; 64];
+    let len = fs::readlink(path, &mut target) as usize;
+    if target.get(..len) != Some(program.as_bytes()) {
+        return Ok(false);
+    }
+    let folder = path.rfind('/').map_or("", |end| &path[..=end]);
+    match stat(&alloc::format!("{}{}", folder, program)) {
+        Ok(None) => {}
+        // A link under the name of our program is somebody's own, too.
+        Ok(Some(_)) | Err("unsupported") => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    if fs::unlink(path) != 0 {
+        return Err("storage");
+    }
+    Ok(true)
 }
 
 /// Folders that only held such files go with the last of them.

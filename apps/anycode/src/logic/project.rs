@@ -869,7 +869,7 @@ pub fn detect_project_type(root: &str) -> ProjectType {
 
 /// Find the closest project root at or above the selected folder.
 ///
-/// This lets users open `src/` inside a Rust crate and still get Cargo/ccargo
+/// This lets users open `src/` inside a Rust crate and still get Cargo
 /// tasks instead of falling back to single-file C tasks.
 pub fn discover_project_root(root: &str) -> String {
     let mut current = String::from(root.trim_end_matches('/'));

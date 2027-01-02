@@ -10,7 +10,7 @@ use super::{
     wdfusb::{self, Request},
     Place,
 };
-use crate::sync::spinlock::Spinlock;
+use crate::{arch::x86::pit, sync::spinlock::Spinlock};
 use alloc::{boxed::Box, collections::VecDeque, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -243,6 +243,8 @@ unsafe fn run(job: &Job) -> Result<Vec<u8>, u32> {
     memory::free(page);
     result
 }
+/// So many transfers in a row without an end: the controller stands still.
+const SLOW: u32 = 3;
 const STUCK: u32 = 0xc000_00b5; // STATUS_IO_TIMEOUT
 
 // ---- the bus for anyOS ---------------------------------------------------------------------------------
@@ -264,14 +266,24 @@ static BUSES: Spinlock<Vec<&'static Bus>> = Spinlock::new(Vec::new());
 
 unsafe extern "win64" fn present(bus: u64, _: u64) {
     let bus = &*(bus as *const Bus);
+    let mut row = 0;
     while !bus.stuck.load(Ordering::Acquire) {
         while let Some(job) = { let job = bus.jobs.lock().pop_front(); job } {
+            let since = pit::real_ms_since_boot();
             let result = run(&job);
+            let late = result.is_err() && pit::real_ms_since_boot() - since >= LIMIT_MS / 2;
+            row = if late { row + 1 } else { 0 };
             if let Err(status) = result {
                 crate::serial_verbose_println!("NT driver: I2C request ended with {:#x}", status);
-                bus.stuck.store(status == STUCK, Ordering::Release);
+                // Never taken back: the built-in driver may have the controller by then.
+                if status == STUCK || row >= SLOW {
+                    bus.stuck.store(true, Ordering::Release);
+                }
             }
             *job.answer.lock() = Some(result);
+            if bus.stuck.load(Ordering::Acquire) {
+                return;
+            }
         }
         context::outside(|| context::pause(1));
     }
@@ -298,6 +310,10 @@ fn find(place: Place) -> Option<&'static Bus> {
 pub(crate) fn ready(place: Place) -> bool {
     find(place).is_some()
 }
+/// The driver runs, but no longer ends what it is asked for.
+pub(crate) fn broken(place: Place) -> bool {
+    BUSES.lock().iter().any(|b| b.place == place && !b.host.domain.dead() && b.stuck.load(Ordering::Acquire))
+}
 /// Write `tx`, then read into `rx` after a repeated start.
 pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [u8]) -> bool {
     let Some(bus) = find(place) else { return false };
@@ -306,6 +322,7 @@ pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [
     }
     let answer: Answer = Arc::new(Spinlock::new(None));
     bus.jobs.lock().push_back(Job { address, hz, tx: tx.to_vec(), rx: rx.len(), answer: answer.clone() });
+    let since = pit::real_ms_since_boot();
     loop {
         let result = answer.lock().take();
         match result {
@@ -314,7 +331,12 @@ pub(crate) fn transfer(place: Place, address: u8, hz: u32, tx: &[u8], rx: &mut [
                 return true;
             }
             Some(Err(_)) => return false,
-            None if bus.host.domain.dead() => return false,
+            None if bus.host.domain.dead() || bus.stuck.load(Ordering::Acquire) => return false,
+            // Its thread does not come back from the driver.
+            None if pit::real_ms_since_boot() - since > 10 * LIMIT_MS => {
+                bus.stuck.store(true, Ordering::Release);
+                return false;
+            }
             None => context::pause(1),
         }
     }

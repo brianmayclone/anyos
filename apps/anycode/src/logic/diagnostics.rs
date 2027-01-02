@@ -383,7 +383,7 @@ impl Diagnostic {
 }
 
 // ════════════════════════════════════════════════════════════════
-//  Parser: Rust / anyrc output
+//  Parser: Rust compiler output
 // ════════════════════════════════════════════════════════════════
 
 /// Parse Rust compiler output format:

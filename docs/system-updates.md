@@ -46,7 +46,8 @@ Windows and Android programs. The desktop does not wait for it.
 current one does not have, with its size and SHA-256. A file goes only if all
 three match, and its folder only if nothing else is in it. Changed files stay
 and are named in the system log. Everything that is not in the list, such as
-people's own files, is never touched. If the power fails, the next start
+people's own files, is never touched. Manifests have no links, so
+`bin/sysupdate/src/retired.rs` names the few links that go with their program. If the power fails, the next start
 continues. A list that was worked through is not used again.
 
 After a release, add its manifest and write the list again:

@@ -4,7 +4,7 @@ use libanyui_client as ui;
 use ui::Widget;
 
 use crate::app;
-use crate::logic::storyboard;
+use crate::logic::{project::ProjectType, storyboard};
 
 const DLG_W: u32 = 820;
 const DLG_H: u32 = 560;
@@ -214,12 +214,21 @@ fn build_text() -> String {
         .as_ref()
         .map(|solution| solution.build_order.join(" -> "))
         .unwrap_or_else(|| project.name.clone());
-    format!(
-        "Configuration: {}\nTargets: {}\nBuild order: {}\nToolchain: ccargo/crust/anyrc from confd settings\n",
+    let mut details = format!(
+        "Configuration: {}\nTargets: {}\nBuild order: {}\n",
         project.active_configuration.display_name(),
         project.target_count(),
         build_order
-    )
+    );
+    if matches!(
+        project.project_type,
+        ProjectType::Cargo | ProjectType::RustFolder
+    ) || project.app.is_some()
+        || project.kernel
+    {
+        details.push_str("Rust toolchain: Linux (LXE)\n");
+    }
+    details
 }
 
 fn run_text() -> String {

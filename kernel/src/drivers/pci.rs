@@ -66,25 +66,47 @@ pub fn pci_config_read32(bus: u8, device: u8, function: u8, offset: u8) -> u32 {
 #[cfg(feature = "display-disguise-test")]
 const BOARD: u32 = match option_env!("ANYOS_TEST_BOARD") {
     Some(text) => {
-        let text = text.as_bytes();
-        assert!(text.len() == 9 && text[4] == b':', "ANYOS_TEST_BOARD is not like 1af4:1100");
-        let (mut number, mut i) = (0, 0);
-        while i < 9 {
-            if i != 4 {
-                let digit = (text[i] as char).to_digit(16);
-                number = number << 4 | digit.expect("ANYOS_TEST_BOARD is not like 1af4:1100");
-            }
-            i += 1;
-        }
-        number << 16 | number >> 16
+        assert!(text.len() == 9, "ANYOS_TEST_BOARD is not like 1af4:1100");
+        numbers(text.as_bytes(), 0)
     }
     None => 0x1100_1af4,
 };
+/// Maker and model of the cards in place 8 and after it, as two of VENDOR:MODEL with a comma
+/// in the variable ANYOS_TEST_CARDS of the build. All their other registers are those of QEMU.
+#[cfg(feature = "display-disguise-test")]
+const CARDS: Option<[u32; 2]> = match option_env!("ANYOS_TEST_CARDS") {
+    Some(text) => {
+        let text = text.as_bytes();
+        assert!(text.len() == 19 && text[9] == b',', "ANYOS_TEST_CARDS is not like 1af4:1050,1af4:1050");
+        Some([numbers(text, 0), numbers(text, 10)])
+    }
+    None => None,
+};
+/// VENDOR:MODEL at this place of the text, as the first register of a card has it
+#[cfg(feature = "display-disguise-test")]
+const fn numbers(text: &[u8], from: usize) -> u32 {
+    assert!(text[from + 4] == b':', "numbers of a card are not like 1af4:1100");
+    let (mut number, mut i) = (0, 0);
+    while i < 9 {
+        if i != 4 {
+            let digit = (text[from + i] as char).to_digit(16);
+            number = number << 4 | digit.expect("numbers of a card are not like 1af4:1100");
+        }
+        i += 1;
+    }
+    number << 16 | number >> 16
+}
 
 /// The registers with the numbers of a card, as its driver is to see them. The
 /// caller holds the lock.
 #[cfg(feature = "display-disguise-test")]
 unsafe fn disguised(bus: u8, device: u8, function: u8, register: u8, value: u32) -> u32 {
+    if let Some([first, second]) = CARDS {
+        return match (register, value) {
+            (0x00, 0x1050_1af4) => if device > 8 { second } else { first },
+            _ => value,
+        };
+    }
     let card: [u32; 3] = if cfg!(feature = "display-disguise-intel-test") {
         [0x9b41_8086, 0x0300_0002, BOARD]
     } else {

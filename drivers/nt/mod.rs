@@ -340,14 +340,15 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     *UNITS.lock() = units;
     READY.store(true, core::sync::atomic::Ordering::Release);
     for (p, package) in wanted {
-        if package.class == "display" {
+        // One that hangs as it starts would stop a computer with one processor.
+        if package.class == "display" || crate::drivers::input::i2c_hid::owns(p) {
             LATER.lock().push((package, p.clone()));
         } else {
             launch(package, p);
         }
     }
 }
-/// Drivers of graphics cards for `start_cards`
+/// Drivers of graphics cards and I2C controllers for `start_cards`
 static LATER: Spinlock<Vec<(Package, PciDevice)>> = Spinlock::new(Vec::new());
 pub(crate) fn waits(p: &PciDevice) -> bool {
     LATER.lock().iter().any(|(_, d)| place(d) == place(p))
@@ -359,7 +360,7 @@ pub(crate) fn start_cards() {
         if !launch(package, &p) {
             // The search for other drivers left this card out.
             crate::drivers::kdrv::probe_device(&p);
-        } else if !cards::watch(&p) {
+        } else if p.class_code == 3 && !cards::watch(&p) {
             report(&p, "stopped, nobody could watch the driver".into());
         }
     }
@@ -739,6 +740,24 @@ fn folder() -> Option<String> {
     let running = RUNNING.lock();
     let found = running.iter().find(|r| r.domain.is_some_and(|d| core::ptr::eq(d, own)));
     found.map(|r| r.folder.clone())
+}
+/// Take an I2C controller from a driver that does not get it to work, so that
+/// the built-in driver can have it. False if the driver still runs code.
+pub(crate) fn give_up(at: Place) -> bool {
+    let found = RUNNING.lock().iter().find(|r| place(&r.device) == at).map(|r| (r.device.clone(), r.domain));
+    let Some((device, domain)) = found else { return true };
+    let Some(domain) = domain else { return false };
+    // One that was just asked for joins later. After `close` no other one comes.
+    if !context::within(5000, || context::end(domain) && context::close(domain)) {
+        crate::serial_println!("NT driver: a thread of the driver does not end, its device stays off");
+        report(&device, "stopped, a part of it still runs".into());
+        return false;
+    }
+    release(Some(domain));
+    // Its own thread may have been first and is still at it.
+    let free = context::within(3000, || !serves(&device));
+    report(&device, "did not work, the built-in driver has the device".into());
+    free
 }
 /// Take the device of this driver thread out of service.
 fn release(own: Option<&'static context::Domain>) {

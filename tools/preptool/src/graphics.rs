@@ -46,6 +46,26 @@ impl Folder for Unpacked {
         fs::read(self.root.join(path)).ok()
     }
 }
+/// A card that the user chose, and what Microsoft offers for it
+#[derive(Clone)]
+pub struct Wanted {
+    pub card: Card,
+    pub name: String,
+    pub offers: Vec<Entry>,
+}
+impl Wanted {
+    /// What the installer grows by at least. The files are larger than their archive.
+    pub fn grows(&self) -> u64 {
+        self.offers.first().map_or(0, |o| o.bytes as u64 * 2)
+    }
+    /// Bytes that still have to be loaded
+    pub fn missing(&self, cache: &Path) -> u64 {
+        match self.offers.iter().any(|o| is_kept(cache, &self.card, o)) {
+            true => 0,
+            false => self.offers.first().map_or(0, |o| o.bytes as u64),
+        }
+    }
+}
 /// A checked driver for a card
 pub struct Ready {
     pub card: Card,
@@ -56,6 +76,17 @@ impl Ready {
     /// Paths in the installer, in the order that `iso::add_each` wants
     pub fn paths(&self) -> Vec<String> {
         self.package.names.iter().map(|n| format!("{}/{n}", self.card.place())).collect()
+    }
+    /// Space that the files need in the installer. Packed ones need more, which is
+    /// found when they are added.
+    pub fn bytes(&self) -> u64 {
+        let size = |n: &String| {
+            let short = format!("{}_", &n[..n.len().saturating_sub(1)]);
+            let is = |p: &str, n: &str| p.rsplit('/').next().is_some_and(|b| b.eq_ignore_ascii_case(n));
+            let find = |n: &str| self.from.files.iter().filter(|(p, _)| is(p, n)).map(|f| f.1 + 4096).max();
+            find(n).or_else(|| find(&short).map(|s| s * 2)).unwrap_or(4096)
+        };
+        self.package.names.iter().map(size).sum()
     }
     /// A file by its path in the installer, checked against the signature
     pub fn load(&self, path: &str) -> io::Result<Vec<u8>> {
@@ -116,12 +147,18 @@ fn unpack(from: &Path, to: &Path, stop: &Stop) -> Result<Option<()>> {
 /// The first of these offers that has a driver for the card. One for another
 /// processor looks the same in the catalog.
 pub fn first(cache: &Path, card: &Card, offers: &[Entry], stop: &Stop, progress: &mut dyn FnMut(u64, u64)) -> Result<Option<Ready>> {
-    for offer in offers {
+    for offer in order(offers, |o| is_kept(cache, card, o)) {
         if let Some(found) = get(cache, card, offer, stop, progress)? {
             return Ok(Some(found));
         }
     }
     Ok(None)
+}
+/// One that is here already comes first: to try another one removes it.
+fn order(offers: &[Entry], kept: impl Fn(&Entry) -> bool) -> Vec<&Entry> {
+    let mut all: Vec<&Entry> = offers.iter().collect();
+    all.sort_by_key(|o| !kept(o));
+    all
 }
 /// The driver of an offer, from the cache or from Microsoft. None if the archive
 /// has no driver that anyOS can use for this card.
@@ -164,4 +201,16 @@ pub fn get(cache: &Path, card: &Card, offer: &Entry, stop: &Stop, progress: &mut
         let _ = fs::remove_dir_all(&root);
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_kept_driver_is_not_loaded_again() {
+        let offer = |id: &str| Entry { id: id.into(), title: String::new(), system: 0, date: 0, bytes: 1, version: String::new() };
+        let all = [offer("a"), offer("b"), offer("c")];
+        let ids = |kept: &str| order(&all, |o| o.id == kept).iter().map(|o| o.id.clone()).collect::<String>();
+        assert_eq!((ids("b"), ids("")), ("bac".into(), "abc".into()));
+    }
 }

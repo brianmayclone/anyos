@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  * A Storport driver that fails on purpose. The last letter of its service
  * name picks the place: e = DriverEntry, i = HwInitialize, s = HwStartIo,
- * h = never completes a request, f = fast fail as after a damaged stack. */
+ * h = never completes a request, f = fast fail as after a damaged stack,
+ * l = DriverEntry never returns, n = DriverEntry succeeds and does nothing. */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef unsigned long long u64;
 __declspec(dllimport) u32 StorPortInitialize(void *, void *, void *, void *);
 #ifdef MISSING
@@ -41,6 +42,10 @@ u32 DriverEntry(void *driver, void *path)
 	*place = (u8)text[length / 2 - 1];
 	if (*place == 'e')
 		crash();
+	while (*place == 'l')
+		__asm__ volatile("pause");
+	if (*place == 'n')
+		return 0;
 #ifdef MISSING
 	FunctionThatDoesNotExist();
 #endif

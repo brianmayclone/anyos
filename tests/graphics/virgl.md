@@ -530,7 +530,7 @@ for t in gpu_shaders gpu_surface forger_visuals virgl_commands gl_framebuffer; d
     rustc --edition 2021 --test tests/graphics/$t.rs -o build/$t &&
         build/$t > build/$t.log 2>&1 || exit 1
 done
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
     --features host --release --locked --lib > build/webview-tests.log 2>&1
 ```
 

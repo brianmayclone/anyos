@@ -338,12 +338,12 @@ The existing host wrapper runs Cargo outside the guest configuration.
 
 ```bash
 export RUSTUP_TOOLCHAIN=nightly-2026-06-11
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" --features host --release --locked
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked -- --test-threads=16
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" --features host --release --locked
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked -- --test-threads=16
 mkdir -p build
 rustc --edition 2021 --test apps/surf/src/timer.rs -o build/surf-timer-test
 build/surf-timer-test
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib frame_time -- --ignored --nocapture
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib frame_time -- --ignored --nocapture
 ```
 
 The timing probe warms up once and reports the median of seven runs. For a
@@ -391,7 +391,7 @@ pixel buffers and do not start Surf, a WebView, JavaScript or a compositor.
 export RUSTUP_TOOLCHAIN=nightly-2026-06-11
 export CARGO_TARGET_DIR="$PWD/build/raster-tests"
 mkdir -p "$CARGO_TARGET_DIR"
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" \
     --features host --release --locked --lib renderer::raster:: \
     -- --include-ignored --nocapture --test-threads=1 >"$CARGO_TARGET_DIR/raster.log" 2>&1
 grep -E 'raster pass=|test result:' "$CARGO_TARGET_DIR/raster.log"
@@ -432,7 +432,7 @@ separately before drawing conclusions about frame rates.
 Run the offline pixel checks and the optional 180-frame timing probe with
 
 ```bash
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib scroll_tests -- --include-ignored --nocapture --test-threads=1
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libwebview/Cargo.toml" --features host --release --locked --lib scroll_tests -- --include-ignored --nocapture --test-threads=1
 ```
 
 The generated document is 196,608 CSS pixels high. It contains animated

@@ -38,7 +38,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Direct3D 11 on 64-bit Windows now picks the first registered Vulkan graphics adapter even when a processor comes first in the Vulkan list. Existing devices keep their adapter identity. (#2446)
 - When Device Manager looks for a driver at Microsoft, the question for an administrator says so and no longer speaks of installing. The notices about an incomplete update and damaged settings are shorter, so that nothing is cut off. (#3105)
 - Windows drivers for disks and network cards keep their speed while programs compute. Before, a disk could be more than ten times slower then. (#3105)
-- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away. The first time, anyOS asks whether you can see the picture; if somebody uses the computer and does not answer within 20 seconds, it restarts with the previous display. Settings then names the driver and can try it again. Device Manager switches a driver off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
+- anyOS stores the Windows drivers of graphics cards, from the maker's package or from Microsoft, and checks their signatures. The display changes to such a driver while anyOS runs, and your windows stay open. A new driver starts right away. The first time, anyOS asks whether you can see the picture; if somebody uses the computer and does not answer within 20 seconds, it restarts with the previous display. The question and this restart were checked in virtual machines only. Settings then names the driver and can try it again. Device Manager switches a driver off. A driver that does not work is reset, and anyOS goes back to its standard display, at the latest at the next start. (#3105)
 - Device Manager, Settings, About anyOS and Activity Monitor name the manufacturer's driver and its version, and count the work that the card itself has reported as finished. As long as it has finished nothing, they say so. (#3105)
 - With a manufacturer's Windows driver, the desktop takes the resolution that fits the monitor, and new pictures appear in step with it. (#3105)
 - Windows and Linux programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
@@ -46,7 +46,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
 - If a graphics card hangs and its Windows driver brings it back, the desktop returns to the card by itself and your windows stay open. Before, the driver was stopped and started anew. So far only tested with a model of an AMD card. (#3105)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
-- Install Preparation can put the Windows driver of a graphics card into an install image. For now this is a command, `anyos-prep graphics`, that needs the number of the card. It gets the driver from Microsoft and checks its signature. (#3105)
+- Install Preparation shows the graphics cards of this computer and puts the Windows driver that you choose into the install image. It gets the driver from Microsoft and checks its signature. This needs an anyOS newer than 0.7.10701. On macOS it finds no cards, and on Windows it has not been tried on a real computer. (#3105)
 
 ### anyOS Studio
 
@@ -126,6 +126,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - To look for a driver at Microsoft needs no password any more. Only the installation asks for an administrator, so there is one question instead of two. (#3118)
 - Two driver installations at the same time no longer get in each other's way: the second one waits for a moment or says that another one is running. Messages name a full disk, and say when a device may not work until a restart after its driver is removed. (#3118)
 - Installing a driver from a folder and removing it asks for the password of an administrator instead of refusing. The question warns of a driver without a valid signature. (#3118)
+
+### Rust
+
+- The unfinished Rust compiler of anyOS is gone: the commands `crust`, `ccargo`, `anyrc`, `acargo`, `rustc` and `cargo` of the Terminal. Use the real Rust from LXE instead, which anyOS Studio sets up. An update removes the old files unless you have changed them. (#2498)
 
 ### Software Update
 
@@ -281,6 +285,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Devices
 
+- If a Windows driver for the I2C controller of a notebook does not start or stops working, the built-in driver takes over and the touchpad keeps working. Before, it was gone. Tested with emulated devices only. (#2034, #22)
 - A USB camera or microphone that answers slowly no longer holds up other devices at the same USB 3 controller while a program opens it. (#2034, #1942)
 - A USB camera or microphone is switched off at once when its program is ended, also in the middle of opening or reading. Before, the camera could stay on and was busy until you plugged it in again. (#2034)
 - Notebook touchpads on I2C no longer wake the processor 250 times a second while nobody touches them. (#1863, #3074)

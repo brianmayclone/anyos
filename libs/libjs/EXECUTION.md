@@ -59,10 +59,10 @@ the second gathers dispatch counts. Keep timing and counting separate.
 out="$PWD/build/diagnose/libjs-dispatch"
 mkdir -p "$out"
 export CARGO_TARGET_DIR="$out/target" RUST_MIN_STACK=16777216
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
     --release --locked --features anyos_std/host --test dispatch \
     -- --include-ignored --nocapture --test-threads=1 >"$out/time.log" 2>&1
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
     --release --locked --features anyos_std/host,dispatch-profile --test dispatch \
     -- --include-ignored --nocapture --test-threads=1 >"$out/counts.log" 2>&1
 ```
@@ -113,7 +113,7 @@ repository root. These tests run only the library.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/build/diagnose/array-tests" RUST_MIN_STACK=16777216
-bash scripts/test-anyrc-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
+bash scripts/test-host.sh --manifest-path "$PWD/libs/libjs/Cargo.toml" \
     --release --locked --features host --test array_storage \
     -- --include-ignored --nocapture --test-threads=1
 ```

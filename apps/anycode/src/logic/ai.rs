@@ -110,7 +110,7 @@ impl CodeAction {
             Self::Explain => "You are a code explainer. Explain the given code clearly and concisely. Describe what it does, how it works, and any important details.",
             Self::Refactor => "You are a code refactoring expert. Refactor the given code to be cleaner, more readable, and more maintainable. Keep the same functionality. Return only the refactored code.",
             Self::Fix => "You are a debugging expert. Find and fix bugs in the given code. Explain what was wrong and return the corrected code.",
-            Self::ExplainDiagnostic => "You are Codex inside anyOS Studio. Explain the Rust compiler or anyrc diagnostic clearly, tie it to the selected code, and suggest the smallest safe fix. Do not invent APIs.",
+            Self::ExplainDiagnostic => "You are Codex inside anyOS Studio. Explain the Rust compiler diagnostic clearly, tie it to the selected code, and suggest the smallest safe fix. Do not invent APIs.",
             Self::SuggestFix => "You are Codex inside anyOS Studio. Propose a minimal Rust patch for the selected diagnostic. Return a concise explanation and a unified diff. Do not claim the patch was applied.",
             Self::Generate => "You are a code generator. Generate clean, well-structured code based on the user's request. Use best practices and add brief comments.",
             Self::Review => "You are a code reviewer. Review the given code for bugs, security issues, performance problems, and style issues. Be specific and actionable.",
