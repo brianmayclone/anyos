@@ -1,7 +1,7 @@
 # anySky: Neues Land, Quellen und Müllabfuhr
 
-Stand: 2027-01-02. Fertig: Nummer 0 bis 2. Der Rest ist geplant. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
-Wie die Nummern 3 bis 5 gebaut werden, steht in [anysky-landgewinnung-umsetzung.md](anysky-landgewinnung-umsetzung.md).
+Stand: 2027-01-02. Alle Nummern sind gebaut, Spieltests stehen aus. Ergänzt [anysky.md](anysky.md) und baut auf [anysky-gelaende.md](anysky-gelaende.md) auf.
+Wie die Nummern 3 bis 5 gebaut sind, steht in [anysky-landgewinnung-umsetzung.md](anysky-landgewinnung-umsetzung.md).
 Spielwerte sind Startwerte für Spieltests. Gemessenes ist als gemessen gekennzeichnet.
 
 ## Ziel
@@ -195,6 +195,15 @@ Neben dem Sockel tritt das Wasser aus und füllt das Bachbett.
 - **Keine Energie aus dem Nichts:** Ein Wasserrad liefert heute 50 bis 125 kW, mehr als die Pumpe verbraucht. An einem gepumpten Bach
   liefern deshalb alle Räder zusammen höchstens 10 kW. Natürliche Bäche bleiben, wie sie sind.
 
+### So ist es gebaut (Nummer 3)
+
+- Der Rutengänger steht unter **Gelände**. Solange er gewählt ist, zeigt die Karte abgesuchte Flächen und Funde.
+- Eine Pumpe lässt sich nur auf eine gefundene Ader setzen, und zusammen mit dem Bachbett in einem Zug.
+- Im Mittel findet die zweite Suche eine Ader (gemessen auf 800 Inseln, im schlechtesten Fall die achte).
+- Pumpwerke, Äcker und Wasserräder teilen sich das Wasser von der Quelle abwärts. Reicht es für einen Acker nicht ganz, liefern die Karren wie bisher.
+- Das Spiel merkt sich, welche Betten eine Pumpe speist. Nach dem Abriss bleiben sie trocken, auch nach dem Laden.
+- Spielstand-Version 20. Inseln aus älteren Spielständen bekommen ihre Adern beim Laden.
+
 ## Müll und Verwaltung
 
 Ab 30 Bewohnern auf einer Insel stellen die Häuser Tonnen vor die Tür. Eine Tonne fasst den Müll von 6 Minuten.
@@ -234,6 +243,16 @@ dann rund um Schänke, Badehaus und Brunnen.
 Gemeindebüro und Rathaus sind dieselben wie im [Plan zum Stadtleben](anysky-stadtleben.md#öffentliche-verwaltung-als-teil-des-aufbaus).
 Hier entsteht ihre erste Fassung, nur mit dem Bauhof. Das Kehren ist Daueraufgabe und belegt keinen Platz für Vorhaben.
 
+### So ist es gebaut (Nummern 4 und 5)
+
+- Der Müllwagen beginnt bei der vollsten Tonne und nimmt dann jeweils die nächste, höchstens 40 Felder vom Hof. Er fährt nur auf Straßen.
+- Abriss, getrennte Straßen und Laden mitten in der Tour verdoppeln oder verlieren keinen Müll.
+- Das Kompostwerk wechselt ab 8 Bioabfall im Lager von Algen zu Abfall und bei 0 zurück.
+- Der Straßenkehrer erreicht nur Haufen am selben Straßennetz wie das Gemeindebüro. Je Insel gibt es ein Büro.
+- **Ohne Müllhof** quellen die Tonnen dauerhaft über. Die Kehrer halten dann die Straßen sauber, die 4 Punkte Abzug bleiben.
+- Das Rathaus kostet 1200 Kronen, 20 Stahl und 12 Messing und ersetzt das Büro auf derselben Fläche.
+- Spielstand-Version 21 enthält Tonnen, Wagen und Höfe, Version 22 Haufen, Kehrer und das vorgezogene Viertel.
+
 ## Forschung
 
 | Thema | Nach | Schaltet frei |
@@ -245,9 +264,9 @@ Hier entsteht ihre erste Fassung, nur mit dem Bauhof. Das Kehren ist Daueraufgab
 | Wünschelrute | Wasserbau | Rutengänger, Suche nach Wasseradern |
 | Quellbohrung | Wünschelrute | Balancierpumpe, Bewässerung |
 | Stadtreinigung | Mechaniker | Müllhof, Bioabfall im Kompostwerk |
-| Müllkraftwerk | Stadtreinigung | Strom aus Restmüll |
+| Müllverbrennung | Stadtreinigung | Müllkraftwerk, Strom aus Restmüll |
 
-Der Spielstand fasst 64 Themen. Heute sind es 47, danach 51.
+Der Spielstand fasst 64 Themen. Belegt sind 51.
 
 ## Weitere Ideen
 
@@ -272,14 +291,14 @@ Nicht Teil der Schritte unten, nach erwartetem Nutzen sortiert:
 | --- | --- |
 | `rules/shore.rs`, `rules/reclaim.rs` (neu) | Schutz von Rand und Mündungen, auch für Plattformen. Land anschütten und abtragen: Prüfung, Vorschau, Arbeit |
 | `rules/earth.rs` | Neue Aufgabe neben Boden, Bachbett und Tunnel. Gemeinsame Warteschlange |
-| `rules/haul.rs`, `rules/wide.rs` (neu) | Lastwagen, ihre Wege und Ladungen. Material wird beim Beladen genau einmal abgebucht. Vorfahrt der großen Kipper, Umkehren und Stau. Müllwagen folgen in Nummer 4 |
+| `rules/haul.rs`, `rules/wide.rs` (neu) | Lastwagen, ihre Wege und Ladungen. Material wird beim Beladen genau einmal abgebucht. Vorfahrt der großen Kipper, Umkehren und Stau |
 | `rules/springs.rs` (neu) | Wasseradern aus dem Startwert, Suche, Fördermenge, welcher Bach gerade fließt |
 | `rules/water.rs`, `land.rs`, `energy.rs` | Ein Bett darf an einer Quelle beginnen. Grenze für Räder an gepumpten Bächen |
-| `rules/waste.rs` (neu) | Müll je Haus, Haufen, Abfuhr, Trennung |
-| `rules/council.rs` (neu) | Gemeindebüro, Rathaus, Aufträge der Straßenkehrer |
+| `rules/waste.rs` (neu) | Müll je Haus, Müllwagen, Abfuhr, Trennung |
+| `rules/council.rs` (neu) | Haufen, Gemeindebüro, Rathaus, Aufträge der Straßenkehrer |
 | `rules/mood.rs` | Zuschlag und Abzug für Müll. Der Abzug zählt nach der Obergrenze von 100, sonst verschwindet er hinter Dekoration |
 | `goods.rs`, `kinds.rs`, `research.rs` | 4 Waren (Stein, Erde, Bioabfall, Restmüll), 7 Gebäude, 8 Themen, jeweils am Ende der Listen |
-| `rules/save.rs` | Version 17 oder später mit eigenem Block: gebaute Felder, Stufen, Ladungen, abgesuchte Flächen, Quellen, Tonnen, Haufen. Das Byte je Feld ist voll. Die Datei hat schon über 1000 Zeilen, der Block kommt deshalb in eine eigene |
+| `rules/save.rs` | Versionen 17 bis 22 mit eigenen Blöcken unter `rules/save/`: gebaute Felder, Stufen, Ladungen, abgesuchte Flächen, Quellen, Tonnen, Haufen. Das Byte je Feld ist voll. |
 | `view/` | Modelle für Bagger II bis IV, Lastwagen, Müllwagen, Kehrkarren, Rutengänger, Pumpe und sechs weitere Gebäude. Müllhaufen, volle Tonnen, gemauerte Inselkante, trockenes Bachbett |
 | Klang, Texte | Jedes Gebäude braucht einen Klang in `play/ears.rs` und englische Texte in `words/` |
 
@@ -292,9 +311,9 @@ Neues Land ist für alle übrigen Regeln gewöhnlicher Fels mit Eckhöhen. Gebä
 | 0 | **Schutz am Rand** für Plattformen (fertig) | Auf 100 Startwerten bleibt kein Bach ohne Abfluss und kein Hafen ohne Himmel |
 | 1 | **Neues Land** (fertig, Spieltest steht aus): Werkzeug, drei Gebäude, Höhen, vorhandener Bagger ohne Lastwagen | Ein Acker und ein Haus stehen auf neuem Land zwei Stufen über dem Ufer. **Hier entscheiden wir, ob es Spaß macht** |
 | 2 | **Bauunternehmen** (fertig, Spieltest steht aus): Lastwagen, Stufen II bis IV, Kipperschuppen | Abbrechen und Laden während einer Fahrt verdoppelt oder verliert keine Ware |
-| 3 | **Quellen:** Wünschelrute, Balancierpumpe, versiegender Bach, Bewässerung | Auf 100 Startwerten führt die Suche auf jeder Insel zu mindestens drei Adern. Auf der Glasbank wächst Getreide an einem gepumpten Bach. Pumpe und Räder erzeugen zusammen nie Strom |
-| 4 | **Müllabfuhr:** Müllhof, Müllkraftwerk, Bioabfall | 300 Bewohner liefern 60 kW und 7,5 Erde pro Minute |
-| 5 | **Verwaltung:** Gemeindebüro, Rathaus, Straßenkehrer, Haufen, Abzug bei der Zufriedenheit | Ein Dorf mit 60 Bewohnern bleibt allein mit dem Gemeindebüro sauber. Ohne jede Abfuhr verliert kein Haus mehr als 12 Punkte |
+| 3 | **Quellen** (fertig, Spieltest steht aus): Wünschelrute, Balancierpumpe, versiegender Bach, Bewässerung | Auf 100 Startwerten führt die Suche auf jeder Insel zu mindestens drei Adern. Auf der Glasbank wächst Getreide an einem gepumpten Bach. Pumpe und Räder erzeugen zusammen nie Strom |
+| 4 | **Müllabfuhr** (fertig, Spieltest steht aus): Müllhof, Müllkraftwerk, Bioabfall | 300 Bewohner liefern 60 kW und 7,5 Erde pro Minute |
+| 5 | **Verwaltung** (fertig, Spieltest steht aus): Gemeindebüro, Rathaus, Straßenkehrer, Haufen, Abzug bei der Zufriedenheit | Ein Dorf mit 60 Bewohnern bleibt allein mit dem Gemeindebüro sauber. Ohne jede Abfuhr verliert kein Haus mehr als 12 Punkte |
 
 Den Abzug gibt es erst in Nummer 5, zusammen mit der Abhilfe. Jede Nummer ist für sich spielbar und lädt alte Spielstände. Für jede gilt: 8 Stunden am Stück und in Teilen ergeben denselben Stand.
 
@@ -306,7 +325,7 @@ Den Abzug gibt es erst in Nummer 5, zusammen mit der Abhilfe. Jede Nummer ist f�
 | Land ist zu teuer, alle bauen nur Plattformen | In Nummer 1 Preis und Dauer vergleichen, vor den Lastwagen |
 | Noch mehr Fahrzeuge verstopfen das Bild | Im Bild höchstens so viele Lastwagen wie in der Tabelle, Müllwagen einer je Hof |
 | Müll wird zur lästigen Pflicht | Abzug begrenzt, Gemeindebüro ohne Forschung, alles läuft nach dem Bau von selbst |
-| Die Suche mit der Rute wird zum Abklappern | Schwacher Ausschlag nennt die Richtung. Ziel: erster Fund nach höchstens fünf Suchen, in Nummer 3 messen |
+| Die Suche mit der Rute wird zum Abklappern | Schwacher Ausschlag nennt die Richtung. Gemessen: erster Fund im Mittel nach zwei Suchen |
 | Zu viele Waren im Lager | Nur vier neue, Abraum und Lagerregeln bleiben |
 
 ## Entschieden am 1. Januar 2027
@@ -315,7 +334,7 @@ Den Abzug gibt es erst in Nummer 5, zusammen mit der Abhilfe. Jede Nummer ist f�
 - Der Baggerhof wird zum Bauunternehmen ausgebaut, vorhandene Höfe sind Stufe I. Felsfräse und Kanalbagger bleiben eigene Gebäude.
 - Der große Muldenkipper nach der Vorlage ist die höchste Ausbaustufe der Lastwagen im Bauunternehmen (Stufe IV).
 - Die Balancierpumpe läuft mit Dampf.
-
-Am 2. Januar 2027: Der große Muldenkipper belegt beide Fahrstreifen. Ein Kipperschuppen nahe der Baustelle dient ihm als Umschlagplatz. Auf der Ladefläche liegt nur Ladung.
 - Das Raster bleibt bei 64 × 64 Feldern.
 - Liegen gebliebener Müll macht unzufrieden und sammelt sich auf öffentlichen Flächen. Die Verwaltung räumt ihn weg.
+
+Am 2. Januar 2027: Der große Muldenkipper belegt beide Fahrstreifen. Ein Kipperschuppen nahe der Baustelle dient ihm als Umschlagplatz. Auf der Ladefläche liegt nur Ladung.

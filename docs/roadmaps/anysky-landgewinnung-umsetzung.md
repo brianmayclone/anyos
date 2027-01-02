@@ -1,6 +1,6 @@
 # anySky: Umsetzung von Quellen, Müllabfuhr und Verwaltung
 
-Stand: 2027-01-01. Umsetzungsplan für die Nummern 3 bis 5 aus [anysky-landgewinnung.md](anysky-landgewinnung.md).
+Stand: 2027-01-02. **Alle drei Nummern sind gebaut**, Spieltests stehen aus. Umsetzungsplan für die Nummern 3 bis 5 aus [anysky-landgewinnung.md](anysky-landgewinnung.md).
 Was gebaut wird und warum, steht dort. Hier steht, wie: Daten, Regeln, Schritte, Tests. Ticket:
 [#3216](https://github.com/brianmayclone/anyos/issues/3216). Preise und Zeiten sind Startwerte für Spieltests.
 
@@ -8,32 +8,21 @@ Was gebaut wird und warum, steht dort. Hier steht, wie: Daten, Regeln, Schritte,
 
 | Nr. | Inhalt | Spielstand | Braucht |
 | --- | --- | --- | --- |
-| 2 | Bauunternehmen abschließen | 18 | – |
-| 3 | Quellen und Bewässerung | 19 | Nummer 2: Der Bagger bohrt |
-| 4 | Müllabfuhr und Müllkraftwerk | 20 | Kompostwerk aus Nummer 1 |
-| 5 | Gemeindebüro, Rathaus, Straßenkehrer | 21 | Nummer 4: Tonnen und Müllhof |
-
-**Vor Nummer 3:** Nummer 2 liegt noch nicht eingecheckt im Arbeitsbaum, und vier Tests schlagen dort fehl (1. Januar 2027):
-
-| Test | Meldung |
-| --- | --- |
-| `reclaim`: `streams_run_on_to_the_new_rim` | Startwert 2 der Werkstattinsel: Auftrag wird nicht fertig |
-| `play`: `the_yard_opens_research_and_its_own_upgrades_raise_the_preview_limit` | bricht in Zeile 627 ab |
-| `play`: `instruments_have_a_place_of_their_own_at_every_size` | zwei Bilder überdecken sich |
-| `showcase`: `every_isle_building_and_ship_is_there` | ein Baggerhof einer Stufe fehlt |
-
-Erst wenn sie bestehen und Nummer 2 eingecheckt ist, beginnt Version 19. Sonst ändern sich zwei Formate gleichzeitig.
+| 2 | Bauunternehmen abschließen (fertig) | 18, 19 | – |
+| 3 | Quellen und Bewässerung (fertig) | 20 | Nummer 2: Der Bagger bohrt |
+| 4 | Müllabfuhr und Müllkraftwerk (fertig) | 21 | Kompostwerk aus Nummer 1 |
+| 5 | Gemeindebüro, Rathaus, Straßenkehrer (fertig) | 22 | Nummer 4: Tonnen und Müllhof |
 
 ## Gemeinsame Regeln
 
-- **Listen nur am Ende erweitern:** 32 → 34 Waren, 74 → 78 Gebäude, 47 → 51 Themen. Die 64 Bit für Themen reichen.
+- **Listen nur am Ende erweitern:** 32 → 34 Waren, 75 → 79 Gebäude, 47 → 51 Themen. Die 64 Bit für Themen reichen.
   Das Symbolbild fasst 162 Bilder, belegt sind 130.
 - **Ein Datenblock je Insel:** `Springs`, `Waste` und `Council` liegen in `World` und `Isle`. Jeder neue Block muss in
   `exchange_isle` (`rules/sites.rs`) mitgetauscht werden, sonst landet der Müll auf der falschen Insel.
 - **Ereignisse statt Bildtakt:** Neue Einträge kommen ans Ende von `Event` und bekommen eine eigene Nummer im Spielstand.
   Beim Laden wird wie in `save/haul.rs` geprüft, dass zu jeder Fahrt genau ein Ereignis gehört.
 - **Spielstand:** Jede Nummer bekommt eine eigene Datei unter `rules/save/`, eine Zeile mit den alten Listenlängen und einen alten
-  Stand als Test (`tests/saves/v18.save` und folgende). `save.rs` hat über 1000 Zeilen und wächst nur um die Aufrufe.
+  Stand als Test (`tests/saves/v19.save` bis `v21.save`). `save.rs` hat über 1000 Zeilen und wächst nur um die Aufrufe.
 - **Abriss und Kran:** `take_down` löscht Fahrten, Tonnen und Ereignisse des Gebäudes. `Kit::value` rechnet den Ausbau zum Rathaus mit.
 - **Jedes neue Gebäude braucht:** Eintrag in `kinds.rs`, Modell, Klang in `play/ears.rs`, Platz in der Werkzeugleiste (`play/act.rs`),
   Platz im Forschungsplan, englische Texte, einen Platz in der Vorführwelt und einen Eintrag in `tests/models.rs`.
@@ -53,7 +42,7 @@ Erst wenn sie bestehen und Nummer 2 eingecheckt ist, beginnt Version 19. Sonst �
 | Wünschelrute | 500 Kronen, 12 Messing, 4 Getriebe | 90 s | Spalte 4, Zeile 7 |
 | Quellbohrung | 1400 Kronen, 16 Getriebe, 10 Werkzeug | 150 s | Spalte 5, Zeile 7 |
 | Stadtreinigung | 500 Kronen, 12 Getriebe, 6 Werkzeug | 120 s | Spalte 2, Zeile 14 |
-| Müllkraftwerk | 1200 Kronen, 20 Messing, 10 Werkzeug | 180 s | Spalte 3, Zeile 14 |
+| Müllverbrennung | 1200 Kronen, 20 Messing, 10 Werkzeug | 180 s | Spalte 3, Zeile 14 |
 
 ## Nummer 3: Quellen und Bewässerung
 
@@ -104,7 +93,7 @@ Deshalb rechnet das Rad mit dem Tempo der Pumpe aus dem vorigen Durchgang, wie h
 
 ### Schritte
 
-1. Adern, Suche, Spielstand 19, Tests ohne Bild
+1. Adern, Suche, Spielstand 20, Tests ohne Bild
 2. Bohren, Bett ab Quelle, Herkunft der Felder
 3. Wasser verteilen, Grenze für Räder, Bewässerung
 4. Werkzeuge, Fenster, Texte, Klang
@@ -116,8 +105,8 @@ Deshalb rechnet das Rad mit dem Tempo der Pumpe aus dem vorigen Durchgang, wie h
 - Auf der Glasbank wächst Getreide an einem gepumpten Bach, ohne dass ein Karren Wasser bringt.
 - Nach dem Abriss der Pumpe ist das Bett trocken, auch nach Speichern und Laden.
 - Pumpe, Räder, Elektrokessel und Turbine in einem Netz: Ohne weitere Quelle kommt das Netz zum Stillstand.
-- Erster Fund im Mittel nach höchstens fünf Suchen. Eine vereinfachte Rechnung auf einer runden Insel ergab 2,3 Suchen im Mittel,
-  höchstens 5 in 99 von 100 Fällen. Auf echten Inseln nachmessen.
+- Erster Fund im Mittel nach höchstens fünf Suchen. **Gemessen** auf 800 Inseln (100 Startwerte je Insel): 2,0 Suchen im Mittel,
+  höchstens 4 in 99 von 100 Fällen, im schlechtesten Fall 8. Gesucht wird ab der Mitte, immer in die Richtung des schwachen Ausschlags.
 
 ## Nummer 4: Müllabfuhr und Müllkraftwerk
 
@@ -160,7 +149,7 @@ Dafür kommt eine eigene Abfrage `feeds()` in `kinds.rs`, die `finish` und `supp
 
 ### Schritte
 
-1. Waren, Tonnen, Spielstand 20
+1. Waren, Tonnen, Spielstand 21
 2. Müllhof mit Wagen und Trennung
 3. Kompostwerk mit Bioabfall, Müllkraftwerk mit `feeds()`
 4. Fenster, Texte, Klang, Modelle, Vorführwelt
@@ -204,7 +193,7 @@ Die Ämter und Vorhaben aus dem [Plan zum Stadtleben](anysky-stadtleben.md#öffe
 
 ### Schritte
 
-1. Haufen, Spielstand 21, Gemeindebüro mit einem Kehrer
+1. Haufen, Spielstand 22, Gemeindebüro mit einem Kehrer
 2. Zufriedenheit und Hinweise
 3. Rathaus, Viertel vorziehen, Karte
 4. Modelle, Klang, Beschwerdebrief, Vorführwelt
@@ -231,13 +220,14 @@ Schritt 1 und 2 werden zusammen ausgeliefert, damit es nie einen Abzug ohne Abhi
 | Bilder | `cargo +stable run --release -- --shots ORDNER SCRIPT` aus `tools/anysky-host` |
 | anyOS | Abbild bauen, in QEMU starten, alten Stand laden |
 
-## Offene Entscheidung vor Nummer 5
+## Entschieden: Tonnen ohne Müllhof
 
-**Tonnen ohne Müllhof:** Der Straßenkehrer räumt nur Haufen. Ohne Müllhof quillt deshalb jede Tonne dauerhaft über, und jedes Haus verliert 4 Punkte,
-auch wenn die Straßen sauber sind.
+Der Straßenkehrer räumt nur Haufen. Ohne Müllhof quillt deshalb jede Tonne dauerhaft über, und jedes Haus verliert 4 Punkte, auch wenn
+die Straßen sauber sind. Gebaut ist der Vorschlag aus diesem Plan: Das Gemeindebüro hält sauber, erst der Müllhof macht zufrieden.
+
+Wenn das im Spieltest stört, gibt es zwei mildere Regeln:
 
 | Möglichkeit | Folge |
 | --- | --- |
-| **So lassen (Vorschlag)** | Das Gemeindebüro hält sauber, erst der Müllhof macht zufrieden. Beide Gebäude bleiben sinnvoll |
 | Kehrer leert auch Tonnen | Kein Abzug mehr, aber kleine Inseln brauchen nie einen Müllhof |
-| Abzug nur für Haufen | Mildere Regel, der Müllhof bringt dann nur noch + 4, Erde und Strom |
+| Abzug nur für Haufen | Der Müllhof bringt dann nur noch + 4, Erde und Strom |

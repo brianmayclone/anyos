@@ -84,6 +84,44 @@ fn every_isle_has_veins_and_a_bed_leads_away_from_them() {
     });
     assert!(thin.is_empty(), "{}: {thin:#?}", thin.len());
 }
+#[test]
+fn the_first_vein_is_found_after_five_searches_at_most_on_average() {
+    let mut needed: Vec<usize> = Vec::new();
+    for site in ALL.into_iter().filter(|s| *s != Site::Orbit) {
+        for seed in 1..=100 {
+            let mut w = World::wild(site, seed);
+            w.known = (1 << TOPICS.len()) - 1;
+            w.crowns = 1_000_000;
+            needed.push(search(&mut w));
+        }
+    }
+    needed.sort_unstable();
+    let mean = needed.iter().sum::<usize>() as f32 / needed.len() as f32;
+    println!("mean {mean:.1}, median {}, 99 of 100 within {}, worst {}", needed[needed.len() / 2], needed[needed.len() * 99 / 100], needed[needed.len() - 1]);
+    assert!(mean <= 5.0, "{mean}");
+}
+/// Searches until the rod strikes, by somebody who starts in the middle and
+/// goes wherever it points.
+fn search(w: &mut World) -> usize {
+    let mut last: Option<([i32; 2], [i32; 2])> = None;
+    for n in 1..=64 {
+        let free = (0..64).map(|a| [a % 8, a / 8]).filter(|[x, y]| (0..64).any(|i| w.can_dowse(x * 8 + i % 8, y * 8 + i / 8).is_ok()));
+        let rank = |[x, y]: [i32; 2]| match last {
+            Some(([a, b], [p, q])) => (x - a - p).abs() + (y - b - q).abs(),
+            None => (2 * x - 7).abs() + (2 * y - 7).abs(),
+        };
+        let [x, y] = free.min_by_key(|a| rank(*a)).expect("nothing left to search");
+        w.run(Command::Dowse { x: x * 8, y: y * 8 }).unwrap();
+        w.advance(WALK);
+        match area_of(x * 8, y * 8).map(|a| w.springs.searched[&a]) {
+            Some(Pull::Strong) => return n,
+            Some(Pull::Weak(way)) => last = Some(([x, y], way.map(i32::from))),
+            _ => {}
+        }
+    }
+    panic!("no vein at all");
+}
+
 /// Whether an isle lacks veins that a stream could come from.
 fn check(site: Site, seed: u32) -> Option<String> {
     let w = World::wild(site, seed);
@@ -172,7 +210,7 @@ fn calling_off_the_drill_gives_the_pump_back() {
 
 #[test]
 fn fields_by_the_water_need_no_carts_as_long_as_it_lasts() {
-    let (mut w, pump, boiler) = running();
+    let (mut w, pump, _) = running();
     let i = stream(&w)[4];
     let [_, y] = place(i);
     let mut acres = Vec::new();
