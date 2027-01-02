@@ -260,9 +260,16 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
     if let Some(code) = &q.error {
         return line(t("Update unavailable"), message(code));
     }
+    if q.items.iter().any(without_driver) {
+        return line(t("Not every driver could be installed"), t("The list shows the result for each device.").into());
+    }
     line(t("Your system is up to date"), t("There are no updates for anyOS and your drivers.").into())
 }
 
+/// Its search ended without a driver that runs.
+fn without_driver(item: &Item) -> bool {
+    matches!(item.state, State::Nothing | State::Reverted | State::Stopped | State::Failed)
+}
 /// PCI has no class for the radios that sit on USB.
 fn kind(class: [u8; 3]) -> model::Class {
     if class[0] == 0xe0 { model::usb(class) } else { model::pci(class) }
@@ -314,7 +321,11 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
                 _ => d.id.clone(),
             };
             let image = ui::ImageView::new(32, 32);
-            let pixels = icons::pixels(kind(d.class), model::Binding::Detected, 32);
+            let pixels = match d.class {
+                // A socket for a cable says the wrong thing about Wi-Fi.
+                [2, 0x80, _] | [0x0d, 0x20 | 0x21 | 0x80, _] => icons::wireless(model::Binding::Detected, 32),
+                class => icons::pixels(kind(class), model::Binding::Detected, 32),
+            };
             image.set_pixels(&pixels, 32, 32);
             let name = item.name.as_deref().map(|n| if simple { plain(n) } else { n }.into());
             let name = name.unwrap_or_else(|| class.into());
