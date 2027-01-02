@@ -72,6 +72,13 @@ fn pictures_of_different_sizes_show_the_new_one() {
 }
 
 #[test]
+fn nothing_to_draw_is_no_problem() {
+    for effect in all() {
+        mix(effect, WHOLE / 2, &[], &[], &mut [], 8);
+    }
+}
+
+#[test]
 fn time_runs_forward_and_ends() {
     assert_eq!((step(0, 700), step(350, 700), step(700, 700), step(5, 0)), (0, WHOLE / 2, WHOLE, WHOLE));
     assert!((0..700).all(|n| step(n, 700) <= step(n + 1, 700)));

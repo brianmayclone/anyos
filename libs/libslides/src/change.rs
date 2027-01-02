@@ -34,7 +34,7 @@ fn blend(old: &[u32], new: &[u32], out: &mut [u32], part: u32) {
 /// Draws one step between two pictures of `width` pixels in each line. All three have
 /// the same size, otherwise only the new one is seen.
 pub fn mix(effect: Effect, step: u32, old: &[u32], new: &[u32], out: &mut [u32], width: usize) {
-    if width == 0 || old.len() != new.len() || out.len() != new.len() || new.len() % width != 0 || step >= WHOLE || effect == Effect::None {
+    if width == 0 || new.is_empty() || old.len() != new.len() || out.len() != new.len() || new.len() % width != 0 || step >= WHOLE || effect == Effect::None {
         let same = out.len().min(new.len());
         out[..same].copy_from_slice(&new[..same]);
         return;

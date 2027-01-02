@@ -225,6 +225,20 @@ def builds(args):
         guest.key("left")
         shot("taken-back", 1.5)
         guest.key("esc")
+        # Without "With a click" the slide stays, its shape still comes with one.
+        time.sleep(1)
+        mouse.drag(905, 165)
+        time.sleep(1)
+        mouse.drag(946, 556)
+        shot("locked")
+        guest.key("f5")
+        time.sleep(3)
+        mouse.drag(500, 600)
+        shot("locked-step", .5)
+        shot("locked-after", 6)
+        mouse.drag(500, 600)
+        shot("locked-stays", 2)
+        guest.key("esc")
         # A second slide with a transition. Both have to be there again after saving.
         time.sleep(1)
         guest.key("ctrl-m")
@@ -315,7 +329,8 @@ def two(args, run):
 def beside(args, address):
     """Slides on a second display, the view for the speaker on the first, with keys and a click."""
     card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
-    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, mouse):
+    # Only a mouse that tells distances reaches the second display.
+    with desktop(args, vga="none", extra_devices=[card, "qemu-xhci", "usb-mouse"], display=f"dbus,addr={address}", login=False) as (guest, mouse):
         switch_on(address)
         guest.login(False)
 
@@ -347,6 +362,16 @@ def beside(args, address):
         shot("before-click", 2)
         mouse.drag(180, 270)
         shot("clicked", 2)
+        # A click on the display of the audience does not take the keys from the show.
+        guest.key("left")
+        for _ in range(16):
+            guest.send("mouse_move 100 0")
+        guest.send("mouse_button 1")
+        time.sleep(.2)
+        guest.send("mouse_button 0")
+        shot("audience", 2)
+        guest.key("right")
+        shot("audience-next", 2)
         guest.key("esc")
         shot("back", 2)
 

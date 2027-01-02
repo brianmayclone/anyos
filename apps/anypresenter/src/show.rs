@@ -157,8 +157,10 @@ pub fn begin(from: usize, practice: bool) {
 fn click(button: u32) {
     with(|show| match button {
         2 => show.go(-1),
-        _ if show.how().is_none_or(|how| how.on_click) => show.go(1),
-        _ => {}
+        // Shapes still come with a click if the slide itself goes on by time only.
+        _ => if !show.proceed() && show.how().is_none_or(|how| how.on_click) {
+            show.turn(1);
+        },
     });
 }
 
@@ -280,16 +282,25 @@ impl Show {
     }
 
     fn go(&mut self, by: i32) {
+        if by < 0 || !self.proceed() {
+            self.turn(by);
+        }
+    }
+
+    /// Goes on within the slide that is seen. Says whether there was something.
+    fn proceed(&mut self) -> bool {
         // The first key ends a movement, the slide itself is not left out.
-        if by > 0 && self.coming.is_some() {
-            return self.arrive();
+        if self.coming.is_some() {
+            self.arrive();
+        } else if self.running.is_some() {
+            self.settle();
+        } else {
+            return self.seen == Seen::Slide(self.at) && self.play();
         }
-        if by > 0 && self.running.is_some() {
-            return self.settle();
-        }
-        if by > 0 && self.seen == Seen::Slide(self.at) && self.play() {
-            return;
-        }
+        true
+    }
+
+    fn turn(&mut self, by: i32) {
         match self.seen {
             Seen::Even(_) => self.resume(),
             Seen::End if by > 0 => self.over = true,
