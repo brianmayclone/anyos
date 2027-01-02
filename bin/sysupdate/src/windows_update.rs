@@ -6,6 +6,7 @@ use super::{
     model, package_file,
     only_one,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD},
+    wifi_trial, wireless,
     Result,
 };
 use alloc::{format, string::String, vec::Vec};
@@ -64,13 +65,22 @@ impl Device {
     fn graphics(&self) -> bool {
         matches!(self.hw, model::Hardware::Pci { class: [3, ..], .. })
     }
+    pub fn wireless(&self) -> bool {
+        matches!(self.hw, model::Hardware::Pci { class, .. } if wireless::card(class))
+    }
+    /// A Wi-Fi card with a driver. Only somebody who wants exactly that replaces
+    /// it: a newer driver may find networks and still join none, and then there
+    /// is no way to get another one.
+    fn settled(&self, installed: bool) -> bool {
+        self.wireless() && installed && !self.missing
+    }
     /// Largest archive and how many to try
     fn limits(&self) -> (usize, usize) {
         if self.graphics() { (GRAPHICS_LIMIT, GRAPHICS_TRIES) } else { (ARCHIVE_LIMIT, TRIES) }
     }
 }
 /// Devices that a package can serve
-fn devices() -> Result<Vec<Device>> {
+pub fn devices() -> Result<Vec<Device>> {
     let all = sys::driver_targets().into_iter().map(|t| {
         let [bus, device, function] = t.place;
         Device {
@@ -243,15 +253,24 @@ pub fn run(address: &str) -> Result<()> {
 /// Versions that did not lead to a running driver, so that nobody is offered
 /// them again. A new anyOS may be able to run them.
 const TRIED: &str = "/System/Drivers/nt.tried";
-fn mark(id: [u16; 2], version: &str) -> String {
+/// In place of the version of anyOS: a Wi-Fi driver that joined no network is
+/// not offered by a later anyOS either.
+const LASTING: &str = "*";
+fn mark(anyos: &str, id: [u16; 2], version: &str) -> String {
     let version = if version.is_empty() { "-" } else { version };
-    format!("{} {:04X}:{:04X} {version}", super::CURRENT, id[0], id[1])
+    format!("{anyos} {:04X}:{:04X} {version}", id[0], id[1])
 }
 fn tried(id: [u16; 2], version: &str) -> bool {
-    let mark = mark(id, version);
-    fs::read_to_string(TRIED).is_ok_and(|text| text.lines().any(|line| line == mark))
+    let marks = [super::CURRENT, LASTING].map(|anyos| mark(anyos, id, version));
+    fs::read_to_string(TRIED).is_ok_and(|text| text.lines().any(|line| marks.iter().any(|m| m == line)))
 }
 fn remember(id: [u16; 2], version: &str) {
+    note(super::CURRENT, id, version);
+}
+pub fn remember_for_good(id: [u16; 2], version: &str) {
+    note(LASTING, id, version);
+}
+fn note(anyos: &str, id: [u16; 2], version: &str) {
     if tried(id, version) {
         return;
     }
@@ -259,8 +278,8 @@ fn remember(id: [u16; 2], version: &str) {
     // Marks of an earlier anyOS no longer count.
     let ours = format!("{} ", super::CURRENT);
     let mut kept: String =
-        text.lines().filter(|l| l.starts_with(&ours)).flat_map(|l| [l, "\n"]).collect();
-    kept.push_str(&mark(id, version));
+        text.lines().filter(|l| l.starts_with(&ours) || l.starts_with("* ")).flat_map(|l| [l, "\n"]).collect();
+    kept.push_str(&mark(anyos, id, version));
     kept.push('\n');
     let _ = fs::write_bytes(TRIED, kept.as_bytes());
 }
@@ -280,6 +299,9 @@ pub fn list(automatic: bool) -> Result<()> {
     for d in devices()? {
         let old = windows::installed_version(d.at, &d.board);
         if done.contains(&d.id) || old.is_none() && !d.missing {
+            continue;
+        }
+        if d.settled(old.is_some()) {
             continue;
         }
         if automatic && (old.is_some() || windows::declined(d.id)) {
@@ -342,8 +364,8 @@ fn runs(d: &Device) -> bool {
     false
 }
 /// Find, install and start a driver. If it does not run, the device gets back
-/// what it had before.
-pub fn install(address: &str) -> Result<()> {
+/// what it had before. `chosen`: somebody wants it for exactly this device.
+pub fn install(address: &str, chosen: bool) -> Result<()> {
     if process::getuid() != 0 {
         return Err("admin");
     }
@@ -355,6 +377,12 @@ pub fn install(address: &str) -> Result<()> {
         return Err("device");
     }
     println!("DRIVER SEARCH");
+    if !chosen && d.settled(old.is_some()) {
+        println!("DRIVER NONE");
+        return Ok(());
+    }
+    // One that did not work has nothing to go back to.
+    let trial = d.settled(old.is_some()).then(wifi_trial::connected);
     let first = offer(&d, above)?;
     let Some(package) = fetch(&d, above, DOWNLOAD)? else {
         if let Some(version) = first {
@@ -391,11 +419,11 @@ pub fn install(address: &str) -> Result<()> {
     }
     match sys::start_windows_driver(d.at) {
         0 if runs(&d) => {
-            windows::keep();
+            settle(&d, first.as_deref().unwrap_or(&version), trial)?;
             println!("DRIVER DONE {version}");
         }
         -95 => {
-            windows::keep();
+            settle(&d, first.as_deref().unwrap_or(&version), trial)?;
             println!("DRIVER RESTART {version}");
         }
         _ => {
@@ -404,6 +432,17 @@ pub fn install(address: &str) -> Result<()> {
             remember(d.id, first.as_deref().unwrap_or(&version));
             println!("DRIVER FAILED");
         }
+    }
+    Ok(())
+}
+/// The new driver runs. That is enough, except for Wi-Fi.
+fn settle(d: &Device, version: &str, trial: Option<Option<u64>>) -> Result<()> {
+    match trial {
+        Some(network) => {
+            wireless::begin(d.id, version, network).map_err(|_| "storage")?;
+            wifi_trial::start();
+        }
+        None => windows::keep(),
     }
     Ok(())
 }
