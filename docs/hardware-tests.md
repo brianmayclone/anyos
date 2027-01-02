@@ -21,7 +21,7 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 | [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-programs-20270101) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12954 |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
-| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-desktop-seen-20270101) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12496 |
+| [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-release-20270102) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-02 | 0.7.12302 |
 
 <a id="radeon13c0-programs-20270101"></a>
 ### AMD Radeon Graphics (Ryzen processor), with a Windows driver in Desktop PC
@@ -74,8 +74,21 @@ With Intel's open driver i915, which is in the image but switched off, chosen fo
 - **Driver** [gpu.intel-gen9-comet](driver-compatibility.md#driver-gpu-intel-gen9-comet)
 - **Test** [tests/graphics/i915-trial.md](../tests/graphics/i915-trial.md)
 
-<a id="rtx5090-desktop-seen-20270101"></a>
+<a id="rtx5090-release-20270102"></a>
 ### NVIDIA GeForce RTX 5090, with a Windows driver in Desktop PC
+
+Kernel, desktop and all graphics parts of the release build, without switches for tests, with NVIDIA's unmodified Windows driver 621.47. The card was given to a virtual machine, and the driver was started by a test program, not by the automatic setup. Eleven programs drew correctly with the card, none with the processor. Pictures per second: Vulkan 62, Direct3D 11 61, Direct3D 12 62, OpenGL 62, vkcube 708, glxgears 184, Metal 485, OpenGL for macOS 512, Shotcut 30, Forger for anyOS 60, Forger for Windows 37, whose longest picture took 136 ms. Free memory was 617 MiB lower after the round and 269 MiB lower after 330 s of rest. In a second run the driver was cut off once in the running system and its next start drew right pictures. The driver never stopped its card by itself. Nobody looked at the monitor in these runs (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12302, `95327a4f14`, tested on 2027-01-02
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+<details><summary>Older tests: 7</summary>
+
+**2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
 
 Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine as its only one. The desktop in 1920x1080 was seen on the monitor. The picture of the firmware was in the memory of the computer for that and not on the card. With it on the card, as in every real computer, the monitor was lit and black in other runs. Test programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 drew for 20 seconds each, at 61 to 64 pictures per second, the longest picture took 52 ms. Not checked in this run: long use, and the end of the driver (#3105, #3129).
 
@@ -85,8 +98,6 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Build** 0.7.12496, `5204e92697`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
-
-<details><summary>Older tests: 6</summary>
 
 **2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 

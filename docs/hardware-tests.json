@@ -750,6 +750,30 @@
     ]
   },
   {
+    "id": "rtx5090-release-20270102",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-02",
+    "version": "0.7.12302",
+    "commit": "95327a4f14b8bcbc532487caa7285f0cba2704b5",
+    "results": {
+      "start": "works",
+      "display": "partly",
+      "3d": "works"
+    },
+    "notes": "Kernel, desktop and all graphics parts of the release build, without switches for tests, with NVIDIA's unmodified Windows driver 621.47. The card was given to a virtual machine, and the driver was started by a test program, not by the automatic setup. Eleven programs drew correctly with the card, none with the processor. Pictures per second: Vulkan 62, Direct3D 11 61, Direct3D 12 62, OpenGL 62, vkcube 708, glxgears 184, Metal 485, OpenGL for macOS 512, Shotcut 30, Forger for anyOS 60, Forger for Windows 37, whose longest picture took 136 ms. Free memory was 617 MiB lower after the round and 269 MiB lower after 330 s of rest. In a second run the driver was cut off once in the running system and its next start drew right pictures. The driver never stopped its card by itself. Nobody looked at the monitor in these runs (#3105, #3129).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
+  },
+  {
     "id": "radeon13c0-programs-20270101",
     "device": "AMD Radeon Graphics (Ryzen processor)",
     "kind": "graphics",
