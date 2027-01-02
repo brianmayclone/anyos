@@ -354,7 +354,9 @@ a VM twice, with a WPA2 attempt in between. A complete
 exchange runs on the host only, in `libs/libwifi/tests/driver_sae.rs` and
 against hostapd in `tests/wifi/hostapd`. anyOS offers WPA3 with a WDI driver
 that announces SAE and protected management frames. In networks that offer WPA2
-and WPA3 it still joins with WPA2, unlike the drivers of anyOS. WiFiCx drivers join with
+and WPA3 it still joins with WPA2, unlike the drivers of anyOS. A driver may turn on
+protected management frames there by itself, as Intel's does; the handshake then
+follows the security element of its association request. WiFiCx drivers join with
 WPA2 for now.
 It also checks the context that a timer object passes to its function: a wrong
 offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)

@@ -13,7 +13,7 @@ use libwifi::{
         driver_sae::{DriverSae, Step},
         Error, Prepared, Target,
     },
-    wpa_core::{Cipher, Igtk},
+    wpa_core::{Cipher, Igtk, Mode},
     WifiSecurity,
 };
 
@@ -33,7 +33,9 @@ const CONFIRM: u16 = 0x151;
 
 pub(super) enum Way {
     Open,
-    Key(Prepared),
+    /// As asked for, and with protected management frames in case that the
+    /// driver settles on them with the access point by itself
+    Key(Prepared, Option<Box<Prepared>>),
     Sae(Box<DriverSae>),
 }
 impl Way {
@@ -43,7 +45,12 @@ impl Way {
             WifiSecurity::Open => Ok(Self::Open),
             WifiSecurity::Wpa3Personal => DriverSae::start(target, key, &mut (nonce as Source))
                 .map(|sae| Self::Sae(Box::new(sae))),
-            _ => target.personal(key, || true).map(Self::Key),
+            _ => target.personal(key, || true).map(|asked| {
+                let other = (!asked.protects_management())
+                    .then(|| target.psk(Mode::Wpa2Pmf, key, || true).ok().map(Box::new))
+                    .flatten();
+                Self::Key(asked, other)
+            }),
         });
         way.map_err(|why| {
             let (reason, text) = match why {
@@ -64,19 +71,33 @@ impl Way {
     pub(super) fn profile(&self) -> (u32, u32, u32, bool) {
         match self {
             Self::Open => (1, 0, 0, false),
-            Self::Key(p) => {
+            Self::Key(p, _) => {
                 (7, 4, if p.group_cipher() == Cipher::Tkip { 2 } else { 4 }, p.protects_management())
             }
             Self::Sae(_) => (9, 4, 4, true),
         }
     }
-    /// The keys to exchange after the association
-    pub(super) fn finish(self) -> Result<Option<Prepared>, Error> {
-        match self {
-            Self::Open => Ok(None),
-            Self::Key(p) => Ok(Some(p)),
-            Self::Sae(sae) => sae.finish().map(Some),
+    /// The keys to exchange after the association. The handshake repeats the
+    /// security element of the association request. The driver builds it, so
+    /// take it from there.
+    pub(super) fn finish(self, element: Option<&[u8]>) -> Result<Option<Prepared>, Error> {
+        let (mut asked, other) = match self {
+            Self::Open => return Ok(None),
+            Self::Key(p, other) => (p, other),
+            Self::Sae(sae) => (sae.finish()?, None),
+        };
+        let Some(element) = element else {
+            crate::serial_println!("NT driver: association request without a security element");
+            return Ok(Some(asked));
+        };
+        if element == asked.ies() {
+            return Ok(Some(asked));
         }
+        crate::serial_println!("NT driver: security element of the driver: {:02x?}", element);
+        let Err(why) = asked.adopt(element) else { return Ok(Some(asked)) };
+        let mut other = *other.ok_or(why)?;
+        other.adopt(element)?;
+        Ok(Some(other))
     }
     /// Answer one question of the driver.
     pub(super) unsafe fn serve(

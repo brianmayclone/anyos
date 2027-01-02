@@ -586,11 +586,11 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     let Some(request) = associated else { return Err("access point refused the association") };
     let mut link = Link { id, bss, mac, keys: None, online: false, since: now(), steps: (0, 0) };
     wifi::associated(id, link.bss.bssid);
-    let prepared = way.finish().map_err(|_| "association without the WPA3 exchange")?;
+    let prepared = way
+        .finish(security_element(&request))
+        .map_err(|_| "association does not match the network profile")?;
     if let Some(prepared) = prepared {
-        link.keys = Some(start(prepared, &request, link.bss.bssid).map_err(|_| {
-            "association does not match the network profile"
-        })?);
+        link.keys = Some(start(prepared, link.bss.bssid).map_err(|_| "no keys for the handshake")?);
     }
     h.state().cx.wdi.link = Some(link);
     Ok(())
@@ -611,17 +611,7 @@ fn security_element(request: &[u8]) -> Option<&[u8]> {
         found.filter(|_| rest.is_empty())
     })
 }
-fn start(mut p: Prepared, request: &[u8], peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
-    // The handshake repeats the security element of the association request.
-    // The driver builds it, so take it from there.
-    match security_element(request) {
-        Some(element) if element != p.ies() => {
-            crate::serial_println!("NT driver: security element of the driver: {:02x?}", element);
-            p.adopt(element)?;
-        }
-        Some(_) => {}
-        None => crate::serial_println!("NT driver: association request without a security element"),
-    }
+fn start(p: Prepared, peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
     let mut station = Station::new(nonce as Source)?;
     let id = station.associated(peer, p, now())?;
     Ok((station, id))
