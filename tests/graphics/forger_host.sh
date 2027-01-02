@@ -1,12 +1,13 @@
 #!/bin/sh
 # Host tests of Forger and of everything its picture depends on, four at a
-# time. forger_gate needs a library and runs in noise_host.sh.
+# time. forger_gate needs a library and runs in noise_host.sh, forger_building
+# and forger_towers are parts of forger_visuals.
 cd "$(dirname "$0")/../.." || exit 1
 d=$PWD/build/check/tests
 mkdir -p "$d"
 export d
 {
-    ls tests/graphics/forger*.rs | grep -v /forger_gate.rs
+    ls tests/graphics/forger*.rs | grep -v '/forger_\(gate\|building\|towers\)\.rs'
     ls tests/graphics/gpu_shaders.rs tests/graphics/shader_execution.rs \
         tests/graphics/shader_jit.rs tests/graphics/gl_framebuffer.rs tests/graphics/gl_targets.rs \
         tests/graphics/gl_shadow_size.rs tests/graphics/virgl_commands.rs \
