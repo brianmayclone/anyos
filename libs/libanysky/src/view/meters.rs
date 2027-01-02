@@ -2,6 +2,7 @@
 //! manometer on its steam pipe, a glowing voltmeter between insulators, a
 //! balance hanging in chains and a thermometer with cooling fins. Cases and
 //! faces are painted once, needle, lamp and glow are drawn in every picture.
+//! The small dials of windows and the knob below them are of the same make.
 
 use super::dress::{Part, PAGE};
 use super::letters::DOT;
@@ -12,6 +13,9 @@ use crate::math::*;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Meter {
     Steam, Power, Load, Heat,
+    /// The small one of the windows. A full swing is nothing bad there, so
+    /// its scale has no red part.
+    Plain,
 }
 use Meter::*;
 
@@ -38,6 +42,7 @@ impl Meter {
             Power => Part::Power,
             Load => Part::Load,
             Heat => Part::Heat,
+            Plain => Part::Dial,
         }
     }
     fn dark(self) -> bool {
@@ -158,6 +163,7 @@ fn beside(meter: Meter, p: [f32; 2], dirt: f32) -> Option<[f32; 4]> {
             let v = (p[1] - 23.0) / 3.0;
             (v.abs() < 1.0 && x < 14.0).then(|| metal([0.0, v, sqrt(1.0 - v * v)], scale(COPPER, 0.75), dirt))
         }
+        Plain => None,
     }
 }
 
@@ -174,7 +180,7 @@ fn ring(meter: Meter, p: [f32; 2], dirt: f32) -> Option<[f32; 4]> {
     if !(FACE..edge).contains(&f) {
         return None;
     }
-    let count = match meter { Steam => 8.0, Heat => 6.0, _ => 4.0 };
+    let count = match meter { Steam => 8.0, Heat | Plain => 6.0, _ => 4.0 };
     if meter != Power {
         let a = (floor(angle * count) + 0.5) / count * TAU;
         let m = [MID[0] + cos(a) * 18.0, MID[1] + sin(a) * 18.0];
@@ -199,6 +205,11 @@ fn ring(meter: Meter, p: [f32; 2], dirt: f32) -> Option<[f32; 4]> {
     Some(metal(n, color, dirt))
 }
 
+/// The name plate on a face.
+fn plate(p: [f32; 2], dirt: f32) -> [f32; 4] {
+    metal([0.0, p[1] * 0.25, 0.9], BRASS, dirt)
+}
+
 /// Ticks, colours and decoration below the needle.
 fn face(meter: Meter, p: [f32; 2], dirt: f32) -> [f32; 4] {
     let d = [p[0] - MID[0], p[1] - MID[1]];
@@ -217,9 +228,10 @@ fn face(meter: Meter, p: [f32; 2], dirt: f32) -> [f32; 4] {
                 Heat => mix3([0.20, 0.42, 0.62], [0.86, 0.42, 0.12], smooth(0.1, 0.75, v)),
                 Power => [0.62, 0.42, 0.14],
                 Load => [0.50, 0.38, 0.20],
+                Plain => mix3([0.62, 0.50, 0.28], [0.30, 0.46, 0.34], v),
                 Steam => [0.22, 0.46, 0.30],
             };
-            let color = if v > FULL { [0.80, 0.14, 0.08] } else { color };
+            let color = if v > FULL && meter != Plain { [0.80, 0.14, 0.08] } else { color };
             c = over(c, [color[0], color[1], color[2], 0.92]);
         }
         // Ten steps, every other one longer.
@@ -236,7 +248,7 @@ fn face(meter: Meter, p: [f32; 2], dirt: f32) -> [f32; 4] {
     // A name plate, a flash, a well for the gear or a drop.
     let low = [d[0], d[1] - 8.6];
     match meter {
-        Steam if low[0].abs() < 4.6 && low[1].abs() < 1.7 => return metal([0.0, low[1] * 0.25, 0.9], BRASS, dirt),
+        Steam if low[0].abs() < 4.6 && low[1].abs() < 1.7 => return plate(low, dirt),
         Power => {
             let bolt = low[0] + low[1] * 0.55 - 0.1 + if (0.0..0.9).contains(&low[1]) { 0.9 } else { 0.0 };
             if low[1].abs() < 3.6 && bolt.abs() < 0.35 + 0.75 * (1.0 - low[1].abs() / 3.6) {
@@ -259,6 +271,26 @@ fn face(meter: Meter, p: [f32; 2], dirt: f32) -> [f32; 4] {
     }
     // The ring throws its shadow on the face.
     over(c, [0.05, 0.02, 0.0, 0.60 * smooth(FACE - 3.0, FACE + 0.6, far(p, [MID[0] + 0.9, MID[1] + 1.3]))])
+}
+
+/// A knurled knob to be turned by hand, its mark looks to the right above.
+fn grip(p: [f32; 2], dirt: f32) -> Option<[f32; 4]> {
+    const R: f32 = 9.6;
+    let d = [p[0] - MID[0], p[1] - MID[1]];
+    let f = far(p, MID);
+    if f >= R {
+        // Its shadow on the face.
+        let s = far(p, [MID[0] + 1.0, MID[1] + 1.6]);
+        return (f < FACE).then(|| [0.05, 0.02, 0.0, 0.60 * smooth(R + 2.2, R - 1.0, s)]);
+    }
+    let out = [d[0] / f.max(0.01), d[1] / f.max(0.01)];
+    let (along, across) = ((d[0] - d[1]) * 0.7071, (d[0] + d[1]) * 0.7071);
+    if across.abs() < 0.75 && along > 2.6 && along < 8.2 {
+        return Some([0.16, 0.07, 0.04, 1.0]);
+    }
+    // Knurled outside, a step, then a cap that is slightly bent.
+    let (lean, k) = if f > 7.0 { (smooth(8.2, R, f) * 1.6, sin(atan2(out[1], out[0]) * 30.0) * 0.55) } else { (smooth(5.8, 7.0, f) * 1.3 + f * 0.03, 0.0) };
+    Some(metal([out[0] * lean - out[1] * k, out[1] * lean + out[0] * k, 0.8], BRASS, dirt))
 }
 
 /// Every pixel is the middle of some points.
@@ -292,6 +324,20 @@ pub fn paint(scale: f32, put: &mut dyn FnMut(usize, usize, [f32; 4])) {
             ring(meter, p, dirt).or_else(|| beside(meter, p, dirt)).unwrap_or([0.0; 4])
         });
     }
+    // Only the round case of the plain one, and the same below a knob.
+    for part in [Part::Dial, Part::Knob] {
+        fine(part.place(scale).map(|v| v as usize), [2.0 * CASE; 2], put, &|p| {
+            let p = [p[0] + MID[0] - CASE, p[1] + MID[1] - CASE];
+            let dirt = noise(p[0] * 0.30, p[1] * 0.30, 43) * 0.6 + noise(p[0] * 1.1, p[1] * 1.1, 44) * 0.4;
+            let under = if far(p, MID) < FACE { face(Plain, p, dirt) } else { ring(Plain, p, dirt).unwrap_or([0.0; 4]) };
+            let low = [p[0] - MID[0], p[1] - MID[1] - 8.6];
+            match part {
+                Part::Knob => grip(p, dirt).map_or(under, |c| over(under, c)),
+                _ if low[0].abs() < 4.6 && low[1].abs() < 1.7 => plate(low, dirt),
+                _ => under,
+            }
+        });
+    }
     fine(Part::Pane.place(scale).map(|v| v as usize), [2.0; 2], put, &|p| {
         // Bent glass: a window above to the left, its light again below.
         let d = [p[0] - 1.0, p[1] - 1.0];
@@ -308,6 +354,15 @@ pub fn paint(scale: f32, put: &mut dyn FnMut(usize, usize, [f32; 4])) {
 }
 
 impl Plates {
+    /// The small round instrument of the windows, its needle shows 0 to 1.
+    pub fn gauge(&mut self, [x, y]: [f32; 2], r: f32, value: f32) {
+        let k = r / CASE;
+        let round = |x: f32, y: f32, r: f32| Area::new(x - r, y - r, 2.0 * r, 2.0 * r);
+        self.spot(round(x + 1.5 * k, y + 2.5 * k, 25.0 * k), [0.0, 0.0, 0.0, 0.75]);
+        self.part(Plain.part(), round(x, y, r), 1.0);
+        self.hand([x, y], k, value.clamp(0.0, 1.03), false, false);
+        self.part(Part::Pane, round(x, y, (FACE + 0.5) * k), 1.0);
+    }
     /// An instrument whose needle shows 0 to 1. `k` is the size of its
     /// drawing; `alone` leaves out what is mounted beside the case.
     pub fn meter(&mut self, meter: Meter, [x, y]: [f32; 2], k: f32, value: f32, warn: bool, alone: bool, time: f32) {

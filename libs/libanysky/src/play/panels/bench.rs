@@ -68,7 +68,7 @@ impl Draw<'_> {
         ];
         for (i, (label, value, rate)) in values.iter().enumerate() {
             let x = a.x + i as f32 * a.w / 4.0;
-            self.p.gauge([x + a.w / 8.0, a.y + 19.0 * k], 18.0 * k, *rate, false);
+            self.p.gauge([x + a.w / 8.0, a.y + 19.0 * k], 18.0 * k, *rate);
             self.centered(Font::Small, Area::new(x, a.y + 40.0 * k, a.w / 4.0, 17.0 * k), PALE, label);
             self.centered(Font::Small, Area::new(x, a.y + 58.0 * k, a.w / 4.0, 17.0 * k), GOLD, value);
         }

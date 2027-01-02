@@ -60,6 +60,7 @@ pub struct Building {
     /// Which comforts there are around it, and how content they are, 0 to 100.
     pub quarter: u8,
     pub mood: u8,
+    pub education: super::education::Education,
     /// Only in depots.
     pub carts: Vec<Cart>,
     /// Buildings along the roads: number, way in fields and the fields.
@@ -85,7 +86,7 @@ impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, plan: None, x, y, turn, on: true, has: [0; 2], done: [0; 2], coming: [0; 2], work: None, stamp: 0, rate: 0, level: 1, raise: None,
-            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
+            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, education: Default::default(), carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
         }
     }
     pub fn size(&self) -> [i32; 2] {
@@ -339,6 +340,7 @@ impl World {
         let n = n as u16;
         match kind {
             Kind::House => self.at(self.now + 3000, Event::House(n)),
+            Kind::School | Kind::Kindergarten => self.assign_classes(),
             Kind::Dock => self.at(self.now + 30_000, Event::Trader(n)),
             Kind::Weir => self.dam(n),
             _ => {}
@@ -393,6 +395,7 @@ impl World {
                 if boundary > end { break; }
                 self.now = boundary;
                 self.everywhere(|w| {
+                    w.education_season();
                     w.count_hands();
                     w.share_energy();
                     w.farm_minute();

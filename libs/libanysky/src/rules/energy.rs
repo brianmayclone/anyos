@@ -382,6 +382,8 @@ impl World {
             if b.kind == Kind::SynthHall {
                 rate = rate * i32::from(mind) / 1000;
             }
+            // Nine tenths of the normal duration, including work in progress.
+            if self.trained(n) { rate = (rate * 10 + 8) / 9; }
             rates.push((n, rate as u16));
         }
         self.nets = nets;

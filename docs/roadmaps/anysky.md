@@ -947,6 +947,15 @@ Gemessen am 2026-12-29:
 
 Auf jedem zusammenhängenden Gleis fährt ein Zug. Karren, Omnibus und Fußgänger warten an Übergängen auf den Zug, auch kurz bevor er abfährt, und fahren einander nicht um (`view/street.rs`). Das ist nur das Bild: Lieferzeiten rechnen die Regeln ohne Stau.
 
+### Familien und Bildung ab Spielstandformat 16
+
+Unter **Feierabend** lassen sich Spielplatz, Kindergarten und Schule bauen.
+**Bewohner → Familien** zeigt die Warteliste und den Lernstand. Wer einen
+Engpass in der Produktion hat, kann dort nach zwei Schulsaisons einen Lehrbetrieb
+wählen. Ein freier Makerspace betreut die Gruppe. Der Abschluss verkürzt die
+Produktionszeit des Betriebs für ein Spieljahr um zehn Prozent.
+[Regeln für Schulplätze und Lehre](anysky-stadtleben.md#vom-spielplatz-in-die-werkstatt)
+
 ## Ideen
 
 Für Jahreszeiten, öffentliche Verwaltung, Kinder, Spielplätze, Schulen und Ausbildung gibt es einen

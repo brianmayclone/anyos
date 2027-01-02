@@ -87,6 +87,7 @@ impl World {
         if let Some(b) = self.building_mut(n) {
             (b.people, b.hunger, b.content) = (grown, hunger, content);
         }
+        if people == 0 && grown > 0 { self.birth(n); }
         let other = self.ask(n);
         let mood = self.building(n).map_or(0, |b| b.mood);
         let pays = i64::from(grown) * i64::from(2 * all + 6 * happy) * i64::from(level) * (100 + thanks(mood)) / i64::from(1000 * all);

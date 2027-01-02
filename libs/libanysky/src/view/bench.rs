@@ -235,8 +235,8 @@ impl Plates {
             let [x, y] = at(x - r, y + r);
             Area::new(x, y, 2.0 * r * u, 2.0 * r * u)
         };
-        self.gauge(at(-0.24, 1.85), 0.17 * u, 0.18 + f32::from(boiler) * 0.3, false);
-        self.gauge(at(1.01, 0.85), 0.204 * u, 0.12 + f32::from(tubes + gears) * 0.18, false);
+        self.gauge(at(-0.24, 1.85), 0.17 * u, 0.18 + f32::from(boiler) * 0.3);
+        self.gauge(at(1.01, 0.85), 0.204 * u, 0.12 + f32::from(tubes + gears) * 0.18);
         for i in 0..2 {
             let n = f32::from(i);
             if i < boiler {

@@ -81,7 +81,7 @@ pub(super) fn sights(world: &World) -> Vec<(u16, Vec<[i32; 2]>, u16)> {
 }
 
 /// The shortest way along the roads from one building to another.
-fn walk(world: &World, from: u16, to: u16) -> Option<Vec<[i32; 2]>> {
+pub(super) fn walk(world: &World, from: u16, to: u16) -> Option<Vec<[i32; 2]>> {
     // Each field with the one before it in this list.
     let mut seen: Vec<([i32; 2], usize, usize)> = world.building(from)?.around().filter(|a| road(world, a.0)).map(|a| (a.0, usize::MAX, 1)).collect();
     let goal = world.building(to)?;

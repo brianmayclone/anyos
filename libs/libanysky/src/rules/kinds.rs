@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 69;
+pub const COUNT: usize = 72;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -20,6 +20,7 @@ pub enum Kind {
     Puncher, Reader, SmallReader,
     ElectricBoiler, RepairShop,
     Digger, Miller, Dredger, Weir, Screw,
+    Playground, Kindergarten, School,
 }
 
 /// What a machine does over and over again.
@@ -136,6 +137,9 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(10000, &[(Briquette, 1)], &[]), workers: 3, upkeep: 3, needs: Some(Topic::Hydraulics), ..spec("Kanalbagger", "Seine Eimerkette gräbt neue Bachbetten, immer bergab.", [3, 2], 24, 400, &[(Steel, 16), (Gear, 8)]) },
     Spec { workers: 1, upkeep: 1, stream: true, needs: Some(Topic::Hydraulics), ..spec("Stauwerk", "Staut den Bach auf dem ebenen Boden daneben zu einem See auf.", [2, 1], 12, 350, &[(Steel, 14), (Brass, 6)]) },
     Spec { stream: true, upkeep: 2, needs: Some(Topic::Hydraulics), ..spec("Wasserschnecke", "Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", [2, 2], 18, 600, &[(Steel, 12), (Brass, 10), (Gear, 6)]) },
+    spec("Spielplatz", "Schaukel und Karussell erfüllen Geselligkeit für Familien im Umkreis von 8 Feldern.", [3, 2], 6, 90, &[(Steel, 3), (Brass, 2)]),
+    Spec { workers: 1, upkeep: 1, ..spec("Kindergarten", "Bei gleicher Wartezeit haben Kinder im Umkreis von 8 Feldern Vorrang bei der Einschulung.", [3, 2], 12, 160, &[(Steel, 6), (Brass, 3)]) },
+    Spec { workers: 2, upkeep: 2, needs: Some(Topic::Mechanics), ..spec("Schule", "12 Schulplätze im Umkreis von 8 Feldern. Nach zwei Saisons können Kinder eine Lehre beginnen.", [3, 3], 22, 350, &[(Steel, 12), (Gear, 4), (Cloth, 4)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -151,6 +155,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Puncher, Kind::Reader, Kind::SmallReader,
     Kind::ElectricBoiler, Kind::RepairShop,
     Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
+    Kind::Playground, Kind::Kindergarten, Kind::School,
 ];
 
 impl Kind {
@@ -175,7 +180,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::School | Kind::Kindergarten | Kind::Playground | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

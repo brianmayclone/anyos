@@ -246,16 +246,6 @@ impl Plates {
             self.corners(0, [m, at(i * 2), at(i * 2 + 1), m, at(i * 2 + 1), at(i * 2 + 2)]);
         }
     }
-    /// A round gauge whose needle shows 0 to 1.
-    pub fn gauge(&mut self, [x, y]: [f32; 2], r: f32, value: f32, warn: bool) {
-        self.part(Part::Dial, Area::new(x - r, y - r, 2.0 * r, 2.0 * r), 1.0);
-        self.needle([x, y], r, value, warn);
-    }
-    pub fn needle(&mut self, [x, y]: [f32; 2], r: f32, value: f32, warn: bool) {
-        let at = |v: f32, d: f32| { let a = PI * (0.75 + 1.5 * v); [x + cos(a) * r * d, y + sin(a) * r * d] };
-        self.line([x, y], at(value.clamp(0.0, 1.05), 0.72), r * 0.13, if warn { [0.85, 0.12, 0.05, 1.0] } else { [0.12, 0.09, 0.07, 1.0] });
-        self.dot([x, y], r * 0.16, [0.55, 0.38, 0.16, 1.0]);
-    }
     pub fn bar(&mut self, a: Area, value: f32, c: Color) {
         self.fill(a, [0.03, 0.025, 0.02, 1.0]);
         let b = a.inner(self.scale.max(1.0));

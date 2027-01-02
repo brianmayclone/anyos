@@ -173,6 +173,7 @@ impl World {
         comforts(level).iter().enumerate().fold(0, |sum, (i, c)| {
             let there = match c.place {
                 None => self.noise(house).is_none(),
+                Some(Kind::Tavern) if self.child_count(house) > 0 && self.near_child_place(house, Kind::Playground).is_some() => true,
                 Some(kind) => self.place_for(house, kind).is_some_and(|n| self.opened(n)),
             };
             sum | u8::from(there) << i

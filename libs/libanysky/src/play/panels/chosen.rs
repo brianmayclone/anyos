@@ -14,8 +14,9 @@ impl Draw<'_> {
         let plan = b.plan.and_then(|i| w.plans.get(i as usize));
         let (steam, power) = (w.demand(b, false), w.demand(b, true));
         let wide = 280.0 * k;
-        let line = self.high(Font::Text) + 7.0 * k;
         let house = b.kind == Kind::House;
+        // Leave room for the family register even with a wish and a crane at the house.
+        let line = self.high(Font::Text) + if house { 3.0 } else { 7.0 } * k;
         let trouble = goals::trouble(w, n);
         let locked = w.fusion_locked(n);
         let rows = 1.0
@@ -27,6 +28,9 @@ impl Draw<'_> {
             + if b.kind.boils().is_some() { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
+            Kind::House if b.people > 0 => Some((Window::Education, "Familien & Bildung")),
+            Kind::School => Some((Window::Classes, "Schulplätze")),
+            Kind::Playground | Kind::Kindergarten => Some((Window::Education, "Familien & Bildung")),
             Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
@@ -77,6 +81,12 @@ impl Draw<'_> {
                 notes.push(say!("Sturmschutz: {} %", d.shield()));
             }
         }
+        if b.kind == Kind::School {
+            notes.push(say!("Belegt: {} von {} Plätzen", w.class_size(n), w.school_capacity(n)));
+        }
+        if w.trained(n) {
+            notes.push(say!("Lehre: 10 % kürzer · {}", clock(b.education.until.saturating_sub(w.now))));
+        }
         if b.kind == Kind::Makerspace {
             notes.push(say!("Zufriedenheit ringsum: {}", w.spirit(n)));
         }
@@ -114,9 +124,8 @@ impl Draw<'_> {
         self.plate(a);
         let x = a.x + 20.0 * k;
         let mut y = a.y + 14.0 * k;
-        self.p.piece(Part::Dial, [a.x + a.w - 34.0 * k, a.y + 34.0 * k], 1.0);
         let speed = if let Some(most) = b.kind.boils() { w.boiler_load(n) as f32 / most as f32 } else if !b.on { 0.0 } else if b.runs() { if spec.recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 } } else { 0.0 };
-        self.p.needle([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed, false);
+        self.p.gauge([a.x + a.w - 34.0 * k, a.y + 34.0 * k], 20.0 * k, speed);
         self.text(Font::Title, x, y, GOLD, &if house { say!("Haus: {}", LEVELS[usize::from(b.level.clamp(1, 4)) - 1]) } else { String::from(spec.name) });
         y += self.high(Font::Title) + 4.0 * k;
         if let Some(plan) = plan {

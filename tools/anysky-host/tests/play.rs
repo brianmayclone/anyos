@@ -405,7 +405,7 @@ fn full(size: [f32; 2]) -> Table {
         w.design(&format!("Messingwerk {i}"), Default::default()).unwrap();
     }
     for class in [Class::Freighter, Class::Crane, Class::Scout, Class::Liner, Class::Crane, Class::Courier, Class::Ferry] {
-        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { drone_levels: [1; 4], attachment: 0, service_mode: 0, electric: false, kind: Kind::TractorYard, level: 1, people: 28, plan: None });
+        let kit = (class == Class::Crane && w.ships.len() < 3).then_some(Kit { education: Default::default(), drone_levels: [1; 4], attachment: 0, service_mode: 0, electric: false, kind: Kind::TractorYard, level: 1, people: 28, plan: None });
         let name = String::from("Wilhelmine von Sturmbö");
         w.ships.push(Some(Ship { class, paint: 7, crest: 1, name, kit, ends: [0, 0], at: 0, stands: true, new: false, since: 0, until: 9, load: [0; libanysky::rules::goods::COUNT], cargo: [1; libanysky::rules::goods::COUNT], level: 0, trips: 0 }));
     }
@@ -1241,4 +1241,24 @@ fn whoever_goes_on_cranking_finds_the_plate_up() {
     assert!(!t.s.spots.iter().any(|s| matches!(s.1, Act::PaperLens(_))));
     (0..90).for_each(|_| t.frame());
     assert!(t.s.spots.iter().any(|s| matches!(s.1, Act::PaperLens(_))));
+}
+
+#[test]
+fn a_school_opens_classes_and_sells_a_second_shift() {
+    use libanysky::rules::Command;
+    let size = [800.0, 600.0];
+    let mut t = Table::new(size);
+    let w = &mut t.s.world;
+    w.anywhere = true;
+    w.stock = [150; libanysky::rules::goods::COUNT];
+    w.run(Command::Build { kind: Kind::School, x: 32, y: 24, turn: 0 }).unwrap();
+    let n = w.field(32, 24).building - 1;
+    t.s.chosen = Some(n);
+    t.frame();
+    t.press(Act::Open(Window::Classes));
+    all_inside(&t, size, "classes");
+    t.press(Act::Do(Command::SecondShift { school: n }));
+    assert_eq!(t.s.world.school_capacity(n), 16);
+    t.press(Act::Open(Window::Education));
+    all_inside(&t, size, "families");
 }

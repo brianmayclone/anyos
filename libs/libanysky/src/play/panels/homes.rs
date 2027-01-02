@@ -18,7 +18,7 @@ impl Draw<'_> {
     pub(super) fn homes(&mut self) {
         let k = self.k;
         let w = &self.s.world;
-        let a = self.window(700.0, 330.0, "Bewohner", "");
+        let a = self.window(700.0, 355.0, "Bewohner", "");
         let half = (a.w - 24.0 * k) / 2.0;
         let line = 24.0 * k;
         let houses = w.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0).count();
@@ -35,7 +35,9 @@ impl Draw<'_> {
             self.text(Font::Text, a.x, y, PALE, "Hier wohnt noch niemand.");
         }
 
-        let mut y = a.y + 5.6 * line;
+        self.text(Font::Text, a.x, a.y + 5.15 * line, GOLD, &say!("{} Kinder auf der Insel", w.children()));
+        self.button(Area::new(a.x + half - 148.0 * k, a.y + 5.0 * line, 148.0 * k, 24.0 * k), Act::Open(Window::Education), false, "Familien & Bildung");
+        let mut y = a.y + 6.6 * line;
         self.text(Font::Text, a.x, y, GOLD, "Was am meisten fehlt");
         y += line;
         let missing = self.missing();
@@ -179,6 +181,11 @@ impl Draw<'_> {
             self.text(Font::Small, x + wide - 28.0 * k, y + 2.0 * k, GREEN, &format!("+{}", bonus));
         }
         y += line;
+        if b.people > 0 {
+            let (status, color) = super::education::stage(w, n);
+            self.text(Font::Small, x, y + k, color, &status);
+            y += line;
+        }
         self.p.bar(Area::new(x, y + 4.0 * k, wide - 34.0 * k, 9.0 * k), f32::from(b.mood) / 100.0, c);
         self.text(Font::Text, x + wide - 26.0 * k, y, c, &format!("{}", b.mood));
         y += line;
@@ -216,6 +223,7 @@ impl Draw<'_> {
     }
     pub(super) fn house_rows(&self, n: u16) -> f32 {
         let level = self.s.world.building(n).map_or(1, |b| b.level);
-        2.0 + needs(level).len().div_ceil(2) as f32 + comforts(level).len() as f32 + self.house_note(n)
+        let family = self.s.world.building(n).is_some_and(|b| b.people > 0);
+        2.0 + f32::from(u8::from(family)) + needs(level).len().div_ceil(2) as f32 + comforts(level).len() as f32 + self.house_note(n)
     }
 }

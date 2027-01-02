@@ -170,6 +170,9 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         plinth(s, w, d);
     }
     match kind {
+        Kind::Playground => super::campus::playground(s),
+        Kind::Kindergarten => super::campus::kindergarten(s),
+        Kind::School => super::campus::school(s),
         Kind::Heart => super::heart::model(s),
         Kind::Depot => super::depot::model(s),
         Kind::Dock => {
@@ -463,6 +466,8 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
 pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light: f32) {
     let up = |k: f32| 0.5 - 0.5 * cos(k * TAU);
     match kind {
+        Kind::Playground => super::campus::rides(s, t, progress > 0.0),
+        Kind::School => super::campus::hands(s, t),
         Kind::Heart => super::heart::moving(s, t),
         Kind::Depot => super::depot::moving(s, t),
         Kind::ClockColumn => super::ornaments::hands(s, t),

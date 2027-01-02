@@ -105,6 +105,10 @@ fn a_crane_ship_moves_a_house_with_everybody_inside() {
     fill(&mut w);
     let heart = w.all().find(|(_, b)| b.kind == Kind::Heart).unwrap().0;
     assert_eq!(w.run(Command::Hoist { ship: 0, building: heart }), Err(Refused::Fixed));
+    let school = build(&mut w, Kind::School, 20, 55);
+    w.birth(house);
+    assert_eq!(w.building(house).unwrap().education.school, Some(school));
+    w.buildings[house as usize].as_mut().unwrap().education.lessons = 1;
     let (count, people) = (w.count(Kind::House), w.building(house).unwrap().people);
     w.run(Command::Hoist { ship: 0, building: house }).unwrap();
     assert_eq!(w.count(Kind::House), count - 1);
@@ -113,12 +117,15 @@ fn a_crane_ship_moves_a_house_with_everybody_inside() {
     w.advance(5 * MINUTE);
     w.visit(1);
     assert_eq!(w.crane_here(true), Some(0));
+    let (sx, sy) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE)).find(|(x, y)| w.can_build(Kind::School, *x, *y, 0).is_ok()).unwrap();
+    let local = build(&mut w, Kind::School, sx, sy);
     let crowns = w.crowns;
-    let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE)).find(|(x, y)| w.can_build(Kind::House, *x, *y, 0).is_ok()).unwrap();
+    let (x, y) = (0..SIDE * SIDE).map(|i| (i % SIDE, i / SIDE)).find(|(x, y)| (sx - x).abs() <= 8 && (sy - y).abs() <= 8 && w.can_build(Kind::House, *x, *y, 0).is_ok()).unwrap();
     w.run(Command::SetDown { ship: 0, x, y, turn: 0 }).unwrap();
     assert_eq!(w.crowns, crowns);
     let b = w.building(w.field(x, y).building - 1).unwrap();
     assert_eq!((b.kind, b.level, b.people), (Kind::House, 3, people));
+    assert_eq!((b.education.children, b.education.lessons, b.education.school), (2, 1, Some(local)));
     // Empty it flies home.
     w.run(Command::Send { ship: 0 }).unwrap();
     w.advance(10 * MINUTE);
