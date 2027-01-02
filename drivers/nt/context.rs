@@ -801,7 +801,7 @@ fn offer(frame: &mut InterruptFrame, address: u64, helper: bool) -> bool {
         return false;
     }
     let level = c.irql.load(Ordering::Relaxed);
-    let Some((code, count, info)) = seh::meaning(frame.int_no, frame.err_code, address, level) else { return false };
+    let Some((code, count, info)) = seh::meaning(frame.int_no, frame.err_code, address, level, c.visits.load(Ordering::Acquire)) else { return false };
     // The stack itself may be what is broken.
     const NEEDS: u64 = 16384;
     if [frame.rsp, frame.rsp.wrapping_sub(NEEDS)].iter().any(|at| super::memory::look(*at & !7).is_none()) {
@@ -880,14 +880,12 @@ pub(super) fn visiting(now: bool) {
     }
 }
 /// Whether a function of the kernel, such as `strlen`, uses an address of the program that
-/// this thread visits. Only programs have addresses in the lower half, and a visit takes
-/// place for a driver alone, so a fault there is never one of the system itself. The empty
-/// address belongs to it: a program can name that as well. Without interrupts the function
-/// may hold a lock, and nobody would ever open it again. An address that is none at all
-/// ends in another exception (12 or 13), which does not tell it.
-fn of_program(vector: u64, address: u64, flags: u64) -> bool {
-    let may = matches!(vector, 12 | 13) || vector == 14 && address < 0x8000_0000_0000;
-    may && flags & 0x200 != 0 && current().is_some_and(|c| c.visits.load(Ordering::Acquire))
+/// this thread visits. A program can name any: an empty one, one in the half of the system,
+/// or one that is none at all, which ends in another exception (12 or 13). A visit takes
+/// place for a driver alone, so such a fault ends at most that driver and not the system.
+/// Without interrupts the function may hold a lock, and nobody would ever open it again.
+fn of_program(vector: u64, flags: u64) -> bool {
+    matches!(vector, 12..=14) && flags & 0x200 != 0 && current().is_some_and(|c| c.visits.load(Ordering::Acquire))
 }
 /// Called for an exception in kernel mode. Continues on a safe path when
 /// driver code on a driver thread caused it. `address` is that of a page fault: the
@@ -897,7 +895,7 @@ pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool
     // Also after a jump through an empty or wild pointer of the driver.
     let wild = *rip < 0xffff_8000_0000_0000;
     let helper = !wild && !super::memory::in_image(*rip);
-    if helper && !current().is_some_and(|c| c.moves(vector, address)) && !of_program(vector, address, frame.rflags) {
+    if helper && !current().is_some_and(|c| c.moves(vector, address)) && !of_program(vector, frame.rflags) {
         return None;
     }
     if current().is_none() {
@@ -954,7 +952,7 @@ pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool
 /// A page fault in the kernel at `rip`, before it counts as an exception of a driver:
 /// whether it was memory of a program that is there now. Interrupts are off.
 pub(crate) fn brings(rip: u64, address: u64, error: u64, flags: u64) -> bool {
-    let of_driver = super::memory::in_image(rip) || current().is_some_and(|c| c.moves(14, address)) || of_program(14, address, flags);
+    let of_driver = super::memory::in_image(rip) || current().is_some_and(|c| c.moves(14, address)) || of_program(14, flags);
     of_driver && super::wddm::visit::resolve(address, error, flags & 0x200 != 0)
 }
 /// Driver code may use SSE registers. The rest of the kernel never does.

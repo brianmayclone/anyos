@@ -113,12 +113,13 @@ impl State {
 }
 
 /// What an exception of the processor means to a driver, or `None` for one that Windows
-/// does not pass on either: only addresses of programs may be wrong.
-pub(super) fn meaning(vector: u64, error: u64, address: u64, irql: u8) -> Option<(u32, u32, [u64; 2])> {
+/// does not pass on either: only addresses of programs may be wrong. `visits`: a program
+/// waits for this call, and it can name an address in the half of the system as well.
+pub(super) fn meaning(vector: u64, error: u64, address: u64, irql: u8, visits: bool) -> Option<(u32, u32, [u64; 2])> {
     match vector {
         0 => Some((DIVIDED_BY_ZERO, 0, [0; 2])),
         13 if irql < 2 => Some((ACCESS_VIOLATION, 2, [0, u64::MAX])),
-        14 if irql < 2 && address < 1 << 47 => {
+        14 if irql < 2 && (visits || address < 1 << 47) => {
             let what = if error & 16 != 0 { 8 } else { error >> 1 & 1 };
             Some((ACCESS_VIOLATION, 2, [what, address]))
         }

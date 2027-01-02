@@ -75,7 +75,7 @@ unsafe extern "C" fn fault(signal: i32, info: *const u64, state: *mut u64) {
     let mut r = Registers { rip, flags: at(17), ..Registers::default() };
     r.general = [13, 14, 12, 11, 15, 10, 9, 8, 0, 1, 2, 3, 4, 5, 6, 7].map(at);
     let vector = if signal == 8 { 0 } else { 14 };
-    let (code, count, info) = seh::meaning(vector, 4, *info.add(2), 0).expect("an exception for the driver");
+    let (code, count, info) = seh::meaning(vector, 4, *info.add(2), 0, false).expect("an exception for the driver");
     let trap = if memory::image_at(rip).is_some() {
         static mut PLACE: Trap = Trap::new(Registers::EMPTY, 0);
         let place = &raw mut PLACE;

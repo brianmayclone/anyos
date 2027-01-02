@@ -184,6 +184,11 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             frame.rip += 2;
             return;
         }
+        // A page of the heap that nobody has used yet is no mistake of a driver. It is not
+        // present (1) then, and no reserved bit is set (8).
+        if vector == 14 && error & 9 == 0 && crate::memory::virtual_mem::handle_heap_demand_page(address) {
+            return;
+        }
         if vector == 14 && crate::drivers::nt::brings(frame.rip, address, error, frame.rflags) {
             return;
         }
