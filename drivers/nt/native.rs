@@ -398,6 +398,10 @@ pub(super) fn received(frame: &[u8]) {
 const CONTEXT: usize = 0x3c0;
 const MEDIA: usize = 0x90 + 6 * 8;
 pub(super) unsafe fn attach(list: *mut u8, handshake: bool) {
+    exempt(list, handshake);
+    own().sent += 1;
+}
+pub(super) unsafe fn exempt(list: *mut u8, handshake: bool) {
     let c = list.add(CONTEXT);
     c.write_bytes(0, 0x20);
     set(c, 0, 0x0020_0180u32);
@@ -405,7 +409,6 @@ pub(super) unsafe fn attach(list: *mut u8, handshake: bool) {
     set(c, 4, if handshake { 2u16 } else { 0 });
     set(c, 8, ANY_RADIO);
     set(list, MEDIA, c as u64);
-    own().sent += 1;
 }
 pub(super) fn version() -> u32 {
     0x0001_0000

@@ -71,6 +71,7 @@ Focus: Stabilize.
 - With a Windows driver, Wi-Fi connects to networks that offer WPA2 and WPA3 together or protected management frames. Before, Intel's driver turned on this protection by itself and anyOS ended the connection, although the network was found. Checked with a simulated Intel 9260 only, not with a real card. (#1898)
 - With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
 - Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
+- With MediaTek's Windows driver for the MT7921 and MT7922, Wi-Fi connects to WPA2 networks. Before, the driver dropped every packet of anyOS, so each login ended with a timeout. Checked with modelled cards only, not with a real card. (#1898)
 
 ### Graphics
 

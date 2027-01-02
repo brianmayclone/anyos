@@ -334,7 +334,7 @@ and stopped at the point where it looks for its own chip:
 | Qualcomm WCN6855, WCN7850 `qcwlan64.sys` (WiFiCx) | Refuses the foreign device ID |
 | Intel AX201 `NETwtw08.sys`, 7265 `NETwtw04.sys` (WDI) | Adapter opened, first register reads |
 | Intel 8265 `NETwtw06.sys` (WDI) | Same point and same status as the 7265: set up completely, then no answer from the chip |
-| MediaTek MT7921, MT7922 `mtkwl6ex.sys` (WDI) | Adapter opened, no hardware |
+| MediaTek MT7921, MT7922 `mtkwl6ex.sys` (WDI) | Joins a WPA2 network with modelled cards, no hardware |
 | Realtek 8723BE, 8822CE, 8852BE `rtwlane*.sys` (WDI) | Adapter not found |
 | Qualcomm QCA6174 `Qcamain10x64.sys` (WDI) | Refuses the foreign device ID |
 | Realtek 8168 `rt640x64.sys` (NDIS with KMDF) | Adapter not found |
