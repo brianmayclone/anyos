@@ -48,9 +48,10 @@ def main():
         print("PASS a list that somebody else signed is not used")
         assert b"LXE-PLAN 1 0 " in guest.command("lxe apt plan goodprobe")
         result = guest.command("lxe apt install -y badprobe", timeout=300, expected_status=1)
-        assert b"SHA-256 digest of badprobe is wrong" in result, result[-600:]
-        # ls also ends with 0 if there is no such file.
-        assert b"No such file" in guest.command("/System/bin/ls /System/var/lxe/rootfs/opt/badprobe")
+        assert b"[ERROR]\tapt: size or SHA-256 digest of badprobe is wrong:" in result, result[-600:]
+        rejected = "/System/var/lxe/rootfs/opt/badprobe"
+        result = guest.command(f"/System/bin/ls {rejected}", expected_status=2)
+        assert f"'{rejected}': No such file or directory".encode() in result, result[-600:]
         print("PASS a changed package is not installed")
         guest.command("lxe apt install -y goodprobe")
         assert b"goodprobe" in guest.command("/System/bin/cat /System/var/lxe/rootfs/opt/goodprobe")
