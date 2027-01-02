@@ -72,6 +72,14 @@ pub fn wait_for_somebody() {
     }
 }
 
+/// For whoever has just switched a driver on, once `display::activate` has failed and the
+/// record says so. If the screen may be dark now, only a restart brings the standard display.
+pub fn after_failure() {
+    if lost() {
+        restart();
+    }
+}
+
 /// Restart with the standard display, after the record says that the driver is given up.
 pub fn restart() -> ! {
     println!("graphics: no picture was confirmed, the computer restarts with the standard display");

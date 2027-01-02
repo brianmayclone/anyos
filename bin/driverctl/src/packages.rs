@@ -97,6 +97,9 @@ pub fn install(line: &str, place: &str, path: &str) -> bool {
     }
     let live = display::activate(d.at, &d.board);
     println!("{}", display::outcome(live));
+    if live == display::Live::Failed {
+        sight::after_failure();
+    }
     live != display::Live::Failed
 }
 
@@ -121,8 +124,8 @@ pub fn choose(line: &str, word: &str, place: &str) -> bool {
     if answer == Answer::Yes {
         let live = display::activate(d.at, &d.board);
         println!("{}", display::outcome(live));
-        if live == display::Live::Failed && sight::lost() {
-            sight::restart();
+        if live == display::Live::Failed {
+            sight::after_failure();
         }
         if live == display::Live::Restart {
             process::exit(3);

@@ -2,7 +2,7 @@
 //! Catalog. The computer of the user gets it from Microsoft, for its own
 //! hardware. Only packages with a valid signature are kept.
 use super::{
-    display,
+    display, sight,
     model, package_file,
     only_one,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD},
@@ -439,6 +439,7 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
                 windows::undo(d.id).map_err(|_| "storage")?;
                 remember(d.id, first.as_deref().unwrap_or(&version));
                 println!("DRIVER FAILED");
+                sight::after_failure();
                 return Ok(());
             }
             display::Live::Active => println!("DRIVER DONE {version}"),

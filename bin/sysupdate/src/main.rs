@@ -5,7 +5,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{fs, json::Value, println, process};
-use libdevices::{display, drivers, model, windows, wireless};
+use libdevices::{display, drivers, model, sight, windows, wireless};
 use libtls::crypto;
 mod release;
 mod retired;
