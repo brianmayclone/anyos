@@ -485,6 +485,16 @@ No world was loaded. The four other blockers and the two installer
 limitations above persisted. Across both candidates, 37 of 41 programs
 reached startup. The second candidate was tested with 13 of the 41.
 
+**[Startup series #3280](../tests/compat/windows_start_series.py)** · A single offline
+8 GiB VM ran 15 setup attempts and 25 staged applications as root on base
+`5647ae911d` with kernel, WXE, WXEUI and libanyui from `cd54b36423`.
+21 applications showed their UI including VS Code. Git, jq, SQLite, HandBrakeCLI
+and Blender started in the terminal and exited successfully.
+OBS Studio, qBittorrent, KeePassXC, Audacity 4 and Krita stopped at
+[AUTHZ.dll](https://github.com/brianmayclone/anyos/issues/3282).
+Inkscape stopped at [dbgeng.dll](https://github.com/brianmayclone/anyos/issues/3283).
+Eight checks were inconclusive due to setup, path, runtime, network, graphics
+or initialization conditions. PowerShell was outside this sample.
 On a light desktop at 100%, 150% and 200%, Notepad++ 8.9.9.1 portable
 x64 displayed both “Find All” labels in full after Ctrl+F. Each label
 wrapped onto two lines and retained its underlined keyboard cue. In the
