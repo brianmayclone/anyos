@@ -84,7 +84,7 @@ pub fn towering(sky: &str) -> String {
         float clear = 1.0;
         float shine = 0.0;
         for (int i = 0; i < 24; i++) {
-            vec3 spot = origin + ray * (travel + (float(i) + grain) * stride);
+            vec3 spot = origin + ray * (travel + (float(i) + 0.25 + 0.5 * grain) * stride);
             float high = (spot.y - 152.0) / 30.0;
             vec2 at = spot.xz * vec2(0.0024, 0.0032) + vec2(uPhase, 0.0);
             // It changes with the height, or billows would be columns.
