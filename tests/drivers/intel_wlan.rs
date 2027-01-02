@@ -727,7 +727,7 @@ fn a_failed_connection_keeps_its_reason_until_the_next_attempt() {
     const PEER: [u8; 6] = [2, 1, 1, 1, 1, 1];
     let id = || AIR.0.load(std::sync::atomic::Ordering::Relaxed);
     let join = || {
-        assert!(wifi::join(b"net", WifiSecurity::Open, None, b""));
+        assert!(wifi::join(b"net", WifiSecurity::Open, None, b"", false));
         assert_eq!(wifi::refusal(), Refusal::None);
     };
     assert!(wifi::attach(&AIR) && wifi::start_scan());
