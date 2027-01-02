@@ -13,7 +13,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
 };
-use liblxecore::{config::LxeConfig, readiness, runtime};
+use liblxecore::{config::LxeConfig, local_file, readiness, runtime};
 
 fn file(path: &str) -> bool {
     let mut stat = [0; 7];
@@ -546,12 +546,30 @@ fn remove(app: &Entry) -> Result {
     Ok(())
 }
 
+// Reject an obvious wrong file before asking to set up Linux. LXE still
+// checks the archive and the requested package ID at installation time.
+fn debian_header(path: &str) -> bool {
+    use fs::Read;
+    let mut head = [0; local_file::HEAD];
+    let Ok(mut input) = fs::File::open(path) else { return false };
+    let mut remaining = &mut head[..];
+    while !remaining.is_empty() {
+        let n = match input.read(remaining) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => n,
+        };
+        remaining = &mut remaining[n..];
+    }
+    local_file::kind(&head) == local_file::Kind::Debian
+}
+
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
         || !path.ends_with(".deb")
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
         || !file(path)
+        || !debian_header(path)
     {
         return Err("Choose a local .deb file.");
     }
