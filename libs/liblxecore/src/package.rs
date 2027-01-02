@@ -2248,7 +2248,7 @@ pub(crate) fn dpkg_status_record_is_lxe(paragraph: &str) -> bool {
 
 fn package_arch_from_filename(filename: &str, default_arch: &str) -> String {
     let basename = filename.rsplit('/').next().unwrap_or(filename);
-    let stem = basename.strip_suffix(".deb").unwrap_or(basename);
+    let stem = crate::local_file::strip_deb_suffix(basename).unwrap_or(basename);
     if let Some((_, arch)) = stem.rsplit_once('_') {
         if !arch.is_empty() {
             return String::from(arch);

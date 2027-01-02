@@ -565,7 +565,7 @@ fn debian_header(path: &str) -> bool {
 
 fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
     if !path.starts_with('/')
-        || !path.ends_with(".deb")
+        || local_file::strip_deb_suffix(path).is_none()
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
         || !file(path)

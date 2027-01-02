@@ -18,6 +18,12 @@ pub enum Kind {
 /// So much of the start of a file is needed.
 pub const HEAD: usize = 64;
 
+/// Strip only the final Debian package extension, preserving the path's case.
+pub fn strip_deb_suffix(path: &str) -> Option<&str> {
+    let (stem, extension) = path.rsplit_once('.')?;
+    extension.eq_ignore_ascii_case("deb").then_some(stem)
+}
+
 pub fn kind(head: &[u8]) -> Kind {
     if head.starts_with(b"!<arch>\ndebian-binary") {
         return Kind::Debian;
@@ -134,6 +140,17 @@ mod tests {
         head[..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', class, 1]);
         head[18] = machine;
         head
+    }
+
+    #[test]
+    fn debian_suffix_preserves_the_original_stem() {
+        for ext in ["deb", "DEB", "Deb", "dEb"] {
+            let path = format!("/My Apps/Example_1.2_amd64.{ext}");
+            assert_eq!(strip_deb_suffix(&path), Some("/My Apps/Example_1.2_amd64"));
+        }
+        for path in ["example.deb.part", "example.debian", "dir.DEB/file", "deb"] {
+            assert_eq!(strip_deb_suffix(path), None);
+        }
     }
 
     #[test]
