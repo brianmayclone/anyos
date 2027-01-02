@@ -33,6 +33,7 @@ IMPORT int C FillRect(H, const int *, H);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
+IMPORT int C AlphaBlend(H, int, int, int, int, H, int, int, int, int, u32);
 IMPORT u32 C GetPixel(H, int, int);
 IMPORT H C CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
@@ -72,6 +73,7 @@ static H C procedure(H h, u32 m, H w, H l) {
         if (own == 9) CHECK(62, StretchBlt(p.dc, 3, 5, 8, 8, p.dc, 1, 5, 4, 8, copy));
         if (own == 10) CHECK(70, BitBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 0, copy));
         if (own == 11) CHECK(71, StretchBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 1, 8, 4, copy));
+        if (own == 12) CHECK(81, AlphaBlend(p.dc, 0, 0, 16, 16, p.dc, 32, 32, 8, 8, 128u << 16));
         EndPaint(h, &p);
         return 0;
     }
@@ -249,6 +251,24 @@ void mainCRTStartup(void) {
         CHECK(75 + stretch, pixel(top, 8, 8) == 0x0000ff);
         CHECK(77 + stretch, pixel(top, 8, 6) == 0x00ff00 && pixel(top, 8, 7) == 0x00ff00);
         CHECK(79 + stretch, pixel(top, 8, 2) == 0xff0000 && pixel(top, 8, 11) == 0x00ff00);
+    }
+    // Scale red and blue over green. An overlap must receive only one blend.
+    own = 12;
+    for (int overlap = 0; overlap <= 1; ++overlap) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        FillRect(dc, (const int[4]){32, 32, 36, 40}, red);
+        FillRect(dc, (const int[4]){36, 32, 40, 40}, blue);
+        ReleaseDC(top, dc);
+        CHECK(82, InvalidateRect(top, overlap ? a : first, 0) && InvalidateRect(top, overlap ? b : second, 0));
+        UpdateWindow(top);
+        CHECK(83, pixel(top, 4, 8) == 0x007f80 && pixel(top, 9, 8) == 0x807f00);
+        if (overlap) {
+            CHECK(85, pixel(top, 7, 8) == 0x007f80 && pixel(top, 8, 8) == 0x807f00);
+        } else {
+            CHECK(84, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+        }
+        CHECK(86, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};

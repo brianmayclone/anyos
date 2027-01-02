@@ -349,18 +349,22 @@ int WIN(AlphaBlend, 44) AlphaBlend(u32 dst, int x, int y, int w, int h, u32 src,
         from = snapshot;
     }
     u32 alpha = function >> 16 & 255, premultiplied = function >> 24, opaque = d->local_pixels ? 0 : 0xff000000;
-    Rect bounds = dc_bounds(d, dw, dh);
-    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
-        const u32 *line = from + (sy + (int)((u32)j * sh / h)) * iw + sx;
-        u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
-            u32 pixel = line[(u32)i * sw / w], old = out[i], mixed = 0;
-            u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
-            for (u32 shift = 0; shift < 32; shift += 8) {
-                u32 c = ((pixel >> shift & 255) * alpha + (old >> shift & 255) * rest + 127) / 255;
-                mixed |= (c > 255 ? 255 : c) << shift;
+    Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
+    for (int j = bounds.top; j < bounds.bottom; ++j) {
+        const u32 *line = from + (sy + (int)((u32)(j - y) * sh / h)) * iw + sx;
+        u32 *out = to + j * dw;
+        unsigned at = 0;
+        int start, end;
+        while (copy_span(d, j, bounds.left, bounds.right, 0, &at, &start, &end)) {
+            for (int i = start; i < end; ++i) {
+                u32 pixel = line[(u32)(i - x) * sw / w], old = out[i], mixed = 0;
+                u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
+                for (u32 shift = 0; shift < 32; shift += 8) {
+                    u32 c = ((pixel >> shift & 255) * alpha + (old >> shift & 255) * rest + 127) / 255;
+                    mixed |= (c > 255 ? 255 : c) << shift;
+                }
+                out[i] = mixed | opaque;
             }
-            out[i] = mixed | opaque;
         }
     }
     if (snapshot) free(snapshot);
