@@ -6,6 +6,7 @@ Linux driver, so it does not show that a real card agrees.
 """
 import struct
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -31,6 +32,7 @@ class MediaTek(Card):
     def reset(self):
         super().reset()
         self.started, self.loaded, self.waiting, self.commands, self.raised = False, 0, [], [], False
+        self.search = None
         self.put(0x40200, self.chip)  # 0x70010200 through the window for other addresses
         self.put(VERSION, VERSIONS[self.chip])  # the maker's drivers wait for it after waking the radio part
         self.put(OWNER, 4)
@@ -111,12 +113,19 @@ class MediaTek(Card):
             scan = True
         self.event(self.REPORTS.get(number, 1) if legacy else 1, sequence, 36, body, p[41])
         if scan:
-            for i in range(2):
-                self.hear(air.beacon(len(self.commands) + i))
-            self.event(0x0d, 0, 36, p[64:65] + bytes(483))  # with the number of this search
+            # Takes its time: a driver notes only after the command that it searches.
+            self.search = [time.monotonic() + .1, 2, p[64:65]]
 
     def step(self):
         status = 0
+        if self.search and time.monotonic() > self.search[0]:
+            _, beacons, number = self.search
+            if beacons:
+                self.hear(air.beacon(len(self.commands) + beacons))
+                self.search = [time.monotonic() + .1, beacons - 1, number]
+            else:
+                self.event(0x0d, 0, 36, number + bytes(483))  # with the number of this search
+                self.search = None
         for queue in range(18):
             ring = 0xd4300 + queue * 16
             base, size, cpu, at = (self.reg(ring + 4 * i) for i in range(4))
