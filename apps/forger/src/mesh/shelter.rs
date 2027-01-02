@@ -140,9 +140,18 @@ pub fn dry(world: &World, glass: &mut [f32]) {
         let long = crate::math::length(normal);
         let [a, b, c] = normal.map(|n| n / long);
         let wet = if b.abs() > 0.5 {
-            open(x, y + 0.5, z) || open(x, y + 1.5, z)
+            // The lower side shows what stands on the upper one.
+            open(x, if b > 0.0 { y + 0.5 } else { y + 1.5 }, z)
         } else {
-            [0.5, 1.5, 2.5, -0.5, -1.5, -2.5].into_iter().any(|far| open(x + a * far, y, z + c * far))
+            // Rain blows in until there is a wall, but other panes show theirs.
+            let wall = |x: f32, z: f32| {
+                let id = world.get_block(crate::math::floor(x), crate::math::floor(y), crate::math::floor(z));
+                solid(id) && !block::is_glass(id)
+            };
+            [1.0, -1.0].into_iter().any(|way| {
+                let out = [0.5, 1.5, 2.5].map(|far| (x + a * far * way, z + c * far * way));
+                out.into_iter().take_while(|&(x, z)| !wall(x, z)).any(|(x, z)| open(x, y, z))
+            })
         };
         if !wet {
             pane.chunks_exact_mut(super::FLOATS_PER_VERTEX).for_each(|v| (6..9).for_each(|k| v[k] *= 1.0 + SPARED / long));
@@ -176,6 +185,9 @@ fn only_panes_below_the_sky_get_wet() {
     // In the middle of the hall, below its eaves, on its roof and inside.
     assert!((long(&world, [8, y + 1, 8], false) - 2.0 - SPARED).abs() < 0.01);
     assert!((long(&world, [8, y + 1, 3], false) - 2.0).abs() < 0.01);
+    // A wall in front of it keeps the rain away.
+    (y..y + 4).for_each(|y| world.set_block(8, y, 2, block::STONE));
+    assert!((long(&world, [8, y + 1, 3], false) - 2.0 - SPARED).abs() < 0.01);
     world.set_block(5, y + 4, 5, block::GLASS);
     assert!((long(&world, [5, y + 4, 5], true) - 1.0).abs() < 0.01);
     assert!((long(&world, [5, y, 5], true) - 1.0 - SPARED).abs() < 0.01);
