@@ -37,6 +37,18 @@ static int far_edge(int x) { return min_i(x, 65536); }
 static Color *row(const Image *im, int y) {
   return im->bits + (im->bottom_up ? im->h - y - 1 : y) * im->w;
 }
+// Keep the pattern anchored to the original outline. Overlapping paint
+// rectangles must invert each pixel only once.
+static void raster_focus(Image *im, Rect box, Rect clip, const Rect *parts, unsigned count) {
+  for (int y = clip.top; y < clip.bottom; ++y) {
+    Color *line = row(im, y);
+    int edge = y == box.top || y == box.bottom - 1;
+    for (int x = clip.left; x < clip.right; ++x)
+      if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1) &&
+          (!count || point_in_parts(parts, count, x, y)))
+        line[x] ^= 0xffffff;
+  }
+}
 static void fill(Image *im, int l, int t, int r, int b, Color color) {
   l = max_i(l, 0);
   t = max_i(t, 0);

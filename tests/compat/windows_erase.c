@@ -31,6 +31,7 @@ IMPORT int C SaveDC(H);
 IMPORT int C RestoreDC(H, int);
 IMPORT int C FillRect(H, const int *, H);
 IMPORT int C FrameRect(H, const int *, H);
+IMPORT int C DrawFocusRect(H, const int *);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
@@ -124,6 +125,7 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(115, GetCurrentPositionEx(p.dc, pos) && pos[0] == 13 && pos[1] == 8);
             CHECK(116, RestoreDC(p.dc, -1) && DeleteObject(pen));
         }
+        if (own == 19) CHECK(123, DrawFocusRect(p.dc, partial));
         EndPaint(h, &p);
         return 0;
     }
@@ -379,6 +381,25 @@ void mainCRTStartup(void) {
     CHECK(120, pixel(top, 8, 8) == 0x00ff00 && pixel(top, 9, 8) == 0xff0000 &&
                pixel(top, 10, 8) == 0x00ff00);
     CHECK(121, pixel(top, 1, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+    // Keep the checkerboard phase across the gap. A second XOR removes the frame.
+    own = 19;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    for (int remove = 0; remove <= 1; ++remove) {
+        CHECK(124, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        dc = GetDC(top);
+        CHECK(122, GetPixel(dc, 7, 5) == 0x00ff00 && GetPixel(dc, 6, 12) == 0x00ff00);
+        for (int y = 5; y < 13; ++y) {
+            for (int x = 3; x < 11; ++x) {
+                int edge = y == 5 || y == 12 || x == 3 || x == 10;
+                int dot = edge && (x < 6 || x >= 8) && !((x + y) & 1);
+                CHECK(125 + remove, GetPixel(dc, x, y) == (!remove && dot ? 0xff00ffu : 0x00ff00u));
+            }
+        }
+        ReleaseDC(top, dc);
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

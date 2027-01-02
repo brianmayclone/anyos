@@ -1293,12 +1293,7 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     Rect clip = overlap(box, dc_bounds(d, w, h));
-    for (int y = clip.top; y < clip.bottom; ++y) {
-        u32 *line = row(&im, y);
-        int edge = y == box.top || y == box.bottom - 1;
-        for (int x = clip.left; x < clip.right; ++x)
-            if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
-    }
+    raster_focus(&im, box, clip, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
     wxe_dc_dirty(dc);
     return 1;
 }

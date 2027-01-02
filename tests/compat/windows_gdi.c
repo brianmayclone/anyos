@@ -396,7 +396,18 @@ static void test_wide_line_clip(void) {
     }
 }
 
+static void test_focus_overlap(void) {
+  Color pixels[32] = {0};
+  Image im = {pixels, 8, 4, 0};
+  Rect parts[] = {{0, 0, 5, 4}, {2, 0, 8, 4}};
+  raster_focus(&im, image_bounds(&im), (Rect){1, 0, 7, 4}, parts, 2);
+  // Overlaps must not cancel the top edge or introduce vertical edges.
+  assert(pixels[2] == 0xffffff && pixels[4] == 0xffffff && pixels[6] == 0xffffff);
+  assert(!pixels[0] && !pixels[9] && !pixels[18] && !pixels[22]);
+}
+
 int main(void) {
+  test_focus_overlap();
   test_wide_line_clip();
   test_paint_row();
   bitfield_rows();

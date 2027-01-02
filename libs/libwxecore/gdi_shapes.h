@@ -225,13 +225,12 @@ EXPORT int DrawFocusRect(Handle id, const Rect *r) {
   if (!im || !r) return 0;
   Rect box = *r;
   if (!map_bounds(d, &box, 0)) return 0;
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  for (int y = clip.top; y < clip.bottom; ++y) {
-    Color *line = row(im, y);
-    int edge = y == box.top || y == box.bottom - 1;
-    for (int x = clip.left; x < clip.right; ++x)
-      if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
-  }
+  raster_focus(im, box, clip, slot ? slot->paint_parts : NULL,
+               slot && d->painting ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }
