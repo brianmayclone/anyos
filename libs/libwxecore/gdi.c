@@ -162,6 +162,8 @@ typedef struct {
   unsigned writer;
   Context dc;
   Object bitmap;
+  Rect *paint_parts;
+  unsigned paint_count;
   int caret_x, caret_y, caret_width, caret_height, gray;
 } Surface;
 static Surface surfaces[SURFACES];
@@ -326,10 +328,12 @@ void *wxe_begin_present(Handle id) {
 void wxe_end_present(void *token) {
   if (token) unlock_surface(token);
 }
+static void clear_paint(Surface *slot);
 void wxe_gdi_destroy(Handle id) {
   Surface *slot = lock_surface(id);
   if (!slot)
     return;
+  clear_paint(slot);
   discard_states(&slot->dc, 1);
   release_selection(&slot->dc);
   release(&slot->bitmap.image);
@@ -1619,8 +1623,18 @@ static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   if (!map_bounds(d, &mapped, 0))
     return 0;
   r = &mapped;
-  if (b->style != 5)
-    brush_fill(d, im, b, dc_bounds(d, image_bounds(im)), r->left, r->top, r->right, r->bottom);
+  if (b->style != 5) {
+    Surface *slot = d->window ? lock_surface(id) : NULL;
+    if (d->window && !slot) return 0;
+    Rect clip = dc_bounds(d, image_bounds(im));
+    // FillRect copies brush pixels, so overlapping updates give the same result.
+    unsigned n = slot && d->painting ? slot->paint_count : 0;
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+      Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
+      brush_fill(d, im, b, part, r->left, r->top, r->right, r->bottom);
+    }
+    if (slot) unlock_surface(slot);
+  }
   changed(d);
   return 1;
 }

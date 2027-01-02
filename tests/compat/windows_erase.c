@@ -164,7 +164,6 @@ void mainCRTStartup(void) {
     CHECK(34, painted == 1 && !GetUpdateRect(top, bounds, 0) && !PeekMessageW(message, top, 15, 15, 1));
     CHECK(35, pixel(top, 4, 8) == 0xff0000 && pixel(top, 9, 8) == 0xff0000 &&
               pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
-#ifdef _M_IX86
     // Same rcPaint bounds, but neither erase nor paint may fill the gap.
     static const int first[4] = {3, 5, 6, 13}, second[4] = {8, 5, 11, 13};
     for (int erase = 0; erase <= 1; ++erase) {
@@ -179,6 +178,7 @@ void mainCRTStartup(void) {
         CHECK(42 + erase, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
         CHECK(44, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     }
+#ifdef _M_IX86
     // A non-idempotent operation must invert the overlap only once.
     static const int a[4] = {3, 5, 9, 13}, b[4] = {5, 5, 11, 13};
     own = 5;
