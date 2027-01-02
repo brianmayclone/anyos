@@ -15,7 +15,7 @@ pub(super) fn indirect_message(arg: u64) -> Option<u64> {
     Some(show_message_box(field(8), &text, &caption, field(40) as u32))
 }
 
-pub(super) fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> u64 {
+pub(super) fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool, stage: bool) -> u64 {
     // Peek every live host on this thread before sleeping. Round-robin
     // arbitration prevents an animated popup from starving its owner.
     let mut handles = [0u32; MAX_THREAD_ROOTS];
@@ -31,13 +31,13 @@ pub(super) fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> 
     }).unwrap_or_default();
     if count <= 1 && (count == 0 || handles[0] == s.shm) {
         if s.close_sent && !blocking { return 2; }
-        return poll_window(pd, s, ptr, blocking, blocking);
+        return poll_window(pd, s, ptr, blocking, stage);
     }
     loop {
         for i in 0..count {
             let hwnd = handles[(start + i) % count];
             let Some(window) = state(pd, hwnd, |w| *w) else { continue };
-            let result = poll_window(pd, window, ptr, false, blocking);
+            let result = poll_window(pd, window, ptr, false, stage);
             if result != 2 {
                 desktop(pd, |d| {
                     for w in d.windows.iter_mut().filter(|w| w.owner == s.owner) {
@@ -53,12 +53,7 @@ pub(super) fn get_message(pd: u64, s: WindowState, ptr: u64, blocking: bool) -> 
     }
 }
 
-pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool) -> u64 {
-    // A non-removing PeekMessage stages the native event in wxegdi.
-    // Keep its damage until removal or explicit validation. Existing
-    // PE32 and blocking callers consume the event immediately.
-    let stage = !consume
-        && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
+pub(super) fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, stage: bool) -> u64 {
     let mut target = s.shm;
     let registered_child = |hwnd: u32| {
         hwnd.wrapping_sub(s.control_base) < CONTROL_LIMIT

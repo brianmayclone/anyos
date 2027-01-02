@@ -1552,7 +1552,7 @@ static int poll_native(uintptr_t painting, int mail) {
     int relative = 0, motion[2] = {0, 0};
     uint64_t held = 0; // What the clip took from the position of a mouse event
 #ifdef _M_IX86
-    int status = wxe_call(0x14c, U(event), mail, 0, 0);
+    int status = wxe_call(0x14c, U(event), mail, 1, 0); // Keep damage until BeginPaint.
     if (status == POLL_MAIL) peer_look(), status = 0;
     if (status == 1 && event[1] == 0x111 && event[3]) {
         // The desktop reports a control through its top-level window. The
@@ -2007,8 +2007,7 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
         return queue_operation((WinMessage){.h = h, .w = erase, .l = U(rect)}, 0, serial, 1, SEND_INVALIDATE);
     if (!h || GetWindowThreadProcessId(h, NULL) != me())
         return fail(1400);
-    // The WXE canvas currently repaints the whole surface. Avoid waking
-    // the UI for empty rectangles or updates outside the client area.
+    // Skip empty rectangles and updates outside the client area.
     if (rect) {
         int bounds[4];
         if (!wxe_call(0x11d, h, U(bounds), 0, 0))
@@ -2018,7 +2017,7 @@ int WIN(InvalidateRect, 12) InvalidateRect(u32 h, const int *rect, int erase) {
             return 1;
     }
     if (erase) wxe_owe_erase(h, rect);
-    return native_paint(h, 0) || wxe_call(0x13a, h, U(rect), erase, 0);
+    return wxe_call(0x13a, h, U(rect), erase, 0);
 }
 
 // Only top-level windows answer the query for a surface. A child draws on the
@@ -2068,6 +2067,7 @@ int WIN(UpdateWindow, 4) UpdateWindow(u32 h) {
     WindowProc proc = valid && surface->info.proc ? PTR(surface->info.proc) : PTR(fallback);
     leave();
     if (!valid || !proc) return fail(1400);
+    wxe_call(0x16e, h, 0, 0, 0); // Deliver the notification, retain the region.
     proc(h, 15, 0, 0);
     wxe_draw_controls(h, 0);
     return 1;
@@ -2256,9 +2256,7 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                 continue;
         }
         *out = m->data;
-#ifdef _M_X64
         int consume_paint = (flags & 1) && m->category == 32 && m->data.msg == 15;
-#endif
         m->seen |= m->category & (low || high ? ~0x100u : ~0u);
         if (flags & 1) {
             menu_key_removed(tid, out->msg);
@@ -2301,10 +2299,13 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
             remove_event(i - 1);
         }
         leave();
+        if (consume_paint) {
 #ifdef _M_X64
-        if (consume_paint)
             WxeUpdateRegion(out->h, NULL, 0);
+#else
+            wxe_call(0x16e, out->h, 0, 0, 0);
 #endif
+        }
         return 1;
     }
     leave();

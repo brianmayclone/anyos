@@ -32,6 +32,7 @@ IMPORT H C CreateSolidBrush(u32);
 
 static H red, green, blue;
 static int own, erased, painted, flag, dialog_asked;
+static const int partial[4] = {3, 5, 11, 13};
 static H C procedure(H h, u32 m, H w, H l) {
     if (m == 0x14) {
         ++erased;
@@ -49,6 +50,9 @@ static H C procedure(H h, u32 m, H w, H l) {
         ++painted;
         if (own == 4) { // draws more than it was asked for
             static const int all[4] = {0, 0, 1000, 1000};
+#ifdef _M_IX86
+            for (int i = 0; i < 4; ++i) CHECK(27, p.rect[i] == partial[i]);
+#endif
             SaveDC(p.dc);
             RestoreDC(p.dc, -1);
             FillRect(p.dc, all, blue);
@@ -115,16 +119,15 @@ void mainCRTStartup(void) {
     own = 3;
     repaint(top, 0, 1);
     CHECK(11, erased == 1 && pixel(top, 50, 50) == 0x0000ff);
-#ifndef _M_IX86 // BeginPaint of PE32 always names the whole window
     // What WM_PAINT draws outside the invalid area is not shown, later drawing is.
     own = 4;
-    repaint(top, some, 0);
-    CHECK(16, painted == 1 && pixel(top, 8, 8) == 0xff0000 && pixel(top, 50, 50) == 0x0000ff);
+    repaint(top, partial, 0);
+    CHECK(16, painted == 1 && pixel(top, 8, 8) == 0xff0000 &&
+              pixel(top, 2, 2) == 0x0000ff && pixel(top, 50, 50) == 0x0000ff);
     dc = GetDC(top);
     FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
     ReleaseDC(top, dc);
     CHECK(17, pixel(top, 50, 50) == 0x00ff00);
-#endif
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

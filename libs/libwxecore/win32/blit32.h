@@ -204,7 +204,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     Context *d = context(dst);
     if (!d) return 0;
-    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && presents(d)) {
+    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && !d->painting && presents(d)) {
         // Pass a complete frame on directly. The service rejects any size
         // other than the client area, which then takes the general path.
         enter_dc();

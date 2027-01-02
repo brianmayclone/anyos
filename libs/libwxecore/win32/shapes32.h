@@ -11,6 +11,7 @@ int WIN(GetClipBox, 8) GetClipBox(u32 dc, Rect *out) {
     Rect box = screen_rect();
     if (d->bitmap || d->local_pixels) box = (Rect){0, 0, (int)d->width, (int)d->height};
     else if (d->owner && !GetClientRect(d->owner, &box)) return 0;
+    if (d->painting) box = overlap(box, d->paint_area);
     if (d->clipped) box = overlap(box, d->clip);
     if (box.left >= box.right || box.top >= box.bottom) {
         *out = (Rect){0};

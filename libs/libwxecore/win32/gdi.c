@@ -62,6 +62,7 @@ typedef struct {
     u32 handle, owner, surface, font, brush, pen, tid;
     u32 text, background, dc_brush, dc_pen;
     int opaque, painting, stretch, display;
+    Rect paint_area; // System clip, independent of application SaveDC and SelectClipRgn.
     Point brush_origin;
     u32 palette;
     Point window_org, viewport_org, position;
@@ -164,6 +165,7 @@ static Rect overlap(Rect a, Rect b) {
 // The part of a surface that a DC may change.
 static Rect dc_bounds(const Context *d, int w, int h) {
     Rect r = {0, 0, w, h};
+    if (d->painting) r = overlap(r, d->paint_area);
     return d->clipped ? overlap(r, d->clip) : r;
 }
 
@@ -1007,6 +1009,8 @@ typedef struct {
 } Paint;
 _Static_assert(sizeof(Paint) == 64, "PE32 PAINTSTRUCT");
 #include "erase32.h"
+int __stdcall GetUpdateRect(u32, void *, int);
+int __stdcall ValidateRect(u32, const int *);
 u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
     if (!window || !ps) {
         SetLastError(87);
@@ -1015,9 +1019,16 @@ u32 WIN(BeginPaint, 8) BeginPaint(u32 window, Paint *ps) {
     Paint p = {0};
     if (!wxe_call(0x11d, window, U(p.rect), 0, 0) || !(p.dc = GetDC(window)))
         return 0;
-    context(p.dc)->painting = 1;
+    Rect client = {p.rect[0], p.rect[1], p.rect[2], p.rect[3]}, pending;
+    // Older kernels cleared the region on delivery. Keep full-client drawing there.
+    Rect area = GetUpdateRect(window, &pending, 0) ? overlap(client, pending) : client;
+    ValidateRect(window, NULL);
+    Context *d = context(p.dc);
+    d->paint_area = area;
+    d->painting = 1;
+    __builtin_memcpy(p.rect, &area, sizeof area);
     *ps = p;
-    ps->erase = send_erase(window, p.dc, (Rect){p.rect[0], p.rect[1], p.rect[2], p.rect[3]});
+    ps->erase = send_erase(window, p.dc, client);
     return p.dc;
 }
 int WIN(EndPaint, 8) EndPaint(u32 window, const Paint *ps) {
@@ -1585,7 +1596,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && !d->clipped && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
+        !d->local_pixels && !d->bitmap && !d->clipped && !d->painting && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
         send_frame(d->surface, w, h, (const u32 *)bits)) {
         keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);
