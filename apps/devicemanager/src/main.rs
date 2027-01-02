@@ -46,7 +46,7 @@ fn label(size: u32, bold: bool) -> ui::Label {
 struct Row {
     key: ui::Label,
     value: ui::Label,
-    line: ui::View,
+    line: ui::Divider,
 }
 
 #[derive(Clone, Copy)]
@@ -200,7 +200,7 @@ impl Manager {
         while self.rows.len() < count {
             let key = label(13, false);
             let value = label(13, true);
-            let line = ui::View::new();
+            let line = ui::Divider::new();
             self.panel.add(&line);
             self.panel.add(&key);
             self.panel.add(&value);
@@ -423,7 +423,6 @@ impl Manager {
                 place(&row.key, 12, y, 122, 19);
                 place(&row.value, 138, y, panel_w.saturating_sub(149), 19);
                 place(&row.line, 12, top, panel_w.saturating_sub(24), 1);
-                row.line.set_color(tc.separator);
                 row.key.set_text_color(tc.text_secondary);
                 row.key.set_text(name);
                 row.value.set_text(value);
