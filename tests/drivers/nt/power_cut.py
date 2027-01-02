@@ -430,6 +430,27 @@ def busy(machine):
         guest.screenshot("after")
 
 
+def blind(machine):
+    """A card without outputs beside the desktop, as the second one of many notebooks. Nobody
+    asks for a monitor, the driver stays, and programs of both widths draw on it."""
+    with machine.start(fresh=True) as guest:
+        install(guest, "9")
+        guest.command("wxe setup", 120, expected_status=0)
+        out = guest.command("live_start yes /System/gfx/order", 180)
+        linux_gui.check(b"attempt: Active" in out and machine.count(DRAWS) == 1, f"not active: {out!r}")
+        linux_gui.check(machine.count(b"NT display: started, 0 pictures, 0 outputs") == 1, "the card has outputs")
+        text = b"\n".join(machine.record(guest))
+        linux_gui.check(b" trying" in text and b" failed" not in text, f"the record: {text!r}")
+        for bits in (64, 32):
+            guest.command(f"wxe run /system/bin/work{bits}.exe", 120, expected_status=0)
+            print(f"PASS blind: a program with {bits} bits draws on it", flush=True)
+        time.sleep(12)     # longer than the watch waits for a sign of the driver
+        linux_gui.check(not machine.count(STOPPED) and not machine.count(SILENT) and not machine.count(ON), "the driver did not stay")
+        guest.screenshot("after")
+        guest.command("live_start stop /System/gfx/order", 60, expected_status=0)
+        linux_gui.check(machine.count(STOPPED) == 1 and not machine.count(CUT_OFF), "no clean stop")
+
+
 def lent_crash(machine):
     """The driver crashes while the card works for a program that has lent it memory. The
     program gets errors and ends, the system goes on, and the next driver works with the
@@ -1365,7 +1386,7 @@ CASES = {
     "sight": (DESKTOP, None), "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (BEHIND, None), "busy": (SECOND, None),
+    "blind": (SECOND, None), "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (BEHIND, None), "busy": (SECOND, None),
     "held": (SECOND, None), "pointer": (SECOND, None), "guarded": (SECOND, None), "shared": (SECOND, None), "gone": (SECOND, None),
     "order": (SECOND, None), "ranges": (SECOND, None), "events": (SECOND, None), "opened": (SECOND, None), "lent": (SECOND, None), "lent_crash": (SECOND, None), "quick": (SECOND, None), "hung": (SECOND, None), "moved": (SECOND, None),
     # OVMF has no driver for ati-vga. Its picture is in main memory, so anyOS cannot
@@ -1380,7 +1401,7 @@ CASES = {
     "hybrid": ([*DESKTOP, "-device", "virtio-gpu-pci,addr=9"], None),
 }
 
-OTHERS = {"only": only_card, "real": real, "two": two, "many": many, "again": again, "worn": worn, "found": found, "busy": busy, "held": held,
+OTHERS = {"blind": blind, "only": only_card, "real": real, "two": two, "many": many, "again": again, "worn": worn, "found": found, "busy": busy, "held": held,
           "pointer": pointer, "guarded": guarded, "shared": shared, "gone": gone, "order": order, "ranges": ranges, "events": events, "opened": opened, "lent": lent, "lent_crash": lent_crash, "hung": hung, "quick": quick, "aside": aside, "both": both, "loaded": loaded, "spins": spins, "alone": alone, "starts": starts,
           "paused": paused, "begins": begins, "asked": asked, "asked_hang": asked_hang, "off": off, "named": named, "firmware": firmware, "lit": lit, "messages": messages, "taken": taken, "moved": moved, "dark": dark, "slow": slow, "hybrid": hybrid}
 
@@ -1441,7 +1462,7 @@ def run(args, work):
              (amd, "/System/gfx/order-amd"), (amd_live, "/System/gfx/order-amd-live"), (model, "/System/gfx/gpusim.sys"),
              (large, "/System/gfx/gpusim_large.sys"), (order_large, "/System/gfx/order-large"), (large_live, "/System/gfx/order-large-live")]
     # The self test is cut while the card hangs, so that it surely runs.
-    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2"}.items():
+    for letter, name in {"k": "Simh", "h": "Simh", "r": "Simr", "c": "Simc", "w": "Simw", "s": "Sims", "l": "Siml", "i": "Simi", "n": "Simn", "x": "Simx", "d": "Simd", "g": "Simg", "p": "Simp", "q": "Simq", "z": "Simz", "f": "Simf", "o": "Simo", "u": "Simu", "a": "Sima", "e": "Sime", "m": "Simm", "b": "Simb", "j": "Simj", "t": "Simt", "v": "Simv", "y": "Simy", "6": "Sim6", "7": "Sim7", "2": "Sim2", "9": "Sim9"}.items():
         about = work / f"{letter}.conf"
         about.write_text(f"service={name}\nimage=gpusim.sys\nclass=display\nmatch=1AF4:1050\nmatch=1002:5046\n"
                          + "".join(f"match={n.upper()}\n" for n in sorted(set(numbers)) if n != "1af4:1050"))

@@ -327,6 +327,7 @@ static API u32 start(void *device, void *info, void *kernel, u32 *sources, u32 *
 	while (fault == 't') __asm__ volatile("pause");
 	if (fault == 'm' && named()) return INVALID;
 	if (fault == 'b' && (firm = firmware())) return 0xe0000000 | firm;
+	if (fault == '9') return beside();       // no outputs, as the second card of many notebooks
 	*sources = 1;
 	*children = fault == 'a' ? 2 : 1;
 	return beside();
