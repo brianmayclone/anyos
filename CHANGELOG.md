@@ -14,6 +14,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With a strong card for 3D, clouds tower in the sky, bright on the side of the sun and grey below, and glow in the evening. The page "Effects" of the settings turns them off together with their shadows. (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
 
+### Linux programs
+
+- With a newer Mesa (23.3 or later) in the Linux folder, OpenGL programs can use the graphics card. Before, the processor drew them. Checked in a virtual machine with Mesa 25.0.7, not with a real card. (#3105)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network

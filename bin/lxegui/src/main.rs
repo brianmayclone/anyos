@@ -188,6 +188,9 @@ fn launch(args: &str) -> Result<(), &'static str> {
     // each one, blend and send them back. So it draws a frame in its own
     // memory and only sends the result.
     cmd.push_str("GDK_CORE_DEVICE_EVENTS=1 GDK_RENDERING=image ");
+    // Since version 23.3 Mesa refuses Zink on a display without DRI3, and then the
+    // processor draws instead of the card. Older versions do not know the variable.
+    cmd.push_str("LIBGL_KOPPER_DRI2=1 ");
     // lxe-user already starts the session helper after dropping privileges.
     // Other launches need only its GL check, without the desktop helpers.
     if via_card && !args.starts_with("/usr/local/bin/lxe-user ") {
