@@ -810,7 +810,6 @@ fn build_graphics() {
         "d3d11/d2d_access",
         "d3d11/device",
         "d3d11/device10",
-        "d3d11/driver_cards",
         "d3d11/dxgi_device",
         "d3d11/factory",
         "d3d11/object",

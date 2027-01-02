@@ -4,7 +4,6 @@
 #include "factory.h"
 #include "card.h"
 #include "device.h"
-#include "driver_cards.h"
 #include "swap_create.h"
 #include "../graphics_stats.h"
 
@@ -102,8 +101,7 @@ const void *const dx_factory_methods[] = {
 typedef struct {
     Object base;
     unsigned count;
-    DxBackend adapters[2 + VENUS_SLOTS + DRIVER_CARDS];
-    AdapterDesc cards[DRIVER_CARDS];
+    DxBackend adapters[2 + VENUS_SLOTS];
 } AdapterList;
 static Hr list_adapter(AdapterList *list, unsigned index, void **out) {
     if (!out) return INVALID_CALL;
@@ -131,17 +129,11 @@ __declspec(dllexport) Hr CreateDXGIFactory1(const Guid *id, void **out) {
             const AdapterDesc *venus = dx_venus_adapter(i);
             if (venus) list->adapters[list->count++].venus = venus;
         }
-        const unsigned venus = list->count;
         list->count += d3d_gpu_available() ? 2 : 1;
-        const unsigned software = list->count - 1;
-        // Last, because Direct3D 11 makes no device on them.
-        if (!venus)
-            for (unsigned i = 0, more = driver_cards(list->cards); i < more; ++i)
-                list->adapters[list->count++].venus = &list->cards[i];
         for (unsigned i = 0; i < list->count; ++i) {
             DxBackend *b = list->adapters+i;
             b->adapter.methods = dx_adapter_methods;
-            b->gpu = i != software;
+            b->gpu = i+1 < list->count;
             b->parent = &list->base;
         }
     }
