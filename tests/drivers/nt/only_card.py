@@ -6,7 +6,8 @@ but a click installs it. In a VM.
     python3 tests/drivers/nt/only_card.py --maker nvidia|amd --kernel KERNEL.elf --programs DIR --output DIR
 
 Needs the network: the VM loads a package of up to a gigabyte from the Microsoft Update
-Catalog. DIR has sysupdate, driverctl, settings, devicemanager and libanyui.so. The card is a
+Catalog. DIR has sysupdate, driverctl, settings, devicemanager, compositor and libanyui.so. The
+compositor has to be a current one: it tells whether somebody is there. The card is a
 model with the numbers of a real one and no chip behind its registers, so its driver cannot
 start work. anyOS cannot know whether the screen is dark then, so the computer has to
 restart with its standard display and must not try the driver again.
@@ -37,7 +38,8 @@ CARDS = {
     "amd": (0x1002, 0x687F, 0xC1, 0, {0: (256 * MIB, 0xC), 2: (2 * MIB, 0xC), 5: (MIB // 2, 0)}, b"amdkmdag"),
 }
 PLACES = {"sysupdate": "/System/bin/sysupdate", "driverctl": "/System/bin/driverctl",
-          "settings": "/Applications/Settings.app/Settings", "libanyui.so": "/Libraries/libanyui.so",
+          "settings": "/Applications/Settings.app/Settings", "compositor": "/System/compositor/compositor",
+          "libanyui.so": "/Libraries/libanyui.so",
           "devicemanager": "/Applications/Device Manager.app/Device Manager"}
 
 
