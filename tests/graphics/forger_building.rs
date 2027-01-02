@@ -250,3 +250,65 @@ fn the_top_landing_is_clear_for_every_roof_design() {
         }
     }
 }
+
+/// Grow the town through the simulation and reload its city records. Look up
+/// the cars as the game does, without handing it any test platform positions.
+#[test]
+fn ride_from_a_grown_city_after_reloading_its_records() {
+    use crate::{land, machines::Machines};
+    use land::city::{FIELD, SIDE};
+    let mut city = World::with_land(164, land::NEWEST);
+    city.found_cities(&Vec::new());
+    let middle = city.lines.cities[0].middle;
+    city.towns.insert(middle, 1.0);
+    for _ in 0..11000 {
+        city.build_cities(&[], 1.0);
+    }
+    let mut restored = World::with_land(164, land::NEWEST);
+    restored.found_cities(&city.city_rows());
+    let c = &restored.lines.cities[0];
+    let (i, k, h) = (0..SIDE * SIDE)
+        .find_map(|n| {
+            let (i, k) = (n % SIDE, n / SIDE);
+            c.house(i, k).filter(|h| h.storeys == 30).map(|h| (i, k, h))
+        })
+        .expect("a tower with thirty floors");
+    let (x, y, z) = (
+        c.corner[0] + i * FIELD + FIELD / 2,
+        c.lot(i, k),
+        c.corner[1] + k * FIELD + FIELD / 2,
+    );
+    restored.stream_around(&[(x, z, 2)], 999, |_, _| ());
+    let mut system = Machines::default();
+    assert!(system.look(&mut restored, 1.0));
+    let lifts = &mut system.lifts;
+    let mut reached = 0;
+    for [u, base, v] in h.lifts() {
+        assert_eq!(base, reached, "no level transfer");
+        let at = [x + u, y + base, z + v];
+        let mut rider = [at[0] as f32 + 0.5, at[1] as f32 + 1., at[2] as f32 + 0.5];
+        let current = |cars: &Lifts| {
+            cars.cabs
+                .iter()
+                .find(|cab| cab.cells.contains(&at))
+                .unwrap()
+                .floor()
+        };
+        for _ in 0..=h.storeys {
+            if !lifts.ride(&restored, rider, true) {
+                break;
+            }
+            let target = rider[1] + 5.;
+            for _ in 0..180 {
+                lifts.step(&restored, &[rider], &[], 1. / 30.);
+                rider[1] = current(lifts);
+                if rider[1] == target {
+                    break;
+                }
+            }
+            assert_eq!(rider[1], target);
+            reached += 5;
+        }
+    }
+    assert_eq!(reached, h.top());
+}
