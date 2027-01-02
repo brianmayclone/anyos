@@ -907,8 +907,8 @@ fn prefetch_packages_with_wget(
                     failed = true;
                 }
             } else {
-                println!(
-                    "lxe apt: parallel download failed for {} after {} attempts",
+                anyos_std::eprintln!(
+                    "[ERROR]\tapt: parallel download failed for {} after {} attempts",
                     job.info.package, config.download_attempts
                 );
                 failed = true;
@@ -946,6 +946,13 @@ fn print_active_prefetch_jobs(active: &[PrefetchJob]) {
     }
 }
 
+fn log_package_attempt(info: &PackageInfo, attempt: u8, total: u8) {
+    anyos_std::println!(
+        "[OK]\tapt: Get: {} {} [{}] (attempt {}/{})",
+        info.package, info.version, format_bytes(info.size), attempt, total
+    );
+}
+
 fn start_prefetch_job(config: &LxeConfig, staging: &Staging, info: PackageInfo, slot: usize, attempt: u8) -> Option<PrefetchJob> {
     let dest = package_deb_path(config, &info);
     // Keep the staging path independent of the Debian filename. The
@@ -953,22 +960,15 @@ fn start_prefetch_job(config: &LxeConfig, staging: &Staging, info: PackageInfo, 
     let temp = staging.file(slot);
     let url = alloc::format!("{}/{}", config.apt_base, info.filename);
     let _ = fs::unlink(&temp);
-    println!(
-        "lxe apt: Get: {} {} [{}] (attempt {}/{})",
-        info.package,
-        info.version,
-        format_bytes(info.size),
-        attempt,
-        config.download_attempts
-    );
+    log_package_attempt(&info, attempt, config.download_attempts);
     let args = alloc::format!("wget -q -O {} {}", temp, url);
     if args.len() > 255 {
-        println!("lxe apt: wget command exceeds 255 bytes for {}", info.package);
+        anyos_std::eprintln!("[ERROR]\tapt: wget command exceeds 255 bytes for {}", info.package);
         return None;
     }
     let tid = process::spawn(&config.wget, &args);
     if tid == u32::MAX {
-        println!("lxe apt: failed to start wget for {}", info.package);
+        anyos_std::eprintln!("[ERROR]\tapt: failed to start wget for {}", info.package);
         let _ = fs::unlink(&temp);
         return None;
     }
@@ -990,8 +990,8 @@ fn finish_prefetch_job(job: &PrefetchJob, status: u32) -> bool {
         return false;
     }
     if status != 0 {
-        println!(
-            "lxe apt: wget exited with status {} for {}",
+        anyos_std::eprintln!(
+            "[ERROR]\tapt: wget exited with status {} for {}",
             status, job.info.package
         );
         return false;
@@ -1044,14 +1044,7 @@ fn download_verified_package(
             ),
         );
         if progress.verbose() {
-            println!(
-                "lxe apt: Get: {} {} [{}] (attempt {}/{})",
-                info.package,
-                info.version,
-                format_bytes(info.size),
-                attempt,
-                config.download_attempts
-            );
+            log_package_attempt(info, attempt, config.download_attempts);
         }
         progress.finish();
         if !download_url(config, url, &temp, progress) {
@@ -2526,7 +2519,7 @@ fn download_url_with_wget(
         let _ = fs::unlink(dest);
         let args = alloc::format!("wget -q -O {} {}", dest, url);
         if args.len() > 255 {
-            println!("lxe download: wget command exceeds 255 bytes");
+            anyos_std::eprintln!("[ERROR]\tdownload: wget command exceeds 255 bytes");
             return false;
         }
         let started = sys::uptime_ms();
