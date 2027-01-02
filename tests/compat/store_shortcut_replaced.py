@@ -15,7 +15,10 @@ from store_versions import run_guest
 
 def fixture(work):
     files = []
-    for name, leaf in (("AaaFirst", "Info.conf"), ("AaaSecond", "next"), ("AaaFirst", "original")):
+    for name, leaf in (
+        ("AaaFirst", "Info.conf"), ("AaaSecond", "next"),
+        ("AaaFirst", "original"), ("AaaSecond", "again"),
+    ):
         conf = work / leaf
         conf.write_text(
             f"id=org.wxe.{name}-lnk\nname={name}\nexec=Launch\ncategory=Utilities\n"
@@ -74,7 +77,17 @@ def exercise(guest, mouse):
     check(b"/Applications/Probe.app" not in log, "unexpected launch request")
     restored = page("restored", (340, 210))
     check(restored.crop(title) == first.crop(title), "restored launcher title missing")
-    print("PASS Open refreshed the stale row without launching its replacement")
+    print("PASS Open refreshed the stale row without launching its replacement", flush=True)
+
+    page("back-again", (278, 94))
+    replace("again")
+    stale = page("before-title")
+    check(stale.crop(row) == listing.crop(row), "expected stale row before title click")
+    refreshed = page("after-title", (340, 210))
+    check(refreshed.crop(header) == updated.crop(header), "title click opened stale details")
+    selected = page("selected", (340, 210))
+    check(selected.crop(title) == second.crop(title), "updated launcher title missing")
+    print("PASS title click refreshed the stale row before opening details")
 
 
 if __name__ == "__main__":
