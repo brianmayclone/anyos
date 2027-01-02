@@ -12,6 +12,24 @@ static int clip_contains(Rect bounds, const ClipHole *hole, int x, int y) {
            (!hole->set || !point_in_parts(&hole->cut, 1, x, y));
 }
 
+// The query is already intersected with the bounding clip. Any nonempty
+// piece outside the exclusion is enough, even if the others are hidden.
+static int clip_visible(Rect query, const ClipHole *hole, const Rect *parts, unsigned count) {
+    for (unsigned i = 0; i < (count ? count : 1); ++i) {
+        Rect r = query;
+        if (count) {
+            r.left = max_i(r.left, parts[i].left);
+            r.top = max_i(r.top, parts[i].top);
+            r.right = min_i(r.right, parts[i].right);
+            r.bottom = min_i(r.bottom, parts[i].bottom);
+        }
+        if (r.left >= r.right || r.top >= r.bottom) continue;
+        if (!hole->set || r.left < hole->cut.left || r.top < hole->cut.top ||
+            r.right > hole->cut.right || r.bottom > hole->cut.bottom) return 1;
+    }
+    return 0;
+}
+
 // Goes through the parts above, below, left and right of the hole. While it
 // returns true, CLIP is the current part. At the end CLIP is as before.
 static int clip_next(const ClipHole *hole, Rect *clip, int *clipped, ClipWalk *walk) {

@@ -83,12 +83,18 @@ int WIN(RectVisible, 8) RectVisible(u32 dc, const Rect *rect) {
     Rect clip;
     if (!rect || GetClipBox(dc, &clip) != 2) return 0;
     clip = overlap(*rect, clip);
-    return clip.left < clip.right && clip.top < clip.bottom;
+    Context *d = context(dc);
+    if (!d || is_empty(clip) || !device_point(d, &clip.left, &clip.top) ||
+        !device_point(d, &clip.right, &clip.bottom)) return 0;
+    return clip_visible(clip, &d->hole, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
 }
 int WIN(PtVisible, 12) PtVisible(u32 dc, int x, int y) {
     Rect clip;
     if (!GetClipBox(dc, &clip)) return -1;
-    return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
+    Context *d = context(dc);
+    if (!d || !point_in_parts(&clip, 1, x, y) || !device_point(d, &x, &y)) return 0;
+    return clip_visible((Rect){x, y, x + 1, y + 1}, &d->hole, paint_parts[d - contexts],
+                        d->painting ? d->paint_count : 0);
 }
 
 int WIN(SetROP2, 8) SetROP2(u32 dc, int mode) {

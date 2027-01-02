@@ -2293,7 +2293,7 @@ EXPORT int GetWindowRgn(Handle hwnd, Handle id) {
 }
 // WXE supports MM_TEXT and rectangular window regions. Preserve unclamped
 // region edges on the DC, as the client area can grow after SetWindowRgn.
-EXPORT int GetClipBox(Handle id, Rect *out) {
+static int clip_box(Handle id, Rect *out, int logical) {
   if (!out) {
     SetLastError(87);
     return 0;
@@ -2325,7 +2325,7 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
                                         : (Rect){0, 0, bm->image.w, bm->image.h};
     }
     box = dc_bounds(dc, box);
-    if (!map_bounds(dc, &box, 1))
+    if (logical && !map_bounds(dc, &box, 1))
       return 0;
   }
   if (box.left >= box.right || box.top >= box.bottom) {
@@ -2335,19 +2335,30 @@ EXPORT int GetClipBox(Handle id, Rect *out) {
   *out = box;
   return 2;
 }
-// The WXE mapping modes are axis-aligned. GetClipBox already converts
-// the intersection of the window and application clips to logical units.
-EXPORT int RectVisible(Handle id, const Rect *rect) {
+EXPORT int GetClipBox(Handle id, Rect *out) { return clip_box(id, out, 1); }
+// Map the query once. A round trip through logical bounds can enlarge a scaled clip.
+static int visible_part(Handle id, Rect r, int point) {
   Rect clip;
-  if (!rect || GetClipBox(id, &clip) != 2) return 0;
-  Rect r = restrict_bounds(*rect, clip);
-  return r.left < r.right && r.top < r.bottom;
+  int kind = clip_box(id, &clip, 0);
+  if (kind != 2) return !kind && point ? -1 : 0;
+  Context *d = context(id);
+  if (point) {
+    if (d && !map_xy(d, &r.left, &r.top, 0)) return 0;
+    if (!point_in_parts(&clip, 1, r.left, r.top)) return 0;
+    r.right = r.left + 1;
+    r.bottom = r.top + 1;
+  } else if (d && !map_bounds(d, &r, 0)) return 0;
+  r = restrict_bounds(r, clip);
+  if (r.left >= r.right || r.top >= r.bottom) return 0;
+  if (!d || (!d->hole.set && !d->painting)) return 1;
+  Surface *slot = d->window && d->painting ? lock_surface(id) : NULL;
+  if (d->window && d->painting && !slot) return 0;
+  int ok = clip_visible(r, &d->hole, slot ? slot->paint_parts : NULL, slot ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
+  return ok;
 }
-EXPORT int PtVisible(Handle id, int x, int y) {
-  Rect clip;
-  if (!GetClipBox(id, &clip)) return -1;
-  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom;
-}
+EXPORT int RectVisible(Handle id, const Rect *rect) { return rect && visible_part(id, *rect, 0); }
+EXPORT int PtVisible(Handle id, int x, int y) { return visible_part(id, (Rect){x, y, 0, 0}, 1); }
 EXPORT int SelectClipRgn(Handle id, Handle rgn) {
   Context *dc = context(id);
   if (!dc) {

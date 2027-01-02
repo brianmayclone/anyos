@@ -778,7 +778,16 @@ int main(void) {
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 255);
   assert(ExcludeClipRect(a, 1, 0, 2, 1) == 3);
   assert(GetPixel(a, 1, 0) == UINT32_MAX && SetPixel(a, 1, 0, 0) == UINT32_MAX);
+  assert(SetViewportOrgEx(a, 1, 0, NULL));
+  assert(!PtVisible(a, 0, 0) && PtVisible(a, 1, 0));
+  assert(!RectVisible(a, &(Rect){0, 0, 1, 1}) && RectVisible(a, &(Rect){0, 0, 2, 1}));
+  assert(SetViewportOrgEx(a, 0, 0, NULL));
   assert(!SetPixelV(a, 1, 0, 0) && SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 0) == 255);
+  // Rounding the three-pixel clip to two logical units must not expose pixel 3.
+  assert(SaveDC(a) && ExcludeClipRect(a, 2, 0, 3, 1) == 3);
+  assert(SetMapMode(a, 8) && SetViewportExtEx(a, 2, 1, NULL));
+  assert(!RectVisible(a, &(Rect){1, 0, 2, 1}) && RectVisible(a, &(Rect){0, 0, 2, 1}));
+  assert(RestoreDC(a, -1));
   assert(SetPixel(a, 2, 0, 128) == 128 && SelectClipRgn(a, out_mask) == 2);
   assert(BitBlt(a, 0, 0, 2, 1, a, 1, 0, SRCCOPY));
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 128);

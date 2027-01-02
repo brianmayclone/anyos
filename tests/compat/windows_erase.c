@@ -51,6 +51,8 @@ IMPORT int C ExtFloodFill(H, int, int, u32, u32);
 #endif
 IMPORT int C IntersectClipRect(H, int, int, int, int);
 IMPORT int C ExcludeClipRect(H, int, int, int, int);
+IMPORT int C PtVisible(H, int, int);
+IMPORT int C RectVisible(H, const int *);
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
 IMPORT int C MoveToEx(H, int, int, int *);
@@ -159,6 +161,12 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(155, RestoreDC(p.dc, -1));
         }
 #endif
+        if (own == 28) {
+            CHECK(182, !PtVisible(p.dc, 6, 8) && !PtVisible(p.dc, 7, 8));
+            CHECK(183, PtVisible(p.dc, 5, 8) && PtVisible(p.dc, 8, 8));
+            CHECK(184, !RectVisible(p.dc, (const int[4]){6, 5, 8, 13}));
+            CHECK(185, RectVisible(p.dc, (const int[4]){6, 5, 9, 13}));
+        }
         EndPaint(h, &p);
         return 0;
     }
@@ -520,6 +528,11 @@ void mainCRTStartup(void) {
     FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
     CHECK(169, SaveDC(dc) && IntersectClipRect(dc, 3, 5, 11, 13) == 2);
     CHECK(170, ExcludeClipRect(dc, 6, 6, 8, 12) == 3);
+    CHECK(176, !PtVisible(dc, 6, 6) && !PtVisible(dc, 7, 11));
+    CHECK(177, !RectVisible(dc, (const int[4]){6, 6, 8, 12}));
+    CHECK(178, RectVisible(dc, (const int[4]){6, 6, 9, 12}));
+    CHECK(179, PtVisible(dc, 8, 8) && PtVisible(dc, 7, 12));
+    CHECK(180, PtVisible(dc, 3, 5) && !PtVisible(dc, 11, 8) && !PtVisible(dc, 4, 13));
     u32 hidden = GetPixel(dc, 6, 6);
     u32 outside_clip = GetPixel(dc, 2, 8);
     u32 blocked = SetPixel(dc, 6, 6, 0x123456);
@@ -533,6 +546,12 @@ void mainCRTStartup(void) {
     CHECK(174, right_color == 0xabcdef && bottom_ok);
     CHECK(175, GetPixel(dc, 8, 8) == 0xabcdef && GetPixel(dc, 7, 12) == 0x123456);
     ReleaseDC(top, dc);
+    // Repeat the polygon's disjoint update with visibility queries inside BeginPaint.
+    own = 28;
+    painted = 0;
+    CHECK(181, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(186, painted == 1);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
