@@ -8,3 +8,10 @@ static int address_wait(const char *name) {
     return U(name) > 65535 && (equals(name, "WaitOnAddress") || equals(name, "WakeByAddressSingle") ||
                                equals(name, "WakeByAddressAll"));
 }
+
+static int starts(const char *, const char *);
+// Restrict the fibers contract to the revisions implemented here.
+static int unknown_fibers(const char *name) {
+    return starts(name, "api-ms-win-core-fibers-l1-1-") && !equals(name, "api-ms-win-core-fibers-l1-1-0.dll") &&
+           !equals(name, "api-ms-win-core-fibers-l1-1-1.dll") && !equals(name, "api-ms-win-core-fibers-l1-1-2.dll");
+}

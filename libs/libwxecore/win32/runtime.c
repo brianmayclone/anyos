@@ -1190,11 +1190,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     }
     if (!prefix && (app = own_module(name))) return app;
     if ((search & 0x800) && (app = dependency_module(name))) return app;
-    // Restrict the fibers contract to the revisions implemented here.
-    if ((search & 0x800) && starts(name, "api-ms-win-core-fibers-l1-1-") &&
-        !equals(name, "api-ms-win-core-fibers-l1-1-0.dll") &&
-        !equals(name, "api-ms-win-core-fibers-l1-1-1.dll") &&
-        !equals(name, "api-ms-win-core-fibers-l1-1-2.dll")) {
+    if ((search & 0x800) && unknown_fibers(name)) {
         SetLastError(126);
         return 0;
     }
