@@ -30,6 +30,7 @@ const SIDES: [(V3, V3, V3, Face); 6] = [
 
 #[derive(Default)]
 pub struct Movers {
+    traffic: mesh::airlane::Traffic,
     pub study: Option<crate::demo::study::Frame>,
     pub vertices: Vec<f32>,
     pub marks: Marks,
@@ -207,6 +208,13 @@ impl Movers {
         self.ropes.step(world, creatures, &hands, now);
         self.mark(Whose::Group(0));
         self.ropes.draw(&mut self.vertices);
+        if let Some(town) = world.lines.ford.as_deref().filter(|town| town.era() == 5) {
+            let marks = &mut self.marks;
+            let gaze = self.gaze;
+            self.traffic.draw(&mut self.vertices, world, town, self.eye, now,
+                |car, offset| marks.push((car.map_or(Whose::Still, |n| Whose::Group(9 + n)), offset)),
+                |pos| gaze.misses(pos));
+        }
         self.mark(Whose::Group(1));
         self.fly(now);
         self.mark(Whose::Group(2));

@@ -1230,6 +1230,8 @@ python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup
 3. Update the two marks independently. Verify saved output by reopening it. Check the [Store catalog](../apps/store/catalog.tsv) and the subsystem guide for stale claims, then update the review date.
 4. Run `python3 tests/compat/app_counts.py --write` to refresh counts. Run without `--write` to verify them and see the separate installation and task totals.
 
+**Forger aerial traffic (#2303)** · [Flight tests](../apps/forger/src/mesh/airlane.rs) sample both circuits above the fifth-era town and verify motion, bell clearance and the loss and return of one lane when edited. The eight cars are scenery. They do not carry players or change saved blocks.
+
 **Forger town buildings (#2303)** · [Plot tests](../libs/libforger/src/land/ford/houses/tests.rs) sample the eight building types in five eras, check bounds and repeatability, and walk the centre entrance from the street into each ground floor. They also check the council gallery stairs, ladder landings and station seating. [World tests](../tests/graphics/forger_ford.rs) exercise placement, access, growth and saved records.
 
 **Forger visibility (#2303)** · [Terrain ranges](../tests/graphics/forger_visuals.rs) include static objects in the height band of their anchor. The street camera at the 30-storey plot in world 164 submits 19,683 instead of 31,169 opaque terrain triangles in exterior detail. The plot still stores 49,240 triangles across all passes.

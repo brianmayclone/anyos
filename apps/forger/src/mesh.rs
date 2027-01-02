@@ -10,6 +10,8 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/airlane.rs"]
+pub mod airlane;
 #[path = "mesh/facade.rs"]
 mod facade;
 #[path = "mesh/shop.rs"]
