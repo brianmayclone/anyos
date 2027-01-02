@@ -1,4 +1,4 @@
-"""Replace a synthetic Windows launcher while its Store detail page is open.
+"""Replace a synthetic Windows launcher in Store details and in the Installed list.
 
 Run offline on a clean English 1024x768 guest with --nvme. Only metadata
 inside the disposable guest overlay is changed.
@@ -15,7 +15,7 @@ from store_versions import run_guest
 
 def fixture(work):
     files = []
-    for name, leaf in (("AaaFirst", "Info.conf"), ("AaaSecond", "next")):
+    for name, leaf in (("AaaFirst", "Info.conf"), ("AaaSecond", "next"), ("AaaFirst", "original")):
         conf = work / leaf
         conf.write_text(
             f"id=org.wxe.{name}-lnk\nname={name}\nexec=Launch\ncategory=Utilities\n"
@@ -34,19 +34,22 @@ def exercise(guest, mouse):
         with Image.open(guest.log.with_name(f"{guest.log.stem}-{label}.png")) as image:
             return image.convert("RGB")
 
+    def replace(leaf):
+        guest.open_terminal()
+        guest.enter(f"sudo mv /Applications/Probe.app/{leaf} /Applications/Probe.app/Info.conf")
+        time.sleep(1)
+        guest.key("ret")
+        spawn = rb"spawn: '/System/bin/mv' -> T(\d+) "
+        tid = re.search(spawn, guest.wait(spawn, 15))[1]
+        guest.wait(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", 15)
+        time.sleep(1)
+        guest.key("alt-f4")
+        time.sleep(3)
+
     launch(guest, True)
     listing = page("installed", (110, 222))
     first = page("first", (340, 210))
-    guest.open_terminal()
-    guest.enter("sudo mv /Applications/Probe.app/next /Applications/Probe.app/Info.conf")
-    time.sleep(1)
-    guest.key("ret")
-    spawn = rb"spawn: '/System/bin/mv' -> T(\d+) "
-    tid = re.search(spawn, guest.wait(spawn, 15))[1]
-    guest.wait(rb"exit: tid=" + tid + rb" parent=\d+ code=0 ", 15)
-    time.sleep(1)
-    guest.key("alt-f4")
-    time.sleep(3)
+    replace("next")
     returned = page("returned")
     updated = page("updated", (110, 222))
     row = (305, 185, 470, 214)
@@ -56,7 +59,22 @@ def exercise(guest, mouse):
     second = page("second", (340, 210))
     title = (360, 115, 565, 160)
     check(second.crop(title) != first.crop(title), "old title after replacement")
-    print("PASS replaced launcher closed and new details opened")
+    print("PASS replaced launcher closed and new details opened", flush=True)
+
+    # A list row can be stale until Open checks its identity. Restore the
+    # first fixture so the original screenshot is an independent reference.
+    page("back", (278, 94))
+    replace("original")
+    stale = page("before-open")
+    check(stale.crop(row) == updated.crop(row), "expected stale row before Open")
+    start = guest.log.stat().st_size
+    refreshed = page("after-open", (552, 210))
+    check(refreshed.crop(header) == listing.crop(header), "Open did not restore original list")
+    log = guest.log.read_bytes()[start:]
+    check(b"/Applications/Probe.app" not in log, "unexpected launch request")
+    restored = page("restored", (340, 210))
+    check(restored.crop(title) == first.crop(title), "restored launcher title missing")
+    print("PASS Open refreshed the stale row without launching its replacement")
 
 
 if __name__ == "__main__":
