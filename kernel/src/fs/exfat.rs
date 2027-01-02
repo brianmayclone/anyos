@@ -25,6 +25,7 @@ mod order;
 mod overwrite;
 mod rename;
 mod rename_note;
+mod seen;
 mod rename_store;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod rename_note_test;
@@ -32,10 +33,12 @@ pub(crate) mod rename_note_test;
 pub(crate) mod rename_test;
 mod runs;
 mod swap;
+mod truncate;
 mod timestamps;
 mod valid;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod valid_test;
+pub(crate) mod versions;
 use cache::ClusterCache;
 use crate::fs::timestamps::{FileTimes, TimeUpdate};
 pub(crate) use swap::SwapExtent;
@@ -344,6 +347,7 @@ pub struct ExFatFs {
     /// Linked files without a name. The VFS deletes them.
     orphans: Vec<u32>,
     link_counts: RefCell<BTreeMap<u32, u32>>,
+    versions: versions::Versions,
     /// First cluster of the store, or 0.
     link_store: u32,
     /// Do not give out a free cluster that still has a chain. Older versions
@@ -409,6 +413,7 @@ pub struct ExFatFs {
     /// Entries of removed names that wait for the medium, in this order.
     rests: alloc::collections::VecDeque<dir_part::Rest>,
     notes: rename_note::Notes,
+    seen: seen::Seen,
     /// Folders without an entry on the medium, with the pass that brings it.
     new_dirs: BTreeMap<u32, u64>,
     /// Clusters of folders that the medium does not know yet.
@@ -808,6 +813,7 @@ impl ExFatFs {
             links_dirty: false,
             orphans: Vec::new(),
             link_counts: RefCell::new(BTreeMap::new()),
+            versions: versions::Versions::new(),
             link_store: 0,
             careful: false,
             fresh_names: BTreeSet::new(),
@@ -842,6 +848,7 @@ impl ExFatFs {
             freed: Default::default(),
             rests: Default::default(),
             notes: Default::default(),
+            seen: Default::default(),
             new_dirs: BTreeMap::new(),
             growing: Default::default(),
         };
@@ -859,6 +866,9 @@ impl ExFatFs {
         if let Err(e) = fs.recover_links() {
             // The files stay readable. Counts are checked again next time.
             crate::serial_println!("exFAT: check of linked files failed: {:?}", e);
+        }
+        if let Err(e) = fs.load_versions() {
+            crate::serial_println!("exFAT: versions of files stay as they are: {:?}", e);
         }
         Ok(fs)
     }
@@ -930,6 +940,7 @@ impl ExFatFs {
     pub fn flush_metadata(&mut self) -> Result<(), FsError> {
         self.finish_growth();
         self.release_freed();
+        self.settle_versions();
         self.store_tables()?;
 
         // Only together with other changes: a volume that is just read, such
@@ -938,7 +949,7 @@ impl ExFatFs {
             self.repair_dir_sizes();
         }
         // Come back for the clusters that still wait.
-        self.metadata_dirty |= self.has_freed() || self.has_growth();
+        self.metadata_dirty |= self.has_freed() || self.has_growth() || self.versions_unsettled();
 
         // Note: we do NOT call storage::flush() here (AHCI FLUSH CACHE EXT is
         // extremely expensive — 10-100ms). The writeback flushes the drive
@@ -1331,8 +1342,7 @@ impl ExFatFs {
     /// Update the cached free-cluster count and its lock-free mirror.
     fn set_free_clusters(&mut self, value: u32) {
         self.free_clusters = value;
-        self.free_clusters_shared
-            .store(value as u64, AtomicOrdering::Relaxed);
+        self.show_free();
     }
 
     /// Snapshot handles for [`ExFatFsDriver::cached_stats`]:
@@ -1497,6 +1507,7 @@ impl ExFatFs {
     fn alloc_cluster(&mut self) -> Result<u32, FsError> {
         live::check(self.device_id)?;
         for _ in 0..self.cluster_count {
+            self.ensure_free(1)?;
             let Some(i) = self.find_free_cluster_idx() else {
                 if self.make_room() {
                     continue;
@@ -1524,9 +1535,7 @@ impl ExFatFs {
         if n == 0 {
             return Err(FsError::IoError);
         }
-        if self.free_clusters < n {
-            return Err(FsError::NoSpace);
-        }
+        self.ensure_free(u64::from(n))?;
         live::check(self.device_id)?;
         if n == 1 {
             return self.alloc_cluster();
@@ -2492,8 +2501,8 @@ impl ExFatFs {
         let mut entries = Vec::new();
         let raw = self.read_dir_raw(cluster)?;
         self.parse_dir_entries(&raw, &mut entries);
-        if cluster == self.root_cluster && links::any() {
-            entries.retain(|e| e.name != links::STORE);
+        if cluster == self.root_cluster {
+            entries.retain(|e| !links::hidden(&e.name));
         }
         Ok(entries)
     }
@@ -2984,6 +2993,7 @@ impl ExFatFs {
         }
 
         let cs = self.cluster_size();
+        self.ensure_write(start_cluster, old_size, offset.saturating_add(data.len() as u64))?;
         let projected_size = old_size.saturating_add(data.len() as u64);
         let append_prealloc = offset == old_size
             && (data.len() >= APPEND_PREALLOC_MIN_BYTES
@@ -3433,6 +3443,9 @@ impl ExFatFs {
 
     /// Delete a file or directory and free its cluster chain.
     pub fn delete_file(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
+        if self.delete_renamed(parent_cluster, name)? {
+            return Ok(());
+        }
         let mut cur = parent_cluster;
         let mut announced = false;
 
@@ -3458,18 +3471,21 @@ impl ExFatFs {
                 }
                 let total = 1 + found.secondary_count as usize;
                 let off = found.file_entry_offset;
+                let (history, _) = versions::mark_of(&cbuf[off..]);
                 let rest = part.remove(off..off + total * 32);
                 let written = self.write_dir_part(&part);
                 self.changed(&[parent_cluster], written)?;
                 self.forget_later(rest);
                 self.dir_cache_remove(parent_cluster, name);
                 self.set_dir_insert_hint(parent_cluster, cur);
+                self.forget_history(history);
                 if found.attributes & ATTR_DIRECTORY != 0 {
                     self.dir_parents.get_mut().remove(&found.first_cluster);
                     self.unsized_dirs.get_mut().remove(&found.first_cluster);
                     self.dir_cache_clear_dir(found.first_cluster);
                 }
                 if let Some(id) = found.link() {
+                    self.object_deleted(id);
                     self.metadata_dirty = true;
                     return self.drop_link(id);
                 }
@@ -3506,8 +3522,9 @@ impl ExFatFs {
             return Err(FsError::IoError);
         }
         // A new file is usually where the last entry was added.
-        let hint = match self.dir_insert_hint(parent_cluster) {
-            Some(hint) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
+        let hint = match (self.seen_at(parent_cluster, name), self.dir_insert_hint(parent_cluster)) {
+            (Some(seen), _) => Some(seen),
+            (None, Some(hint)) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
             _ => None,
         };
         let mut at_hint = hint.is_some();
@@ -3539,6 +3556,10 @@ impl ExFatFs {
                 cbuf[s + 20..s + 24].copy_from_slice(&new_cluster.to_le_bytes());
                 cbuf[s + 24..s + 32].copy_from_slice(&sz.to_le_bytes()); // DataLength
 
+                if let Some(mark) = self.versions.assign.take() {
+                    versions::set_mark(&mut cbuf[off..], mark);
+                }
+
                 // Clear contiguous flag (writes may fragment)
                 cbuf[s + 1] = (cbuf[s + 1] & !FLAG_CONTIGUOUS) | 0x01;
 
@@ -3551,6 +3572,7 @@ impl ExFatFs {
                 self.changed(&[parent_cluster], written)?;
                 self.valid_stored(new_cluster, sz);
                 self.metadata_dirty = true;
+                self.saw(parent_cluster, name, cur);
                 self.dir_cache_insert(
                     parent_cluster,
                     name,
@@ -3611,15 +3633,10 @@ impl ExFatFs {
         // with partially allocated, unreachable clusters.
         let cs = self.cluster_size() as u64;
         let needed = new_size.div_ceil(cs).saturating_sub(old_size.div_ceil(cs));
-        if needed > self.free_clusters as u64 {
-            return Err(FsError::NoSpace);
-        }
+        self.ensure_free(needed)?;
 
         if new_size == 0 {
-            self.update_entry(parent_cluster, name, 0, 0)?;
-            if start_cluster >= 2 {
-                self.free_chain(start_cluster, was_contiguous, old_size)?;
-            }
+            self.empty_file(parent_cluster, name, (start_cluster, was_contiguous, old_size))?;
             return Ok(0);
         }
 
@@ -3677,33 +3694,6 @@ impl ExFatFs {
 
         self.update_entry(parent_cluster, name, new_size, current_inode)?;
         Ok(current_inode)
-    }
-
-    /// Truncate/extend a file to an arbitrary length.
-    pub fn truncate_file_to(
-        &mut self,
-        parent_cluster: u32,
-        name: &str,
-        new_size: u64,
-    ) -> Result<(), FsError> {
-        let raw = self.read_dir_raw(parent_cluster)?;
-        let found = self
-            .find_entry_in_buf(&raw, name)
-            .ok_or(FsError::NotFound)?
-            .plain()?;
-        if found.attributes & ATTR_DIRECTORY != 0 {
-            return Err(FsError::IsADirectory);
-        }
-        self.validate_found_entry_cluster(&found, name)?;
-        let old_size = found.data_length;
-        let inode = encode_inode(found.first_cluster, found.contiguous);
-        self.truncate_open_file_to(parent_cluster, name, inode, old_size, new_size)?;
-        Ok(())
-    }
-
-    /// Truncate a file to zero length.
-    pub fn truncate_file(&mut self, parent_cluster: u32, name: &str) -> Result<(), FsError> {
-        self.truncate_file_to(parent_cluster, name, 0)
     }
 
     // =================================================================

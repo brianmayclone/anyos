@@ -1,5 +1,18 @@
 # App compatibility on anyOS
 
+**Finder and `versions` (#3203)** · The [guest probe](../tests/storage/version_client.py)
+ran all five commands as root on a disposable exFAT overlay with versioning enabled.
+Saving to an occupied name preserved the destination. Restoring while a 17 MiB file was open
+returned status 3 and left its contents and history intact. After close, restore succeeded
+and the previous 17 MiB remained readable as a version. Deleting ID zero failed and deleting
+a single valid ID kept the other version. A stopped-disk check confirmed the restored bytes
+and the occupied destination. [Copy failures](../tests/file_versions.rs) and
+[preview page boundaries](../tests/version_page.rs) also have host tests.
+Finder opened both text pages and hex view. After confirmation it restored all 8,230 bytes
+and offered the prior 16 bytes as a version. The open Properties window refreshed from
+16 bytes to 8,230 bytes after restore (#3210).
+This run does not cover permissions across accounts or system update snapshots.
+
 **Native video playback ([#3124](https://github.com/brianmayclone/anyos/issues/3124))** · On standard VGA with the [model provider](video-codecs.md) declining playback, Video Player showed all 25 frames of each AVC and HEVC clip through FFmpeg. The final timestamp was 960 ms. The shared decoder tests cover Surf’s input path. Browser playback and GPU acceleration remain unverified in this run. These checks are separate from the app totals.
 
 **Forger for Windows (#3105)** · The [desktop probe](../tests/drivers/nt/test_forger_show.py) checks each turn for a named OpenGL renderer, median FPS, longest frame and clean proof exit. A replay of 13 software reports (1 FPS median, 657 ms maximum) passed only as a model run. Physical GPU operation remains unverified.

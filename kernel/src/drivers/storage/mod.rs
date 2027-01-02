@@ -1259,8 +1259,7 @@ fn write_ordered(
             crate::fs::blockcache::writeback_relieve(disk_id);
         }
         note_disk_write(disk_id, lba, count as u64);
-        crate::fs::blockcache::write_back_as(disk_id, lba, count, &buf[..data_len], when);
-        return true;
+        return crate::fs::blockcache::full::write(disk_id, lba, count, &buf[..data_len], when);
     }
 
     ordered_direct_write(disk_id, lba, count, || {

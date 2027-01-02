@@ -34,6 +34,10 @@ pub(crate) fn set_rights(fd: FileDescriptor, owner: (u16, u16), mode: u16) -> Re
         // is gone, the content and its rights are still on the volume.
         (!file.path_retired && file.link.is_some()).then(|| file.path.clone())
     };
+    if object.as_ref().is_some_and(|path| path.contains(crate::fs::exfat::versions::ROOT)) {
+        // An earlier version, which nobody changes
+        return Err(FsError::PermissionDenied);
+    }
     if let Some(object) = &object {
         let stored = set_stored_owner(object, owner.0, owner.1).and_then(|()| set_stored_mode(object, mode));
         // The last name can go at any time.

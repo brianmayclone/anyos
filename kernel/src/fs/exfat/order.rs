@@ -122,21 +122,46 @@ impl ExFatFs {
         self.new_dirs.insert(cluster, passes::next(self.device_id as u8));
     }
 
+    pub(super) fn chain_count(&self, start: u32, contiguous: bool, size: u64) -> u32 {
+        if contiguous {
+            return size.div_ceil(self.cluster_size() as u64) as u32;
+        }
+        let mut count = 1;
+        let mut at = start;
+        while let Some(next) = self.next_cluster(at).filter(|_| count < self.cluster_count) {
+            at = next;
+            count += 1;
+        }
+        count
+    }
+
+    /// Returns how many of the clusters were in use.
+    fn clear_chain(&mut self, start: u32, contiguous: bool, count: u32) -> u32 {
+        let mut cleared = 0;
+        let mut at = start;
+        for _ in 0..count {
+            let next = if contiguous { Some(at + 1) } else { self.next_cluster(at) };
+            if !contiguous && self.write_fat_entry(at, EXFAT_FREE).is_err() { break; }
+            if self.clear_cluster(at - 2) {
+                cleared += 1;
+                #[cfg(target_arch = "x86_64")]
+                if let Ok(lba) = self.cluster_to_lba(at) {
+                    crate::drivers::storage::live::discard(self.device_id as u8, lba, self.sectors_per_cluster());
+                }
+            }
+            match next {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        cleared
+    }
+
     /// These clusters count as free from now on, but are given out only when
     /// the medium has the changed entry.
     pub(super) fn free_when_forgotten(&mut self, start: u32, contiguous: bool, size: u64) {
         self.forget_growth(start);
-        let count = if contiguous {
-            size.div_ceil(self.cluster_size() as u64) as u32
-        } else {
-            let mut count = 1;
-            let mut at = start;
-            while let Some(next) = self.next_cluster(at).filter(|_| count < self.cluster_count) {
-                at = next;
-                count += 1;
-            }
-            count
-        };
+        let count = self.chain_count(start, contiguous, size);
         let pass = passes::next(self.device_id as u8);
         self.freed.push_back(Freed { start, contiguous, count, pass });
         self.set_free_clusters(self.free_clusters.saturating_add(count).min(self.cluster_count));
@@ -149,23 +174,7 @@ impl ExFatFs {
         self.clear_rests();
         while self.freed.front().is_some_and(|freed| passes::durable(disk, freed.pass)) {
             let Some(freed) = self.freed.pop_front() else { return };
-            let mut cleared = 0;
-            let mut at = freed.start;
-            for _ in 0..freed.count {
-                let next = if freed.contiguous { Some(at + 1) } else { self.next_cluster(at) };
-                if !freed.contiguous && self.write_fat_entry(at, EXFAT_FREE).is_err() { break; }
-                if self.clear_cluster(at - 2) {
-                    cleared += 1;
-                    #[cfg(target_arch = "x86_64")]
-                    if let Ok(lba) = self.cluster_to_lba(at) {
-                        crate::drivers::storage::live::discard(disk, lba, self.sectors_per_cluster());
-                    }
-                }
-                match next {
-                    Some(next) => at = next,
-                    None => break,
-                }
-            }
+            let cleared = self.clear_chain(freed.start, freed.contiguous, freed.count);
             // Clusters that were free already have been counted twice.
             self.set_free_clusters(self.free_clusters.saturating_sub(freed.count - cleared));
             self.metadata_dirty = true;
@@ -197,6 +206,13 @@ impl ExFatFs {
     /// Nothing waits for the medium any more. For the end of a volume.
     pub(crate) fn finish(&mut self) -> Result<(), FsError> {
         if self.has_growth() {
+            self.link_barrier()?;
+        }
+        // The change of a file, the entry of its version, the end of the record,
+        // and many of them need several rounds. What is left is for the next mount.
+        for _ in 0..24 {
+            if !self.versions_unsettled() { break; }
+            self.hurry_versions();
             self.link_barrier()?;
         }
         self.make_room();

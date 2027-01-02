@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 const PAGE: usize = 4096;
 pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
 /// Larger files stay on the disk when they are removed while open.
-const MAX_UNLINKED_COPY: u64 = 16 << 20;
+pub(super) const MAX_UNLINKED_COPY: u64 = 16 << 20;
 /// Anonymous files may be longer than what they occupy: programs reserve room
 /// that they rarely fill.
 const MAX_SPARSE_BYTES: u64 = 1 << 40;

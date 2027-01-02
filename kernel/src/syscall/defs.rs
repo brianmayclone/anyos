@@ -322,6 +322,8 @@ pub const SYS_FILE_SIZE: u32 = 730;
 pub const SYS_RUN_AS_ADMIN: u32 = 748;
 /// Rename to a free name, without following links.
 pub const SYS_RENAME_NEW: u32 = 747;
+/// Earlier contents of files, see `handlers::file_versions`.
+pub const SYS_FILE_VERSIONS: u32 = 752;
 /// Wakes between the window host of a Windows program and the program.
 pub const SYS_WINDOW_NEWS: u32 = 732;
 pub const SYS_DEBUG_THREADS: u32 = 316;

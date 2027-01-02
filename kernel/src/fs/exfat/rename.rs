@@ -11,6 +11,10 @@ pub(super) struct Place {
 }
 
 impl Place {
+    pub(super) fn set(&self) -> &[u8] {
+        &self.part.data[self.range()]
+    }
+
     pub(super) fn range(&self) -> core::ops::Range<usize> {
         let at = self.found.file_entry_offset;
         at..at + (1 + self.found.secondary_count as usize) * 32
@@ -53,7 +57,17 @@ impl ExFatFsDriver {
         if crate::fs::path::below_any_case(new, old) {
             return Err(FsError::InvalidPath);
         }
-        if replace { fs.rename_entry(from, old_name, to, new_name) } else { fs.rename_to_free(from, old_name, to, new_name) }
+        let keep = replace && fs.keeps_versions() && crate::fs::vfs::versions::wanted(new);
+        let thread = crate::task::scheduler::current_tid();
+        if replace {
+            fs.rename_over(thread, keep, |fs| fs.rename_entry(from, old_name, to, new_name))?;
+        } else {
+            fs.rename_to_free(from, old_name, to, new_name)?;
+        }
+        if fs.keeps_versions() && crate::fs::vfs::versions::wanted(old) {
+            fs.note_renamed((from, old_name), (to, new_name));
+        }
+        Ok(())
     }
 
     /// Rename an entry that `allowed` accepts by its owner and mode. The way to
@@ -89,10 +103,17 @@ impl ExFatFsDriver {
 
 impl ExFatFs {
     pub(super) fn place(&self, dir: u32, name: &str) -> Result<Place, FsError> {
+        if let Some(seen) = self.seen_at(dir, name) {
+            let part = self.read_dir_part(seen)?;
+            if let Some(found) = self.find_entry_in_buf(&part.data, name) {
+                return Ok(Place { part, found });
+            }
+        }
         let mut cur = dir;
         loop {
             let part = self.read_dir_part(cur)?;
             if let Some(found) = self.find_entry_in_buf(&part.data, name) {
+                self.saw(dir, name, cur);
                 return Ok(Place { part, found });
             }
             cur = self.next_cluster(cur).ok_or(FsError::NotFound)?;
@@ -200,6 +221,9 @@ impl ExFatFs {
             }
             self.check_replace(&target.found)?;
         }
+        if target.is_none() && self.versions.must.is_some() {
+            return Err(FsError::NotFound);
+        }
         let mut target = target;
         let same_name = target.is_none() && old_parent == new_parent
             && Self::names_equal_utf16(&Self::encode_name_utf16(old_name), &utf16);
@@ -299,6 +323,7 @@ impl ExFatFs {
         );
         set[6..25].copy_from_slice(&old[6..25]);
         set[40..48].copy_from_slice(&old[40..48]);
+        versions::set_mark(&mut set, versions::mark_of(old));
         if found.link().is_some() {
             Self::copy_link(old, &mut set);
         }
@@ -346,15 +371,24 @@ impl ExFatFs {
             return Err(FsError::NotSupported);
         }
         let before = target.part.data[target.range()].to_vec();
+        let mut set = set.to_vec();
+        let version = self.take_over_history(&before, &mut set, &old)?;
         let together = source.shares_sector(&target);
         if together {
             let range = source.range();
-            self.change(&mut target, |place| {
-                place.put(set);
+            let changed = self.change(&mut target, |place| {
+                place.put(&set);
                 place.part.data[range].iter_mut().step_by(32).for_each(|kind| *kind &= 0x7f);
-            })?;
+            });
+            if let Err(e) = changed {
+                self.cancel_version(version);
+                return Err(e);
+            }
         } else {
-            self.change(&mut target, |place| place.put(set))?;
+            if let Err(e) = self.change(&mut target, |place| place.put(&set)) {
+                self.cancel_version(version);
+                return Err(e);
+            }
             let cleared = self.link_barrier().and_then(|()| {
                 let mut source = self.place(old_parent, old_name)?;
                 self.clear(&mut source)
@@ -369,6 +403,7 @@ impl ExFatFs {
                 });
                 if undone.is_err() { self.keep_note(); }
                 self.dir_cache_remove(new_parent, new_name);
+                self.cancel_version(version);
                 return Err(e);
             }
         }
@@ -377,6 +412,8 @@ impl ExFatFs {
         self.dir_cache_insert(
             new_parent, new_name, FoundEntry { file_entry_offset: old.file_entry_offset, ..entry },
         );
+        let replaced = self.versions.replaced.take();
+        self.forget_history(replaced.unwrap_or(0));
         // From here on the rename has happened. An error can only leave
         // clusters behind that nothing uses.
         // A single sector changes both names together. free_chain already
@@ -396,6 +433,10 @@ impl ExFatFs {
                     self.dir_parents.get_mut().remove(&old.first_cluster);
                     self.unsized_dirs.get_mut().remove(&old.first_cluster);
                     self.dir_cache_clear_dir(old.first_cluster);
+                }
+                if let Some(version) = version {
+                    self.finish_version(version);
+                    return Ok(());
                 }
                 self.free_chain(old.first_cluster, old.contiguous, old.data_length)
             }

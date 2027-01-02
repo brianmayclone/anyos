@@ -268,6 +268,7 @@ pub(crate) fn dispatch_inner(
         SYS_STATFS => handlers::sys_statfs(arg1, arg2 as u32, arg3),
         SYS_RENAME => handlers::sys_rename(arg1, arg2),
         SYS_RENAME_NEW => handlers::sys_rename_new(arg1, arg2),
+        SYS_FILE_VERSIONS => handlers::sys_file_versions(arg1, arg2, arg3, arg4),
         SYS_LSEEK64 => handlers::sys_lseek64(arg1 as u32, arg2 as i64, arg3 as u32, arg4),
         SYS_LSEEK => handlers::sys_lseek(arg1 as u32, arg2 as u32, arg3 as u32),
         SYS_FSTAT => handlers::sys_fstat(arg1 as u32, arg2),

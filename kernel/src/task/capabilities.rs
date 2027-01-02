@@ -239,6 +239,7 @@ pub fn required_cap(syscall_num: u32) -> CapSet {
         | syscall::SYS_SET_FILE_TIME
         | syscall::SYS_FILE_SIZE
         | syscall::SYS_RENAME
+        | syscall::SYS_FILE_VERSIONS
         | syscall::SYS_FTRUNCATE => CAP_FILESYSTEM,
         syscall::SYS_SMB_MOUNT_PRIVATE => CAP_FILESYSTEM | CAP_NETWORK,
 

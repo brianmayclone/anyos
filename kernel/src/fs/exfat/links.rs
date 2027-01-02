@@ -36,9 +36,12 @@ pub(crate) fn any() -> bool {
     ANY.load(AtomicOrdering::Acquire)
 }
 
-/// Programs must not see the store under any path.
+/// Programs must not see this store, nor that of the versions, under any
+/// path. The latter holds for volumes without one as well: nobody else may
+/// create it.
 pub(crate) fn hidden(path: &str) -> bool {
-    any() && path.split('/').any(|part| part.eq_ignore_ascii_case(STORE))
+    path.split('/').any(|part| part.starts_with('.')
+        && (any() && part.eq_ignore_ascii_case(STORE) || part.eq_ignore_ascii_case(versions::STORE)))
 }
 
 /// Path of an object, relative to the root of its volume.
@@ -205,7 +208,7 @@ impl ExFatFs {
         self.child_dir(store, &format!("{:02x}", id & 0xff))?.ok_or(FsError::NotFound)
     }
 
-    fn system_dir(&mut self, parent: u32, name: &str) -> Result<u32, FsError> {
+    pub(super) fn system_dir(&mut self, parent: u32, name: &str) -> Result<u32, FsError> {
         if let Some(dir) = self.child_dir(parent, name)? {
             return Ok(dir);
         }
@@ -369,7 +372,8 @@ impl ExFatFs {
                 Err(e) => return Err(e),
             }
         };
-        let file = &raw[found.file_entry_offset..][..32];
+        let set = raw[found.file_entry_offset..][..(1 + found.secondary_count as usize) * 32].to_vec();
+        let file = &set[..32];
         self.insert_object(shard, id, &found, &file[12..25], 1)?;
         // The change of the name covers the File and Stream entries. If they
         // are in different sectors, a crash can store one half. Recovery then
@@ -392,6 +396,7 @@ impl ExFatFs {
             self.forget_entry(shard, &object_name(id))?;
             return Err(e);
         }
+        self.history_moved(id, &set);
         Ok(Some((id, shard)))
     }
 
@@ -500,8 +505,15 @@ impl ExFatFs {
         for &id in ids {
             match self.object(id) {
                 Ok(file) => {
-                    self.forget_entry(self.shard(id)?, &object_name(id))?;
-                    streams.push(file);
+                    let version = self.begin_object_version(id);
+                    if let Err(e) = self.forget_entry(self.shard(id)?, &object_name(id)) {
+                        self.cancel_version(version);
+                        return Err(e);
+                    }
+                    match version {
+                        Some(version) => self.finish_version(version),
+                        None => streams.push(file),
+                    }
                 }
                 Err(FsError::NotFound) => {}
                 Err(e) => return Err(e),

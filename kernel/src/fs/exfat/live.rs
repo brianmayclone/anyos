@@ -35,6 +35,6 @@ impl ExFatFs {
     pub fn fs_stats(&self) -> (u64, u64) {
         let cluster_size = 1u64 << (self.bytes_per_sector_shift + self.sectors_per_cluster_shift);
         let total = self.cluster_count as u64 * cluster_size;
-        stats(self.device_id, total, self.free_clusters as u64 * cluster_size)
+        stats(self.device_id, total, self.free_or_versions() * cluster_size)
     }
 }

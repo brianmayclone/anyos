@@ -17,6 +17,9 @@ use core::sync::atomic::{AtomicU64, Ordering};
 pub(crate) enum When {
     /// Nothing on the disk depends on when this arrives.
     First,
+    /// Before all entries of its pass, and of no use without them. It waits for
+    /// that pass, so that many of them are one write.
+    WithLate,
     /// After everything that was written before it.
     Late,
     /// `First` as long as the pass with this number has not begun. Used for
@@ -46,7 +49,7 @@ pub(crate) fn durable(disk: u8, number: u64) -> bool {
 /// way it is marked.
 pub(super) fn is_late(disk: u8, when: When) -> bool {
     match when {
-        When::First => false,
+        When::First | When::WithLate => false,
         When::Late => true,
         When::LateFrom(number) => next(disk) > number,
     }

@@ -110,6 +110,7 @@ mod symbols;
 mod recheck;
 mod copying;
 mod unpacking;
+mod versions;
 mod archive_name;
 mod clipboard;
 use libdesktop::label;
@@ -1997,34 +1998,26 @@ fn show_properties(idx: usize) {
             props.add(&val);
 
             y += row_h;
+            val
         }};
     }
 
     prop_row!("Type:", &type_str);
     prop_row!("Location:", &location);
 
+    let size = if is_dir {
+        fmt_size(dir_bytes)
+    } else {
+        versions::file_size_text(file_size)
+    };
+    let size_label = prop_row!("Size:", &size);
     if is_dir {
-        let size_str = fmt_size(dir_bytes);
-        prop_row!("Size:", &size_str);
-
         let contains_str = i18n::count(dir_files as u64, "1 file", "{} files [few]", "{} files");
         prop_row!("Contains:", &contains_str);
-    } else {
-        let size_str = if file_size >= 1024 {
-            i18n::tf("{} ({} bytes)", &[&(fmt_size(file_size)), &(file_size)])
-        } else {
-            i18n::tf("{} bytes", &[&(file_size)])
-        };
-        prop_row!("Size:", &size_str);
     }
 
-    let date_str = fmt_date(mtime);
-    prop_row!("Modified:", &date_str);
-
-    if mode != 0 {
-        let mode_str = fmt_mode(mode, is_dir);
-        prop_row!("Mode:", &mode_str);
-    }
+    let modified = prop_row!("Modified:", &fmt_date(mtime));
+    let mode_label = (mode != 0).then(|| prop_row!("Mode:", &fmt_mode(mode, is_dir)));
 
     prop_row!("Path:", &full_path);
 
@@ -2041,8 +2034,24 @@ fn show_properties(idx: usize) {
 
     let ok_btn = ui::Button::new("OK");
     ok_btn.set_size(80, 28);
-    ok_btn.set_position(130, 12);
+    let file = has_stat && entry.entry_type == TYPE_FILE && stat_buf[0] == 0 && stat_buf[2] & 1 == 0;
+    let open = alloc::rc::Rc::new(core::cell::Cell::new(true));
+    if file {
+        let fields = versions::Properties {
+            open: open.clone(), size: size_label, modified, mode: mode_label,
+        };
+        let history = ui::Button::new(i18n::t("Versions"));
+        history.set_position(14, 12);
+        history.set_size(150, 28);
+        history.on_click(move |_| versions::show(&full_path, &fields));
+        bottom.add(&history);
+    }
+    ok_btn.set_position(if file { 246 } else { 130 }, 12);
+    let active = open.clone();
+    win.on_close(move |_| active.set(false));
+    let active = open.clone();
     ok_btn.on_click(move |_| {
+        active.set(false);
         win.destroy();
     });
     bottom.add(&ok_btn);
@@ -2054,6 +2063,7 @@ fn show_properties(idx: usize) {
     // Escape key destroys the dialog; close button is handled by the event loop automatically
     win.on_key_down(move |ke| {
         if ke.keycode == ui::KEY_ESCAPE {
+            open.set(false);
             win.destroy();
         }
     });

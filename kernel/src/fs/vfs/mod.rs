@@ -7,6 +7,7 @@ pub(crate) use calm::{calm, Calm};
 pub(crate) mod confined;
 pub(crate) mod enter;
 pub(crate) mod protected;
+mod removal;
 pub(crate) use protected::{maintains, maintains_entry};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
@@ -49,6 +50,7 @@ pub(crate) mod open_change_test;
 #[cfg(feature = "kunit")]
 pub(crate) mod rename_new_test;
 mod rename_ways;
+pub(crate) mod versions;
 pub(crate) use rename_ways::rename_new;
 use rename_ways::{rename_description, still_named};
 mod new_names;
@@ -1455,7 +1457,8 @@ fn execute_detached_open(
                             exfat.lookup(parent_path)?
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
-                        exfat.truncate_file(pc, filename)?;
+                        let keep = exfat.keeps_versions() && versions::wanted(q);
+                        exfat.keeping(keep, |exfat| exfat.truncate_file(pc, filename))?;
                         #[cfg(target_arch = "x86_64")]
                         file_pages::truncated(&plan.path, 0);
                         (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode, (uid, gid))
@@ -1534,6 +1537,7 @@ fn insert_detached_open(mut result: DetachedOpenResult) -> Result<FileDescriptor
     }
 
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
+    versions::inside::opened(slot_id, result.size);
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
         dos_attrs: result.dos_attrs,
@@ -3974,6 +3978,7 @@ fn write_detached(slot: FileDescriptor, buf: &[u8], offset: Option<u64>, extend:
     plan.look_up_written();
     let mut place = None;
     if let Some(held) = &gate {
+        versions::inside::before_write(slot, &plan, held);
         if plan.overwrites() {
             place = held.overwrite();
         } else {
@@ -5647,25 +5652,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
-    sync_open_exfat_path(path, Reach::Others)?;
-    if let Some(plan) = prepare_detached_delete(path)? {
-        let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
-        let _gate = extent::gate(path);
-        #[cfg(target_arch = "x86_64")]
-        let _leaving = shm::content_leaves(path);
-        execute_detached_delete(plan)?;
-        if exfat {
-            #[cfg(target_arch = "x86_64")]
-            file_pages::removed(path);
-            if let Some(state) = vfs_lock().as_mut() {
-                for file in state.open_files.iter_mut().flatten() {
-                    if extent::same_name(file, path) {
-                        file.path_retired = true;
-                    }
-                }
-                links::name_deleted(state, path);
-            }
-        }
+    if removal::on_exfat(path)? {
         return Ok(());
     }
     let mut vfs = vfs_lock();
@@ -6548,9 +6535,10 @@ fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(
     if let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, true)
     {
-        let _gate = extent::gate(path);
+        let gate = extent::gate(path);
         opened.map_or(Ok(()), |opened| opened.check())?;
         extent::settle(path)?;
+        versions::inside::before_cut(&driver, &relative, new_size, &gate);
         // Resolve the current directory entry even after rename. Large
         // zero-fill writes must not hold the global VFS lock.
         let (inode, times) = {
@@ -6562,7 +6550,8 @@ fn resize_backing(path: &str, new_size: u64, opened: Option<Opened>) -> Result<(
             }
             let pc = crate::fs::exfat::decode_inode(parent.inode).0;
             follow::not_a_link(exfat.lookup_in_dir(pc, filename)?.3)?;
-            exfat.truncate_file_to(pc, filename, new_size)?;
+            let keep = new_size == 0 && exfat.keeps_versions() && versions::wanted(&relative);
+            exfat.keeping(keep, |exfat| exfat.truncate_file_to(pc, filename, new_size))?;
             let (inode, _, _, _, _, _, _, times, _) = exfat.lookup_in_dir(pc, filename)?;
             (inode, times)
         };
@@ -6972,7 +6961,7 @@ fn sync_file(slot_id: FileDescriptor, times: bool) -> Result<(), FsError> {
     Ok(())
 }
 
-fn sync_all_inner(flush_hardware: bool) {
+fn sync_all_inner(flush_hardware: bool, background: bool) {
     let mut disks_to_flush: Vec<u8> = Vec::new();
     let mut pending_slots = Vec::new();
     let mut exfat_drivers: Vec<Arc<ExFatFsDriver>> = Vec::new();
@@ -7025,16 +7014,25 @@ fn sync_all_inner(flush_hardware: bool) {
         }
     }
     links::maintain(flush_hardware);
+    let mut short_of_space = Vec::new();
     for driver in exfat_drivers {
         let mut exfat = driver.lock_inner();
-        let _ = exfat.flush_metadata();
+        let removed = exfat.flush_metadata().is_ok() && background && exfat.replenish_version_reserve();
         queue_disk_flush(&mut disks_to_flush, exfat.device_id as u8);
+        drop(exfat);
+        if removed { short_of_space.push(driver); }
     }
     for drive in sticks {
         queue_disk_flush(&mut disks_to_flush, fat_drive::put_away(&drive, flush_hardware));
     }
     // Flush write-back block cache to disk (coalesced writes)
     flush_blockcache_for_disks(&disks_to_flush);
+    for driver in short_of_space {
+        // Removed versions give their clusters back once the medium knows.
+        if crate::fs::blockcache::order::barrier(driver.disk) {
+            let _ = driver.lock_inner().flush_metadata();
+        }
+    }
     if flush_hardware {
         // Then flush the drive's hardware write cache to persistent media.
         flush_hardware_for_disks(&disks_to_flush);
@@ -7053,11 +7051,11 @@ pub fn sync_all() {
     crate::syscall::windows::hives::settle();
     #[cfg(target_arch = "x86_64")]
     file_pages::settle(true);
-    sync_all_inner(true);
+    sync_all_inner(true, false);
     // Clusters of deleted files are free now that no entry has them. That
     // must not get lost if the volume goes away.
     if exfat_drivers().iter().any(|driver| driver.lock_inner().has_freed()) {
-        sync_all_inner(true);
+        sync_all_inner(true, false);
     }
 }
 
@@ -7087,7 +7085,7 @@ pub extern "C" fn writeback_daemon() {
             unplug::put_away();
             #[cfg(target_arch = "x86_64")]
             file_pages::settle(false);
-            sync_all_inner(flush_hardware);
+            sync_all_inner(flush_hardware, true);
             #[cfg(target_arch = "x86_64")]
             mapped::age();
         }
@@ -7115,7 +7113,7 @@ pub fn end_writeback() {
 }
 
 pub fn sync_all_data_only() {
-    sync_all_inner(false);
+    sync_all_inner(false, false);
 }
 
 /// Component boundary matters for disk1/disk12 and disk1p1/disk1p10.

@@ -56,11 +56,14 @@ const KERNEL_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "kernel",
     RegistryScope::System,
     1,
-    &["swap"],
+    &["swap", "versions"],
     &[
         default_bool("swap/enabled", true),
         default_string("swap/path", DEFAULT_SWAP_PATH),
         default_int("swap/size_mb", DEFAULT_SWAP_SIZE_MB),
+        default_bool("versions/enabled", false),
+        default_int("versions/merge_seconds", 60),
+        default_int("versions/largest_file_mb", 1024),
     ],
     &[],
 );
@@ -261,6 +264,23 @@ fn apply_computer_name() {
 
 fn apply_kernel_config() {
     apply_swap_config();
+    apply_versions_config();
+}
+
+/// Earlier versions of files, see `docs/filesystem-versions.md`.
+fn apply_versions_config() {
+    if !KERNEL_SCHEMA.read_bool("versions/enabled").unwrap_or(false) {
+        return;
+    }
+    let number = |key, other, most| KERNEL_SCHEMA.read_i64(key).unwrap_or(other).clamp(0, most) as u64;
+    let settings = anyos_std::fs::versions::Settings {
+        enabled: true,
+        merge_seconds: number("versions/merge_seconds", 60, 86_400) as u32,
+        largest_file: number("versions/largest_file_mb", 1024, 1 << 20) << 20,
+    };
+    if let Err(e) = anyos_std::fs::versions::configure(&settings) {
+        println!("init: no versions of files: {:?}", e);
+    }
 }
 
 fn apply_swap_config() {
