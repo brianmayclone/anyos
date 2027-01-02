@@ -53,7 +53,11 @@ impl House {
     }
     fn roof(&self, u: i32, v: i32, h: i32, edge: i32, seed: u32) -> Option<Id> {
         if edge == 0 && h == 1 {
-            return Some(self.wall);
+            return Some(if self.storeys >= 4 {
+                block::CONCRETE
+            } else {
+                self.wall
+            });
         }
         // Leave the entire stair landing and the last lift stop open.
         if self.storeys < 4 || edge < 1 || h > 4 {
@@ -125,8 +129,8 @@ impl House {
             return Some(self.wall);
         }
         if edge == 0 {
-            if floor == 0 && v == -d && u.abs() <= 1 && h <= 3 {
-                return Some(block::AIR);
+            if floor == 0 && v == -d && u.abs() <= 1 {
+                return Some(if h <= 3 { block::AIR } else { self.wall });
             }
             let (along, end) = if u.abs() == w { (v, d) } else { (u, w) };
             let pier = along.abs() == end || (along + end) % self.bay == 0;

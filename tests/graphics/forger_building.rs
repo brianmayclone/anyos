@@ -159,6 +159,27 @@ fn shafts(city: &World, house: &House, visited: &BTreeSet<Cell>) {
                 "no landing at {anchor:?} + {rise} in {house:?}"
             );
         }
+        let [x, y, z] = anchor;
+        let mut rider = [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5];
+        for up in [true, false] {
+            for _ in 0..(end - y) / 5 {
+                assert!(lifts.ride(city, rider, up));
+                let target = rider[1] + if up { 5.0 } else { -5.0 };
+                for _ in 0..180 {
+                    lifts.step(city, &[rider], &[], 1.0 / 30.0);
+                    rider[1] = lifts
+                        .cabs
+                        .iter()
+                        .find(|c| c.cells.contains(&anchor))
+                        .unwrap()
+                        .floor();
+                    if rider[1] == target {
+                        break;
+                    }
+                }
+                assert_eq!(rider[1], target, "cab at {anchor:?}");
+            }
+        }
     }
 }
 

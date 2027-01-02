@@ -12,34 +12,38 @@ struct Floor {
 }
 
 fn masonry(id: block::Id) -> bool {
-    matches!(id, block::CONCRETE | block::BRICK | block::WOOD_PLANKS)
+    matches!(
+        id,
+        block::CONCRETE | block::BRICK | block::WOOD_PLANKS | block::SANDSTONE | block::CLAY
+    )
 }
 
 impl Floor {
-    // A continuous rectangular slab, clipped to this chunk.
+    // Allow small stairwells and lift shafts inside an otherwise solid slab.
     fn find(c: &Cells, origin: [i32; 2], y: i32) -> Option<Self> {
         let [x, z] = origin;
         let mut lo = [x + 16, z + 16];
         let mut hi = origin;
         let mut count = 0;
         let mut material = block::AIR;
+        let mut votes = 0;
         for i in x..x + 16 {
             for j in z..z + 16 {
                 let id = c.get(i, y, j);
                 if !masonry(id) {
                     continue;
                 }
-                if count > 0 && id != material {
-                    return None;
+                if votes == 0 {
+                    material = id;
                 }
-                material = id;
+                votes += if id == material { 1 } else { -1 };
                 count += 1;
                 lo = [lo[0].min(i), lo[1].min(j)];
                 hi = [hi[0].max(i), hi[1].max(j)];
             }
         }
         let [w, d] = [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1];
-        (w >= 3 && d >= 3 && count == w * d).then_some(Self {
+        (w >= 3 && d >= 3 && count * 4 >= 3 * w * d).then_some(Self {
             lo,
             hi,
             y,
@@ -64,7 +68,7 @@ impl Floor {
 
     // Reject even a single missing pane. At chunk seams check the neighbouring
     // slab rather than putting a wall across the middle of a room.
-    fn walls(&self, c: &Cells, end: i32) -> Option<Vec<usize>> {
+    fn walls(&self, c: &Cells, end: i32, slab: i32, lobby: bool) -> Option<Vec<usize>> {
         let mut walls = Vec::new();
         let mut windows = 0;
         for face in 2..6 {
@@ -72,9 +76,16 @@ impl Floor {
             let mut adjoining = 0;
             for k in a..=b {
                 let [x, z] = self.place(face, k, 1);
-                adjoining += (c.get(x, self.y, z) == self.material) as i32;
+                let id = c.get(x, slab, z);
+                adjoining += (masonry(id) || matches!(id, block::BATTERY | block::LIFT)) as i32;
             }
-            if adjoining == b - a + 1 {
+            // Shaft openings can cut two cells from an internal chunk seam.
+            // A partial extension inside this chunk may instead be a balcony.
+            if adjoining == b - a + 1
+                || adjoining >= 4
+                    && adjoining + 2 >= b - a + 1
+                    && self.edge(face).0.rem_euclid(16) == if face % 2 == 0 { 15 } else { 0 }
+            {
                 // A balcony may continue the slab past a real outer wall.
                 // Keep the detailed mesh if the seam has glazing or is closed.
                 for h in self.y + 1..end {
@@ -82,10 +93,7 @@ impl Floor {
                     for k in a + 1..b {
                         let [x, z] = self.place(face, k, 0);
                         let id = c.get(x, h, z);
-                        if block::is_glass(id) {
-                            return None;
-                        }
-                        closed &= masonry(id);
+                        closed &= masonry(id) || block::is_glass(id);
                     }
                     if closed {
                         return None;
@@ -99,6 +107,18 @@ impl Floor {
             for k in a..=b {
                 let [x, z] = self.place(face, k, 0);
                 let id = c.get(x, self.y + 1, z);
+                if !masonry(c.get(x, self.y, z)) {
+                    return None;
+                }
+                // Ground-floor arcade with a solid lintel. Preserve its opening.
+                if lobby
+                    && id == block::AIR
+                    && end - self.y == 5
+                    && (self.y + 2..end - 1).all(|h| c.get(x, h, z) == block::AIR)
+                    && masonry(c.get(x, end - 1, z))
+                {
+                    continue;
+                }
                 if !(masonry(id) || block::is_glass(id))
                     || (self.y + 2..end).any(|h| c.get(x, h, z) != id)
                 {
@@ -117,7 +137,19 @@ impl Floor {
                     let id = c.get(x, h, z);
                     if !masonry(id)
                         && !block::is_glass(id)
-                        && !matches!(id, block::AIR | block::LAMP_ON | block::LAMP)
+                        && !matches!(
+                            block::item(id),
+                            block::AIR
+                                | block::LAMP_ON
+                                | block::LAMP
+                                | block::BED
+                                | block::TABLE
+                                | block::CHAIR
+                                | block::LADDER
+                                | block::SHELF
+                                | block::BATTERY
+                                | block::LIFT
+                        )
                     {
                         return None;
                     }
@@ -125,6 +157,48 @@ impl Floor {
             }
         }
         Some(walls)
+    }
+
+    // A solid cap at the farthest level hides rooms through the stairwell.
+    // The regular pass still owns the parapet and individual rooftop props.
+    fn cap(&self, c: &mut Cells, walls: &[usize], out: &mut Vec<f32>) {
+        let [x, z] = self.lo;
+        let [w, d] = [self.hi[0] - x + 1, self.hi[1] - z + 1];
+        emit_top_quad(
+            out,
+            &mut 0,
+            x,
+            self.y,
+            z,
+            w as usize,
+            d as usize,
+            cell(self.material, 0),
+        );
+        for &face in walls {
+            let (_, a, b) = self.edge(face);
+            let [x, z] = self.place(face, a, 0);
+            let emit = match face {
+                2 => emit_east_quad,
+                3 => emit_west_quad,
+                4 => emit_south_quad,
+                _ => emit_north_quad,
+            };
+            emit(
+                out,
+                &mut 0,
+                x,
+                self.y,
+                z,
+                (b - a + 1) as usize,
+                1,
+                cell(self.material, face),
+            );
+        }
+        for u in x..x + w {
+            for v in z..z + d {
+                c.hide(u, self.y, v);
+            }
+        }
     }
 
     fn wall(
@@ -196,7 +270,10 @@ impl Floor {
             while last < b && at(last + 1) == id {
                 last += 1
             }
-            if block::is_glass(id) {
+            if id == block::AIR {
+                strip(solid, self.material, first, last, end - 1, end, 0.0);
+                strip(solid, block::BASALT, first, last, self.y + 1, end - 1, 0.5);
+            } else if block::is_glass(id) {
                 if !far {
                     strip(glass, id, first, last, self.y + 1, end, 0.0);
                 }
@@ -263,14 +340,22 @@ pub(super) fn build(
         {
             continue;
         }
-        let Some(walls) = f.walls(c, end) else {
+        // A stepped tower has a terrace projecting past the next storey.
+        let mut face = *f;
+        if let Some(next) = floors.get(i + 1) {
+            if (0..2).all(|a| next.lo[a] >= f.lo[a] && next.hi[a] <= f.hi[a]) && !same(next) {
+                face.lo = next.lo;
+                face.hi = next.hi;
+            }
+        }
+        let Some(walls) = face.walls(c, end, if same(&face) { f.y } else { end }, i == 0) else {
             continue;
         };
         mode = Some(rooms);
         if rooms {
             return mode;
         }
-        storeys.push((f, end, walls));
+        storeys.push((face, end, walls));
     }
     let joins = |lower: usize| {
         let (f, end, _) = &storeys[lower];
@@ -283,7 +368,11 @@ pub(super) fn build(
         let [x, z] = f.lo;
         let (w, d) = ((f.hi[0] - x + 1) as usize, (f.hi[1] - z + 1) as usize);
         let bottom = i == 0 || !joins(i - 1);
-        if bottom {
+        if bottom
+            && (!far
+                || (x..x + w as i32)
+                    .any(|a| (z..z + d as i32).any(|b| !block::is_solid(c.get(a, f.y - 1, b)))))
+        {
             emit_bottom_quad(solid, &mut 0, x, f.y, z, w, d, cell(f.material, 1));
         }
         let mut stack = None;
@@ -309,13 +398,21 @@ pub(super) fn build(
                 face,
                 *end,
                 far,
-                bottom || i % 2 == 0,
+                bottom || i % 16 == 0,
                 stack,
                 solid,
                 glass,
             )
         }
-        if !joins(i) {
+        if far
+            && !joins(i)
+            && storeys.get(i + 1).is_none_or(|(next, _, _)| next.y == *end)
+            && floors
+                .iter()
+                .any(|g| g.y == *end && f.lo == g.lo && f.hi == g.hi)
+        {
+            Floor { y: *end, ..*f }.cap(c, walls, solid);
+        } else if !joins(i) {
             emit_top_quad(solid, &mut 0, x, f.y, z, w, d, cell(f.material, 0));
         }
         for a in x..x + w as i32 {

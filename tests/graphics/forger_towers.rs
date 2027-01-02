@@ -85,6 +85,10 @@ fn furnished() {
 
 /// Probe off the diagonal, including when a single triangle spans many windows.
 fn covered(vertices: &[f32], axis: usize, plane: f32, along: f32) -> bool {
+    at_height(vertices, axis, plane, along, 122.38)
+}
+
+fn at_height(vertices: &[f32], axis: usize, plane: f32, along: f32, y: f32) -> bool {
     vertices.chunks_exact(3 * N).any(|t| {
         if t.chunks_exact(N).any(|v| (v[axis] - plane).abs() > 0.01) {
             return false;
@@ -92,7 +96,7 @@ fn covered(vertices: &[f32], axis: usize, plane: f32, along: f32) -> bool {
         let sides = [0, 1, 2].map(|i| {
             let (a, b) = (i * N, (i + 1) % 3 * N);
             let u = 2 - axis;
-            (t[b + u] - t[a + u]) * (122.38 - t[a + 1]) - (t[b + 1] - t[a + 1]) * (along - t[a + u])
+            (t[b + u] - t[a + u]) * (y - t[a + 1]) - (t[b + 1] - t[a + 1]) * (along - t[a + u])
         });
         sides.iter().all(|&d| d > 0.0) || sides.iter().all(|&d| d < 0.0)
     })
@@ -206,6 +210,11 @@ fn a_terrace_continuing_the_floor_does_not_hide_the_wall() {
     }
     let mesh = mesh::viewed(&scene, 0, 0, false);
     assert!(covered(&mesh.vertices, 0, 16., 6.53));
+    for y in 121..125 {
+        scene.set_block(15, y, 8, block::CONCRETE);
+    }
+    let framed = mesh::viewed(&scene, 0, 0, false);
+    assert!(covered(&framed.vertices, 0, 16., 6.53));
 }
 
 #[test]
@@ -217,4 +226,71 @@ fn a_solid_pier_does_not_light_the_whole_floor() {
         .vertices
         .chunks_exact(N)
         .any(|v| v[8] < 0.0 && (4.0..4.5).contains(&v[2]) && v[5] % 8.0 == 2.5));
+}
+
+#[test]
+fn inhabited_high_rise() {
+    let house = crate::land::building::House {
+        half: [11, 10],
+        storeys: 30,
+        wall: block::BRICK,
+        glass: block::GLASS,
+        step: [18, 3],
+        bay: 4,
+    };
+    let mut scene = world::World::new(0);
+    for cx in -1..9 {
+        for cz in -1..9 {
+            let mut chunk = world::Chunk::new();
+            for x in 0..16 {
+                for z in 0..16 {
+                    let u = (cx * 16 + x as i32).rem_euclid(32) - 16;
+                    let v = (cz * 16 + z as i32).rem_euclid(32) - 16;
+                    chunk.set(x, 69, z, block::STONE);
+                    if !house.covers(u, v) {
+                        continue;
+                    }
+                    for h in 0..=house.top() + 4 {
+                        if let Some(id) = house.cell([u, h, v], 164) {
+                            chunk.set(x, 70 + h as usize, z, id);
+                        }
+                    }
+                }
+            }
+            chunk.survey();
+            scene.chunks.insert((cx, cz), chunk);
+        }
+    }
+    let count = |inside: bool| {
+        (0..2)
+            .flat_map(|x| (0..2).map(move |z| (x, z)))
+            .map(|(x, z)| mesh::viewed(&scene, x, z, inside).vertices.len() / (3 * N))
+            .sum::<usize>()
+    };
+    let inside = count(true);
+    let street = count(false);
+    let region = distant::region(&scene, [0, 0], false);
+    let stored = region.vertices.len() / (3 * N * 16);
+    let mut drawn = 0;
+    for kind in [mesh::Kind::Terrain, mesh::Kind::Glass, mesh::Kind::Water] {
+        region
+            .index
+            .runs(&[Some(2); 64], Some(2), kind, |_, count| {
+                drawn += count as usize
+            });
+    }
+    let far = drawn / (3 * 16);
+    println!("30 floors with stairs and lifts: inside {inside}, street {street}, far {far}, all levels {stored}");
+    assert!(inside > street && street < 10000 && far <= 1024);
+}
+
+#[test]
+fn holes_in_outer_slabs_stay_open() {
+    let mut scene = district(false);
+    scene.set_block(6, 120, 4, block::AIR);
+    for inside in [false, true] {
+        let v = mesh::viewed(&scene, 0, 0, inside).vertices;
+        assert!(!at_height(&v, 2, 4.0, 6.53, 120.38));
+        assert!(at_height(&v, 2, 4.0, 7.53, 120.38));
+    }
 }
