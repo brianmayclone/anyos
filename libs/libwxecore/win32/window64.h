@@ -29,6 +29,8 @@ typedef struct {
     int zoomed;       // the last state reported by the desktop
     u32 zoom_request; // 1 restore, 2 maximize: asked for, not yet confirmed
     uintptr_t caption_point;
+    int static_control; // native base class, retained when start_derived changes class_name
+    u32 static_colors[2]; // last solid background and text sent to the desktop
     int owner_button, drawing, reparented, edit;
     u32 ending; // see ending.h
     int modal_state, dialog_unit, dialog_unit_y, text_kind; // TEXT_ANSI, TEXT_WIDE
@@ -621,7 +623,7 @@ static uintptr_t call_bound(uintptr_t h, u32 serial, u32 m, uintptr_t w, uintptr
     return dispatch_subclass(h, serial, m, w, l);
 }
 
-static void draw_buttons(uintptr_t parent, u32 serial);
+static void draw_controls(uintptr_t parent, u32 serial);
 
 static int caption_hit(uintptr_t h, uintptr_t point) {
     enter();
@@ -810,7 +812,7 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     if (m == 2) ending_step(h, ENDING_TOLD);
     uintptr_t result = accepted ? call_bound(h, serial, m, w, l) : UINTPTR_MAX;
     if (m == 15)
-        draw_buttons(h, serial);
+        draw_controls(h, serial);
     int cancelled = creating && (u32)result == UINT32_MAX;
     if (creating && !cancelled) first_show(h, 1);
     if (creating && !cancelled) child_started(h, serial, (const uintptr_t *)l);

@@ -47,6 +47,7 @@ struct Child {
     read_only: bool,
     progress: (i32, i32, i32, i32), // low, high, position, step
     label_color: u32,
+    static_brush: bool,
     appearance: u32,
     shade: Option<u32>, // background of the last frame a program-drawn window presented
     button_type: u32,
@@ -343,7 +344,7 @@ impl Controls {
                 ch.ctrl.set_appearance(appearance);
                 ch.appearance = appearance;
             }
-            if !(group || ch.transparent()) || !ch.enabled {
+            if ch.static_brush || !(group || ch.transparent()) || !ch.enabled {
                 continue;
             }
             if group && ch.label_color != color {
@@ -1041,6 +1042,7 @@ impl Controls {
                 read_only,
                 progress: (0, 100, 0, 10),
                 label_color: 0,
+                static_brush: false,
                 appearance: 0,
                 shade: None,
             });
@@ -1178,6 +1180,20 @@ impl Controls {
             }
             CHILD_LAYER if child.kind == CUSTOM_CHILD && (1..=4).contains(&a) && c <= 255 => {
                 child.layer = Some((a, b, c));
+                return Some(1);
+            }
+            // Text statics receive a two-color palette from WM_CTLCOLORSTATIC.
+            // A hollow or absent brush restores the native transparent label.
+            CONTROL_PIXELS if child.kind == STATIC && matches!(child.button_type, 0..=2 | 11 | 12) => {
+                if (a, b, c, d) != (2, 1, 0, 1) { return None; }
+                let bytes: &[u8; 8] = cmd.read_bytes(&mut self.buf)?.try_into().ok()?;
+                let bg = u32::from_le_bytes(bytes[..4].try_into().ok()?);
+                let fg = u32::from_le_bytes(bytes[4..].try_into().ok()?);
+                child.static_brush = bg != 0;
+                ctrl.set_style(ui::STYLE_BG, bg);
+                ctrl.set_text_color(fg);
+                child.label_color = fg;
+                self.labels_changed = true;
                 return Some(1);
             }
             CONTROL_PIXELS if child.kind == CUSTOM_CHILD

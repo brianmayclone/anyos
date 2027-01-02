@@ -15,13 +15,30 @@ int DeleteObject(uintptr_t);
 u32 *wxe_dc_pixels(uintptr_t, int *, int *, int *);
 static int paint_front(uintptr_t, uintptr_t);
 
-// Keep drawing in the requesting PE. Only a completed button bitmap crosses
-// the native control boundary. The owner may destroy or replace controls.
-static void draw_buttons(uintptr_t parent, u32 serial) {
+static int static_text(const Window64 *b) {
+    u32 type = b->style & 31;
+    return b->static_control && (type <= 2 || type == 11 || type == 12);
+}
+static void static_brush(Window64 *, uintptr_t, u32, uintptr_t, u32);
+
+// The owner can replace controls while supplying button pixels or label colors.
+static void draw_controls(uintptr_t parent, u32 serial) {
     for (unsigned i = 0; i < WINDOWS; ++i) {
         enter();
         Window64 *b = bindings + i;
-        if (!b->owner_button || b->drawing || b->parent != parent || b->tid != me()) {
+        if (b->drawing || b->parent != parent || b->tid != me() || !b->h || b->ending) {
+            leave();
+            continue;
+        }
+        if (static_text(b)) {
+            uintptr_t child = b->h;
+            u32 generation = b->serial;
+            b->drawing = 1;
+            leave();
+            static_brush(b, parent, serial, child, generation);
+            continue;
+        }
+        if (!b->owner_button) {
             leave();
             continue;
         }
@@ -100,6 +117,7 @@ static void release_children(uintptr_t h) {
     }
 }
 
+const void *wxe_control_name(int, int);
 static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
                                   uintptr_t module, u32 style, u32 extended, int owner_button, int edit,
                                   const u16 *class_name) {
@@ -118,7 +136,8 @@ static uintptr_t remember_control(uintptr_t h, uintptr_t parent, uintptr_t id,
             ++next_serial;
         *b = (Window64){.h = h, .parent = parent, .id = id, .instance = module,
                         .style = style, .extended = extended, .tid = me(), .serial = next_serial, .drawn = ++highest_layer,
-                        .owner_button = owner_button, .edit = edit, .class_name = class_name};
+                        .owner_button = owner_button, .edit = edit, .class_name = class_name,
+                        .static_control = class_name == wxe_control_name(2, 1)};
     }
     leave();
     if (b) {
@@ -167,6 +186,47 @@ static const char *const control_names_a[] = {CONTROL_LIST(NAME_A)};
 #undef NAME_W
 #undef NAME_A
 _Static_assert(sizeof control_names / sizeof *control_names == CONTROL_NAMES, "builtin_class64.h counts them too");
+
+u32 GetObjectType(uintptr_t);
+int GetObjectW(uintptr_t, int, void *);
+uintptr_t GetStockObject(int);
+u32 GetTextColor(uintptr_t);
+u32 GetDCBrushColor(uintptr_t);
+
+static u32 static_argb(u32 rgb) {
+    return 0xff000000u | ((rgb & 255) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 255);
+}
+
+// WM_CTLCOLORSTATIC can destroy or reparent either window. Only send the
+// resolved colors to the desktop, never a brush or a pointer into the PE.
+static void static_brush(Window64 *b, uintptr_t parent, u32 serial, uintptr_t child, u32 generation) {
+    uintptr_t dc = IsWindowVisible(child) ? CreateCompatibleDC(0) : 0;
+    u32 colors[2] = {0, 0};
+    if (dc) {
+        uintptr_t brush = call_bound(parent, serial, 0x138, dc, child);
+        struct { u32 style, color; uintptr_t hatch; } info;
+        if (brush && GetObjectType(brush) == 2 && GetObjectW(brush, sizeof info, &info) == sizeof info &&
+            info.style == 0) {
+            colors[0] = static_argb(brush == GetStockObject(18) ? GetDCBrushColor(dc) : info.color);
+            colors[1] = static_argb(GetTextColor(dc));
+        }
+        DeleteDC(dc);
+    }
+    enter();
+    Window64 *owner = binding(parent);
+    int changed = dc && owner && owner->serial == serial && !owner->ending &&
+        b->serial == generation && b->parent == parent && !b->ending && static_text(b) &&
+        (b->static_colors[0] != colors[0] || b->static_colors[1] != colors[1]);
+    leave();
+    int sent = changed && WxeControlPixels(child, 2, 1, colors);
+    enter();
+    if (b->serial == generation) {
+        if (sent) __builtin_memcpy(b->static_colors, colors, sizeof colors);
+        b->drawing = 0;
+    }
+    leave();
+}
+
 static int control_index(uintptr_t cls, int wide) {
     if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? (int)cls - 0x80 : -1;
     for (int i = 0; i < CONTROL_NAMES; ++i) {

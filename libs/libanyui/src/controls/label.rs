@@ -33,8 +33,11 @@ impl Control for Label {
         let (x, y, w, h) = (p.x, p.y, p.w, p.h);
         let custom_bg = b.color != 0;
 
-        // Background (only if set_color() was called with a non-zero color)
-        if custom_bg {
+        // An explicit background fills the label's whole rectangle.
+        // Keep the rounded badge appearance of set_color().
+        if b.style.bg != 0 {
+            crate::draw::fill_rect(surface, x, y, w, h, b.style.bg);
+        } else if custom_bg {
             let corner = w.min(h) / 2;
             crate::draw::fill_rounded_rect(surface, x, y, w, h, corner, b.color);
         }
