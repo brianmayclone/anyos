@@ -5,6 +5,7 @@
 use alloc::vec::Vec;
 
 use super::city::Rows;
+use super::clearing::Taken;
 use super::{dice, line, smooth, unit, wild, Column, Lines, Region};
 use crate::block::{self, Id};
 use crate::world::{Chunk, SEA_LEVEL};
@@ -20,6 +21,10 @@ pub const LAST: u8 = 5;
 const NEAR: i32 = 1100;
 const WIDER: i32 = 800;
 const RINGS: i32 = 6;
+/// Places of it that may be water, and how hilly it may be.
+const KINDS: [(usize, i32); 2] = [(3, 9), (8, 20)];
+/// Rows that tell where it is.
+const PLACE: i32 = 1000;
 /// Nothing of it comes closer to the still lake, and to cities.
 const QUIET: i32 = 900;
 const APART: i32 = 200;
@@ -149,16 +154,21 @@ fn turned([u, v]: [i32; 2], quarters: u8) -> [i32; 2] {
     }
 }
 
-/// The place for it in a world. Cities must be known already.
-pub fn find(lines: &Lines) -> Option<Ford> {
+/// The place for it in a world. Cities must be known already. An older world
+/// has things in the way, see `taken`, and keeps the place it once got.
+pub fn find(lines: &Lines, taken: Option<&Taken>, place: Option<[i32; 2]>) -> Option<Ford> {
     let o = lines.of;
     if o.land < line::SINCE || super::campaign(o.land) {
         return None;
     }
     let home = line::stop(o, 0, 0).pos;
+    let town = |x, z, turn| Ford { pos: [x, LEVEL, z], turn, seed: o.seed, ends: [[0; 2]; 2], beyond: LEVEL, eras: [0; PLOTS.len()], age: 0.0 };
+    if let Some([x, z]) = place {
+        return KINDS.into_iter().find_map(|(wet, rough)| (0..4).find_map(|turn| town(x, z, turn).fits(lines, wet, rough)));
+    }
     let spin = unit(dice(o.seed, 0, 0, 150)) * core::f32::consts::TAU;
     // Level land first, then whatever a ring has.
-    (0..RINGS).flat_map(|ring| [(ring, 3, 9), (ring, 8, 20)]).find_map(|(ring, wet, rough)| {
+    (0..RINGS).flat_map(|ring| KINDS.map(|kind| (ring, kind))).find_map(|(ring, (wet, rough))| {
         let (from, step) = (NEAR + ring * WIDER, 20.0);
         (0..WIDER / 20).find_map(|r| {
             let far = (from + r * 20) as f32;
@@ -166,8 +176,7 @@ pub fn find(lines: &Lines) -> Option<Ford> {
             (0..around).find_map(|n| {
                 let (s, c) = crate::math::sin_cos((spin + n as f32 * step / far) % core::f32::consts::TAU);
                 let (x, z) = (home[0] + (s * far) as i32, home[2] + (c * far) as i32);
-                let town = |turn| Ford { pos: [x, LEVEL, z], turn, seed: o.seed, ends: [[0; 2]; 2], beyond: LEVEL, eras: [0; PLOTS.len()], age: 0.0 };
-                (0..4).map(town).find_map(|t| t.fits(lines, wet, rough))
+                (0..4).find_map(|turn| town(x, z, turn).fits(lines, wet, rough)).filter(|_| taken.is_none_or(|t| t.free(x, z, REACH, false)))
             })
         })
     })
@@ -286,9 +295,16 @@ impl Ford {
     }
 
     pub fn rows(&self) -> Rows {
-        let mut all = alloc::vec![[!NUMBER, (self.age * 1000.0) as i32, 0]];
+        let place = [0, 1].map(|n| [NUMBER, self.pos[n * 2], PLACE + n as i32]);
+        let mut all = alloc::vec![[!NUMBER, (self.age * 1000.0) as i32, 0], place[0], place[1]];
         all.extend(self.eras.iter().enumerate().filter(|(_, e)| **e > 0).map(|(n, e)| [NUMBER, n as i32, *e as i32]));
         all
+    }
+
+    /// Where the town of these rows is.
+    pub fn place(rows: &Rows) -> Option<[i32; 2]> {
+        let find = |n: i32| rows.iter().find(|r| r[0] == NUMBER && r[2] == PLACE + n).map(|r| r[1]);
+        Some([find(0)?, find(1)?])
     }
 
     /// Take over a row. Gives the house that is different now.

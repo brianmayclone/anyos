@@ -47,6 +47,7 @@ Focus: Stabilize.
 ### Forger
 
 - New free worlds have up to three places where a hamlet can grow into a big city. With electricity it gets houses of brick, offices and towers of up to 30 storeys with stairs, lifts and furnished rooms. Streets have trees and lamps, cross rivers and railways, and run out into the land. What you have built stays as it is. (#2303)
+- Every free world has a small town at the ford of a river, not far from the start. Its square with the hall and the bell tower stays where it is, while the houses go from a time of pioneers through five ages to one yet to come. Families live there and stay in their houses. Older worlds get it where nobody has changed anything. (#2303)
 - Water fades at natural banks above and below sea level. Distant shores keep their shallow edges, and ripples meet across large and small water surfaces. (#3080)
 - The edge of lakes and rivers follows the real shape of the ground, also when the level sinks in a dry summer. Water gets clear towards the sand, and foam runs along the shore in one line instead of starting anew at every block. (#2303)
 - Blocks and banks as high as the water are no longer covered with white squares of foam. Only a narrow line of it runs around them. (#2303)

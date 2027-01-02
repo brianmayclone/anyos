@@ -35,8 +35,14 @@ impl WorldSnapshot {
             self.trodden = Some(rows);
             world.settle(self.lake, kept, trodden);
         }
-        if let Some(rows) = self.cities.as_ref().filter(|_| !self.summary.id.is_empty()) {
-            world.found_cities(rows);
+        if !self.summary.id.is_empty() {
+            match &self.cities {
+                Some(rows) => world.found_cities(rows),
+                None => {
+                    let taken = Taken::new(&world.lines, self.modifications.keys().copied(), self.lived());
+                    world.found_late(&taken);
+                }
+            }
         }
         world.modifications = core::mem::take(&mut self.modifications);
         world

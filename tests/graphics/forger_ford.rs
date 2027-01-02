@@ -43,7 +43,7 @@ fn every_world_has_one_at_a_good_place() {
         let mut lines = world.lines;
         lines.cities = city::find(&lines).into_iter().map(Into::into).collect();
         let begin = std::time::Instant::now();
-        let town = ford::find(&lines);
+        let town = ford::find(&lines, None, None);
         let took = begin.elapsed();
         let home = land::line::stop(lines.of, 0, 0).pos;
         let town = town.unwrap_or_else(|| panic!("no town in {seed}"));
@@ -135,6 +135,23 @@ fn it_grows_house_by_house_and_is_kept() {
     let mut guest = place(44);
     guest.hear_of_city(&world.sites.news.clone());
     assert_eq!(guest.lines.ford.as_ref().unwrap().eras, bright.eras);
+}
+
+#[test]
+fn an_older_world_gets_it_where_nobody_is() {
+    let first = place(44).lines.ford.clone().unwrap().pos;
+    let mut old = World::with_land(44, land::NEWEST);
+    let taken = land::clearing::Taken::new(&old.lines, [(first[0] + 200, 70, first[2])].into_iter(), [].into_iter());
+    old.found_late(&taken);
+    let second = old.lines.ford.clone().unwrap();
+    assert!((second.pos[0] - first[0] - 200).abs().max((second.pos[2] - first[2]).abs()) > 400, "{:?} {first:?}", second.pos);
+    assert!(old.lines.cities.is_empty());
+    // It is at the same place the next time, with nothing in the way, and no city comes up.
+    let mut again = World::with_land(44, land::NEWEST);
+    again.found_cities(&old.city_rows());
+    assert!(again.lines.cities.is_empty());
+    let town = again.lines.ford.clone().unwrap();
+    assert!(town.pos == second.pos && town.eras == second.eras && town.world([5, 9]) == second.world([5, 9]));
 }
 
 #[test]

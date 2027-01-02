@@ -53,7 +53,7 @@ fn look(s: &mut GameState, view: u32) {
 /// The town at the ford in one of its ages, seen from the bridge, from the
 /// square and from above.
 pub fn town(s: &mut GameState, age: f32) -> Demo {
-    if let Some(mut town) = crate::land::ford::find(&s.sim.world.lines) {
+    if let Some(mut town) = crate::land::ford::find(&s.sim.world.lines, None, None) {
         town.grow(age);
         s.sim.world.lines.ford = Some(alloc::sync::Arc::new(town));
     }

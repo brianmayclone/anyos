@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use super::World;
 use crate::block;
 use crate::land::city::{self, Rows, FIELD, SIDE};
+use crate::land::clearing::Taken;
 use crate::land::ford;
 
 /// Ages a city gains in a second with and without electricity, and where it
@@ -39,7 +40,9 @@ pub struct Sites {
 impl World {
     /// Give a new world its cities, or an old one those it had.
     pub fn found_cities(&mut self, rows: &Rows) {
-        let mut all = city::find(&self.lines);
+        // An older world has only got the town.
+        let town = |r: &[i32; 3]| r[0] == ford::NUMBER || r[0] == !ford::NUMBER;
+        let mut all = if !rows.is_empty() && rows.iter().all(town) { Vec::new() } else { city::find(&self.lines) };
         for (n, city) in all.iter_mut().enumerate() {
             city.age_to(1.0);
             rows.iter().filter(|r| r[0] == n as i32 || r[0] == !(n as i32)).for_each(|r| {
@@ -47,7 +50,21 @@ impl World {
             });
         }
         self.lines.cities = all.into_iter().map(Arc::new).collect();
-        self.lines.ford = ford::find(&self.lines).map(|mut town| {
+        let place = ford::Ford::place(rows);
+        // Worlds that were kept without one stay without.
+        if !rows.is_empty() && place.is_none() {
+            return;
+        }
+        self.found_ford(ford::find(&self.lines, None, place), rows);
+    }
+
+    /// An older world gets its town where nobody has anything yet.
+    pub fn found_late(&mut self, taken: &Taken) {
+        self.found_ford(ford::find(&self.lines, Some(taken), None), &Rows::new());
+    }
+
+    fn found_ford(&mut self, town: Option<ford::Ford>, rows: &Rows) {
+        self.lines.ford = town.map(|mut town| {
             town.grow(1.0);
             rows.iter().filter(|r| r[0] == ford::NUMBER || r[0] == !ford::NUMBER).for_each(|r| {
                 town.take(*r);
