@@ -9,14 +9,19 @@ __declspec(dllexport) unsigned bridge_value(void) { return probe_value(); }
 #else
 __declspec(dllimport) __declspec(noreturn) void __stdcall ExitProcess(unsigned);
 #ifdef SYSTEM
-// Windows libraries that anyOS does not have, imported but not called.
+// Windows libraries that anyOS does not have. system.exe only imports them,
+// call.exe uses one. Nothing may end before the call itself.
 __declspec(dllimport) int AuthzFreeContext(void *);
 __declspec(dllimport) int DebugCreate(const void *, void **);
 int (*volatile unused[2])();
 void mainCRTStartup(void) {
     unused[0] = (int (*)())AuthzFreeContext;
     unused[1] = (int (*)())DebugCreate;
+#ifdef CALL
+    ExitProcess(AuthzFreeContext(0) ? 56 : 55); // FALSE, the program goes on
+#else
     ExitProcess(0);
+#endif
 }
 #elif defined(CHAIN)
 __declspec(dllimport) unsigned bridge_value(void);
