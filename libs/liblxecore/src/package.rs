@@ -2447,6 +2447,11 @@ fn log_download_attempt(tool: &str, attempt: u8, total: u8, dest: &str, url: &st
     anyos_std::println!("[OK]\tdownload: url {}", url);
 }
 
+fn log_download_failure(attempts: u8, error: &str) {
+    let unit = if attempts == 1 { "attempt" } else { "attempts" };
+    anyos_std::eprintln!("[ERROR]\tdownload: failed after {} {}: {}", attempts, unit, error);
+}
+
 fn download_url_with_libhttp(
     config: &LxeConfig,
     url: &str,
@@ -2459,7 +2464,9 @@ fn download_url_with_libhttp(
     }
 
     let mut last_error = String::new();
-    for attempt in 1..=config.download_attempts {
+    let mut attempt = 0;
+    while attempt < config.download_attempts {
+        attempt += 1;
         let _ = fs::unlink(dest);
         reset_download_progress();
         let started = sys::uptime_ms();
@@ -2495,10 +2502,7 @@ fn download_url_with_libhttp(
     if last_error.is_empty() {
         last_error.push_str("libhttp download failed");
     }
-    println!(
-        "lxe download: failed after {} attempts: {}",
-        config.download_attempts, last_error
-    );
+    log_download_failure(attempt, &last_error);
     false
 }
 
@@ -2516,7 +2520,9 @@ fn download_url_with_wget(
     let (target, dest) = (dest, &staging.file(0));
     let mut last_error = String::new();
     let mut permanent_http_error = false;
-    for attempt in 1..=config.download_attempts {
+    let mut attempt = 0;
+    while attempt < config.download_attempts {
+        attempt += 1;
         let _ = fs::unlink(dest);
         let args = alloc::format!("wget -q -O {} {}", dest, url);
         if args.len() > 255 {
@@ -2575,10 +2581,7 @@ fn download_url_with_wget(
     if last_error.is_empty() {
         last_error.push_str("wget download failed");
     }
-    println!(
-        "lxe download: failed after {} attempts: {}",
-        config.download_attempts, last_error
-    );
+    log_download_failure(attempt, &last_error);
     if permanent_http_error {
         return false;
     }
