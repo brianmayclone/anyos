@@ -13,7 +13,7 @@ use super::kinds::Kind;
 use super::mood::{apart, NEAR};
 use super::people::needs;
 use super::projects::Project;
-use super::rides::Ride;
+use super::rides::{Ride, LOOK};
 use super::time::Event;
 use super::waste::{Ways, STOP};
 use super::world::World;
@@ -325,7 +325,7 @@ impl World {
         let ways = self.ways(&[here]);
         let ride = match self.nearest(&ways, station) {
             Some((_, door)) => self.ride(&ways, door, STOP, 100),
-            None => self.stand(here),
+            None => self.stand(here, LOOK),
         };
         self.drive(station, Errand::Home, ride);
     }

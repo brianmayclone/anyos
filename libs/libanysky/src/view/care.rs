@@ -164,10 +164,14 @@ pub(super) fn vents(kind: Kind) -> &'static [(V3, bool)] {
 
 /// Place, direction and the way gone of anybody on a ride.
 pub(super) fn along(world: &World, ride: &Ride, lane: f32) -> Option<(V3, f32, f32)> {
+    along_at(world, ride, world.now, lane)
+}
+/// The same at another time.
+pub(super) fn along_at(world: &World, ride: &Ride, now: u64, lane: f32) -> Option<(V3, f32, f32)> {
     let way: Vec<[i32; 2]> = ride.route.iter().map(|i| place(usize::from(*i))).collect();
     let last = way.len().checked_sub(1)?;
-    let ms = world.now.saturating_sub(ride.since) as u32;
-    let k = ride.passed(world.now).min(last);
+    let ms = now.saturating_sub(ride.since) as u32;
+    let k = ride.passed(now).min(last);
     let gone = if k < last { k as f32 + (ms - ride.times[k]) as f32 / (ride.times[k + 1] - ride.times[k]).max(1) as f32 } else { last as f32 };
     let (at, turn) = traffic::along(world, &way, gone / last.max(1) as f32, 1.0, lane);
     Some((at, turn, gone))

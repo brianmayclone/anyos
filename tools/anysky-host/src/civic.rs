@@ -20,6 +20,8 @@ pub fn town() -> World {
     }
     for y in [M - 8, M + 2, M + 10] { for x in M - 14..M + 15 { let _ = w.run(Command::Road { x, y }); } }
     for x in [M - 14, M + 6, M + 14] { for y in M - 8..M + 11 { let _ = w.run(Command::Road { x, y }); } }
+    // The way to the edge, for those who do not want to be seen.
+    for x in 1..M - 14 { let _ = w.run(Command::Road { x, y: M + 2 }); }
     use Kind::*;
     let mut put = |list: &[Kind], row: i32, from: i32| {
         let mut x = from;
@@ -35,7 +37,8 @@ pub fn town() -> World {
     };
     put(&[House, House, House, Practice, House, House, Bath], M - 10, M - 13);
     put(&[Hospital, House, House, House], M - 1, M - 13);
-    put(&[House, House, Ambulance, House, Council], M + 8, M - 13);
+    put(&[House, House, Ambulance, House, GuardPost, Council], M + 8, M - 13);
+    put(&[Precinct, Depot], M + 11, M - 9);
     put(&[House], M - 10, M + 7);
     put(&[Depot], M - 11, M + 10);
     for n in 0..w.buildings.len() {
@@ -61,4 +64,28 @@ pub fn sicken(w: &mut World, count: usize) {
     homes.iter().rev().take(count).for_each(|n| { w.health.strain.insert(*n, 5); });
     w.advance(60_000);
     w.stock[Good::Water as usize] = water;
+}
+
+/// Straight to the night in which somebody comes, until they run. Steel lies
+/// there for the taking, and the patrols look after another depot.
+pub fn tempt(w: &mut World, gang: bool) {
+    use libanysky::rules::security::Phase;
+    use libanysky::rules::weather::DAY;
+    w.stock = [40; COUNT];
+    w.stock[Good::Steel as usize] = 120;
+    let depot = w.target().expect("nothing tempts anybody");
+    let of = |w: &World, kinds: &[Kind]| -> Vec<u16> { w.all().filter(|(_, b)| kinds.contains(&b.kind)).map(|(n, _)| n).collect() };
+    let other = of(w, &[Kind::Depot]).into_iter().rfind(|d| *d != depot).expect("one depot only");
+    for station in of(w, &[Kind::GuardPost, Kind::Precinct]) { let _ = w.run(Command::Tour { station, depot: other }); }
+    if w.now % DAY >= DAY / 2 { w.advance(DAY - w.now % DAY); }
+    w.advance(DAY / 2 - w.now % DAY - 1);
+    w.security.nights = 1;
+    let tonight = (w.now / DAY) as u32 + 1;
+    w.seed = (1..100_000).find(|s| { w.seed = *s; w.roll(tonight) < 10 }).unwrap();
+    if gang { w.security.scouted = Some((depot, 0)); }
+    for _ in 0..240 {
+        w.advance(1000);
+        if w.security.crime.as_ref().is_some_and(|c| c.phase == Phase::Flee) { return; }
+    }
+    panic!("nobody ran: {:?}", w.security);
 }

@@ -33,6 +33,8 @@ mod crops;
 mod drones;
 mod council;
 mod health;
+mod security;
+pub(super) use security::tale;
 mod annals;
 mod projects;
 mod town;
@@ -102,6 +104,7 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Projects(n)) => d.projects(n),
         Some(Window::Purse(n)) => d.purse(n),
         Some(Window::Health) => d.health(),
+        Some(Window::Security(n)) => d.security(n),
         Some(Window::Annual(n)) => d.annual(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),

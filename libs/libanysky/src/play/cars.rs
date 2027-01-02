@@ -7,6 +7,8 @@ use alloc::vec::Vec;
 use super::session::Session;
 use crate::math::*;
 use crate::rules::health::Errand;
+use crate::rules::rides::Ride;
+use crate::rules::security::{Beat, Trail};
 use crate::rules::island::place;
 use crate::rules::World;
 
@@ -15,6 +17,9 @@ use crate::rules::World;
 pub enum Car {
     Van(u16),
     Ambulance(u16),
+    /// The patrol of a guard post or a precinct, and an investigator.
+    Patrol(u16),
+    Sleuth(u16),
 }
 
 /// When it departs and arrives, its way and the milliseconds to each field of it.
@@ -24,17 +29,21 @@ impl Car {
     /// The building it belongs to.
     pub fn home(self) -> u16 {
         match self {
-            Car::Van(n) | Car::Ambulance(n) => n,
+            Car::Van(n) | Car::Ambulance(n) | Car::Patrol(n) | Car::Sleuth(n) => n,
         }
     }
     /// All that are on the road now.
     pub fn all(w: &World) -> Vec<Car> {
-        w.waste.vans.keys().map(|n| Car::Van(*n)).chain(w.health.cars.keys().map(|n| Car::Ambulance(*n))).collect()
+        w.waste.vans.keys().map(|n| Car::Van(*n)).chain(w.health.cars.keys().map(|n| Car::Ambulance(*n)))
+            .chain(w.security.patrols.keys().map(|n| Car::Patrol(*n))).chain(w.security.sleuths.keys().map(|n| Car::Sleuth(*n))).collect()
     }
     fn way(self, w: &World) -> Option<Way<'_>> {
+        fn of(r: &Ride) -> Way<'_> { (r.since, r.until, &r.route, &r.times) }
         Some(match self {
             Car::Van(n) => { let v = w.waste.vans.get(&n)?; (v.since, v.until, &v.route, &v.times) }
-            Car::Ambulance(n) => { let r = &w.health.cars.get(&n)?.ride; (r.since, r.until, &r.route, &r.times) }
+            Car::Ambulance(n) => of(&w.health.cars.get(&n)?.ride),
+            Car::Patrol(n) => of(&w.security.patrols.get(&n)?.ride),
+            Car::Sleuth(n) => of(&w.security.sleuths.get(&n)?.ride),
         })
     }
     pub fn arrives(self, w: &World) -> Option<u64> {
@@ -56,6 +65,8 @@ impl Car {
         match self {
             Car::Van(_) => "Müllwagen",
             Car::Ambulance(_) => "Krankenwagen",
+            Car::Patrol(_) => "Streife",
+            Car::Sleuth(_) => "Ermittler",
         }
     }
     /// Where it wants to go, and what for.
@@ -74,6 +85,16 @@ impl Car {
                     (String::from(bed.map_or("Krankenhaus", |b| b.kind.spec().name)), "Bringt Kranke zur Behandlung")
                 }
                 Errand::Home => (String::from("Rettungswache"), if c.ride.stuck { "Findet keinen Weg zurück" } else { "Fährt heim" }),
+            }),
+            Car::Patrol(n) => w.security.patrols.get(&n).map_or(none, |p| match p.beat {
+                Beat::Depot(d) => (say!("Lager {}", d + 1), if p.ride.stuck { "Bewacht das Tor" } else { "Auf Streife" }),
+                Beat::Chase => (String::from("Fluchtweg"), if p.ride.stuck { "Sperrt den Weg" } else { "Verfolgt einen Dieb" }),
+                Beat::Home => (String::from("Wache"), if p.ride.stuck { "Findet keinen Weg zurück" } else { "Geht heim" }),
+            }),
+            Car::Sleuth(n) => w.security.sleuths.get(&n).map_or(none, |x| match x.trail {
+                Trail::Hide => (String::from("Versteck"), if x.ride.stuck { "Stellt die Beute sicher" } else { "Folgt einer Spur" }),
+                Trail::Traces => (String::from("Tor des Lagers"), if x.ride.stuck { "Untersucht Spuren" } else { "Folgt einer Spur" }),
+                Trail::Home => (String::from("Wache"), if x.ride.stuck { "Findet keinen Weg zurück" } else { "Geht heim" }),
             }),
         }
     }

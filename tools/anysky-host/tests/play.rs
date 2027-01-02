@@ -1503,10 +1503,37 @@ fn a_project_is_planned_moved_and_called_off_in_the_town_office() {
                 t.press(Act::Open(page));
                 all_inside(&t, size, "the books");
             }
+            t.s.window = Some(Window::Town(n));
+            t.frame();
+            for page in [Window::Security(None), Window::Security(Some(old))] {
+                t.press(Act::Open(page));
+                all_inside(&t, size, "the watch");
+            }
             t.s.world.advance(4 * 600_000);
             t.s.window = Some(Window::Town(n));
             t.frame();
         }
+    }
+}
+
+#[test]
+fn the_map_of_the_watch_puts_depots_on_a_tour() {
+    use libanysky::rules::{goods, Command};
+    for size in [[800.0, 600.0], [1920.0, 1080.0]] {
+        let mut t = Table::new(size);
+        let w = &mut t.s.world;
+        (w.anywhere, w.stock) = (true, [150; goods::COUNT]);
+        w.run(Command::Build { kind: Kind::Precinct, x: 26, y: 35, turn: 0 }).unwrap();
+        w.run(Command::Build { kind: Kind::Depot, x: 32, y: 24, turn: 0 }).unwrap();
+        let (station, depot) = (w.field(26, 35).building - 1, w.field(32, 24).building - 1);
+        t.s.chosen = Some(station);
+        t.frame();
+        t.press(Act::Open(Window::Security(Some(station))));
+        all_inside(&t, size, "a station");
+        t.press(Act::Do(Command::Tour { station, depot }));
+        assert_eq!(t.s.world.beat_of(station), [depot]);
+        t.press(Act::Do(Command::Tour { station, depot }));
+        assert!(t.s.world.security.tours.is_empty());
     }
 }
 

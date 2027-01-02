@@ -46,6 +46,10 @@ pub enum Event {
     Care(u16),
     /// The ambulance of a station is where it wanted to go.
     Rescue(u16),
+    /// The patrol of a station, a thief, or the investigator of a station goes on.
+    Patrol(u16),
+    Crime,
+    Sleuth(u16),
 }
 
 #[derive(Default)]

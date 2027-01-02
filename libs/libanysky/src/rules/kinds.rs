@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 85;
+pub const COUNT: usize = 87;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -27,6 +27,7 @@ pub enum Kind {
     Council,
     Playground, Kindergarten, School,
     Practice, Ambulance, Hospital,
+    GuardPost, Precinct,
 }
 
 /// What a machine does over and over again.
@@ -159,6 +160,8 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { workers: 2, upkeep: 2, needs: Some(Topic::Mechanics), ..spec("Arztpraxis", "Arzt und Pflegekraft besuchen Kranke im Umkreis von 8 Feldern zu Fuß. 2 Behandlungsplätze.", [2, 2], 16, 280, &[(Steel, 8), (Cloth, 2)]) },
     Spec { workers: 3, crew: 1, upkeep: 3, needs: Some(Topic::Signals), ..spec("Rettungswache", "Ihr Dampfwagen bringt Kranke über Straßen zum nächsten freien Platz in Praxis oder Spital.", [3, 2], 22, 600, &[(Steel, 12), (Gear, 6), (Tube, 2)]) },
     Spec { workers: 6, crew: 1, upkeep: 7, needs: Some(Topic::Healing), ..spec("Inselspital", "6 Behandlungsplätze, auch für den Krankenwagen. Mit Medizin dauert es nur halb so lang.", [4, 3], 46, 1600, &[(Steel, 24), (Glass, 10), (Cloth, 8)]) },
+    Spec { workers: 2, upkeep: 2, ..spec("Wachstube", "Nachts geht eine Fußstreife von Lager zu Lager. Bis zu drei Lager bilden ihre Runde.", [2, 2], 14, 260, &[(Steel, 6), (Brass, 4)]) },
+    Spec { workers: 4, crew: 1, upkeep: 4, needs: Some(Topic::Signals), ..spec("Polizeirevier", "Ein schneller Dampfwagen fährt Streife, und ein Ermittler sucht Spuren und Beute.", [3, 2], 24, 900, &[(Steel, 16), (Brass, 8), (Tube, 4)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -181,6 +184,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Council,
     Kind::Playground, Kind::Kindergarten, Kind::School,
     Kind::Practice, Kind::Ambulance, Kind::Hospital,
+    Kind::GuardPost, Kind::Precinct,
 ];
 
 impl Kind {
@@ -209,7 +213,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::School | Kind::Kindergarten | Kind::Playground | Kind::Practice | Kind::Ambulance | Kind::Hospital | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::School | Kind::Kindergarten | Kind::Playground | Kind::Practice | Kind::Ambulance | Kind::Hospital | Kind::GuardPost | Kind::Precinct | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

@@ -112,7 +112,7 @@ reist der Lernstand mit und die Platzvergabe beginnt vor Ort neu.
 
 ## Gesundheit und Rettungsdienst
 
-**Lokal spielbar mit Spielstandformat 26.** Unter **Feierabend** stehen Arztpraxis,
+**Lokal spielbar mit Spielstandformat 26.** Unter **Versorgung** stehen Arztpraxis,
 Rettungswache und Inselspital. Ein Haus mit blauem Kreuz ist krank. Ein Klick auf ein
 Fahrzeug zeigt Ziel, Aufgabe und Ankunft, das **Gesundheitsamt** im Rathaus die Plätze,
 die Fälle und die eiserne Reserve an Medizin.
@@ -157,6 +157,15 @@ darf die natürliche Genesung nie verzögern. Frei werdende Plätze gehen zuerst
 die am längsten wartende Gruppe. Unterwegs reservierte Betten zeigt die Karte separat.
 
 ## Stadtwache und Kriminalität
+
+**Lokal spielbar mit Spielstandformat 26.** Unter **Versorgung** stehen Wachstube und
+Polizeirevier. Ein Lager anklicken und **Bewachung** wählen: Der Bericht nennt Risiko, freien
+Überschuss, Beleuchtung, nächste Streife und möglichen Verlust. Bei einer gewählten Wache
+legt ein Klick auf die Lager der Karte die Runde fest. Ohne Auswahl geht die Streife zum
+nächsten Lager. Ermittler beginnen morgens von selbst mit dem dringendsten Fall, im Fenster
+kann man sie auch gezielt schicken. Läutet die Glocke, versucht der Dampfwagen, vor den Dieben
+am Ausgang der Insel zu sein. Untersucht der Ermittler die Spuren am Tor noch am selben Tag,
+bleibt die Bande weg.
 
 Ab 30 Bewohnern und zwei Depots auf derselben Insel entsteht nachts Gelegenheit für Diebstahl.
 Die erste Nacht zeigt nur Hinweise. Ein Messingauge am Depot öffnet den Bericht mit

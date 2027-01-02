@@ -168,6 +168,8 @@ pub enum Note {
     Service(Site, u8, bool),
     /// Somebody fell sick where everybody was well.
     Sick(Site),
+    /// What the watch of an isle has to tell.
+    Watch(Site, super::security::Tale),
     /// The office tells what the last year was like.
     Annual(Site),
 }
@@ -185,6 +187,7 @@ pub struct World {
     pub projects: super::projects::Projects,
     pub annals: super::annals::Annals,
     pub health: super::health::Health,
+    pub security: super::security::Security,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -264,7 +267,7 @@ impl World {
     fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
-            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(), projects: Default::default(), annals: Default::default(), health: Default::default(),
+            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(), projects: Default::default(), annals: Default::default(), health: Default::default(), security: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -463,6 +466,9 @@ impl World {
                 Event::Swept(n) => self.swept(n),
                 Event::Care(n) => self.care(n),
                 Event::Rescue(n) => self.rescue(n),
+                Event::Patrol(n) => self.patrol(n),
+                Event::Crime => self.crime(),
+                Event::Sleuth(n) => self.sleuth(n),
                 Event::Think => self.think(),
             }
         }
@@ -515,6 +521,7 @@ impl World {
         self.book(super::annals::Line::Upkeep, paid);
         self.feel_cold();
         self.health_minute();
+        self.security_minute();
         self.hope();
         self.ask_for_office();
         self.farm_minute();

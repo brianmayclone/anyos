@@ -38,6 +38,8 @@ impl Draw<'_> {
             Kind::Digger => Some((Window::Digger(n), "Bauunternehmen")),
             Kind::Council => Some((Window::Town(n), council::title(b.level))),
             Kind::Practice | Kind::Ambulance | Kind::Hospital => Some((Window::Health, "Gesundheit")),
+            Kind::GuardPost | Kind::Precinct => Some((Window::Security(Some(n)), "Stadtwache")),
+            Kind::Depot if w.tempting() => Some((Window::Security(Some(n)), "Bewachung")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
@@ -172,6 +174,7 @@ impl Draw<'_> {
             self.tidy_notes(n, &mut notes);
         }
         self.health_notes(n, &mut notes);
+        self.security_notes(n, &mut notes);
         if b.kind == Kind::Council {
             notes.push(say!("Kehrer unterwegs: {} von {}", w.council.sweeps.iter().flatten().count(), council::sweepers(b.level)));
             notes.push(say!("Müllhaufen: {} von {}", w.council.heaps.len(), council::HEAPS));

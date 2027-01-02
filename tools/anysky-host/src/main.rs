@@ -161,6 +161,21 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 c.goal = (at, num(2), num(3), num(4));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;
             }
+            // Look at a thief, or at the shed with the loot: turn, tilt, distance.
+            "thiefview" => {
+                let w = &stage.session.world;
+                let field = w.security.crime.as_ref().map(|c| c.ride.field_at(w.now)).or(w.security.hide.map(|h| h.field)).expect("no thief");
+                let [x, y] = libanysky::rules::island::place(usize::from(field));
+                let c = &mut stage.session.cam;
+                c.goal = ([x as f32 + 0.5, 0.0, y as f32 + 0.5], num(1), num(2), num(3));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            "thief" => {
+                let w = &mut stage.session.world;
+                // 0 alone, 1 with a gang, 2 with a gang and nobody at the watch.
+                if num(1) > 1.0 { w.buildings.iter_mut().flatten().filter(|b| matches!(b.kind, libanysky::rules::Kind::GuardPost | libanysky::rules::Kind::Precinct)).for_each(|b| b.on = false); }
+                civic::tempt(w, num(1) > 0.0);
+            }
             "sick" => civic::sicken(&mut stage.session.world, num(1) as usize),
             "farm" => stage.settle(demo::farm()),
             // Until this part of the day in thousandths, night begins at 500.
@@ -346,6 +361,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "open" => stage.session.act(Act::Open(match word(1) {
                 "Seasons" => Window::Seasons,
                 "Health" => Window::Health,
+                "Security" => Window::Security(stage.session.chosen),
                 "Education" => Window::Education,
                 "Classes" => Window::Classes,
                 "Drones" => Window::Drones(stage.session.chosen.expect("choose a drone tower first")),

@@ -473,6 +473,7 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         Kind::BeamPump => super::springs::model(s),
         Kind::WasteYard | Kind::WastePlant => super::waste::model(s, kind),
         Kind::Council => super::council::model(s, level),
+        Kind::GuardPost | Kind::Precinct => super::watch::model(s, kind),
         Kind::Practice | Kind::Ambulance | Kind::Hospital => super::care::model(s, kind),
         Kind::House if level >= 3 => super::works::home(s, level, look),
         _ => super::works::model(s, kind),
@@ -631,6 +632,7 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
         Kind::BeamPump => super::springs::moving(s, t, light),
         Kind::WasteYard | Kind::WastePlant => super::waste::moving(s, kind, t, progress, light),
         Kind::Council => super::council::moving(s, level, t),
+        Kind::GuardPost | Kind::Precinct => super::watch::moving(s, kind, t),
         Kind::Practice | Kind::Ambulance | Kind::Hospital => super::care::moving(s, kind, t),
         _ => super::works::moving(s, kind, level, t, progress, light),
     }
@@ -660,6 +662,7 @@ pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
         Kind::BeamPump => super::springs::VENTS,
         Kind::WasteYard | Kind::WastePlant => super::waste::vents(kind),
         Kind::Council => super::council::vents(level),
+        Kind::GuardPost | Kind::Precinct => super::watch::vents(kind),
         Kind::Practice | Kind::Ambulance | Kind::Hospital => super::care::vents(kind),
         _ => super::works::vents(kind),
     }

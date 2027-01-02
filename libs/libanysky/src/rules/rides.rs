@@ -8,15 +8,17 @@ use super::island::place;
 use super::waste::{Ways, STOP};
 use super::world::World;
 
-/// How long somebody waits before looking again for a way that is gone.
+/// How long somebody waits before looking again for a way that is gone, and
+/// the longest anybody stands anywhere.
 pub const LOOK: u64 = 5000;
+pub const STAND: u64 = 100_000;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Ride {
     /// When it departs, up to `STOP` in the future, and when it is there.
     pub since: u64,
     pub until: u64,
-    /// There is no way on. Then it stands on the only field of its route.
+    /// It stands on the only field of its route, for want of a way or on purpose.
     pub stuck: bool,
     /// Fields of the way and milliseconds to each. A change of the roads does
     /// not change a ride that has begun.
@@ -55,7 +57,7 @@ impl Ride {
             && self.route.iter().all(|i| usize::from(*i) < w.fields.len())
             && self.route.windows(2).all(|p| steps(p[0], p[1]) == 1)
             && (!self.stuck || self.route.len() == 1)
-            && self.until == self.since + if self.stuck { LOOK } else { u64::from(self.times[self.times.len() - 1]) }
+            && if self.stuck { self.until >= self.since && self.until <= self.since + STAND } else { self.until == self.since + u64::from(self.times[self.times.len() - 1]) }
     }
 }
 
@@ -69,9 +71,9 @@ impl World {
         let until = since + u64::from(times[times.len() - 1]);
         Ride { since, until, stuck: false, route, times }
     }
-    /// It stays where it is and looks again later.
-    pub(super) fn stand(&self, here: usize) -> Ride {
-        Ride { since: self.now, until: self.now + LOOK, stuck: true, route: vec![here as u16], times: vec![0] }
+    /// It stays where it is for a while.
+    pub(super) fn stand(&self, here: usize, ms: u64) -> Ride {
+        Ride { since: self.now, until: self.now + ms, stuck: true, route: vec![here as u16], times: vec![0] }
     }
     /// Forget everything that was to happen here and matches.
     pub(super) fn unschedule(&mut self, gone: impl Fn(super::time::Event) -> bool) {

@@ -2,8 +2,10 @@
 //! first of them, where every department says how things are.
 
 use super::*;
+use crate::rules::annals::Line;
 use crate::rules::council::title;
 use crate::rules::mood::Lack;
+use crate::rules::security::Trail;
 
 /// One department: its name, how it is there, and the way to those concerned.
 struct Desk {
@@ -28,7 +30,7 @@ impl Draw<'_> {
     pub(super) fn town(&mut self, n: u16) {
         let Some(a) = self.office(n, 358.0) else { return };
         let k = self.k;
-        let desks = [self.registry(), self.supply(), self.yard_desk(), self.health_desk(), self.treasury(n)];
+        let desks = [self.registry(), self.supply(), self.yard_desk(), self.health_desk(), self.security_desk(), self.treasury(n)];
         for (i, d) in desks.into_iter().enumerate() {
             let y = a.y + i as f32 * 59.0 * k;
             self.p.fill(Area::new(a.x, y, a.w, 54.0 * k), [0.17, 0.12, 0.08, 0.88]);
@@ -93,6 +95,24 @@ impl Draw<'_> {
             text: match wait { Some(ms) => say!("{} Häuser krank, Wartezeit {}", cases, clock(ms)), None if cases > 0 => say!("{} Häuser krank, alle versorgt", cases), None => String::from("Niemand ist krank") },
             more: say!("Behandlungsplätze: {} frei, {} für Kranke unterwegs reserviert", free, kept),
             act: Some((Act::Open(Window::Health), "Gesundheit")),
+        }
+    }
+
+    /// What lies there and tempts somebody, and what is being looked into.
+    fn security_desk(&self) -> Desk {
+        let w = &self.s.world;
+        let (s, risk) = (&w.security, w.target().map(|d| (d, w.risk(d))).filter(|r| r.1 > 0));
+        let of = |line| w.annals.now.of(line);
+        let (color, text) = match (s.hide, w.trail(Trail::Traces).and(s.scouted), risk) {
+            (Some(_), _, _) => (RED, String::from("Beute liegt in einem Versteck")),
+            (_, Some((d, _)), _) => (RED, say!("Spuren am Tor von Lager {}", d + 1)),
+            (_, _, Some((d, r))) => (if s.beats(w, d) { GREEN } else { GOLD }, say!("Lager {} lockt Diebe an: {} % pro Nacht", d + 1, r)),
+            _ => (GREEN, String::from("Kein Lager lockt Diebe an")),
+        };
+        Desk {
+            name: "Sicherheitsamt", icon: Kind::GuardPost, color, text,
+            more: say!("Diese Saison: versucht {}, verhindert {}, verloren {}", of(Line::Attempts), of(Line::Prevented), of(Line::Lost)),
+            act: Some((Act::Open(Window::Security(None)), "Stadtwache")),
         }
     }
 
