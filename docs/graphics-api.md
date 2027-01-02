@@ -150,11 +150,11 @@ Vulkan driver, with a path of Windows. The file belongs to root, and nobody else
 may write to it. The driver manager writes it at every start, once the driver in
 the kernel works. With several cards, `card=` begins the lines of each.
 
-Intel's Vulkan driver finds its card through DXGI, so in the service that also lists the
-cards of running Windows drivers. The driver then asks `D3DKMTQueryAdapterInfo` for the OpenGL
+Intel's Vulkan driver finds its card through DXGI, so in the service that also lists
+Intel cards with a running Windows driver. The driver then asks `D3DKMTQueryAdapterInfo` for the OpenGL
 library of the card and gives up if that lies in another folder than itself. The answer comes from the
 registry, which has the folder in the driver store. Whoever runs from the folder behind that link
-gets the name there. On a register model of the 8086:9B41 programs get a device this way.
+gets the name there. Cards of other makers get neither. On a register model of the 8086:9B41 programs get a device this way.
 The model runs no shaders, so drawing is not proven, and no real Intel card has done it yet.
 
 Each card has a service of its own, which starts with the first program that needs it. So

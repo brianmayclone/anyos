@@ -3,7 +3,8 @@
 // kernel for it. In the graphics service there is no Vulkan yet that could name
 // the cards, because this driver is about to offer it. So they come from the
 // kernel, with the same identifier. Only the service asks for that: another program
-// might take such a card and then get no Direct3D device on it.
+// might take such a card and then get no Direct3D device on it. Cards of other makers
+// stay out: their drivers do without.
 #include "driver_cards.h"
 
 typedef struct { unsigned adapter, luid[2], sources, precise; } Found;     // D3DKMT_ADAPTERINFO
@@ -15,7 +16,7 @@ typedef struct { // D3DDDI_QUERYREGISTRY_INFO with room for a name
     unsigned type, card, bytes, status;
     uint16_t value[128];
 } Registry;
-enum { MEMORY = 3, NAMES = 31, REGISTRY = 48, ADAPTER_KEY = 1, TEXT = 1, MOST = 16 };
+enum { MEMORY = 3, NAMES = 31, REGISTRY = 48, ADAPTER_KEY = 1, TEXT = 1, MOST = 16, INTEL = 0x8086 };
 
 __declspec(dllimport) unsigned GetEnvironmentVariableW(const uint16_t *, uint16_t *, unsigned);
 unsigned D3DKMTEnumAdapters2(Cards *);
@@ -46,7 +47,7 @@ unsigned driver_cards(AdapterDesc *out) {
         uint64_t memory[3] = {0};
         Question who = {found[i].adapter, NAMES, names, sizeof names};
         Question size = {found[i].adapter, MEMORY, memory, sizeof memory};
-        if (count < DRIVER_CARDS && !D3DKMTQueryAdapterInfo(&who)) {
+        if (count < DRIVER_CARDS && !D3DKMTQueryAdapterInfo(&who) && names[1] == INTEL) {
             AdapterDesc *d = &out[count++];
             *d = (AdapterDesc){.vendor = names[1], .device = names[2], .subsystem = names[3] | names[4] << 16,
                                .revision = names[5], .luid = found[i].luid[0] | (uint64_t)found[i].luid[1] << 32};

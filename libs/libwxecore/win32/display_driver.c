@@ -130,7 +130,7 @@ enum { CALLS(NUMBER, NUMBER) };
 CALLS(ENTRY, NOTHING)
 
 typedef struct { u32 adapter, type; void *data; u32 bytes; } Question; // D3DKMT_QUERYADAPTERINFO
-enum { PLACE = 6, NAMES = 31, REGISTRY = 48 };
+enum { PLACE = 6, NAMES = 31, REGISTRY = 48, INTEL = 0x8086 };
 u32 WIN(D3DKMTQueryAdapterInfo, 4) D3DKMTQueryAdapterInfo(Question *question) {
     const int library = question && (question->type == LIBRARY_DIRECT3D || question->type == LIBRARY_OPENGL);
     if (!question || (question->type != REGISTRY && !library)) return kernel(CALL_QueryAdapterInfo, question);
@@ -143,6 +143,8 @@ u32 WIN(D3DKMTQueryAdapterInfo, 4) D3DKMTQueryAdapterInfo(Question *question) {
     if (!status) status = kernel(CALL_QueryAdapterInfo, &ids);
     if (status) return status;
     card.vendor = names[1], card.device = names[2];
+    // Only the driver of Intel needs these names. The others run without an answer.
+    if (library && card.vendor != INTEL) return kernel(CALL_QueryAdapterInfo, question);
     return library ? wxe_display_library(&card, question->type, question->data, question->bytes, __builtin_return_address(0))
                    : wxe_display_registry(&card, question->data, question->bytes);
 }
