@@ -49,6 +49,8 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::job_tests::SUITE,
     &super::tests::syscall_safety_tests::SUITE,
     &super::tests::user_access_tests::SUITE,
+    #[cfg(target_arch = "x86_64")]
+    &super::tests::record_tests::SUITE,
     &super::tests::ipc_tests::SUITE,
     &super::tests::vfs_readahead_tests::SUITE,
     &crate::fs::overlayfs::overlayfs_test::SUITE,

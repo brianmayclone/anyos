@@ -94,8 +94,10 @@ fn open_for_program(regs: &SyscallRegs, name_ptr: u64, desired_access: u64, wide
                     trace::answered("attributes of the new", &name, error);
                 }
             }
-            if temporary {
-                sharing::delete_on_close(handle);
+            if temporary && !sharing::delete_on_close(handle) {
+                trace::answered("open", &name, 5);
+                write_user_u32(last_error_address(), 5); // ERROR_ACCESS_DENIED
+                return INVALID_HANDLE_VALUE;
             }
             if matches!(creation, CREATE_ALWAYS | OPEN_ALWAYS) {
                 write_user_u32(last_error_address(), if info == FILE_CREATED { 0 } else { 183 });

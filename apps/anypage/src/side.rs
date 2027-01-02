@@ -11,7 +11,7 @@ use libdocument::layout::Address;
 use libpages::{Heading, Reaction};
 use ui::Widget;
 
-use crate::inspector::parts::{paint, Role};
+use libinspector::{paint, Role};
 use crate::{app, HOST};
 
 const WIDTH: u32 = 176;

@@ -10,6 +10,7 @@ mod flow;
 mod line;
 mod measure;
 mod page;
+mod rules;
 mod table;
 
 pub use builder::{each_paragraph, shape};
@@ -18,6 +19,7 @@ pub use flow::MOST_PAGES;
 pub use line::{Break, Broken, Content, Line, Piece};
 pub use measure::{Face, Measure, Paper, Rect, Run, EM};
 pub use page::{Address, CellArea, Item, Page};
+pub use rules::{lines, Dash};
 pub use table::edges;
 
 use alloc::vec::Vec;

@@ -114,6 +114,12 @@ docm|/Applications/anyPage.app|/System/media/icons/text.ico\n\
 dotx|/Applications/anyPage.app|/System/media/icons/text.ico\n\
 dot|/Applications/anyPage.app|/System/media/icons/text.ico\n\
 pages|/Applications/anyPage.app|/System/media/icons/text.ico\n\
+pptx|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
+pptm|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
+potx|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
+potm|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
+ppsx|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
+ppsm|/Applications/anyPresenter.app|/System/media/icons/document.ico\n\
 csv|/Applications/anyCal.app|/System/media/icons/table.ico\n\
 tsv|/Applications/anyCal.app|/System/media/icons/table.ico\n\
 xls||/System/media/icons/table.ico\n\

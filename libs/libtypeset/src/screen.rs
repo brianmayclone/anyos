@@ -6,13 +6,13 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use libdocument::layout::{Page, Paper, Rect, Run};
+use libdocument::layout::{lines, Page, Paper, Rect, Run};
 use libdocument::length::INCH;
 use libdocument::{Border, Colour, Document, Length};
 
 use crate::fonts::{Fonts, LEAN, SLOPED, THICK};
 use crate::pictures::{part, Pictures};
-use crate::{ink, lines};
+use crate::ink;
 
 /// Letters smaller than this are drawn as grey bars.
 const TINY: i64 = 300;

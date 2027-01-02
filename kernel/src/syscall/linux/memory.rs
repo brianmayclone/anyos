@@ -617,6 +617,38 @@ pub(super) fn linux_mremap(
         return linux_err(EOPNOTSUPP);
     }
 
+    if fixed {
+        let old_end = match old_addr.checked_add(old_aligned) {
+            Some(end) => end,
+            None => return linux_err(EINVAL),
+        };
+        let new_end = match new_addr.checked_add(new_aligned) {
+            Some(end) => end,
+            None => return linux_err(EINVAL),
+        };
+        if ranges_overlap(old_addr, old_end, new_addr, new_end) {
+            crate::serial_verbose_println!(
+                "lxe linux mremap: reject overlapping fixed move old={:#x}-{:#x} new={:#x}-{:#x}",
+                old_addr,
+                old_end,
+                new_addr,
+                new_end
+            );
+            return linux_err(EINVAL);
+        }
+    }
+
+    // What does not move along is unmapped first, which writes it back.
+    let old_aligned = if new_aligned < old_aligned {
+        let ret = linux_munmap(old_addr + new_aligned, old_aligned - new_aligned);
+        if linux_is_err(ret) {
+            return ret;
+        }
+        new_aligned
+    } else {
+        old_aligned
+    };
+
     // Other threads may read the target while it is replaced. They must see
     // the old or the new page, never an empty one in between.
     #[cfg(target_arch = "x86_64")]
@@ -648,24 +680,6 @@ pub(super) fn linux_mremap(
     };
 
     let target = if fixed {
-        let old_end = match old_addr.checked_add(old_aligned) {
-            Some(end) => end,
-            None => return linux_err(EINVAL),
-        };
-        let new_end = match new_addr.checked_add(new_aligned) {
-            Some(end) => end,
-            None => return linux_err(EINVAL),
-        };
-        if ranges_overlap(old_addr, old_end, new_addr, new_end) {
-            crate::serial_verbose_println!(
-                "lxe linux mremap: reject overlapping fixed move old={:#x}-{:#x} new={:#x}-{:#x}",
-                old_addr,
-                old_end,
-                new_addr,
-                new_end
-            );
-            return linux_err(EINVAL);
-        }
         match linux_map_fixed(new_addr, new_aligned, shared_file.is_some()) {
             Some(addr) => addr,
             None => return linux_err(ENOMEM),
@@ -705,7 +719,8 @@ pub(super) fn linux_mremap(
         copied += chunk_len as u64;
     }
 
-    if let Some(mapping) = shared_file {
+    let mut writing = None;
+    if let Some(mapping) = &shared_file {
         if new_aligned > old_aligned {
             let Some(global) = crate::fs::vfs::pin_file_mapping(mapping.cookie()) else {
                 let _ = linux_munmap(target, new_aligned);
@@ -740,6 +755,9 @@ pub(super) fn linux_mremap(
         // Copying dirties the target. Preserve only actual source dirtiness
         // to avoid writing back read-only pages or extending past EOF.
         use crate::memory::{address::VirtAddr, virtual_mem};
+        // A write-back under way has noted pages as unchanged that it has yet
+        // to copy, and finds them at the old address only.
+        writing = Some(mapping.writing());
         for off in (0..copy_len).step_by(4096) {
             if virtual_mem::pte_is_dirty(VirtAddr::new(old_addr + off)) == Some(false) {
                 let _ = virtual_mem::clear_pte_dirty(VirtAddr::new(target + off));
@@ -751,6 +769,8 @@ pub(super) fn linux_mremap(
     // the old range is unmapped — linux_munmap would otherwise write back
     // and drop the entry, losing write-back for the moved mapping.
     super::shared_mmap::mremap_update(old_addr, target, new_aligned);
+    // The unmap below writes back itself.
+    drop(writing);
 
     if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
         crate::memory::vma::edit_maps(pd, |maps| {

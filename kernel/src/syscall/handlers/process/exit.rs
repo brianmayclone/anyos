@@ -14,13 +14,6 @@ fn finish_exit(status: u32, linux_thread_only: bool) -> u32 {
 
     let leader = linux_thread_only && crate::task::scheduler::begin_linux_leader_exit(status);
     crate::syscall::linux::release_robust_list();
-    let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
-    if clear_child_tid != 0 && super::super::helpers::is_user_range_writable(clear_child_tid, 4) {
-        unsafe {
-            (clear_child_tid as *mut u32).write_unaligned(0);
-        }
-        crate::syscall::linux::futex_wake_addr(clear_child_tid, 1);
-    }
 
     // Close all open file descriptors and decref global resources.
     // Must happen before destroying the page directory.
@@ -60,23 +53,34 @@ fn finish_exit(status: u32, linux_thread_only: bool) -> u32 {
         }
     }
 
+    // Write back while the user's address space is still active.
+    // The VMA registry drops backing metadata on final PD retirement.
+    if let Some(pd_phys) = pd {
+        crate::syscall::linux::shared_mmap_writeback_on_exit(pd_phys);
+    }
+
+    // pthread_join returns from here on, and the program may take memory away.
+    let clear_child_tid = crate::task::scheduler::current_thread_linux_clear_child_tid();
+    if clear_child_tid != 0 {
+        let _ = super::copy_to_user_bytes(clear_child_tid, &0u32.to_ne_bytes(), 4);
+        crate::syscall::linux::futex_wake_addr(clear_child_tid, 1);
+    }
+
     // A worker may join the leader or need EOF on its private descriptors.
     // Release those resources before waiting for the rest of the group.
     if linux_thread_only {
         if leader {
             crate::task::scheduler::finish_linux_leader();
+            // What the others changed meanwhile, also if they were ended.
+            if let Some(pd) = pd {
+                crate::syscall::linux::shared_mmap_writeback_on_exit(pd);
+            }
         }
         if let Some(pd) = pd {
             if !crate::task::scheduler::has_live_pd_siblings() {
                 crate::syscall::linux::undo_semaphores(pd);
             }
         }
-    }
-
-    // Write back while the user's address space is still active.
-    // The VMA registry drops backing metadata on final PD retirement.
-    if let Some(pd_phys) = pd {
-        crate::syscall::linux::shared_mmap_writeback_on_exit(pd_phys);
     }
 
     // Clean up TCP connections/listeners owned by this thread

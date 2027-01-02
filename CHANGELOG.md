@@ -2,11 +2,12 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.7.12302 (2027-01-02)
 
 ### Network
 
 - **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+- With a MediaTek MT7921 Wi-Fi card and its Windows driver, anyOS no longer stops when the driver asks the computer's firmware for a setting. Checked with a simulated card only, not with a real one. (#1898)
 - For Broadcom Wi-Fi cards, anyOS now takes a Windows driver of a kind that it can run. Before, it took the newest package from Microsoft, which never started. Checked with the packages only, not with a real card. (#1898)
 - Windows drivers for older Wi-Fi cards such as Atheros AR9485 can now run. They scan and join open and WPA2 networks. Checked with a simulated driver only, not with a real card. (#1898)
 
@@ -25,6 +26,24 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pasting a long line into a Windows text field with a character limit no longer slows down the window. (#3194)
 - The touchpad key of notebooks switches the touchpad off and on, and the screen shows which. This works for touchpads on I²C, most of those since about 2016. After a restart the touchpad is on. Checked with emulated touchpads only. (#3074)
 - What you type right after a program has ended arrives in the window that comes to the front. Before, the first letters could be lost, above all after Windows programs. If a program ends while you are typing in it, what follows is dropped until you pause for 0.6 seconds, so that the rest of a word does not end up in another window. (#3184)
+- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
+- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
+- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
+- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
+- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
+- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
+- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
+- The button for another display shows the same number as the settings. (#2183)
+- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
+- The print dialog shows the whole state of the printer in every language. (#2183)
+- With two screens, the title of the calculator is no longer cut off. (#2183)
+- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
+- An open Finder window draws its symbols anew when the scaling changes. (#2183)
+- Remote Driver Assistance has a name in every language. (#2034)
+- Menus and lists fade in. Windows also fade with two displays. (#2179)
+- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
+- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
+- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
 ### Files
 
@@ -44,6 +63,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Windows and Linux programs whose window is slightly larger than the screen are shown as full screen, without the menu bar and the Dock. (#3105)
 - With a manufacturer's Windows driver, a program is no longer ended when it gives back memory that its graphics card was still about to use. (#3105)
 - With a manufacturer's Windows driver, the desktop no longer waits up to a second when a program ends. If the card is late for a moment, the last picture stays instead of a half-drawn one. (#3105, #3129)
+- AMD's Windows driver draws for Windows, Linux and macOS programs on a real card, the graphics of a Ryzen processor. Checked for 18 minutes in a virtual machine and without a monitor at the card; other AMD cards have not been tried. Forger runs at 15 to 17 pictures per second there. (#3105)
 - If a graphics card hangs and its Windows driver brings it back, the desktop returns to the card by itself and your windows stay open. Before, the driver was stopped and started anew. So far only tested with a model of an AMD card. (#3105)
 - Programs are offered ray tracing only if the graphics driver really provides it. Before, Direct3D 12 programs could find no graphics card because of it. (#3105)
 - Install Preparation shows the graphics cards of this computer and puts the Windows driver that you choose into the install image. It gets the driver from Microsoft and checks its signature. This needs an anyOS newer than 0.7.10701. On macOS it finds no cards, and on Windows it has not been tried on a real computer. (#3105)
@@ -62,6 +82,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - PDF files: move, rotate, insert and delete pages, add the pages of another PDF, or save some pages as a new file. Fill in forms with text, tick boxes and choices. Correct a line of the page itself: choose a word and press Enter. (#3093)
 - Saving a PDF file appends your changes, so the rest of the file stays as it was. anyPage warns before you change a signed file. (#3093)
 - A double click on DOCX, DOC, ODT, RTF, Pages and PDF files opens anyPage. Settings can choose another program. (#3108)
+
+### anyPresenter
+
+- anyPresenter is new: a program that makes and shows presentations, with six templates, text, shapes, pictures, notes and guides that line things up. The show fills the display and follows keys and mouse. (#3215)
+- It opens and saves PPTX files. What a file would lose is named before saving. Slides can be printed and saved as PDF. After a crash, it offers the changes that were not saved yet. (#3215)
 
 ### Colors
 
@@ -156,6 +181,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Chinese and Japanese text can use a shared fallback font when the selected font lacks Han or kana glyphs. (#2822)
 - Shift+Tab into a date field begins at its last part, on websites and in programs. (#2170)
 - Links without a colour of their own can be read on dark pages. (#2170)
+- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
 
 ### Android
 
@@ -187,6 +213,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Linux programs can collect a child’s exit status with waitid using a process descriptor (#3171).
 - Linux programs such as `ionice` can query the default I/O priority of a thread (#3170).
 - The name of a UNIX socket stays in its folder until a Linux program removes it, as on Linux. Before, it was gone as soon as the socket was closed, and programs that then removed it reported an error. (#2413)
+- Linux programs with several threads no longer crash when one thread unmaps a file while another one ends or saves it with `msync`, and the file keeps every change. (#3153)
 - Linux programs now see an empty list when they ask for IPv4 options on a connection without any. Previously LXE returned four zero bytes on x86-64 and an error on i386. (#2433)
 - Linux programs such as Python can move data between two pipes with splice or copy it with tee (#3130).
 - Linux programs can query the scheduling interval with sched_rr_get_interval on x86-64 and i386 (#3128).
@@ -205,27 +232,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Icons in DBeaver have the right size, their small buttons are no longer blue squares, and texts that were black on dark grey are readable. (#3100)
 - Linux programs that were installed without D-Bus have sound as well. Before, they started without it and nothing said why (#2493).
 - `apt-get` in the Linux shell installs tmux, zsh, screen and other programs that register a shell. The installation ended with an error, because a list of the shells was missing (#3096).
-
-### Desktop
-
-- Two programs can paste at the same time even when one asks for more text or a different format. (#3136)
-- The Finder unpacks ZIP files: double-click one, or choose “Unpack” in its menu. The files appear in a new folder beside it, nothing that is there is overwritten. Archives above 256 MB can be read too (#3112).
-- In a narrow Settings window, the picture for the dark design stays inside its card on the Display page and continues below the light one. (#3103)
-- The Finder counts files and folders in correct Polish: “2 elementy”, “5 elementów” (#3063).
-- A new name for the computer is saved and stays after a restart. Settings asks an administrator first and says so when a name is not possible. `hostname` prints the real name (#3110).
-- While you drag a window to the edge of a screen, a pane shows the place it will get. The top edge maximizes it, the corners give it a quarter of the screen. (#2179)
-- A minimized window shrinks into the icon of its program in the Dock and comes back from there, also without a 3D card. (#2179)
-- The button for another display shows the same number as the settings. (#2183)
-- Scrolling at a scaling above 100 % leaves no torn lines behind. (#2183)
-- The print dialog shows the whole state of the printer in every language. (#2183)
-- With two screens, the title of the calculator is no longer cut off. (#2183)
-- A window that is dragged when a question for a password comes up no longer sticks to the pointer afterwards. (#2183)
-- An open Finder window draws its symbols anew when the scaling changes. (#2183)
-- Remote Driver Assistance has a name in every language. (#2034)
-- Menus and lists fade in. Windows also fade with two displays. (#2179)
-- A window dropped at the right side of a second display stays there and no longer jumps to the first one. (#2183)
-- In file dialogs the desktop has its own symbol, also when the dialog opens there. (#2183)
-- The Network page in Settings follows changes while it is open: a new connection, its address and new networks in range appear within a second. (#2555)
 
 ### App Store
 
@@ -340,10 +346,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Pits and low land without water nearby no longer look wet and dark. Only shores still do. (#2303)
 - Snow does not stay on trees for good: in the thaw it slides off the boughs in lumps and drips, a strong wind blows it away as powder, and the first blow at a trunk shakes all of it down. (#2303)
 - With a 3D card, snow also lies on the inner twigs of trees. Before, smooth green diamonds showed there. (#2303)
-
-### Surf
-
-- Background images that arrive late now also show on parts of a page that were drawn before. (#2170)
 
 ## 0.7.10701 (2026-12-31)
 

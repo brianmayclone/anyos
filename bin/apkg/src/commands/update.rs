@@ -1,28 +1,33 @@
-//! `apkg update` — download the latest index.json from mirrors.
+//! Request an update from the single system catalog writer.
+use anyos_std::{ipc, println, process, sys::uptime_ms};
+use libinstall::repository::{CHANNEL, REFRESH, RESULT, TIMEOUT_MS};
 
-use crate::{config, download};
-use anyos_std::{println, process};
-
-/// Execute `apkg update`.
 pub fn run() {
-    let mirrors = config::read_mirrors();
-    if mirrors.is_empty() {
-        println!("apkg: no mirrors configured");
-        println!("  use 'apkg mirror add <url>' to add a mirror");
+    let channel = ipc::evt_chan_create(CHANNEL);
+    let id = ipc::evt_chan_subscribe(channel, 0);
+    let start = uptime_ms();
+    let mut success = false;
+    if id != u32::MAX {
+        ipc::evt_chan_emit(channel, &[REFRESH, id, start, 0, 0]);
+        let mut reply = [0; 5];
+        loop {
+            let elapsed = uptime_ms().wrapping_sub(start);
+            if elapsed >= TIMEOUT_MS {
+                break;
+            }
+            if !ipc::evt_chan_poll(channel, id, &mut reply) {
+                ipc::evt_chan_wait(channel, id, TIMEOUT_MS - elapsed);
+            } else if reply[..3] == [RESULT, id, start] {
+                // Advisory only. Installation always reads the system catalog.
+                success = reply[3] == 1;
+                break;
+            }
+        }
+        ipc::evt_chan_unsubscribe(channel, id);
+    }
+    if !success {
+        println!("apkg: failed to refresh package index");
         process::exit(1);
     }
-
-    for mirror_url in &mirrors {
-        let url = config::index_url(mirror_url);
-        println!("Fetching index from {}...", mirror_url);
-
-        if download::download(&url, config::INDEX_PATH) {
-            println!("Package index updated successfully.");
-            return;
-        }
-        println!("  mirror unavailable, trying next...");
-    }
-
-    println!("apkg: failed to fetch index from any mirror");
-    process::exit(1);
+    println!("Package index updated successfully.");
 }

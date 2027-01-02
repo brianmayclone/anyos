@@ -1,0 +1,11 @@
+[package]
+name = "libpptx"
+version = "0.1.0"
+edition = "2021"
+description = "Read and write PowerPoint presentations"
+
+[dependencies]
+libopc = { path = "../libopc" }
+libdocument = { path = "../libdocument" }
+libslides = { path = "../libslides" }
+libpdfwrite = { path = "../libpdfwrite" }

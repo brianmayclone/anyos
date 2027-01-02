@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Private data with the address of memory of this program, for the driver of a card
 // (#3105). Only for tests/drivers/nt/gpusim.c, which reads and writes there as it is
-// asked to, and for a kernel with display-escape-test. The last letter of the command
+// asked to. The last letter of the command
 // line is the case. 80: the driver saw what it should. 81: the call failed, as it has to
 // with a bad address. With an exclamation mark the driver expects that. Otherwise the number of the failed check.
 typedef unsigned U;
@@ -24,10 +24,12 @@ __declspec(dllimport) void *__stdcall CreateThread(void *, P, U (__stdcall *)(vo
 
 #define WIDE (sizeof(void *) == 8)
 #define AT(type, wide, narrow) (*(type *)(d + (WIDE ? (wide) : (narrow))))
-enum { READ = 1, WRITE = 2, SLOW = 3, CRASH = 4, BYTES = 16, PAGE = 4096, MAGIC = 0x5649454a };
+enum { READ = 1, WRITE = 2, SLOW = 3, CRASH = 4, TEXT = 5, BYTES = 16, PAGE = 4096, MAGIC = 0x5649454a };
 static U8 _Alignas(8) d[128];
 static struct { U magic, what; U64 at, bytes; U8 data[BYTES]; } ask;
 static const U8 fixed[PAGE] = "only to be read";
+// Nobody reads this page before the driver does.
+static const U8 _Alignas(PAGE) text[2 * PAGE] = "a text that is not in the memory yet";
 static U8 changed[2 * PAGE] = "may be written";
 static U adapter, code, guarded;
 static U8 *volatile spare;
@@ -91,12 +93,15 @@ static void good(void) {
     fill(40);
     EXPECT(!call(WRITE, (P)changed + PAGE - 8, BYTES) && same(changed + PAGE - 8)); // 9: of the file until now
     EXPECT(!call(READ, ~0ull, 0));                                       // 10: no bytes, so no address
+    // A function of the kernel reads for the driver, in pages that are not there yet.
+    EXPECT(!call(TEXT, (P)text, 0) && *(U64 *)ask.data == 36);           // 11
+    EXPECT(!call(TEXT, (P)fresh + 12 * PAGE, 0) && !*(U64 *)ask.data);   // 12
 #ifdef _WIN64
-    EXPECT(!stack(0));                                                   // 11
+    EXPECT(!stack(0));                                                   // 13
     done = 2;
-    EXPECT(CreateThread(0, 0, stack, 0, 0, 0));                          // 12
+    EXPECT(CreateThread(0, 0, stack, 0, 0, 0));                          // 14
     for (U i = 0; done == 2 && i < 500; i++) Sleep(10);
-    EXPECT(!done);                                                       // 13: of a second thread
+    EXPECT(!done);                                                       // 15: of a second thread
 #endif
 }
 // Two of these at once: the same address, other contents
@@ -157,6 +162,11 @@ void mainCRTStartup(void) {
     case 'e': status = call(READ, WIDE ? 0x7ffffffefff8ull : 0xfffffff8ull, BYTES); break;
     case 'n': status = call(READ, 0x12345000, BYTES); break;
     case 'w': status = call(WRITE, (P)fixed, BYTES); break;
+    // The same function with an address where nothing is, and with an empty one
+    case 't': status = call(TEXT, 0x12345000, 0); break;
+    case 'u': status = call(TEXT, 0, 0); break;
+    // One that no processor can have
+    case 'y': status = call(TEXT, 0x12345678ull << 32, 0); break;
     case 'c': status = call(CRASH, 0, 0); break;
     default: ExitProcess(91);
     }

@@ -91,6 +91,7 @@ impl Caller {
                 return None;
             }
         }
+        context::visiting(true);
         let result = work();
         over();
         Some(result)
@@ -127,6 +128,7 @@ impl Caller {
 
 /// This thread goes back to the address space without a program. Also when it ends.
 pub(in crate::drivers::nt) fn over() {
+    context::visiting(false);
     let own = scheduler::current_tid();
     let visit = {
         let mut visits = VISITS.lock();
@@ -137,7 +139,7 @@ pub(in crate::drivers::nt) fn over() {
     }
 }
 
-/// A page fault in code of a driver or in a function that moves memory for it. True if
+/// A page fault in code of a driver or in a function of the kernel for it. True if
 /// the instruction can run again. `interrupts`: they were on.
 pub(in crate::drivers::nt) fn resolve(address: u64, error: u64, interrupts: bool) -> bool {
     const PRESENT: u64 = 1;

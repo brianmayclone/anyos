@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+"""Pictures of anyPresenter in the stock image: templates, editor, show, saving.
+
+python3 tests/graphics/presenter.py --image build/anyos-uefi.img
+"""
+import argparse
+from pathlib import Path
+import re
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from compat.desktop import desktop, options
+
+
+def large(args):
+    """Keys only, because the mouse of the helper knows the stock size."""
+    with desktop(args, vga="none", extra_devices=["virtio-vga,xres=1920,yres=1080"]) as (guest, _):
+        begin(guest)
+        for name, keys in (("templates", []), ("night", ["right", "ret"]), ("title", ["tab", "ret"])):
+            for key in keys:
+                guest.key(key)
+            time.sleep(5 if name == "templates" else 1.5)
+            guest.screenshot("large-" + name)
+        guest.text("Quartalsbericht")
+        guest.key("esc")
+        guest.key("esc")
+        guest.key("ctrl-m")
+        time.sleep(1)
+        guest.screenshot("large-second")
+        guest.key("f5")
+        time.sleep(3)
+        guest.screenshot("large-show")
+        guest.key("esc")
+        time.sleep(1)
+        guest.key("ctrl-q")
+        time.sleep(1)
+        guest.screenshot("large-unsaved")
+
+
+def begin(guest):
+    guest.enter("open /Applications/anyPresenter.app")
+    guest.wait(rb"\[permdialog\] entering event loop", 30)
+    guest.allow()
+
+
+def words(args):
+    """Light, for an image whose desktop has another language: do long words fit?"""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("words-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        guest.enter("open /Applications/Settings.app")
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=960x626", 15)
+        mouse.drag(100, 242)
+        mouse.drag(914, 596)
+        shot("settings")
+        guest.key("alt-f4")
+        time.sleep(1)
+        guest.open_terminal()
+        begin(guest)
+        shot("templates", 5)
+        guest.key("esc")
+        shot("editor")
+        mouse.drag(905, 165)
+        shot("slide-panel")
+        mouse.drag(783, 165)
+        guest.key("tab")
+        mouse.drag(472, 347)
+        shot("title")
+        for number, x in enumerate((160, 215, 275, 330, 385, 445, 520, 600)):
+            mouse.drag(x, 12)
+            shot(f"menu-{number}", .4)
+            guest.key("esc")
+        guest.text("Neue Wege")
+        guest.key("ctrl-s")
+        shot("save", 2)
+        guest.key("esc")
+        guest.key("ctrl-q")
+        shot("unsaved")
+
+
+def files(args):
+    """A picture on the slide, the PDF file as anyPage shows it, and the print dialog."""
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot("files-" + name)
+
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        guest.enter(f"cp {args.picture} /Users/root/Desktop/picture{Path(args.picture).suffix}")
+        time.sleep(1)
+        begin(guest)
+        time.sleep(5)
+        guest.key("esc")
+        time.sleep(1)
+        guest.key("tab")
+        guest.key("ret")
+        guest.text("Bild und Text")
+        guest.key("esc")
+        guest.key("esc")
+        mouse.drag(402, 117)
+        time.sleep(2)
+        mouse.drag(385, 266)
+        shot("choose")
+        guest.key("ret")
+        shot("picture", 3)
+        guest.key("ctrl-p")
+        shot("print", 4)
+        guest.key("esc")
+        time.sleep(1)
+
+        def export():
+            mouse.drag(160, 12)
+            time.sleep(.5)
+            mouse.drag(200, 157)
+            time.sleep(2)
+
+        # A name of a presentation is refused, and nothing is written.
+        export()
+        guest.text("Bericht.pptx")
+        guest.key("ret")
+        shot("refused", 2)
+        guest.key("ret")
+        time.sleep(1)
+        export()
+        shot("export", 0)
+        guest.key("ret")
+        time.sleep(3)
+        guest.open_terminal()
+        guest.enter("ls -l /Users/root/Desktop")
+        shot("list", 2)
+        guest.enter("open /Users/root/Desktop/Untitled.pdf")
+        try:
+            guest.wait(rb"\[permdialog\] entering event loop", 8)
+            guest.allow()
+        except TimeoutError:
+            pass
+        shot("pdf", 6)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    options(parser, "build/presenter")
+    parser.add_argument("--crash", action="store_true", help="end the program hard and restore its copy")
+    parser.add_argument("--large", action="store_true", help="a display of 1920x1080, with keys only")
+    parser.add_argument("--words", action="store_true", help="the texts of an image in another language, light")
+    parser.add_argument("--files", action="store_true", help="insert a picture, print and write a PDF file")
+    parser.add_argument("--picture", default="/media/wallpapers/waves.png", help="a picture in the guest")
+    args = parser.parse_args()
+    if args.files:
+        return files(args)
+    if args.large:
+        return large(args)
+    if args.words:
+        return words(args)
+    with desktop(args) as (guest, mouse):
+        def shot(name, pause=1.0):
+            time.sleep(pause)
+            guest.screenshot(name)
+
+        def start(*path, ask=False):
+            guest.enter(" ".join(("open /Applications/anyPresenter.app", *path)))
+            if ask:
+                guest.wait(rb"\[permdialog\] entering event loop", 30)
+                guest.allow()
+            found = guest.wait(rb"spawn: '/Applications/anyPresenter\.app(?:/anyPresenter)?' -> T\d+ ", 30)
+            return re.search(rb"T(\d+) $", found)[1].decode()
+
+        # Close the invitation of LXE and go back to Terminal.
+        mouse.drag(590, 58)
+        mouse.drag(430, 430)
+        program = start(ask=True)
+        shot("01-templates", 5)
+        guest.key("esc")
+        shot("02-editor")
+        guest.key("tab")
+        guest.key("ret")
+        guest.text("anyOS zeigt Folien")
+        shot("03-title")
+        guest.key("esc")
+        guest.key("esc")
+        guest.key("ctrl-m")
+        guest.key("tab")
+        guest.key("ret")
+        guest.text("Drei Punkte")
+        guest.key("esc")
+        guest.key("tab")
+        guest.key("ret")
+        for line in ("eins", "zwei", "drei"):
+            guest.text(line)
+            guest.key("ret")
+        shot("04-list")
+        guest.key("f5")
+        shot("05-show", 3)
+        guest.key("spc")
+        shot("06-show-next", 2)
+        guest.key("spc")
+        shot("07-show-end")
+        guest.key("esc")
+        shot("08-back", 2)
+        guest.key("ctrl-s")
+        shot("09-save", 2)
+        guest.key("esc")
+        # The copy is written ten seconds after a change at the latest.
+        time.sleep(12)
+        if args.crash:
+            guest.open_terminal()
+            shot("10-terminal", 3)
+            guest.enter("ls -l /Users/root/.config/anypresenter/unsaved")
+            guest.enter(f"kill {program}")
+            shot("11-killed", 2)
+            start()
+            shot("12-restore", 4)
+            guest.key("ret")
+            shot("13-restored", 3)
+        # Menus, tools and the panel of the slide.
+        for name, x in (("file", 160), ("edit", 201), ("insert", 248), ("slide", 299), ("format", 353), ("arrange", 417), ("show", 494), ("view", 560)):
+            mouse.drag(x, 12)
+            shot(f"20-menu-{name}", .4)
+            guest.key("esc")
+        mouse.drag(905, 165)
+        shot("21-slide-panel")
+        mouse.drag(783, 165)
+        mouse.drag(366, 117)
+        shot("22-shapes", .6)
+        guest.key("down")
+        guest.key("ret")
+        shot("23-shape")
+        mouse.drag(472, 347, 60, 50)
+        shot("24-moved")
+        # The guest has a German keyboard, where Y and Z change places.
+        guest.key("ctrl-y")
+        shot("25-undone")
+        guest.key("ctrl-z")
+        # Saving, and opening by the kind of the file, in light colours.
+        guest.key("ctrl-s")
+        time.sleep(2)
+        guest.key("ret")
+        shot("30-saved", 3)
+        guest.key("ctrl-q")
+        time.sleep(2)
+        guest.open_terminal()
+        guest.enter("open /Applications/Settings.app")
+        guest.wait(rb"first_present tid=\d+ win=\d+ size=960x626", 15)
+        mouse.drag(100, 242)
+        mouse.drag(914, 596)
+        shot("31-settings")
+        guest.key("alt-f4")
+        time.sleep(1)
+        guest.open_terminal()
+        guest.enter("ls -l /Users/root/Desktop /Users/root/.config/anypresenter/unsaved")
+        shot("32-files", 2)
+        guest.enter("open /Users/root/Desktop/Untitled.pptx")
+        shot("33-opened", 6)
+        mouse.drag(472, 347)
+        shot("34-chosen")
+        guest.key("ctrl-n")
+        shot("35-templates", 3)
+        guest.key("esc")
+        # A second window must not take the copy of the first one, which is still open.
+        mouse.drag(472, 347)
+        guest.key("delete")
+        time.sleep(12)
+        guest.open_terminal()
+        start()
+        shot("36-second-window", 5)
+
+
+if __name__ == "__main__":
+    main()

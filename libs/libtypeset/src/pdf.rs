@@ -8,14 +8,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use libdocument::layout::{Layout, Paper, Rect, Run};
+use libdocument::layout::{lines, Layout, Paper, Rect, Run};
 use libdocument::length::POINT;
 use libdocument::{Border, Colour, Document};
 use libpdfwrite::{layout::truetype, Command, Picture, Segment, Writer};
 
 use crate::fonts::{Fonts, LEAN, SLOPED, THICK};
 use crate::pictures::{part, Pictures};
-use crate::{ink, lines};
+use crate::ink;
 
 /// Pictures have no more pixels than this on an edge.
 const EDGE: usize = 2400;

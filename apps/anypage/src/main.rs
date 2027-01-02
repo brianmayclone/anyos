@@ -16,7 +16,6 @@ mod formats;
 mod inspector;
 mod keys;
 mod pdf;
-mod pictures;
 mod side;
 mod tables;
 mod writing;

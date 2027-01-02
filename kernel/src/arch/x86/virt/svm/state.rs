@@ -96,6 +96,7 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
             rip: vmcb.state.rip,
             rsp: vmcb.state.rsp,
             rflags: vmcb.state.rflags,
+            ..GuestSregs::default()
         })
     }
 }

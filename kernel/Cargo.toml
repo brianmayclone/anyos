@@ -23,7 +23,8 @@ acpi-pad-guest-test = []
 intel-boot-guest-test = []
 # Try memory and work of display drivers with tests/drivers/nt/gpusim.c.
 display-engine-guest-test = []
-# Hand private data of programs to the display driver of their card. For tests.
+# Count the private answers of display drivers, and always give programs of Windows
+# the highest stack. For tests.
 display-escape-test = []
 # Start drivers of real graphics cards on an order. Only for tests with a card that
 # is given to a virtual machine.

@@ -40,6 +40,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "windows_drivers_with_a_refused_question",
+            run: crate::drivers::nt::test_refused_question,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "windows_drivers_memory_in_a_range",
             run: crate::drivers::nt::test_ranges,
         },

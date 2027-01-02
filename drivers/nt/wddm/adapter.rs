@@ -235,7 +235,6 @@ impl Adapter {
     }
     /// The same, and the driver sees the memory of the program that the current thread
     /// belongs to. `None` also if that ends before. Only for calls where Windows does so.
-    #[cfg(feature = "display-escape-test")]
     pub(super) fn graphics_in<T: Send + 'static>(
         &self, program: &super::programs::Program, work: impl FnOnce(&mut Engine<Kernel>) -> T + Send + 'static,
     ) -> Option<T> {

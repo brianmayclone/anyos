@@ -2,11 +2,9 @@
 //!
 //! Reads `index.json` from cache and provides lookup by name, search, etc.
 
-use crate::config;
 use crate::version::Version;
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::fs;
 use anyos_std::json::Value;
 
 /// A single package entry from the repository index.
@@ -37,7 +35,7 @@ pub struct Index {
 impl Index {
     /// Load the cached index from disk.
     pub fn load() -> Option<Index> {
-        let content = fs::read_to_string(config::INDEX_PATH).ok()?;
+        let content = libinstall::repository::read().ok()?;
         Self::parse(&content)
     }
 

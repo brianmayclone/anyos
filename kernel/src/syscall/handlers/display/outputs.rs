@@ -66,3 +66,27 @@ pub(super) fn snapshot(g: &mut dyn GpuDriver, buf_count: u32) -> alloc::vec::Vec
     entries.truncate(buf_count as usize);
     entries
 }
+
+/// A list that is built where `pattern` was before.
+#[cfg(feature = "kunit")]
+pub(crate) fn display_list_in_used_memory(pattern: u8) -> alloc::vec::Vec<DisplayInfoFfi> {
+    struct Screen;
+    impl GpuDriver for Screen {
+        fn name(&self) -> &str {
+            "test"
+        }
+        fn set_mode(&mut self, _: u32, _: u32, _: u32) -> Option<(u32, u32, u32, u32)> {
+            None
+        }
+        fn get_mode(&self) -> (u32, u32, u32, u32) {
+            (1024, 768, 4096, 0)
+        }
+    }
+    for _ in 0..8 {
+        let mut used = alloc::vec::Vec::<DisplayInfoFfi>::with_capacity(1);
+        // SAFETY: the vector has room for one entry.
+        unsafe { used.as_mut_ptr().cast::<u8>().write_bytes(pattern, core::mem::size_of::<DisplayInfoFfi>()) };
+        core::hint::black_box(&used);
+    }
+    snapshot(&mut Screen, 1)
+}

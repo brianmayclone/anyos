@@ -2,14 +2,11 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use anyos_std::{fs, println};
+use anyos_std::{fs, fs::Write};
+use libinstall::mirrors;
 
 /// Base directory for apkg state and configuration.
 pub const APKG_DIR: &str = "/System/etc/apkg";
-/// Mirror list file.
-pub const MIRRORS_PATH: &str = "/System/etc/apkg/mirrors.conf";
-/// Cached remote index.
-pub const INDEX_PATH: &str = "/System/etc/apkg/index.json";
 /// Installed package database.
 pub const INSTALLED_PATH: &str = "/System/etc/apkg/installed.json";
 /// Download cache directory.
@@ -24,77 +21,41 @@ pub fn ensure_dirs() {
     fs::mkdir(BACKUP_DIR);
 }
 
-/// Read the list of mirror URLs from mirrors.conf.
-/// Returns an empty vec if the file doesn't exist.
 pub fn read_mirrors() -> Vec<String> {
-    let mut mirrors = Vec::new();
-    let content = match fs::read_to_string(MIRRORS_PATH) {
-        Ok(s) => s,
-        Err(_) => return mirrors,
-    };
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        mirrors.push(String::from(line));
-    }
-    mirrors
+    mirrors::sources().unwrap_or_else(|_| {
+        anyos_std::println!("apkg: cannot read package mirrors");
+        anyos_std::process::exit(1)
+    })
 }
 
-/// Write the mirror list back to mirrors.conf, preserving comments.
-fn write_mirrors_raw(content: &str) -> bool {
-    match fs::File::create(MIRRORS_PATH) {
-        Ok(mut f) => {
-            use anyos_std::fs::Write;
-            f.write_all(content.as_bytes()).is_ok()
-        }
-        Err(_) => false,
+/// Only publish a complete file. Keep the existing comments and line order.
+pub fn change_mirror(url: &str, add: bool) -> Result<bool, &'static str> {
+    if anyos_std::process::getuid() != 0 {
+        return Err("only an administrator can edit package mirrors");
     }
-}
-
-/// Add a mirror URL to the list. Returns false if already present.
-pub fn add_mirror(url: &str) -> bool {
-    let existing = read_mirrors();
-    for m in &existing {
-        if m == url {
-            return false;
-        }
-    }
-    // Append to file
-    let mut content = match fs::read_to_string(MIRRORS_PATH) {
-        Ok(s) => s,
-        Err(_) => String::new(),
+    const TMP: &str = "/System/etc/apkg/mirrors.new";
+    let _lock = libinstall::locks::acquire(libinstall::locks::MIRRORS)
+        .map_err(|_| "cannot lock package mirror settings")?;
+    let old = mirrors::configuration().map_err(|_| "cannot read package mirrors")?;
+    let Some(content) = mirrors::edit(&old, url, add)? else {
+        return Ok(false);
     };
-    if !content.is_empty() && !content.ends_with('\n') {
-        content.push('\n');
+    let failed = "cannot save package mirrors";
+    match fs::lstat_result(TMP, &mut [0; 7]) {
+        Err(anyos_std::error::Error::NotFound) => {}
+        Ok(_) if fs::unlink(TMP) == 0 => {}
+        _ => return Err(failed),
     }
-    content.push_str(url);
-    content.push('\n');
-    write_mirrors_raw(&content)
-}
-
-/// Remove a mirror URL from the list. Returns false if not found.
-pub fn remove_mirror(url: &str) -> bool {
-    let content = match fs::read_to_string(MIRRORS_PATH) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    let mut new_content = String::new();
-    let mut found = false;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed == url {
-            found = true;
-            continue;
-        }
-        new_content.push_str(line);
-        new_content.push('\n');
+    let mut file = fs::File::create(TMP).map_err(|_| failed)?;
+    file.write_all(content.as_bytes()).map_err(|_| failed)?;
+    if fs::chmod(TMP, 0xf11) != 0 || !fs::fsync(file.fd() as i32) {
+        return Err(failed);
     }
-    if found {
-        write_mirrors_raw(&new_content);
+    drop(file);
+    if fs::rename(TMP, mirrors::PATH) != 0 {
+        return Err(failed);
     }
-    found
+    Ok(true)
 }
 
 /// Build the full URL for a package file on a given mirror.
@@ -103,12 +64,6 @@ pub fn remove_mirror(url: &str) -> bool {
 pub fn package_url(mirror_url: &str, arch: &str, filename: &str) -> String {
     let base = mirror_url.trim_end_matches('/');
     alloc::format!("{}/packages/{}/{}", base, arch, filename)
-}
-
-/// Build the full URL for the index.json on a given mirror.
-pub fn index_url(mirror_url: &str) -> String {
-    let base = mirror_url.trim_end_matches('/');
-    alloc::format!("{}/index.json", base)
 }
 
 /// Get the current architecture string.

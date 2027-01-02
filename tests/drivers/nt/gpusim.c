@@ -858,12 +858,15 @@ static API u32 reset(void *adapter) {
 __declspec(dllimport) void KeStallExecutionProcessor(u32 microseconds);
 __declspec(dllimport) void ProbeForRead(void *at, u64 bytes, u32 align);
 __declspec(dllimport) void ProbeForWrite(void *at, u64 bytes, u32 align);
+__declspec(dllimport) u64 strlen(const char *text);
 // Private data that names memory of the program, see tests/compat/windows_display_pointer.c
 static u32 visit(u8 *data) {
 	u64 bytes = AT(u64, data, 16);
 	volatile u8 *at = AT(u8 *, data, 8);
 	u32 what = AT(u32, data, 4) & 255;
 	if (bytes > 16) return INVALID;
+	// A function of the kernel reads there, and nobody has looked at the address before.
+	if (what == 5) { AT(u64, data, 24) = strlen((const char *)at); return OK; }
 	if (what == 4) *(volatile u32 *)0 = 1;
 	if (what == 2) ProbeForWrite((void *)at, bytes, 1); else ProbeForRead((void *)at, bytes, 1);
 	// Four seconds, in which the program changes its mind. By the clock: a fixed number of

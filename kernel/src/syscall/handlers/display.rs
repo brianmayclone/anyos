@@ -15,6 +15,8 @@ use core::sync::atomic::Ordering;
 
 #[cfg(target_arch = "x86_64")]
 mod outputs;
+#[cfg(all(target_arch = "x86_64", feature = "kunit"))]
+pub(crate) use outputs::display_list_in_used_memory;
 
 mod session;
 pub use session::sys_desktop_session;
@@ -2213,12 +2215,20 @@ pub struct DisplayInfoFfi {
     pub refresh_mhz: u32,    // 24
     pub bpp: u32,            // 28
     pub physical_mm: u32,    // 32  (low u16 = width mm, high u16 = height mm)
+    pub _align: u32,         // 36
     pub edid_hash: u64,      // 40 (live settings key)
     pub manufacturer: u32,   // 48  (4 ASCII bytes, null-terminated)
     pub flags: u32,          // 52  (bit 0 = primary, bit 1 = mirror)
     pub mirror_of: u32,      // 56  (0xFFFFFFFF = none)
     pub _reserved: [u32; 2], // 60, 64 (original EDID hash, low word first)
+    pub _end: u32,           // 68
 }
+crate::syscall::record::record!(DisplayInfoFfi, 72;
+    id, connected, current_w, current_h, preferred_w, preferred_h, refresh_mhz, bpp, physical_mm,
+    _align, edid_hash, manufacturer, flags, mirror_of, _reserved, _end);
+const _: () = assert!(
+    core::mem::offset_of!(DisplayInfoFfi, edid_hash) == 40 && core::mem::offset_of!(DisplayInfoFfi, _reserved) == 60
+);
 
 #[cfg(target_pointer_width = "64")]
 const _: () = {
@@ -2295,9 +2305,7 @@ pub fn sys_display_list(buf_ptr: u64, buf_count: u32) -> u32 {
     };
     let total = entries.len() as u32;
     if total > 0 {
-        let byte_len = entries.len() * entry_size;
-        let bytes =
-            unsafe { core::slice::from_raw_parts(entries.as_ptr() as *const u8, byte_len) };
+        let bytes = crate::syscall::record::bytes(&entries);
         if !copy_to_user_bytes(buf_ptr, bytes, buf_count as usize * entry_size) {
             return u32::MAX;
         }

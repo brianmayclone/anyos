@@ -230,6 +230,10 @@ unsafe extern "win64" fn build_request(
     p
 }
 unsafe extern "win64" fn call_driver(device: u64, irp: *mut u8) -> u32 {
+    // `IoBuildDeviceIoControlRequest` has no packet to give, and MediaTek's drivers do not check.
+    if irp.is_null() {
+        return UNSUPPORTED;
+    }
     let stack = (field::<u64>(irp, 0xb8) - STACK as u64) as *const u8;
     // Query of a bus interface
     let status = if field::<u16>(stack, 0) == 0x081b {

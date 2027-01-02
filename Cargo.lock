@@ -302,6 +302,7 @@ dependencies = [
  "libdocx",
  "libhtmldoc",
  "libimage_client",
+ "libinspector",
  "libiwork",
  "libmsdoc",
  "libodt",
@@ -321,6 +322,24 @@ dependencies = [
  "anyos_std",
  "libanypkg",
  "libanyui_client",
+]
+
+[[package]]
+name = "anypresenter"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "dynlink",
+ "libanyui_client",
+ "libdocument",
+ "libinspector",
+ "libpages",
+ "libpdfraster",
+ "libpdfwrite",
+ "libpptx",
+ "libprint",
+ "libslides",
+ "libtypeset",
 ]
 
 [[package]]
@@ -375,6 +394,17 @@ dependencies = [
  "libhttp_client",
  "libinstall",
  "libzip_client",
+]
+
+[[package]]
+name = "apkgd"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libhttps",
+ "libhttpwire",
+ "libinstall",
+ "libsvc",
 ]
 
 [[package]]
@@ -2381,10 +2411,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "libinspector"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+ "libanyui_client",
+]
+
+[[package]]
 name = "libinstall"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libhttpwire",
  "libzip_client",
 ]
 
@@ -2661,6 +2700,16 @@ name = "libpixel"
 version = "0.1.0"
 
 [[package]]
+name = "libpptx"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libopc",
+ "libpdfwrite",
+ "libslides",
+]
+
+[[package]]
 name = "libprep"
 version = "0.1.0"
 dependencies = [
@@ -2749,6 +2798,15 @@ dependencies = [
 [[package]]
 name = "libshelllink"
 version = "0.1.0"
+
+[[package]]
+name = "libslides"
+version = "0.1.0"
+dependencies = [
+ "libdocument",
+ "libm",
+ "libpdfwrite",
+]
 
 [[package]]
 name = "libssh"
@@ -2859,7 +2917,9 @@ version = "0.1.0"
 dependencies = [
  "libdocument",
  "libfont_client",
+ "libimage_client",
  "libpdfwrite",
+ "libslides",
 ]
 
 [[package]]
@@ -4263,6 +4323,7 @@ dependencies = [
  "libhttps",
  "libhttpwire",
  "libimage_client",
+ "libinstall",
  "liblxecore",
  "libmsstore",
  "libmxecore",

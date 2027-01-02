@@ -7,8 +7,8 @@ use anyos_std::println;
 pub fn run(subcmd: &str, arg: &str) {
     match subcmd {
         "list" => list(),
-        "add" => add(arg),
-        "remove" => remove(arg),
+        "add" => change(arg, true),
+        "remove" => change(arg, false),
         _ => {
             println!("Usage: apkg mirror <list|add|remove> [url]");
         }
@@ -18,11 +18,6 @@ pub fn run(subcmd: &str, arg: &str) {
 /// List all configured mirrors.
 fn list() {
     let mirrors = config::read_mirrors();
-    if mirrors.is_empty() {
-        println!("No mirrors configured.");
-        println!("  use 'apkg mirror add <url>' to add a mirror");
-        return;
-    }
 
     println!("Configured mirrors:");
     for (i, url) in mirrors.iter().enumerate() {
@@ -30,28 +25,15 @@ fn list() {
     }
 }
 
-/// Add a mirror URL.
-fn add(url: &str) {
-    if url.is_empty() {
-        println!("Usage: apkg mirror add <url>");
-        return;
-    }
-    if config::add_mirror(url) {
-        println!("Mirror added: {}", url);
-    } else {
-        println!("Mirror already configured: {}", url);
-    }
-}
-
-/// Remove a mirror URL.
-fn remove(url: &str) {
-    if url.is_empty() {
-        println!("Usage: apkg mirror remove <url>");
-        return;
-    }
-    if config::remove_mirror(url) {
-        println!("Mirror removed: {}", url);
-    } else {
-        println!("Mirror not found: {}", url);
+fn change(url: &str, add: bool) {
+    match config::change_mirror(url, add) {
+        Ok(true) if add => println!("Mirror added: {}", url),
+        Ok(true) => println!("Mirror removed: {}", url),
+        Ok(false) if add => println!("Mirror already configured: {}", url),
+        Ok(false) => println!("Mirror not found: {}", url),
+        Err(message) => {
+            println!("apkg: {}", message);
+            anyos_std::process::exit(1);
+        }
     }
 }

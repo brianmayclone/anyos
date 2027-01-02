@@ -27,7 +27,6 @@ mod books;
 mod changes;
 mod create;
 mod driver;
-#[cfg(any(test, feature = "display-escape-test"))]
 mod escape;
 mod fences;
 pub mod history;

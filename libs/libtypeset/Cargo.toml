@@ -7,7 +7,13 @@ description = "Draws the pages of libdocument with the fonts of the system, on t
 [dependencies]
 libdocument = { path = "../libdocument" }
 libfont_client = { path = "../libfont_client" }
+libimage_client = { path = "../libimage_client", optional = true }
 libpdfwrite = { path = "../libpdfwrite" }
+libslides = { path = "../libslides", optional = true }
 
 [features]
+# Files of pictures.
+decode = ["dep:libimage_client"]
+# Presentations too.
+slides = ["dep:libslides"]
 host = ["libfont_client/host"]

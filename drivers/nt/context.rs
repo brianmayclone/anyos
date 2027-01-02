@@ -74,6 +74,8 @@ pub(super) struct Context {
     moving: [AtomicU64; 3],
     /// The registers of the driver at that call, if they are known
     entry: AtomicU64,
+    /// This thread has the memory of a program now, see `wddm/visit.rs`.
+    visits: AtomicBool,
     /// An exception of the processor on its way to the handler of the driver
     trap: UnsafeCell<seh::Trap>,
     /// Where it goes on in the driver after the others had their turn
@@ -188,6 +190,7 @@ impl Context {
             domain: None,
             moving: [const { AtomicU64::new(0) }; 3],
             entry: AtomicU64::new(0),
+            visits: AtomicBool::new(false),
             trap: UnsafeCell::new(seh::Trap::new(unwind::Registers::EMPTY, 0)),
             resume: AtomicU64::new(0),
             joined: false,
@@ -210,6 +213,7 @@ impl Context {
         c.stalled.store(0, Ordering::Relaxed);
         c.moving.iter().for_each(|m| m.store(0, Ordering::Relaxed));
         c.entry.store(0, Ordering::Relaxed);
+        c.visits.store(false, Ordering::Relaxed);
         c.resume.store(0, Ordering::Relaxed);
         // SAFETY: only its thread touches `trap`, and that is this one now.
         unsafe { *c.trap.get() = seh::Trap::new(unwind::Registers::EMPTY, 0) };
@@ -869,6 +873,22 @@ pub(crate) fn missing_register(rip: u64, number: u64) -> Option<bool> {
     crate::serial_println!("NT driver: processor register {:#x} is missing, read {}", number, read);
     Some(read)
 }
+/// The present thread gets the memory of a program, or has it no longer.
+pub(super) fn visiting(now: bool) {
+    if let Some(c) = current() {
+        c.visits.store(now, Ordering::Release);
+    }
+}
+/// Whether a function of the kernel, such as `strlen`, uses an address of the program that
+/// this thread visits. Only programs have addresses in the lower half, and a visit takes
+/// place for a driver alone, so a fault there is never one of the system itself. The empty
+/// address belongs to it: a program can name that as well. Without interrupts the function
+/// may hold a lock, and nobody would ever open it again. An address that is none at all
+/// ends in another exception (12 or 13), which does not tell it.
+fn of_program(vector: u64, address: u64, flags: u64) -> bool {
+    let may = matches!(vector, 12 | 13) || vector == 14 && address < 0x8000_0000_0000;
+    may && flags & 0x200 != 0 && current().is_some_and(|c| c.visits.load(Ordering::Acquire))
+}
 /// Called for an exception in kernel mode. Continues on a safe path when
 /// driver code on a driver thread caused it. `address` is that of a page fault: the
 /// register may have another one by now. The answer says whether to tell about it.
@@ -877,7 +897,7 @@ pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool
     // Also after a jump through an empty or wild pointer of the driver.
     let wild = *rip < 0xffff_8000_0000_0000;
     let helper = !wild && !super::memory::in_image(*rip);
-    if helper && !current().is_some_and(|c| c.moves(vector, address)) {
+    if helper && !current().is_some_and(|c| c.moves(vector, address)) && !of_program(vector, address, frame.rflags) {
         return None;
     }
     if current().is_none() {
@@ -908,7 +928,7 @@ pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool
         return Some(false);
     }
     if helper {
-        crate::serial_println!("NT driver: a wrong address for a function that moves memory");
+        crate::serial_println!("NT driver: a wrong address for a function of the kernel");
     }
     if wild {
         let caller = unsafe { (*rsp as *const u64).read_volatile() };
@@ -934,7 +954,7 @@ pub(crate) fn intercept(frame: &mut InterruptFrame, address: u64) -> Option<bool
 /// A page fault in the kernel at `rip`, before it counts as an exception of a driver:
 /// whether it was memory of a program that is there now. Interrupts are off.
 pub(crate) fn brings(rip: u64, address: u64, error: u64, flags: u64) -> bool {
-    let of_driver = super::memory::in_image(rip) || current().is_some_and(|c| c.moves(14, address));
+    let of_driver = super::memory::in_image(rip) || current().is_some_and(|c| c.moves(14, address)) || of_program(14, address, flags);
     of_driver && super::wddm::visit::resolve(address, error, flags & 0x200 != 0)
 }
 /// Driver code may use SSE registers. The rest of the kernel never does.

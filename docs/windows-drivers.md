@@ -728,27 +728,52 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
 | The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
 | The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
-| The same, with a monitor | The same card | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
+| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly |
+| `nvlddmkm.sys` 621.47, with a monitor | The RTX 5090 | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
 
-These runs are from 2027-01-01, with the physical card (10de:2b85) handed to a virtual
-machine. Only the last row had a monitor at the card. Still open on this card:
+These runs are from 2027-01-01, with the physical card handed to a virtual machine. Only
+the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
 
 - If the firmware has started a picture on the card, the driver takes over its output, and the monitor is lit but black.
   Without such a picture the driver sets up an output itself, and the desktop is visible. What the log reads back is the
   memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
 - The driver does not stop its card in time while a monitor is connected. anyOS then cuts it off and resets the card.
-  In one run the next driver drew right pictures after that in the same running system, and the card was at rest
-  4.4 s after the restart of the computer was asked for.
+  The next driver then draws right pictures in the same running system, and the card was at rest 4.4 s after the
+  restart of the computer was asked for. This works twice. Each cut leaves the image of the driver in memory, and after
+  the third one anyOS starts this driver only after a restart of the computer. A test with twelve starts did not pass.
 - In the first run of 30 minutes the processor still drew the desktop, and two programs were ended, because their
   addresses could not be changed. In a later one the card drew all 69104 pictures of the desktop with the glass effect,
   for more than 30 minutes and without a fault, while seventeen programs for Windows, Linux and macOS took turns and
-  drew correctly 50 times. At its end the driver did not stop the card within ten seconds, Forger reached only 7 to 16
-  pictures per second, and nobody looked at the monitor.
+  drew correctly 50 times. At its end the driver did not stop the card within ten seconds, and nobody looked at the monitor.
+- Forger for Windows reached only 7 to 16 pictures per second in that run. Mesa asked for new memory for every picture.
+  Since it uses its memory again, Forger draws 42 to 44 per second, though on a less busy computer. Forger as a program
+  of anyOS stood still at its start, because one submission held 2101 copies into textures. Our Vulkan driver now
+  submits after 128 of them, and Forger draws 60 pictures per second in 1280x720.
 - The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 
-AMD's driver loaded on a physical graphics unit (1002:13c0) and then refused to start. It
-starts on a model of it. Intel's driver has run on a model only.
+On the physical graphics unit of AMD (1002:13c0) the driver refused to start in the first run. In
+the second one it drew for 18 minutes without an error, a reset or a return to the processor.
+The desktop stayed on a screen of the virtual machine, and the card drew the programs:
+
+| Program | Pictures per second | Longest picture |
+| --- | --- | --- |
+| Vulkan, OpenGL | 50, 53 | 57, 61 ms |
+| Direct3D 11, Direct3D 12 | 60, 61 | 19, 46 ms |
+| Godot with Vulkan, with Direct3D 12 | 51, 40 | 47, 54 ms |
+| `vkcube`, `glxgears` in a window, in full screen | 115, 117, 81 | 95, 65, 58 ms |
+| Metal, x86_64 and ARM64 | 43, 45 | 140, 169 ms |
+| Forger | 15 to 17 | 264 ms |
+
+The values are from the first round, for Forger from both. Still open on this card:
+
+- No monitor was connected. The desktop on such a card, a card that hangs and the return to the standard
+  display were only tested with a model of it.
+- Forger is slow. Most of its time was spent in the program itself, the cause is not known yet.
+- After the second round 250 MB less memory was free than after the first. The file cache had grown by 246 MB.
+- No run was longer than 18 minutes, and no other card of AMD has been tried.
+
+Intel's driver has run on a model only.
 
 The Intel 32.0.101.7092 display package imports both thread information
 calls. WDDM can report basic information for the calling thread. A system
@@ -884,7 +909,8 @@ other driver until the computer starts again. This also holds after a crash.
 
 On a GeForce RTX 5090 the driver has stopped its card in order three times, in half a
 second to seven seconds, and once it started again in the same system and drew right
-pictures. No program had used the card. Everything else here ran with the model card
+pictures. No program had used the card. AMD's driver has stopped a real card in order once,
+after programs had drawn on it for 18 minutes. Everything else here ran with the model card
 of the tests only.
 
 ### Memory and work of drivers with 3D

@@ -65,10 +65,6 @@ pub fn run(names: &[&str], yes: bool) {
     }
 
     let mirrors = config::read_mirrors();
-    if mirrors.is_empty() {
-        println!("apkg: no mirrors configured");
-        return;
-    }
 
     let mut installed_count = 0u32;
     let mut failed = false;

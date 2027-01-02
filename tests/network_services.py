@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Started without asking. A new name here must not accept connections by itself.
-STARTED = {"certd", "contactsd", "crond", "dnsd", "domain-sync", "keyringd", "logd", "lxed", "networkd", "ntpd", "rdpd",
+STARTED = {"apkgd", "certd", "contactsd", "crond", "dnsd", "domain-sync", "keyringd", "logd", "lxed", "networkd", "ntpd", "rdpd",
            "spoold", "vdagent"}
 OFF = {"ftpd", "httpd", "vncd"}
 
@@ -14,7 +14,7 @@ def switches(path, key):
     return dict(re.findall(rf'default_bool\("{key}", (true|false)\)', text))
 
 
-services = switches("system/svc/src/main.rs", r"([a-z-]+)/config/enabled")
+services = switches("system/svc/src/defaults.rs", r"([a-z-]+)/config/enabled")
 assert {n for n, on in services.items() if on == "true"} == STARTED, services
 assert {n for n, on in services.items() if on == "false"} == OFF, services
 # Without an entry above, `svc` starts a service from this folder.

@@ -4,8 +4,10 @@
 use super::{PhysAddr, VMA_REGISTRY};
 #[cfg(target_arch = "x86_64")]
 use crate::fs::vfs::file_pages::FilePages;
+use crate::memory::virtual_mem::shared_dirty;
+use crate::sync::mutex::{Mutex, MutexGuard};
 use alloc::{string::String, sync::Arc, vec::Vec};
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// One reference per original mapping. Fork and split share the path.
 struct Backing {
@@ -14,6 +16,8 @@ struct Backing {
     pages: Option<Arc<FilePages>>,
     cookie: u64,
     readonly_prot: Option<u64>,
+    writing: Mutex<()>,
+    unsettled: AtomicBool,
 }
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
@@ -38,6 +42,63 @@ impl Mapping {
 
     pub fn readonly_prot(&self) -> Option<u64> {
         self.backing.readonly_prot
+    }
+
+    /// Held while pages go to the file. They count as unchanged from the start
+    /// of that, so whoever finds no changed page waits for the end here.
+    pub fn writing(&self) -> MutexGuard<'_, ()> {
+        self.backing.writing.lock()
+    }
+
+    /// Whether pages went to the file that may not be safe on the disk yet.
+    /// The caller holds `writing`, here and below.
+    pub fn unsettled(&self) -> bool {
+        self.backing.unsettled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_unsettled(&self, unsettled: bool) {
+        self.backing.unsettled.store(unsettled, Ordering::Relaxed);
+    }
+
+    fn holds(&self, other: &Mapping, page: u64) -> bool {
+        self.addr <= page && page - self.addr < self.len && Arc::ptr_eq(&self.backing, &other.backing)
+            && page - self.addr + self.file_offset == page.wrapping_sub(other.addr).wrapping_add(other.file_offset)
+    }
+
+    /// Call `f` while `page` belongs to this mapping. None if it has left,
+    /// whatever is at the address now.
+    pub fn with_page<T>(&self, pd: PhysAddr, page: u64, f: impl FnOnce() -> T) -> Option<T> {
+        let reg = VMA_REGISTRY.lock();
+        let proc = reg.iter().find(|p| p.pd == pd)?;
+        proc.files.iter().any(|m| m.holds(self, page)).then(f)
+    }
+
+    /// Whether all of [start, end) still belongs to this mapping. Parts of it
+    /// never overlap, so their lengths add up.
+    pub fn remains(&self, pd: PhysAddr, start: u64, end: u64) -> bool {
+        let reg = VMA_REGISTRY.lock();
+        let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return false };
+        let held: u64 = proc.files.iter()
+            .filter(|m| m.holds(self, m.addr.max(start)))
+            .map(|m| (m.addr + m.len).min(end).saturating_sub(m.addr.max(start)))
+            .sum();
+        held >= end - start
+    }
+
+    /// Note a page of the current address space as unchanged. Tells whether it
+    /// was changed, None if it is gone.
+    pub fn clean_page(&self, pd: PhysAddr, page: u64) -> Option<bool> {
+        self.with_page(pd, page, || shared_dirty::clean(page)).flatten()
+    }
+
+    /// Undo `clean_page` for a page that was not written.
+    pub fn mark_page(&self, pd: PhysAddr, page: u64) {
+        self.with_page(pd, page, || shared_dirty::mark(page));
+    }
+
+    /// Copy the start of a page. False if it is gone.
+    pub fn copy_page(&self, pd: PhysAddr, page: u64, out: &mut [u8]) -> bool {
+        self.with_page(pd, page, || shared_dirty::copy(page, out)) == Some(true)
     }
 
     /// Where to write back. None if the file is gone.
@@ -69,6 +130,8 @@ pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), f
         pages,
         cookie: path.1,
         readonly_prot,
+        writing: Mutex::new(()),
+        unsettled: AtomicBool::new(false),
     });
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {

@@ -816,7 +816,6 @@ impl Facts for Program<'_> {
         self.context(context).map(|_| ())
     }
 }
-#[cfg(feature = "display-escape-test")]
 impl Program<'_> {
     /// Private data only for the driver of the card that the program has opened,
     /// with its own device and context on just this card.
@@ -848,6 +847,7 @@ impl Program<'_> {
             crate::serial_println!("NT display: escape with {} bytes, flags {:#x}: {:#x}", data.len(), flags, result.as_ref().err().unwrap_or(&0));
         }
         let answer = result?;
+        #[cfg(feature = "display-escape-test")]
         moved_on(&answer);
         data.copy_from_slice(&answer);
         Ok(())

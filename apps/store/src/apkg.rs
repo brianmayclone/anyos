@@ -8,9 +8,7 @@ use anyos_std::json::Value;
 
 // ─── Paths (mirror bin/apkg/src/config.rs) ─────────────────────────
 
-const INDEX_PATH: &str = "/System/etc/apkg/index.json";
 const INSTALLED_PATH: &str = "/System/etc/apkg/installed.json";
-const MIRRORS_PATH: &str = "/System/etc/apkg/mirrors.conf";
 const CACHE_DIR: &str = "/System/etc/apkg/cache";
 
 // ─── Data Structures ───────────────────────────────────────────────
@@ -122,7 +120,7 @@ pub enum PkgStatus {
 
 /// Load available packages from the cached repository index.
 pub fn load_index() -> Vec<PackageInfo> {
-    let content = match fs::read_to_string(INDEX_PATH) {
+    let content = match libinstall::repository::read() {
         Ok(s) => s,
         Err(_) => return Vec::new(),
     };
@@ -331,12 +329,9 @@ pub fn download_package(
     fs::mkdir(CACHE_DIR);
 
     // Read mirrors
-    let mirrors = read_mirrors();
-    if mirrors.is_empty() {
-        return false;
-    }
+    let Ok(mirrors) = libinstall::mirrors::sources() else { return false };
 
-    let arch = "x86_64";
+    let arch = libinstall::repository::ARCH;
     for mirror in &mirrors {
         let base = mirror.trim_end_matches('/');
         let url = alloc::format!("{}/packages/{}/{}", base, arch, pkg.filename);
@@ -345,23 +340,6 @@ pub fn download_package(
         }
     }
     false
-}
-
-/// Read mirrors from mirrors.conf.
-fn read_mirrors() -> Vec<String> {
-    let mut mirrors = Vec::new();
-    let content = match fs::read_to_string(MIRRORS_PATH) {
-        Ok(s) => s,
-        Err(_) => return mirrors,
-    };
-    for line in content.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        mirrors.push(String::from(line));
-    }
-    mirrors
 }
 
 // ─── Utilities ─────────────────────────────────────────────────────

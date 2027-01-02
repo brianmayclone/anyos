@@ -1823,6 +1823,7 @@ pub(crate) use forking::is_forking;
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 pub(crate) mod blocks;
+pub(crate) mod shared_dirty;
 mod small;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.

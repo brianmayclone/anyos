@@ -18,9 +18,22 @@ What anyOS did on real devices, also when it failed. Devices that are not listed
 
 | Device | Computer | Driver starts | Screen output | 2D acceleration | 3D acceleration | Evidence | Tested | Version |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| [AMD Radeon Graphics (Ryzen processor), with a Windows driver](#radeon13c0-programs-20270101) | Desktop PC | ✓ |  |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12954 |
 | [Intel HD Graphics 530](#d3401-hd530-0.5.7566) | Fujitsu D3401-H1, Core i7-6700 |  |  | ✓ | ◐ | On the computer | 2026-12-28 | 0.5.7566 |
 | [Intel UHD Graphics (Comet Lake)](#p15s-uhd-i915-0.6.8798) | Lenovo ThinkPad P15s Gen 1 | ✓ | ✓ | ✓ |  | On the computer | 2026-12-29 | 0.6.8798 |
 | [NVIDIA GeForce RTX 5090, with a Windows driver](#rtx5090-desktop-seen-20270101) | Desktop PC | ✓ | ◐ |  | ✓ | Handed to a VM | 2027-01-01 | 0.7.12496 |
+
+<a id="radeon13c0-programs-20270101"></a>
+### AMD Radeon Graphics (Ryzen processor), with a Windows driver in Desktop PC
+
+Development build with AMD's unmodified Windows driver 32.0.21042.62, card given to a virtual machine, without a monitor. Thirteen programs took turns twice, all 26 runs drew correctly: Vulkan, OpenGL, Direct3D 11 and 12, Godot and Forger for Windows, vkcube and glxgears for Linux, Metal and Shotcut for macOS. No error, reset or fallback of the card in 18 minutes, and the driver stopped the card by itself. Forger was slow with 15 to 17 pictures per second. After the second round 250 MB less memory was free than after the first, and the file cache, which anyOS gives back when memory is short, had grown by 246 MB. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).
+
+- **Device ID** `1002:13C0` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.12954, `4eb15f8965`, tested on 2027-01-01
+- **Driver** [gpu.windows-amd-imports](driver-compatibility.md#driver-gpu-windows-amd-imports)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
 <a id="d3401-hd530-0.5.7566"></a>
 ### Intel HD Graphics 530 in Fujitsu D3401-H1, Core i7-6700
@@ -73,7 +86,7 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 
-<details><summary>Older tests: 4</summary>
+<details><summary>Older tests: 6</summary>
 
 **2027-01-01: Driver starts ✓, Screen output ✗, 3D acceleration ◐**
 
@@ -116,6 +129,28 @@ Development build with NVIDIA's unmodified Windows driver 621.47, card with a mo
 - **Owner** Computer of the project
 - **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
 - **Build** 0.7.10701, `71d6f74397`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-01: Driver starts ✓, Screen output ◐, 3D acceleration ✓**
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card with a monitor given to a virtual machine. Forger as a program of anyOS drew 59.9 pictures per second in 1280x720, the longest took 67 ms. Before, it stood still in its first submission of 2101 copies into textures. Forger for Windows drew 44.2 and 41.6 pictures per second, the longest took 75 ms, with a Mesa that uses its memory again. Before, it drew 8 to 11 on a busier computer. The card drew all 12022 pictures of the desktop in both runs, the processor none. At the end the driver did not stop the card. Nobody looked at the monitor (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.10701, `bfb55e000c`, tested on 2027-01-01
+- **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
+- **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
+
+**2027-01-01: Driver starts ◐**
+
+Development build with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was to be replaced again and again in the same running system, for twelve starts. **It did not pass.** The driver never stopped its card by itself, so anyOS cut it off each time. The first start and two replacements drew right pictures. After the third cut anyOS refused a fourth start, because three images of the driver had stayed in memory, and asked for a restart of the computer. The system itself went on. In a run before this one, a single replacement drew right pictures, and the card was at rest 4.4 s after the restart of the computer was asked for (#3105, #3129).
+
+- **Device ID** `10DE:2B85` (PCI)
+- **Owner** Computer of the project
+- **Evidence** Linux runs on the computer and hands the real device to anyOS in a virtual machine
+- **Build** 0.7.10701, `313aa8088e`, tested on 2027-01-01
 - **Driver** [gpu.windows-nvidia-pci](driver-compatibility.md#driver-gpu-windows-nvidia-pci)
 - **Test** [docs/windows-drivers.md](../docs/windows-drivers.md), [tests/drivers/nt/card.py](../tests/drivers/nt/card.py)
 

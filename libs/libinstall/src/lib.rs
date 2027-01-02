@@ -5,6 +5,10 @@
 
 extern crate alloc;
 
+pub mod catalog;
+pub mod locks;
+pub mod mirrors;
+pub mod repository;
 mod package;
 mod transaction;
 mod util;

@@ -15,6 +15,9 @@ pub const UNIFORM_BYTES: u64 = 128 * 16;
 pub const CHUNK: u64 = 4 << 20;
 /// After so many of them the device should start.
 const FULL: usize = 4;
+/// After so many copies into textures too, however small they are, so that no submission
+/// holds thousands of them.
+pub(crate) const COPIES: u32 = 128;
 const PATIENCE: u64 = 10_000_000_000;
 
 /// Only turn zero holds the totals, shared across all three turns of this
@@ -114,6 +117,8 @@ pub struct Turn {
     chunks: Vec<Chunk>,
     chunk: usize,
     used: u64,
+    /// Copies into textures so far.
+    pub(crate) copies: u32,
     trash: Vec<Trash>,
     /// For pictures that go back to the processor.
     back: Option<Block>,
@@ -133,7 +138,7 @@ impl Turn {
             let done = d.create_fence(&vk::FenceCreateInfo::default(), None)?;
             Ok(Self {
                 pool, early: lists[0], main: lists[1], done, fence: Fence::Ready, has_early: false,
-                chunks: Vec::new(), chunk: 0, used: 0, trash: Vec::new(), back: None, back_size: 0,
+                chunks: Vec::new(), chunk: 0, used: 0, copies: 0, trash: Vec::new(), back: None, back_size: 0,
                 #[cfg(all(feature = "desktop-proof", not(feature = "host")))]
                 readbacks: Readbacks::default(),
             })
@@ -193,7 +198,7 @@ impl Gl {
                 i += 1;
             }
         }
-        (turn.chunk, turn.used, turn.has_early) = (0, 0, false);
+        (turn.chunk, turn.used, turn.copies, turn.has_early) = (0, 0, 0, false);
         for trash in core::mem::take(&mut turn.trash) {
             self.destroy_now(trash);
         }
@@ -280,10 +285,11 @@ impl Gl {
         Ok(Piece { buffer, at: 0, map, uniforms })
     }
 
-    /// Let the device begin if this turn holds much data, so that large
-    /// uploads take the same memory again.
+    /// Let the device begin if this turn holds much data or many copies, so that
+    /// large uploads take the same memory again.
     pub fn make_room(&mut self) -> Result<()> {
-        if self.recording && self.turns[self.turn].chunk >= FULL { self.submit() } else { Ok(()) }
+        let turn = &self.turns[self.turn];
+        if self.recording && (turn.chunk >= FULL || turn.copies >= COPIES) { self.submit() } else { Ok(()) }
     }
 
     /// Copy data into this turn.
@@ -513,6 +519,22 @@ mod reuse_test {
         ranges: *const vk::MappedMemoryRange<'_>) -> vk::Result {
         INVALIDATIONS.set(INVALIDATIONS.get() + 1);
         INVALIDATE.get().unwrap()(device, n, ranges)
+    }
+
+    #[test]
+    fn many_small_copies_do_not_share_one_submission() {
+        let mut gl = Gl::open(8, 8).unwrap();
+        let begun = gl.serial;
+        let bytes = [255u8; 4 * 4 * 4];
+        let count = 2100;
+        for i in 0..count {
+            let layer = i % 64;
+            gl.write_stored(7, libsyscall::texture::RGBA8, [4, 4, 64], 0, [0, 0, layer, 4, 4, 1], Some(&bytes)).unwrap();
+            assert!(gl.turns[gl.turn].copies <= COPIES);
+        }
+        assert_eq!(gl.serial - begun, ((count - 1) / COPIES) as _);
+        gl.finish().unwrap();
+        gl.close();
     }
 
     #[test]

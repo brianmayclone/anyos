@@ -3,8 +3,8 @@
 // (#3105): memory, addresses, commands, fences, and a picture that it reads back
 // point by point. The commands are those of tests/drivers/nt/gpusim.c, so this is
 // only for that driver. Its card is a model in memory and proves nothing about a
-// real one. Exit 0: all right, and private data is refused. 77: all right, and it
-// gets to the driver, in a kernel with display-escape-test. Otherwise the number of the failed check.
+// real one. Exit 77: all right, and private data gets to the driver. 0: all right, but it
+// is refused, as in kernels before 0.7.12299. Otherwise the number of the failed check.
 typedef unsigned U;
 typedef unsigned long long U64;
 typedef unsigned char U8;

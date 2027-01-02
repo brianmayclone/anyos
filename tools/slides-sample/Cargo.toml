@@ -1,0 +1,16 @@
+[package]
+name = "slides-sample"
+version = "0.1.0"
+edition = "2021"
+description = "Draws all templates and shapes of libslides, as PDF files and pictures"
+
+[dependencies]
+libdocument = { path = "../../libs/libdocument" }
+libfont = { path = "../../libs/libfont", features = ["host"] }
+libfont_client = { path = "../../libs/libfont_client", features = ["host"] }
+libpdfraster = { path = "../../libs/libpdfraster", features = ["host"] }
+libpptx = { path = "../../libs/libpptx" }
+libslides = { path = "../../libs/libslides" }
+libtypeset = { path = "../../libs/libtypeset", features = ["host", "slides"] }
+
+[workspace]

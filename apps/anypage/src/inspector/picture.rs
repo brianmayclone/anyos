@@ -8,7 +8,7 @@ use libdocument::length::{part, points, Length, CENTIMETRE};
 use libdocument::{Float, Picture, Spot, Wrap};
 use ui::Widget;
 
-use super::parts::*;
+use libinspector::*;
 use crate::app;
 
 pub struct Panel {

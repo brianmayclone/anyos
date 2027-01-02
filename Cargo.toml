@@ -12,7 +12,10 @@ members = [
   # Has tests of its own
   "libs/librtf",
   "libs/libdocument",
+  "libs/libinspector",
+  "libs/libslides",
   "libs/libdocx",
+  "libs/libpptx",
   "libs/libhtmldoc",
   "libs/librtfdoc",
   "libs/libodt",
@@ -23,6 +26,7 @@ members = [
   "system/webview",
   "system/textmode_console",
   "system/daemons/amid",
+  "system/daemons/apkgd",
   "system/daemons/certd",
   "system/daemons/confd",
   "system/daemons/contactsd",

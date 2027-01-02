@@ -39,6 +39,8 @@ pub struct LayoutInfo {
     pub code: [u8; 8],  // e.g. b"en-US\0\0\0"
     pub label: [u8; 4], // e.g. b"US\0\0" (tray icon text)
 }
+// Programs read it as bytes: the fields, without a gap.
+const _: () = assert!(core::mem::size_of::<LayoutInfo>() == 4 + 8 + 4);
 
 pub const LAYOUT_COUNT: usize = 6;
 
