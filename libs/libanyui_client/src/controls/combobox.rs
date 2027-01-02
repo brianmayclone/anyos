@@ -24,7 +24,7 @@ impl ComboBox {
     }
 
     /// Pass Enter and Escape to the window on a closed, noneditable list.
-    /// F4, Alt+Down and Space open the list. Older libraries return false.
+    /// F4 and Alt+Up/Down toggle the list. Space opens it. Older libraries return false.
     pub fn set_pass_enter(&self, enabled: bool) -> bool {
         lib().combobox_set_pass_enter.is_some_and(|set| set(self.ctrl.id, enabled as u32) != 0)
     }

@@ -42,6 +42,14 @@ impl ComboBox {
         }
     }
 
+    /// The same shortcut opens the list and commits the highlighted row.
+    pub(crate) fn toggles_list(&self, key: u32, modifiers: u32) -> bool {
+        self.pass_enter && !self.editable && matches!(
+            (key, modifiers & (MOD_ALT | MOD_CTRL | MOD_SHIFT)),
+            (KEY_F4, 0) | (KEY_DOWN | KEY_UP, MOD_ALT)
+        )
+    }
+
     pub(crate) fn item_count(&self) -> usize {
         if self.items.is_empty() {
             0
@@ -338,8 +346,7 @@ impl Control for ComboBox {
         if !self.editable {
             // The popup handles its own keys once the list is open.
             let dialog = self.pass_enter && !self.open;
-            let open_list = dialog && matches!((keycode, modifiers & (MOD_ALT | MOD_CTRL | MOD_SHIFT)),
-                (KEY_F4, 0) | (KEY_DOWN, MOD_ALT));
+            let open_list = dialog && self.toggles_list(keycode, modifiers);
             return match keycode {
                 KEY_ENTER | KEY_ESCAPE if dialog => EventResponse::IGNORED,
                 _ if open_list || matches!(keycode, KEY_ENTER | KEY_SPACE) => {

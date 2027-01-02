@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #3114. Enter activates OK when the list is closed. In a separate run,
 // press F4, then Enter. Only the list should close. Enter again presses OK.
-// OK exits 42, Escape exits 2 and a missing command times out with 90.
+// F4, Down, F4, Enter should confirm the second item (43).
+// OK on the first item exits 42, Escape exits 2 and a missing command times out with 90.
 #include <stdint.h>
 typedef uint16_t W;
 typedef intptr_t (*DialogProc)(void *, uint32_t, uintptr_t, intptr_t);
@@ -16,7 +17,7 @@ API intptr_t SendMessageW(void *, uint32_t, uintptr_t, intptr_t);
 API uintptr_t SetTimer(void *, uintptr_t, uint32_t, void *);
 API void OutputDebugStringA(const char *);
 API void ExitProcess(uint32_t);
-enum { OK = 1, CANCEL = 2, LIST = 7, CB_ADDSTRING = 0x143, CB_SETCURSEL = 0x14e };
+enum { OK = 1, CANCEL = 2, LIST = 7, CB_ADDSTRING = 0x143, CB_GETCURSEL = 0x147, CB_SETCURSEL = 0x14e };
 
 static intptr_t proc(void *h, uint32_t msg, uintptr_t w, intptr_t l) {
     (void)l;
@@ -31,7 +32,10 @@ static intptr_t proc(void *h, uint32_t msg, uintptr_t w, intptr_t l) {
         return 0;
     }
     if (msg == 0x113) return EndDialog(h, 90); // WM_TIMER
-    if (msg == 0x111 && w == OK) return EndDialog(h, 42); // WM_COMMAND, BN_CLICKED
+    if (msg == 0x111 && w == OK) { // WM_COMMAND, BN_CLICKED
+        intptr_t item = SendMessageW(GetDlgItem(h, LIST), CB_GETCURSEL, 0, 0);
+        return EndDialog(h, item == 0 ? 42 : item == 1 ? 43 : 93);
+    }
     if (msg == 0x111 && w == CANCEL) return EndDialog(h, 2);
     return 0;
 }
