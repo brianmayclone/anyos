@@ -36,7 +36,13 @@ ICON_QUERIES = {"icon-retry": "microsoft teams", "debian-retry": "mousepad", "an
 DETAIL_ACTION = (896, 167)
 
 
-def cancel_removal(guest, click):
+def check_no_store_alert(log, store_tid):
+    # Alert width depends on the message. Ignore windows of other processes.
+    check(b"first_present tid=" + store_tid + b" win=" not in log,
+          "unexpected Store window after declining approval")
+
+
+def cancel_removal(guest, click, store_tid):
     """Decline removal on the installed XZoom page before testing Open."""
     start = guest.log.stat().st_size
     click(760, 443)
@@ -51,8 +57,7 @@ def cancel_removal(guest, click):
     guest.screenshot("remove-denied")
     log = guest.log.read_bytes()[start:]
     check(re.findall(launch, log) == [tid], "unexpected LXE launch while removing")
-    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
-          "unexpected alert after declining removal")
+    check_no_store_alert(log, store_tid)
 
 
 def local_setup(guest, click, query, install_dependencies, *, mismatch=False):
@@ -356,7 +361,8 @@ def main():
                 guest.wait(rb"PERM_NEEDED for '/Applications/App Store.app'")
                 guest.wait(rb"first_present tid=\d+ win=\d+ size=400x\d+")
                 guest.allow()
-                guest.wait(rb"first_present tid=.*size=964x\d+")
+                window = rb"first_present tid=(\d+) win=\d+ size=964x\d+"
+                store_tid = re.search(window, guest.wait(window))[1]
                 time.sleep(1)
                 if local:
                     local_setup(guest, click, LOCAL_QUERIES[args.package], args.install_dependencies)
@@ -503,6 +509,7 @@ def main():
                         guest.key(key)
                     time.sleep(.7)
                     denied = install()
+                    before_decline = guest.log.stat().st_size
                     time.sleep(3)
                     guest.key("esc")
                     guest.wait(rb"\[ERROR\]\s+Administrator approval")
@@ -516,8 +523,7 @@ def main():
                     log = guest.log.read_bytes()
                     check(re.findall(rb"spawn: '/System/bin/lxe' -> T(\d+) ", log) == [denied, installer],
                           "expected one cancelled request and one retry")
-                    check(not re.search(rb"first_present tid=\d+ win=\d+ size=500x\d+", log),
-                          "unexpected alert before retry")
+                    check_no_store_alert(log[before_decline:], store_tid)
                 guest.screenshot("runtime-approval")
                 click(620, 505)
                 guest.wait(rb"LXE-PROGRESS fetch ", 180)
@@ -566,7 +572,7 @@ def main():
                 time.sleep(2)
                 guest.screenshot("installed")
                 if args.package == "xzoom":
-                    cancel_removal(guest, click)
+                    cancel_removal(guest, click, store_tid)
                 click(*DETAIL_ACTION)
                 if args.package == "claude-code":
                     guest.wait(rb"PERM_NEEDED for '/Applications/Claude Code.app'")

@@ -76,7 +76,8 @@ def exercise(guest, mouse):
     terms = page("terms", 110, 147)
     mouse((770, 662), "left-down", "left-up")
     guest.wait(rb"lxe exit: tid=" + first + rb" parent=\d+ code=0 ", 12)
-    check(launch(guest, False) != first, "expected a new Store process")
+    reopened = launch(guest, False)
+    check(reopened != first, "expected a new Store process")
     check(page("reopened", 110, 222).crop(rows) == listing, "Installed changed on restart")
     for name, x, y in (("blender", 340, 210), ("gimp", 715, 210), ("office", 340, 284)):
         detail = page(name, x, y)
@@ -93,7 +94,7 @@ def exercise(guest, mouse):
     # The short Blender page places Remove above the fold at 1024x768.
     detail = page("before-cancel", 340, 210)
     check(has_label(detail, 728, 66, 13, REMOVE), "Remove missing before cancellation")
-    cancel_removal(guest, lambda x, y: mouse((x, y), "left-down", "left-up", (950, 725)))
+    cancel_removal(guest, lambda x, y: mouse((x, y), "left-down", "left-up", (950, 725)), reopened)
     restored = capture("restored")
     check(has_label(restored, 885, 22, 9, GET), "Get missing after cancellation")
     check(has_label(restored, 728, 66, 13, REMOVE), "Remove missing after cancellation")
