@@ -584,6 +584,8 @@ impl Ford {
             }
         }
         if era >= 2 && [[13, 47], [-13, 47], [17, 60], [-17, 58], [24, 84], [-26, 79], [14, 95], [-14, 95]].contains(&[u, v]) {
+            // No lamp stands on glass.
+            put(0, block::LIMESTONE);
             (1..=3).for_each(|up| put(up, block::FENCE));
             put(4, if era == 2 { block::LANTERN } else { block::LAMP_ON });
             chunk.span(lx, lz);
