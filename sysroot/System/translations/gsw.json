@@ -4949,6 +4949,7 @@
   "The Linux environment is not available. Try again.": "D Linux-Umgäbig isch nöd verfüegbar. Probier's nomal.",
   "A file already exists at the installation path.": "Am Installationsort git's scho e Datei.",
   "Choose the Linux x86-64 build of Mosaic.": "Wähl d Linux-Version vo Mosaic für x86-64 us.",
+  "Could not read the file. Select the .deb file again to retry.": "D Datei het nöd chönne gläse werde. Wähl d .deb-Datei nomal us.",
   "Could not read the file.": "D Datei het nöd chönne gläse werde.",
   "Geekbench download failed.": "Dr Geekbench-Download isch fehlgschlage.",
   "Geekbench package verification failed.": "D Prüefig vom Geekbench-Paket isch fehlgschlage.",

@@ -1743,6 +1743,7 @@
   "The Linux environment is not available. Try again.": "El entorno Linux no está disponible. Inténtelo de nuevo.",
   "A file already exists at the installation path.": "Ya existe un archivo en la ruta de instalación.",
   "Choose the Linux x86-64 build of Mosaic.": "Elija la versión de Mosaic para Linux x86-64.",
+  "Could not read the file. Select the .deb file again to retry.": "No se ha podido leer el archivo. Vuelve a seleccionar el archivo .deb para reintentarlo.",
   "Could not read the file.": "No se ha podido leer el archivo.",
   "Geekbench download failed.": "Error al descargar Geekbench.",
   "Geekbench package verification failed.": "Error al verificar el paquete de Geekbench.",

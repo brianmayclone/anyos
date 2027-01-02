@@ -176,17 +176,18 @@ pub fn of(log: &str) -> Option<String> {
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
         return Some(INCOMPLETE.into());
     }
-    if matches!(reason,
-        "lxe pkg: this is not a Debian package, or it is damaged"
-        | "lxe pkg: the package has no valid name or version"
-    ) {
-        return Some(UNREADABLE_DEB.into());
-    }
-    if reason == "lxe pkg: the package is for another kind of processor" {
-        return Some("The package is for another processor.".into());
-    }
-    if reason == "lxe pkg: package name does not match" {
-        return Some("This file is for a different package. Choose the file for this app.".into());
+    if let Some(detail) = reason.strip_prefix("lxe pkg: ") {
+        match detail {
+            "cannot read the file" => return Some("Could not read the file. Select the .deb file again to retry.".into()),
+            "this is not a Debian package, or it is damaged" | "the package has no valid name or version" => {
+                return Some(UNREADABLE_DEB.into());
+            }
+            "the package is for another kind of processor" => return Some("The package is for another processor.".into()),
+            "package name does not match" => {
+                return Some("This file is for a different package. Choose the file for this app.".into());
+            }
+            _ => {}
+        }
     }
     if offline(log, reason) {
         return Some(OFFLINE.into());
@@ -251,7 +252,13 @@ fn damaged_debian_metadata_keeps_the_file_retry_hint() {
         let log = std::format!("[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: {cause}\nlxe exited with code 1\n");
         assert_eq!(of(&log).as_deref(), Some(UNREADABLE_DEB));
     }
-    assert_eq!(of("[ERROR] lxe pkg: cannot read the file").as_deref(), Some("cannot read the file"));
+}
+
+#[test]
+fn unreadable_local_file_offers_reselection_without_assuming_damage() {
+    let log = "[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: cannot read the file\n";
+    assert_eq!(of(log).as_deref(), Some("Could not read the file. Select the .deb file again to retry."));
+    assert_eq!(of("[ERROR] lxe apt: cannot read the file").as_deref(), Some("cannot read the file"));
 }
 
 #[test]
