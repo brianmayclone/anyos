@@ -26,7 +26,7 @@ for name in nativesim nativehang; do
 	lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/$name.sys" "$out/$name.obj" "$out/native.lib" "$out/kernel.lib"
 done
 # A display driver with 3D, whose card exists only in memory
-printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIoControlRequest\nIofCallDriver\nMmAllocateContiguousMemory\nMmGetPhysicalAddress\nPsCreateSystemThread\nKeStallExecutionProcessor\nIoAllocateWorkItem\nIoQueueWorkItem\nIoFreeWorkItem\nKeQueryPerformanceCounter\nProbeForRead\nProbeForWrite\nKeDelayExecutionThread\nExAllocateTimer\nExSetTimer\nMmFreeContiguousMemory\nExAcquireResourceExclusiveLite\nstrlen\n__C_specific_handler\n' > "$out/gpu.def"
+printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nIoGetDeviceObjectPointer\nIoBuildDeviceIoControlRequest\nIofCallDriver\nMmAllocateContiguousMemory\nMmGetPhysicalAddress\nPsCreateSystemThread\nKeStallExecutionProcessor\nIoAllocateWorkItem\nIoQueueWorkItem\nIoFreeWorkItem\nKeQueryPerformanceCounter\nProbeForRead\nProbeForWrite\nKeDelayExecutionThread\nExAllocateTimer\nExSetTimer\nMmFreeContiguousMemory\nExAcquireResourceExclusiveLite\nstrlen\nExAllocatePoolWithTag\nDbgPrint\n__C_specific_handler\n' > "$out/gpu.def"
 llvm-dlltool -m i386:x86-64 -d "$out/gpu.def" -l "$out/gpu.lib"
 clang --target=x86_64-pc-windows-msvc -O1 -fasync-exceptions -fasynchronous-unwind-tables -ffreestanding -fno-builtin -fno-strict-aliasing -fno-stack-protector -mno-stack-arg-probe -w -c "$here/gpusim.c" -o "$out/gpusim.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/gpusim.sys" "$out/gpusim.obj" "$out/gpu.lib"

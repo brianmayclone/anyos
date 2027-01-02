@@ -54,6 +54,8 @@ CARDS = ["1af4-1050", "1af4-1050"]
 PROGRAMS = ("init", "driverctl", "svc", "compositor", "devicemanager", "notifyd", "wxe", "settings")
 DESKTOP = ["-vga", "none", "-device", "virtio-vga,xres=1024,yres=768,addr=8"]
 SECOND = ["-vga", "std", "-device", "virtio-gpu-pci,addr=8"]
+# In place 01:00.0, like a card in a slot. Only there QEMU gives it a reset of its own.
+BEHIND = ["-vga", "std", "-device", "pcie-root-port,id=behind,addr=8", "-device", "virtio-gpu-pci,bus=behind"]
 
 
 class Asked(Guest):
@@ -1059,6 +1061,9 @@ def worn(machine):
         machine.until(DRAWS, 60, 7)
         linux_gui.check(machine.count(b"a new place for its image") == 1, "another start took new memory")
         linux_gui.check(machine.count(b"the former place for its image") == 6, "not the former place")
+        linux_gui.check(machine.count(b"interrupts, 1 blocks with 292 KiB") == 6, "more or less memory each time than one start has")
+        places = re.findall(rb"large block at ([0-9a-fA-Fx]+)", machine.log.read_bytes())
+        linux_gui.check(len(places) == 7 and len(set(places)) == 1, f"not the same block at each start: {places}")
         seen = []
         for name in ("before", "after"):
             guest.screenshot(f"worn-{name}")
@@ -1358,7 +1363,7 @@ CASES = {
     "sight": (DESKTOP, None), "marker": (DESKTOP, None), "picture": (DESKTOP, None), "works": (DESKTOP, None),
     "selftest": (SECOND, "k"), "hang": (SECOND, "h"), "reset": (SECOND, "r"),
     "crash": (SECOND, "c"), "wrong": (SECOND, "w"),
-    "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (SECOND, None), "busy": (SECOND, None),
+    "runs": (SECOND, "g"), "again": (SECOND, None), "worn": (BEHIND, None), "busy": (SECOND, None),
     "held": (SECOND, None), "pointer": (SECOND, None), "guarded": (SECOND, None), "shared": (SECOND, None), "gone": (SECOND, None),
     "order": (SECOND, None), "ranges": (SECOND, None), "events": (SECOND, None), "opened": (SECOND, None), "lent": (SECOND, None), "lent_crash": (SECOND, None), "quick": (SECOND, None), "hung": (SECOND, None), "moved": (SECOND, None),
     # OVMF has no driver for ati-vga. Its picture is in main memory, so anyOS cannot
@@ -1406,7 +1411,7 @@ def run(args, work):
     second.write_text(order.read_text().rstrip() + " live second\n")
     large = work / "own/gpusim_large.sys"
     order_large = work / "order-large"
-    order_large.write_text(f"00:08.0 {VIOGPU} {hashlib.sha256(large.read_bytes()).hexdigest()}\n")
+    order_large.write_text(f"01:00.0 {VIOGPU} {hashlib.sha256(large.read_bytes()).hexdigest()}\n")
     large_live = work / "order-large-live"
     large_live.write_text(order_large.read_text().rstrip() + " live\n")
     other = work / "order9"
