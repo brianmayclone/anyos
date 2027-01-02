@@ -80,8 +80,12 @@ static void *app_allocate(uintptr_t process, void *address, size_t bytes, u32 ki
         u32 protect, const AppParameter *params, u32 count, int from_app, const AppMapping *map) {
     if (process && process != UINTPTR_MAX) return app_error(6);
     int replace = (kind & 0x4000) != 0;
-    if ((count && !params) || (replace && (!address || !bytes)) ||
-        ((uintptr_t)address & (replace ? 4095 : 65535))) return app_error(87);
+    // MEM_RESET and a commit work on pages of an existing reservation. Only
+    // a new reservation and a view start at the allocation granularity.
+    int reset = !map && kind == 0x80000;
+    int pages = replace || reset || (!map && (kind & ~0x100000u) == 0x1000);
+    if ((count && !params) || (replace && (!address || !bytes)) || (reset && !address) ||
+        ((uintptr_t)address & (pages ? 4095 : 65535))) return app_error(87);
     if (!map) {
         if (!bytes || (bytes & 4095) || (protect != 1 && protect != 2 && protect != 4 &&
             (from_app || (protect != 16 && protect != 32 && protect != 64)))) return app_error(87);
@@ -90,7 +94,7 @@ static void *app_allocate(uintptr_t process, void *address, size_t bytes, u32 ki
             if (kind != 0x6000 && kind != 0x7000) return app_error(87);
         } else if (op == 0x42000) {
             if (protect != 1) return app_error(87);
-        } else if (op != 0x1000 && op != 0x2000 && op != 0x3000) return app_error(50);
+        } else if (!reset && op != 0x1000 && op != 0x2000 && op != 0x3000) return app_error(50);
     }
     if (count) {
         if (count != 1 || params->type != 1) return app_error(50);

@@ -31,6 +31,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Windows programs
 
 - The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)
+- Visual Studio Code starts again. It stopped at once because memory that it gave back through `VirtualAlloc2` was refused. This concerns every program that is built on Chromium in the same way. (#3278)
 - When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
 
 ### Network
