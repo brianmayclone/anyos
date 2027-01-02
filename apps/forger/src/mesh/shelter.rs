@@ -121,3 +121,62 @@ impl Roofs {
         }
     }
 }
+
+/// What the normal of a pane is longer where no rain gets to it. Whole numbers
+/// are its colour, see `emit_quad`, the shader with the drops reads the rest.
+const SPARED: f32 = 0.2;
+
+/// Rain reaches a pane that has open sky on one of its sides, two blocks out
+/// at the most, because eaves do not stop it.
+pub fn dry(world: &World, glass: &mut [f32]) {
+    let solid = |id| block::is_solid(id) && !block::is_furniture(id) && !block::is_leaves(id);
+    let open = |x: f32, y: f32, z: f32| {
+        let (x, y, z) = (crate::math::floor(x), crate::math::floor(y), crate::math::floor(z));
+        !(y..=world.top(x, z)).any(|y| solid(world.get_block(x, y, z)))
+    };
+    for pane in glass.chunks_exact_mut(6 * super::FLOATS_PER_VERTEX) {
+        let normal = [pane[6], pane[7], pane[8]];
+        let [x, y, z] = [0, 1, 2].map(|k| pane.chunks_exact(super::FLOATS_PER_VERTEX).map(|v| v[k]).sum::<f32>() / 6.0);
+        let long = crate::math::length(normal);
+        let [a, b, c] = normal.map(|n| n / long);
+        let wet = if b.abs() > 0.5 {
+            open(x, y + 0.5, z) || open(x, y + 1.5, z)
+        } else {
+            [0.5, 1.5, 2.5, -0.5, -1.5, -2.5].into_iter().any(|far| open(x + a * far, y, z + c * far))
+        };
+        if !wet {
+            pane.chunks_exact_mut(super::FLOATS_PER_VERTEX).for_each(|v| (6..9).for_each(|k| v[k] *= 1.0 + SPARED / long));
+        }
+    }
+}
+
+#[test]
+fn only_panes_below_the_sky_get_wet() {
+    let mut world = World::new(7);
+    world.ensure_chunks_around(0, 0, 1);
+    let y = 110;
+    for x in 2..14 {
+        for z in 2..14 {
+            (y..=world.top(x, z).max(y + 8)).for_each(|y| world.set_block(x, y, z, block::AIR));
+            world.set_block(x, y + 4, z, block::STONE);
+        }
+    }
+    // The side of a pane that looks along z, and the top of one.
+    let long = |world: &World, [x, y, z]: [i32; 3], flat: bool| {
+        let normal = if flat { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 2.0] };
+        let point = if flat { [x as f32 + 0.5, y as f32 + 1.0, z as f32 + 0.5] } else { [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 1.0] };
+        let mut pane = Vec::new();
+        for _ in 0..6 {
+            pane.extend([point[0], point[1], point[2], 0.0, 0.0, 0.5, normal[0], normal[1], normal[2], 0.5]);
+        }
+        dry(world, &mut pane);
+        crate::math::length([pane[6], pane[7], pane[8]])
+    };
+    assert_eq!(super::FLOATS_PER_VERTEX, 10);
+    // In the middle of the hall, below its eaves, on its roof and inside.
+    assert!((long(&world, [8, y + 1, 8], false) - 2.0 - SPARED).abs() < 0.01);
+    assert!((long(&world, [8, y + 1, 3], false) - 2.0).abs() < 0.01);
+    world.set_block(5, y + 4, 5, block::GLASS);
+    assert!((long(&world, [5, y + 4, 5], true) - 1.0).abs() < 0.01);
+    assert!((long(&world, [5, y, 5], true) - 1.0 - SPARED).abs() < 0.01);
+}

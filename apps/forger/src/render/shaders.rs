@@ -288,6 +288,8 @@ uniform vec2 uRain;
     vec2 off = pane - cell - 0.5 - 0.4 * vec2(chance - 0.5, lane - 0.5);
     float size = 0.10 + 0.26 * fract(chance * 13.0);
     float drop = step(length(off), size) * step(1.0 - 0.6 * uRain.y, chance) * clamp(1.5 - vPlace.z * 0.11, 0.0, 1.0) * step(0.05, uRain.y);
+    // Where no rain gets to, see `dry` in mesh/shelter.rs.
+    drop *= step(0.1, abs(fract(kind) - 0.2));
     off = off / size * drop;
     vec3 aside = (eyeRay - n * dot(eyeRay, n)) * -0.055 + (bent - n) * 1.6;
     vec2 shift = vec2(dot(aside, uCamRight), -dot(aside, uCamUp)) / max(vPlace.z, 0.6) * 0.7;

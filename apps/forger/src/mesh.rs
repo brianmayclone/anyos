@@ -551,6 +551,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     let solid_vertex_count = vertex_count;
     rims(&mut glass);
+    shelter::dry(world, &mut glass);
     ranges.append(&mut vertices, &mut glass, Kind::Glass);
     vertex_count = (vertices.len() / FLOATS_PER_VERTEX) as u32;
     ranges.append(&mut vertices, &mut water_vertices, Kind::Water);
