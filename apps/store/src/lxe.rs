@@ -15,9 +15,13 @@ use core::{
 };
 use liblxecore::{config::LxeConfig, local_file, readiness, runtime};
 
-fn file(path: &str) -> bool {
+fn regular_file_size(path: &str) -> Option<u32> {
     let mut stat = [0; 7];
-    fs::stat(path, &mut stat) == 0 && stat[0] == 0 && stat[1] > 0
+    (fs::stat(path, &mut stat) == 0 && stat[0] == 0).then_some(stat[1])
+}
+
+fn file(path: &str) -> bool {
+    regular_file_size(path).is_some_and(|size| size > 0)
 }
 
 pub fn ready(config: &LxeConfig) -> bool {
@@ -551,7 +555,7 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
         || local_file::strip_deb_suffix(path).is_none()
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
-        || !file(path)
+        || regular_file_size(path).is_none()
     {
         return Err("Choose a local .deb file.");
     }
