@@ -4942,6 +4942,7 @@
   "The file path is too long.": "Dr Dateipfad isch z lang.",
   "Invalid Debian package name.": "Ungültige Debian-Paketname.",
   "This file is for a different package. Choose the file for this app.": "D Datei enthält es anders Paket. Wähl d Datei für die App us.",
+  "Cannot read this package. Download the .deb file again or choose another one.": "Das Paket laat sich nöd läse. Lad d .deb-Datei nomal abe oder wähl e anderi us.",
   "Choose a local .deb file.": "Wähl e lokali .deb-Datei us.",
   "Could not save the application files.": "D Programmdateie hei nöd chönne gspeicheret werde.",
   "The Linux environment is not available. Try again.": "D Linux-Umgäbig isch nöd verfüegbar. Probier's nomal.",

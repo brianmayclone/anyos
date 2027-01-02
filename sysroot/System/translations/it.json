@@ -5075,6 +5075,7 @@
   "The file path is too long.": "Il percorso del file è troppo lungo.",
   "Invalid Debian package name.": "Nome del pacchetto Debian non valido.",
   "This file is for a different package. Choose the file for this app.": "Il file contiene un altro pacchetto. Scegli il file per questa app.",
+  "Cannot read this package. Download the .deb file again or choose another one.": "Impossibile leggere questo pacchetto. Scarica di nuovo il file .deb o scegline un altro.",
   "Choose a local .deb file.": "Scegli un file .deb locale.",
   "Could not save the application files.": "Impossibile salvare i file dell'applicazione.",
   "The Linux environment is not available. Try again.": "L’ambiente Linux non è disponibile. Riprova.",

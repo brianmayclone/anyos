@@ -552,9 +552,11 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
         || path.len() > fs::PATH_MAX
         || path.chars().any(char::is_control)
         || !file(path)
-        || !local_file::debian_archive(path)
     {
         return Err("Choose a local .deb file.");
+    }
+    if !local_file::debian_archive(path) {
+        return Err("Cannot read this package. Download the .deb file again or choose another one.");
     }
     // Resolve all dependencies in one LXE transaction before the local package.
     const MINECRAFT: &str = concat!(
