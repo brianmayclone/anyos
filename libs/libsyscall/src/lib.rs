@@ -13,6 +13,7 @@
 
 #![no_std]
 
+#[cfg(not(target_family = "wasm"))]
 use core::arch::asm;
 
 // =========================================================================
@@ -348,6 +349,42 @@ pub fn syscall5(num: u32, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
         );
     }
     ret
+}
+
+// =========================================================================
+// Raw syscall wrappers — WebAssembly
+// =========================================================================
+
+// A browser has no kernel of anyOS below it. Libraries that are also used
+// there, such as libfont, only have to build: every call fails.
+#[cfg(target_family = "wasm")]
+pub fn syscall0(_num: u32) -> u64 {
+    u64::MAX
+}
+
+#[cfg(target_family = "wasm")]
+pub fn syscall1(_num: u32, _a1: u64) -> u64 {
+    u64::MAX
+}
+
+#[cfg(target_family = "wasm")]
+pub fn syscall2(_num: u32, _a1: u64, _a2: u64) -> u64 {
+    u64::MAX
+}
+
+#[cfg(target_family = "wasm")]
+pub fn syscall3(_num: u32, _a1: u64, _a2: u64, _a3: u64) -> u64 {
+    u64::MAX
+}
+
+#[cfg(target_family = "wasm")]
+pub fn syscall4(_num: u32, _a1: u64, _a2: u64, _a3: u64, _a4: u64) -> u64 {
+    u64::MAX
+}
+
+#[cfg(target_family = "wasm")]
+pub fn syscall5(_num: u32, _a1: u64, _a2: u64, _a3: u64, _a4: u64, _a5: u64) -> u64 {
+    u64::MAX
 }
 
 // =========================================================================
