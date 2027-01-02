@@ -50,6 +50,22 @@ pub fn crowns(sprays: &str) -> String {
     )
 }
 
+/// No meadow has one green: in hollows of moist soil it is deep and cool,
+/// elsewhere the sun has made it dry and yellow. Wide patches run into each
+/// other, the blades have the colour of the ground they stand on.
+pub fn meadows(land: &str) -> String {
+    let before = "    // Between the blades of grass it is darker";
+    land.replace("uniform vec4 uMeadow;", "uniform vec4 uMeadow;\nuniform float uField;").replace(
+        before,
+        &alloc::format!(
+            "    float moist = texture2D(uVariation, fract(vWorld.xz * 0.0067)).r + 0.45 * texture2D(uVariation, fract(vWorld.zx * 0.023)).r;
+    vec3 herb = mix(vec3(1.22, 1.00, 0.74), vec3(0.64, 0.80, 0.78), clamp((moist - 0.62) * 2.6 + 0.5, 0.0, 1.0));
+    albedo *= mix(vec3(1.0), herb, green * uField * (1.0 - step(0.5, vSurface.y)));
+{before}"
+        ),
+    )
+}
+
 /// Water is no paint: it takes the colour of the ground and of the depth, and
 /// the flatter one looks at it the more it mirrors.
 pub fn clear_water(water: &str) -> String {

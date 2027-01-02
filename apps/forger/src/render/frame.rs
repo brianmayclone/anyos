@@ -805,6 +805,9 @@ impl Renderer {
         for (at, v) in self.u_rich.iter().zip([eye, light, sky, bounce, glow]) {
             gl::uniform3f(*at, v[0], v[1], v[2]);
         }
+        if self.splendour.is_some() {
+            gl::uniform1f(gl::get_uniform_location(self.block_program, "uField"), self.natural(super::splendour::DEEP, eye));
+        }
         let w = &self.weather;
         let (reach, thick) = if self.wide { (self.horizon, 1.5 + 26.0 * w.fall + 3.0 * w.cloud) } else { (self.fog_distance.max(16.0), 1.1 + 4.5 * w.fall + 0.8 * w.cloud) };
         let (reach, thick) = (self.hidden(reach, MIST[1]), self.hidden(thick, 8.0));
