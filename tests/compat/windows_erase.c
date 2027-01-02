@@ -10,6 +10,7 @@ typedef unsigned short u16;
 typedef struct { u32 size, style; void *proc; int class_extra, window_extra; H instance, icon, cursor, background; const u16 *menu, *name; H small; } Class;
 typedef struct { H dc; int erase; int rect[4]; int rest[2]; unsigned char reserved[32]; } Paint;
 IMPORT void C ExitProcess(u32);
+IMPORT void C Sleep(u32);
 IMPORT H C GetModuleHandleW(const u16 *);
 IMPORT u16 C RegisterClassExW(const Class *);
 IMPORT H C CreateWindowExW(u32, const u16 *, const u16 *, u32, int, int, int, int, H, H, H, void *);
@@ -17,6 +18,9 @@ IMPORT H C CreateDialogIndirectParamW(H, const void *, H, void *, H);
 IMPORT H C DefWindowProcW(H, u32, H, H);
 IMPORT H C SendMessageW(H, u32, H, H);
 IMPORT int C UpdateWindow(H);
+IMPORT int C PeekMessageW(void *, H, u32, u32, u32);
+IMPORT H C DispatchMessageW(const void *);
+IMPORT int C GetUpdateRect(H, int *, int);
 IMPORT int C InvalidateRect(H, const int *, int);
 IMPORT H C BeginPaint(H, Paint *);
 IMPORT int C EndPaint(H, const Paint *);
@@ -94,8 +98,16 @@ void mainCRTStartup(void) {
     CHECK(2, sizeof c == (sizeof(H) == 8 ? 80 : 48) && sizeof(Paint) == (sizeof(H) == 8 ? 72 : 64) && RegisterClassExW(&c));
     H top = CreateWindowExW(0, c.name, L"Erase", 0x10cf0000, 50, 50, 300, 200, 0, 0, instance, 0);
     CHECK(3, top);
-    // The first paint erases even if the program does not ask for it.
-    repaint(top, 0, 0);
+    // Consume the host's initial full repaint before testing partial updates.
+    // UpdateWindow alone can run before the first native WM_PAINT is polled.
+    H message[8];
+    int initial = 0;
+    for (int i = 0; i < 200 && !initial; ++i) {
+        initial = PeekMessageW(message, top, 15, 15, 1);
+        if (!initial) Sleep(5);
+    }
+    CHECK(38, initial);
+    DispatchMessageW(message);
     CHECK(4, painted);
     CHECK(15, erased);
     CHECK(5, pixel(top, 20, 20) == 0x0000ff && !flag);
@@ -128,6 +140,28 @@ void mainCRTStartup(void) {
     FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
     ReleaseDC(top, dc);
     CHECK(17, pixel(top, 50, 50) == 0x00ff00);
+    // A second invalidation extends an already queued WM_PAINT. Removing
+    // the message leaves its bounds available until BeginPaint.
+    static const int left[4] = {3, 5, 7, 13}, right[4] = {7, 5, 11, 13};
+    int bounds[4];
+    painted = 0;
+    CHECK(28, InvalidateRect(top, left, 0));
+    // A filtered peek can stage an earlier activation or size event first.
+    // Leave those events in the queue and peek without removing WM_PAINT.
+    int queued = 0;
+    for (int i = 0; i < 32 && !queued; ++i)
+        queued = PeekMessageW(message, top, 15, 15, 0);
+    CHECK(36, queued);
+    CHECK(29, GetUpdateRect(top, bounds, 0));
+    for (int i = 0; i < 4; ++i) CHECK(30, bounds[i] == left[i]);
+    CHECK(31, InvalidateRect(top, right, 0));
+    CHECK(37, PeekMessageW(message, top, 15, 15, 1));
+    CHECK(32, GetUpdateRect(top, bounds, 0));
+    for (int i = 0; i < 4; ++i) CHECK(33, bounds[i] == partial[i]);
+    DispatchMessageW(message);
+    CHECK(34, painted == 1 && !GetUpdateRect(top, bounds, 0) && !PeekMessageW(message, top, 15, 15, 1));
+    CHECK(35, pixel(top, 4, 8) == 0xff0000 && pixel(top, 9, 8) == 0xff0000 &&
+              pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
