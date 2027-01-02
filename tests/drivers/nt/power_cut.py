@@ -239,8 +239,13 @@ def sight(machine, inf):
         guest.enter("driverctl graphics-use on 00:08.0")
         machine.until(ON, 90)
         confirm(machine, guest)
-        time.sleep(40)
-        linux_gui.check(b" works" in b"\n".join(machine.record(guest)), "not passed after the yes")
+        # Thirty seconds by the clock of the guest, which is slow while the computer is busy
+        for _ in range(12):
+            time.sleep(10)
+            passed = b" works" in b"\n".join(machine.record(guest))
+            if passed:
+                break
+        linux_gui.check(passed, "not passed after the yes")
         guest.command("sync", 20)
         print("PASS sight: somebody has seen it", flush=True)
     with machine.start() as guest:
