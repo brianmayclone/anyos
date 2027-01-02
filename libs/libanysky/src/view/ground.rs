@@ -648,7 +648,7 @@ fn steam_road(s: &mut Shape, world: &World, x: i32, y: i32) {
 
 /// Roads, belts, pipes and cables of one tile.
 pub fn lines(world: &World, tile: [i32; 2], how: Detail) -> Shape {
-    let mut shape = Shape::new(how);
+    let mut shape = Shape::live(how);
     let s = &mut shape;
     for at in fields(tile) {
         let f = world.field(at[0], at[1]);

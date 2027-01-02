@@ -344,3 +344,24 @@ fn cables_go_down_into_a_box_beside_a_building() {
         w.fields.iter_mut().for_each(|f| f.above = 0);
     }
 }
+
+/// Needles on buildings and substations say what the bar says for their net.
+#[test]
+fn gauges_follow_the_net_they_hang_on() {
+    use libanysky::view::dials::{reading, terminal, Dial};
+    let mut w = mechanics();
+    let source = build(&mut w, Kind::Wind, 2, 4);
+    let load = build(&mut w, Kind::DustTrap, 10, 4);
+    w.run(Command::Mast { voltage: 0, x: 4, y: 4 }).unwrap();
+    assert_eq!(reading(&w, source, Dial::Power), 0.0, "nobody needs anything");
+    w.run(Command::Mast { voltage: 0, x: 9, y: 4 }).unwrap();
+    let net = w.net_of(source, true).unwrap();
+    assert!(net.demand > 0);
+    let share = (net.demand as f32 / net.supply.max(1) as f32 * 0.8).min(1.0);
+    for value in [reading(&w, source, Dial::Power), reading(&w, load, Dial::Power), terminal(&w, 9, 4)] {
+        assert!((value - share).abs() < 1e-5, "{value} instead of {share}");
+    }
+    assert_eq!(terminal(&w, 20, 10), 0.0);
+    let (tons, most) = w.weight();
+    assert!((reading(&w, load, Dial::Load) - (tons as f32 / most as f32 * 0.8).min(1.0)).abs() < 1e-5);
+}

@@ -201,6 +201,12 @@ impl World {
         self.nets.iter().find(|t| t.power == power && t.members.binary_search(&n).is_ok())
     }
 
+    /// The power net of a mast or substation on this field.
+    pub fn grid_at(&self, x: i32, y: i32) -> Option<&Net> {
+        let id = super::maintenance::line_id(index(x, y), true);
+        self.nets.iter().find(|t| t.power && t.sections.contains(&id))
+    }
+
     /// Fill gaps from the stores of a net, or fill them with what is left.
     fn balance(&self, net: &mut Net) {
         let (mut gives, mut takes) = (0, 0);

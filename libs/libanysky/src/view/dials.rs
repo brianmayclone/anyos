@@ -5,6 +5,7 @@
 use super::shape::*;
 use super::skin;
 use crate::math::*;
+use crate::rules::World;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Dial {
@@ -29,14 +30,49 @@ fn at(v: f32, r: f32, z: f32) -> V3 {
 pub fn mounted(s: &mut Shape, dial: Dial, side: u8, at: V3, r: f32) {
     s.within(mul(&moved(at), &turned(1, f32::from(side) * PI / 2.0)), |s| {
         face(s, dial, r);
-        needle(s, dial, r, match dial { Steam => 0.62, Power => 0.48, Load => 0.36 });
+        hand(s, dial, r);
     });
+}
+
+/// The needle at rest, or the place for one that moves.
+fn hand(s: &mut Shape, dial: Dial, r: f32) {
+    let m = s.m;
+    match &mut s.dials {
+        Some(list) => list.push((m, dial, r)),
+        None => needle(s, dial, r, match dial { Steam => 0.62, Power => 0.48, Load => 0.36 }),
+    }
+}
+
+/// Need against supply, with the red part where the supply ends, as in the bar.
+fn share(demand: i32, supply: i32) -> f32 {
+    (demand as f32 / supply.max(1) as f32 * RED).clamp(0.0, 1.0)
+}
+
+/// What an instrument on this building shows: its own net, or the weight of
+/// the isle. A machine without a net shows how fast it runs.
+pub fn reading(world: &World, n: u16, dial: Dial) -> f32 {
+    if dial == Load {
+        let (tons, most) = world.weight();
+        return share(tons, most);
+    }
+    if let Some(net) = world.net_of(n, dial == Power) {
+        return share(net.demand, net.supply);
+    }
+    world.building(n).filter(|b| world.running(b)).map_or(0.0, |b| {
+        0.62 * if b.kind.spec().recipe.is_some() { f32::from(b.rate) / 1000.0 } else { 1.0 }
+    })
+}
+
+/// The same for the instrument of a substation on this field.
+pub fn terminal(world: &World, x: i32, y: i32) -> f32 {
+    world.grid_at(x, y).map_or(0.0, |net| share(net.demand, net.supply))
 }
 
 /// The case, its face and what belongs beside it.
 pub fn case(s: &mut Shape, dial: Dial, r: f32) {
     beside(s, dial, r);
     face(s, dial, r);
+    hand(s, dial, r);
     // The lamp that says all is well.
     if !s.far() {
         s.paint(BRASS).tube([r * 0.86, r * 0.86, -0.02], [r * 0.86, r * 0.86, 0.035], r * 0.19, r * 0.19, 10);

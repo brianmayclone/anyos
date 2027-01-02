@@ -175,7 +175,15 @@ pub(super) const SMALL: u32 = 2;
 pub(super) const SHRUNK: f32 = 0.8;
 
 pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
-    let mut shape = Shape::new(how);
+    build(Shape::new(how), kind, level, look)
+}
+
+/// The same for the isle, where the needles of its instruments move.
+pub(super) fn live(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
+    build(Shape::live(how), kind, level, look)
+}
+
+fn build(mut shape: Shape, kind: Kind, level: u8, look: u32) -> Shape {
     let s = &mut shape;
     if kind == Kind::Fusion && look == SMALL {
         s.m = sized([SHRUNK; 3]);

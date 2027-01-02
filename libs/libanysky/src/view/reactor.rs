@@ -2,7 +2,7 @@
 //! arch over it, glass full of lightning between them, and a boiler in the
 //! middle with a window on the plasma. `model` stands still, `moving` is alive.
 
-use super::dials::{case, needle, Dial};
+use super::dials::{case, Dial};
 use super::shape::*;
 use super::skin;
 use super::letters::DOT;
@@ -363,11 +363,6 @@ pub fn moving(s: &mut Shape, t: f32, light: f32) {
     // Two wheels of a clockwork on the front of the hull.
     for (a, r, teeth, turn) in [(-0.60, 0.115, 12, t), (-0.495, 0.10, 10, -t * 1.2)] {
         s.within(mul(&on_hull(a, 0.10), &mul(&moved([0.0, 0.0, 0.06]), &turned(2, turn))), |s| { s.paint(BRASS).gear(r, 0.035, teeth); });
-    }
-    for (k, (m, dial)) in dials().into_iter().enumerate() {
-        let k = k as f32;
-        let value = light * (0.66 + 0.07 * sin(t * 0.9 + k * 1.7) + 0.015 * sin(t * 9.0 + k));
-        s.within(m, |s| needle(s, dial, GAUGE, value));
     }
     let beat = light * (0.88 + 0.12 * sin(t * 11.0));
     // Without plasma the halo lies on the dome.

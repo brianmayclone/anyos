@@ -13,7 +13,7 @@ pub(crate) mod chart;
 pub mod cast;
 mod cyclist;
 mod depot;
-mod dials;
+pub mod dials;
 mod diggers;
 pub mod dress;
 mod earthworks;

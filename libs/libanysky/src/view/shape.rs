@@ -97,7 +97,13 @@ pub struct Shape {
     pub parts: Option<Box<Parts>>,
     /// It will be turned about, all its sides may be seen.
     pub rolls: bool,
+    /// Instruments whose needles are drawn later, as the world has it. Without
+    /// a list, as on icons, they are built in at rest.
+    pub dials: Option<Vec<Mounted>>,
 }
+
+/// Where an instrument sits, which one it is and its radius.
+pub type Mounted = (M4, super::dials::Dial, f32);
 
 /// Places on a circle, worked out once for all rows of a body.
 struct Circle {
@@ -127,13 +133,17 @@ pub const THRIFT: f32 = 0.33;
 
 impl Default for Shape {
     fn default() -> Self {
-        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0, thrift: 1.0, parts: None, rolls: false }
+        Shape { v: Vec::new(), m: ONE, paint: STONE, skin: ASHLAR, fine: false, dot: 0.0, thrift: 1.0, parts: None, rolls: false, dials: None }
     }
 }
 
 impl Shape {
     pub fn new(how: Detail) -> Shape {
         Shape { fine: how.fine, dot: how.dot, thrift: if how.fine { 1.0 } else { THRIFT }, ..Shape::default() }
+    }
+    /// One that lists its instruments instead of drawing their needles.
+    pub fn live(how: Detail) -> Shape {
+        Shape { dials: Some(Vec::new()), ..Shape::new(how) }
     }
     /// How large something is on the screen, in pixels.
     pub fn pixels(&self, size: f32) -> f32 {

@@ -374,7 +374,10 @@ impl Painter {
         gl.set(program, "uTint", if filtered { &OUTLINE } else { &CALM });
         let mut glows: Vec<(V3, V3, f32)> = Vec::new();
         let simple = self.simple;
+        // Instruments in sight: where, which, how large and what they show.
+        let mut dials: Vec<(super::shape::Mounted, f32)> = Vec::new();
         self.models.ground(gl, world, &by, |gl, mesh| {
+            dials.extend(mesh.dials.iter().map(|d| (*d, super::dials::terminal(world, floor(d.0[12]) as i32, floor(d.0[14]) as i32))));
             gl.draw(program, mesh.id, 0, mesh.count);
             if !simple && !signs {
                 glows.extend(mesh.glows.iter().map(|(g, c)| (*g, *c, 1.0)));
@@ -403,6 +406,11 @@ impl Painter {
                     glows.extend(mesh.glows.iter().map(|(g, color)| ([g[0] * c - g[2] * s + m[0], g[1] + m[1], g[0] * s + g[2] * c + m[2]], *color, bright)));
                 }
             }
+            // No needle is seen from farther away.
+            if dot < 0.06 && !mesh.dials.is_empty() {
+                let stand = mul(&moved(m), &quarter_matrix(b.turn));
+                dials.extend(mesh.dials.iter().map(|(at, dial, r)| ((mul(&stand, at), *dial, *r), super::dials::reading(world, n, *dial))));
+            }
             gl.draw(program, mesh.id, 0, mesh.count);
             if mesh.clear > 0 {
                 panes.push((mesh.id, mesh.count, mesh.clear, m, [c, s], 0.0));
@@ -424,6 +432,14 @@ impl Painter {
             if world.site != Site::Orbit {
                 smoke.banks(face, eye, SIDE as f32 / 2.0, t, scale(light.steam(false), 0.80));
             }
+        }
+        for (k, ((m, dial, r), value)) in dials.into_iter().enumerate() {
+            let Some(dot) = by.dot([m[12], m[13], m[14]], r) else { continue };
+            s.dot = dot;
+            if s.pixels(r) < 2.0 { continue; }
+            // Steam and current never stand quite still.
+            let value = if value > 0.0 { value + 0.008 * sin(t * 7.0 + k as f32 * 1.7) } else { 0.0 };
+            s.within(m, |s| super::dials::needle(s, dial, r, value));
         }
         for (n, b) in world.all() {
             // Its smoke may be seen without it.

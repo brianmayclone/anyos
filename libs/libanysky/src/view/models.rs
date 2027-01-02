@@ -32,6 +32,7 @@ pub(super) struct Mesh {
     pub clear: i32,
     /// Place and colour of its lamps.
     pub glows: Vec<(V3, V3)>,
+    pub dials: Vec<super::shape::Mounted>,
     /// The box around it.
     lo: V3,
     hi: V3,
@@ -48,6 +49,7 @@ fn glowing(s: &Shape) -> Vec<(V3, V3)> {
 }
 
 fn load(gl: &mut dyn Gl, old: Option<u32>, mut s: Shape) -> Mesh {
+    let dials = s.dials.take().unwrap_or_default();
     if !s.fine {
         s.no_glass();
     }
@@ -58,7 +60,7 @@ fn load(gl: &mut dyn Gl, old: Option<u32>, mut s: Shape) -> Mesh {
             (lo[k], hi[k]) = if i == 0 { (v[k], v[k]) } else { (lo[k].min(v[k]), hi[k].max(v[k])) };
         }
     }
-    Mesh { id: gl.mesh(old, &s.v, false), count, clear: s.count() - count, glows: glowing(&s), lo, hi }
+    Mesh { id: gl.mesh(old, &s.v, false), count, clear: s.count() - count, glows: glowing(&s), dials, lo, hi }
 }
 
 /// One thing in all its grades.
@@ -183,7 +185,7 @@ impl Models {
     }
     pub fn kind(&mut self, gl: &mut dyn Gl, key: Key, dot: f32) -> &Mesh {
         let simple = self.simple;
-        self.kinds.entry(key).or_default().get(gl, grade(dot), &mut self.haste, |g| buildings::model(key.0, key.1, key.2, Models::detail(simple, g)))
+        self.kinds.entry(key).or_default().get(gl, grade(dot), &mut self.haste, |g| buildings::live(key.0, key.1, key.2, Models::detail(simple, g)))
     }
     pub fn craft(&mut self, gl: &mut dyn Gl, craft: Craft, dot: f32) -> &Mesh {
         let simple = self.simple;
