@@ -65,6 +65,8 @@ pub enum Window {
     /// The departments of the town office, and its projects.
     Town(u16),
     Projects(u16),
+    Purse(u16),
+    Annual(u16),
     Research,
     Trade,
     Report,

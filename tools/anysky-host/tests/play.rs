@@ -1497,6 +1497,14 @@ fn a_project_is_planned_moved_and_called_off_in_the_town_office() {
         all_inside(&t, size, "a planned project");
         t.press(Act::Do(Command::DropPlan(4)));
         assert_eq!(t.s.world.projects.planned, [None; 2]);
+        // The books, before and after the first year.
+        for _ in 0..2 {
+            for page in [Window::Purse(n), Window::Annual(n), Window::Town(n)] {
+                t.press(Act::Open(page));
+                all_inside(&t, size, "the books");
+            }
+            t.s.world.advance(4 * 600_000);
+        }
     }
 }
 

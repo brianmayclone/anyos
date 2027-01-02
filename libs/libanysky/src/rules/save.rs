@@ -33,6 +33,7 @@ use super::world::{Building, Work, World};
 
 mod council;
 mod haul;
+mod annals;
 mod projects;
 mod springs;
 mod waste;
@@ -379,6 +380,7 @@ fn write_isle(o: &mut Out, w: &World) {
     waste::write(o, &w.waste);
     council::write(o, &w.council);
     projects::write(o, &w.projects);
+    annals::write(o, &w.annals);
 }
 
 fn write_bundles(o: &mut Out, w: &World) {
@@ -651,6 +653,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             w.waste = if version >= WASTE { waste::read(&mut i, &w)? } else { Default::default() };
             w.council = if version >= COUNCIL { council::read(&mut i, &w)? } else { Default::default() };
             w.projects = if version >= SERVICES { projects::read(&mut i, &w)? } else { Default::default() };
+            w.annals = if version >= SERVICES { annals::read(&mut i)? } else { Default::default() };
             // A school may have more places for one season.
             if !w.education_valid() { return None; }
         }

@@ -658,6 +658,7 @@ impl Session {
                 }
                 Note::Litter => self.toast(String::from("Ab jetzt füllen sich Mülltonnen: Müllhof und Gemeindebüro halten die Insel sauber"), GOLD),
                 Note::Office(site) => self.toast(say!("{}: Die Bürger wünschen sich ein Gemeindebüro", site.place().name), GOLD),
+                Note::Annual(site) => self.toast(say!("{}: Der Jahresbericht der Gemeinde ist da", site.place().name), GOLD),
                 Note::Service(site, what, begun) => {
                     let name = NAMES[usize::from(what) % NAMES.len()];
                     if begun { self.toast(say!("{}: {} hat begonnen", site.place().name, name), GREEN) } else { self.toast(say!("{}: {} ist nicht bezahlt", site.place().name, name), RED) }

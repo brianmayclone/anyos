@@ -25,6 +25,7 @@
 //!   storm 3            let time pass until a storm of this strength
 //!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
 //!   service 0 1        a project of the town office (0 to 4) in its first or second place
+//!   season 2           let time pass until the next autumn begins, 0 is spring
 //!   title              the start screen, with some saved games
 //!   open Settings      a window             act Continue: some of the buttons
 //!   evening            town with a Makerspace; open Bench brings up its workbench
@@ -313,6 +314,13 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 let at = match num(1) as u8 { 1 => first(kinds::Kind::School), 2 => w.lanes(1).first().copied().expect("no families at a road"), _ => first(kinds::Kind::Depot) };
                 w.projects.active[num(2) as usize] = Project::from(num(1) as u8, at);
             }
+            "season" => {
+                let w = &mut stage.session.world;
+                let (now, want) = (w.season_index() % 4, num(1) as u64);
+                let seasons = (want + 3 - now) % 4 + 1;
+                w.advance(seasons * 600_000 - w.season_elapsed());
+                w.notes.clear();
+            }
             "title" => {
                 let mut pocket = Pocket { time: 1_800_000_000, ..Pocket::default() };
                 pocket.files.insert("settings.txt".into(), b"moved=1\n".to_vec());
@@ -331,6 +339,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 "Council" => Window::Council(stage.session.chosen.expect("choose a town office first")),
                 "Town" => Window::Town(stage.session.chosen.expect("choose a town office first")),
                 "Projects" => Window::Projects(stage.session.chosen.expect("choose a town office first")),
+                "Purse" => Window::Purse(stage.session.chosen.expect("choose a town office first")),
+                "Annual" => Window::Annual(stage.session.chosen.expect("choose a town office first")),
                 "Digger" => Window::Digger(stage.session.chosen.expect("choose an excavator yard first")),
                 "Maintenance" => Window::Maintenance(stage.session.chosen.unwrap_or(u16::MAX)),
                 "Paper" => Window::Paper,

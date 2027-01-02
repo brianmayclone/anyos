@@ -40,7 +40,13 @@ fn plan() -> Vec<bot::Step> {
 
 /// How long it takes a player who thinks once in ten seconds.
 fn plays(name: &str, w: World) {
-    let mut bot = Bot::new(w, plan());
+    follows(name, w, plan());
+}
+fn follows(name: &str, w: World, plan: Vec<bot::Step>) -> World {
+    let steps = plan.clone();
+    let mut bot = Bot::new(w, plan);
+    // Who plans no office wants nothing of the kind.
+    bot.private = !steps.iter().any(|s| matches!(s, Have(_, Kind::Council, _)));
     let done = bot.play(12);
     if std::env::var("LOG").is_ok() {
         bot.log.iter().for_each(|l| println!("{l}"));
@@ -49,10 +55,11 @@ fn plays(name: &str, w: World) {
     for (n, t) in &bot.reached {
         println!("{:>3} h {:02} min  {}", t / 3600, t / 60 % 60, GOALS[*n].title);
     }
-    assert!(done, "{name} ends at step {} of {}: {:?}", bot.at, plan().len(), plan()[bot.at]);
+    assert!(done, "{name} ends at step {} of {}: {:?}", bot.at, steps.len(), steps[bot.at]);
     // The beginning must not drag, and the end must not come too soon.
     assert!(when("Das erste Getriebe") < 30 && when("Mechaniker ausbilden") < 70 && when("Zu neuen Inseln") < 240);
     assert!((300..600).contains(&when("Das Fernschiff")), "{} min", when("Das Fernschiff"));
+    bot.w
 }
 
 #[test]
@@ -71,4 +78,11 @@ fn over_hills() {
 fn over_other_hills() {
     // Not every isle is kind to this player: with few level fields it runs out of money.
     plays("world 10", World::new(10));
+}
+#[test]
+fn without_any_building_for_everybody() {
+    // No office, no school, no yard for the waste: the stars are for everybody.
+    let public = |s: &bot::Step| matches!(s, Have(_, kind, _) if libanysky::rules::annals::PUBLIC.contains(kind));
+    let w = follows("private world", World::plain(1), plan().into_iter().filter(|s| !public(s)).collect());
+    assert_eq!(w.public_costs().count(), 0);
 }

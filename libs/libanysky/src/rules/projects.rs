@@ -236,6 +236,7 @@ impl World {
                 let (crowns, goods) = project.price();
                 if self.pay(crowns, goods).is_err() { continue; }
                 self.projects.active[k] = Some(project);
+                self.book(super::annals::Line::Projects, crowns);
             }
             let begun = self.projects.active[k].is_some();
             self.say(Note::Service(self.site, project.what(), begun));

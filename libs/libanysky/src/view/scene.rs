@@ -448,6 +448,9 @@ impl Painter {
                 } else { b.progress(world.now) };
                 s.within(m, |s| buildings::moving(s, b.kind, level, phase, progress, light));
             }
+            if b.kind == Kind::Playground && world.season_index() % 4 == 3 && s.dot < 0.02 && world.opened(n) && (0.06..0.48).contains(&((world.now % weather::DAY) as f32 / weather::DAY as f32)) {
+                super::year::sledge(&mut s, world, n, phase);
+            }
             if let Some(part) = b.raising(world.now) {
                 s.within(m, |s| super::scaffold::scaffold(s, part));
             }

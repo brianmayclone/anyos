@@ -21,14 +21,14 @@ impl Draw<'_> {
         let b = self.s.world.building(n).filter(|b| b.kind == Kind::Council)?;
         let k = self.k;
         let a = self.window(694.0, h + 36.0, title(b.level), "");
-        self.tabs(a, &[("Ämter", Window::Town(n)), ("Vorhaben", Window::Projects(n)), ("Straßen", Window::Council(n))]);
+        self.tabs(a, &[("Ämter", Window::Town(n)), ("Vorhaben", Window::Projects(n)), ("Straßen", Window::Council(n)), ("Stadtkasse", Window::Purse(n)), ("Jahresbericht", Window::Annual(n))]);
         Some(Area::new(a.x, a.y + 36.0 * k, a.w, a.h - 36.0 * k))
     }
 
     pub(super) fn town(&mut self, n: u16) {
         let Some(a) = self.office(n, 358.0) else { return };
         let k = self.k;
-        let desks = [self.registry(), self.supply(), self.yard_desk()];
+        let desks = [self.registry(), self.supply(), self.yard_desk(), self.treasury(n)];
         for (i, d) in desks.into_iter().enumerate() {
             let y = a.y + i as f32 * 59.0 * k;
             self.p.fill(Area::new(a.x, y, a.w, 54.0 * k), [0.17, 0.12, 0.08, 0.88]);
@@ -68,6 +68,19 @@ impl Draw<'_> {
             None => (GREEN, String::from("Alle Häuser bekommen, was sie brauchen"), String::from("Ein Haus gehört zum Lager mit dem kürzesten Weg."), None),
         };
         Desk { name: "Versorgungsamt", icon: Kind::Depot, color, text, more, act }
+    }
+
+    /// What the town costs, and what the last season left.
+    fn treasury(&self, n: u16) -> Desk {
+        let w = &self.s.world;
+        let costs: i64 = w.public_costs().map(|c| c.2).sum();
+        let last = w.annals.past[0].balance();
+        Desk {
+            name: "Stadtkasse", icon: Kind::Council, color: if last < 0 { RED } else { GREEN },
+            text: if w.annals.closed == 0 { String::from("Die erste Abrechnung kommt mit der nächsten Saison") } else { say!("Letzte Saison: {} Kronen", format!("{:+}", last)) },
+            more: say!("Öffentliche Gebäude kosten {} Kronen pro Minute", costs),
+            act: Some((Act::Open(Window::Purse(n)), "Abrechnung")),
+        }
     }
 
     /// Houses where nobody meets anybody, and what lies in the streets.

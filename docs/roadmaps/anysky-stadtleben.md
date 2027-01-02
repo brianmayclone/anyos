@@ -51,6 +51,11 @@ sie sich ein Gemeindebüro. Ein Klick darauf zeigt die Ämter, unter **Vorhaben*
 nächste Jahreszeit aus: Wärmestube (nur im Herbst), zweite Schulschicht, mobiler Spielplatz, mobile
 Sprechstunde und zusätzliche Nachtstreife. Das Rathaus betreut zwei verschiedene zugleich.
 
+Die **Stadtkasse** bucht jede Krone einer Jahreszeit unter Abgaben, Handel, Unterhalt oder
+Vorhaben und zeigt die letzten vier Jahreszeiten. Im Frühling folgt der **Jahresbericht**:
+wie viele Winterminuten die Häuser warm waren, wie viele Gruppen einen Abschluss schafften
+und welche Aufgaben offen sind. Ein Klick auf eine Aufgabe führt zum Haus oder Betrieb.
+
 | Dienst | Daueraufgabe | Befristetes Vorhaben für eine Jahreszeit |
 | --- | --- | --- |
 | Einwohnermeldeamt | Zeigt Kinder, Schulbedarf und freie Plätze je Viertel | Schulamt organisiert eine zweite Schicht mit vier zusätzlichen Plätzen an einer Schule |

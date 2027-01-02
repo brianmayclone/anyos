@@ -326,6 +326,7 @@ impl World {
                     };
                 }
             }
+            if e.graduated && was_family { self.book(super::annals::Line::Graduates, 1); }
             self.building_mut(n).unwrap().education = e;
             if was_family != (e.children > 0) { self.ask(n); }
         }

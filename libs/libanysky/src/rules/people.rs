@@ -95,6 +95,7 @@ impl World {
         let pays = i64::from(grown) * i64::from(2 * all + 6 * happy) * i64::from(level) * (100 + thanks(mood)) / i64::from(1000 * all);
         self.crowns += pays;
         self.earned += pays;
+        self.book(super::annals::Line::Taxes, pays);
         if grown != people || other {
             self.count_hands();
             self.share_energy();
