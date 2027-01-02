@@ -732,10 +732,10 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
 | The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
 | The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
-| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly |
+| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly. The release 0.7.12302 did the same with 11 programs |
 | `nvlddmkm.sys` 621.47, with a monitor | The RTX 5090 | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
 
-These runs are from 2027-01-01, with the physical card handed to a virtual machine. Only
+These runs are from 2027-01-01 and 2027-01-02, with the physical card handed to a virtual machine. Only
 the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
 
 - If the firmware has started a picture on the card, the driver takes over its output, and the monitor is lit but black.
@@ -769,12 +769,25 @@ The desktop stayed on a screen of the virtual machine, and the card drew the pro
 | Metal, x86_64 and ARM64 | 43, 45 | 140, 169 ms |
 | Forger | 15 to 17 | 264 ms |
 
-The values are from the first round, for Forger from both. Still open on this card:
+The values are from the first round, for Forger from both. On 2027-01-02 the release 0.7.12302 itself ran there
+for 15 minutes, with eleven programs twice each, its kernel, desktop and graphics parts unchanged. All runs passed, and every
+compared point was right. Forger, `vkcube` and `glxgears` compare no points:
+
+| Program | Pictures per second, both rounds | Longest picture |
+| --- | --- | --- |
+| Vulkan, OpenGL | 61 and 60, 60 and 56 | 40, 44 ms |
+| Direct3D 11, Direct3D 12 | 63 and 63, 62 and 63 | 25, 32 ms |
+| `vkcube`, `glxgears` in a window | 279 and 290, 125 and 149 | 23, 41 ms |
+| Forger for anyOS | 39 and 41 | 112 ms |
+| Forger for Windows | 21 and 20 | 148 ms |
+
+Still open on this card:
 
 - No monitor was connected. The desktop on such a card, a card that hangs and the return to the standard
   display were only tested with a model of it.
-- Forger is slow. Most of its time was spent in the program itself, the cause is not known yet.
+- Forger for Windows is slow. In the first of these two runs most of its time was spent in the program itself, the cause is not known yet.
 - After the second round 250 MB less memory was free than after the first. The file cache had grown by 246 MB.
+  In the run of the release it was 216 MiB less, and the reason was not looked into.
 - No run was longer than 18 minutes, and no other card of AMD has been tried.
 
 Intel's driver has run on a model only.

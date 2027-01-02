@@ -795,5 +795,28 @@
       "docs/windows-drivers.md",
       "tests/drivers/nt/card.py"
     ]
+  },
+  {
+    "id": "radeon13c0-release-20270102",
+    "device": "AMD Radeon Graphics (Ryzen processor)",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "1002:13C0",
+    "driver": "gpu.windows-amd-imports",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-02",
+    "version": "0.7.12302",
+    "commit": "95327a4f14b8bcbc532487caa7285f0cba2704b5",
+    "results": {
+      "start": "works",
+      "3d": "works"
+    },
+    "notes": "Kernel, desktop and all graphics parts of the release build, without switches for tests, with AMD's unmodified Windows driver 32.0.21042.62. The card was given to a virtual machine, without a monitor, and the driver was started by a test program, not by the automatic setup. Eleven programs took turns twice, all runs passed with the card, none with the processor. The test programs for Vulkan, OpenGL, Direct3D and Metal compared their points, and all were right. Pictures per second in the two rounds: Vulkan 61 and 60, OpenGL 60 and 56, Direct3D 11 63 and 63, Direct3D 12 62 and 63, vkcube 279 and 290, glxgears 125 and 149, Metal 49 to 58, OpenGL for macOS 346 to 422, Shotcut about 24, Forger for anyOS 39 and 41, Forger for Windows 21 and 20, whose longest picture took 148 ms. No error, reset or fallback of the card in 15 minutes, and the driver stopped the card by itself. After the second round 216 MiB less memory was free than after the first, the reason was not looked into. Not checked: a monitor at the card, longer use, a fault of the real card (#3105).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py"
+    ]
   }
 ]
