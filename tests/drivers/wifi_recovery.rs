@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 // Run in the existing management test because the kernel has one station.
 pub(super) fn exercise(radio: &'static Air, beacon: &[u8], peer: [u8; 6]) {
     let id = || radio.0.load(Relaxed);
-    let start = || wifi::join(b"net", WifiSecurity::Open, Some(peer), b"");
+    let start = || wifi::join(b"net", WifiSecurity::Open, Some(peer), b"", false);
     let finish = |generation| {
         wifi::associated(generation, peer);
         wifi::port_authorized(generation, peer, WifiSecurity::Open);
