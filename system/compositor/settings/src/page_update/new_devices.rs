@@ -82,6 +82,7 @@ fn start() -> bool {
                 class: t.class,
                 old: None,
                 new: None,
+                choice: false,
             }));
             item.state = if t.graphics_stopped { State::Stopped } else { State::Looking };
             item

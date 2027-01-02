@@ -186,7 +186,8 @@ fn animate() {
 fn render() {
     let Some(p) = (unsafe { (*core::ptr::addr_of!(PAGE)).as_ref() }) else { return };
     let Some(q) = queue() else { return };
-    let offered = q.items.iter().filter(|i| matches!(i.state, State::Offered | State::Failed)).count();
+    let offers = |i: &&Item| matches!(i.state, State::Offered | State::Failed) && !i.choice();
+    let offered = q.items.iter().filter(offers).count();
     let restart = action(q.busy(), q.has(State::Restart)) == Action::Restart;
     p.check.set_text(t(if restart { "Restart now" } else { "Check for Updates" }));
     p.check.set_enabled(!q.busy());
@@ -263,6 +264,12 @@ fn summary(q: &Queue, offered: usize) -> (String, String) {
     if q.items.iter().any(without_driver) {
         return line(t("Not every driver could be installed"), t("The list shows the result for each device.").into());
     }
+    if q.items.iter().any(|i| i.choice() && i.state == State::Offered) {
+        return line(
+            t("A graphics driver is available"),
+            t("Your screen works without it. 3D needs the driver of the maker.").into(),
+        );
+    }
     line(t("Your system is up to date"), t("There are no updates for anyOS and your drivers.").into())
 }
 
@@ -316,6 +323,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
                 _ if item.reason.is_some() => t(item.reason.unwrap_or("")).into(),
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
+                (_, Some(new)) if d.choice => format!("{}  ·  {new}", t("Runs without 3D, driver of the maker available")),
                 (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),
                 _ if item.name.is_some() => format!("{class}  ·  {}", d.id),
                 _ => d.id.clone(),

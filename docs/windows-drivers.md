@@ -553,7 +553,10 @@ A driver that replaces a running Windows driver starts with the next start.
   [there](install-preparation.md#graphics-cards). anyOS starts the driver by itself
   then, also in the live system.
 - System Update stores the package that Microsoft offers for the card, also at
-  the first login and without a question. It asks the catalog for the exact
+  the first login and without a question. That is for cards without any driver.
+  A card of NVIDIA or AMD that shows the picture of the firmware works already, so its
+  driver comes only with a click on it (`display::on_request`). Intel's is not
+  offered for such a card yet. It asks the catalog for the exact
   board first and reads there which boards a package serves, so nothing is
   loaded that does not fit. Archives up to 2 GiB are unpacked piece by piece.
 

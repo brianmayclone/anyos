@@ -136,9 +136,11 @@ pub struct Driver {
     /// Installed version. Without one the device has no driver yet.
     pub old: Option<String>,
     pub new: Option<String>,
+    /// The device works. Only somebody who asks for it gets this driver.
+    pub choice: bool,
 }
 impl Driver {
-    /// `DRIVER ITEM address missing|update id class old new`
+    /// `DRIVER ITEM address missing|update|choice id class old new`
     pub fn parse(line: &str) -> Option<Self> {
         let mut f = line.strip_prefix("DRIVER ITEM ")?.split_ascii_whitespace();
         let address = f.next()?;
@@ -148,9 +150,10 @@ impl Driver {
             5 => b == b'.',
             _ => b.is_ascii_hexdigit(),
         });
-        let missing = match f.next()? {
-            "missing" => true,
-            "update" => false,
+        let (missing, choice) = match f.next()? {
+            "missing" => (true, false),
+            "choice" => (true, true),
+            "update" => (false, false),
             _ => return None,
         };
         let id = f.next()?;
@@ -167,6 +170,7 @@ impl Driver {
             class: [class[1], class[2], class[3]],
             old,
             new,
+            choice,
         })
     }
     /// The address as numbers
@@ -275,9 +279,23 @@ pub fn because(outcome: Outcome, reason: Option<&str>) -> Option<&'static str> {
     })
 }
 
+/// Which items the process that starts with the first of `waiting` takes along.
+/// Each comes with whether it is a `choice`: those go alone.
+pub fn together(waiting: &[(usize, bool)]) -> alloc::vec::Vec<usize> {
+    match waiting {
+        [(first, true), ..] => alloc::vec![*first],
+        all => all.iter().filter(|(_, choice)| !choice).map(|(i, _)| *i).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_choice_goes_alone() {
+        assert_eq!(together(&[(0, false), (1, true), (2, false)]), [0, 2]);
+        assert_eq!(together(&[(1, true), (0, false), (3, true)]), [1]);
+    }
     #[test]
     fn driver_offers() {
         let mut d = Drivers::default();
@@ -291,7 +309,10 @@ mod tests {
         assert_eq!(d.offers[1].place(), Some([1, 0, 0]));
         let usb = Driver::parse("DRIVER ITEM ff:1a.0 missing 8087:0032 E00101 - 1").unwrap();
         assert_eq!(usb.place(), Some([0xff, 0x1a, 0]));
+        let card = Driver::parse("DRIVER ITEM 01:00.0 choice 10DE:2B85 030000 - 32.0.15.9000").unwrap();
+        assert!(card.choice && !d.offers[0].choice && !d.offers[1].choice);
         for bad in [
+            "DRIVER ITEM 01:00.0 choice 10DE:2B85 030000 1.2 1.3",
             "DRIVER ITEM 00:05.0;x missing 10EC:8922 028000 - 1",
             "DRIVER ITEM 00:05 0 missing 10EC:8922 028000 - 1",
             "DRIVER ITEM 00:05.0 update 10EC:8922 028000 - 1",

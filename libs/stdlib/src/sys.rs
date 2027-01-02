@@ -1232,6 +1232,10 @@ impl PciDeviceInfo {
     pub fn graphics_stopped(&self) -> bool {
         self.binding == 3 && self.driver == "Driver module"
     }
+    /// A graphics card that only shows the picture of the firmware
+    pub fn basic_picture(&self) -> bool {
+        self.binding == 1 && self.class[0] == 3 && self.driver.ends_with(" firmware display")
+    }
 }
 
 /// Activate an installed managed PCI driver. Requires UID 0 and CAP_DEVICE.
@@ -1403,6 +1407,8 @@ pub struct DriverTarget {
     /// The graphics driver that this start asked for gave up. There is no
     /// package for it, and the screen works without.
     pub graphics_stopped: bool,
+    /// A graphics card with the picture of the firmware: it works, without 3D.
+    pub basic_picture: bool,
 }
 pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
     let pci = pci_devices().unwrap_or_default();
@@ -1418,6 +1424,7 @@ pub fn driver_targets() -> alloc::vec::Vec<DriverTarget> {
             revision: p.revision.into(),
             missing: matches!(p.binding, 2 | 3),
             graphics_stopped: p.graphics_stopped(),
+            basic_picture: p.basic_picture(),
         })
         .collect();
     let usb = usb_interfaces_with_details().unwrap_or_default();
@@ -1440,6 +1447,7 @@ impl UsbInterfaceInfo {
             revision: self.details.as_ref().map_or(0, |d| d.device_revision),
             missing: !state.is_some_and(|[_, s]| s == "running" || s == "starting"),
             graphics_stopped: false,
+            basic_picture: false,
         })
     }
 }

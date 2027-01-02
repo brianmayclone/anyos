@@ -28,6 +28,17 @@ const SPARE: u64 = 1 << 30;
 /// checksum of the driver.
 const REQUEST: &str = "/System/Drivers/nt.display";
 
+/// This card works, without 3D, and the driver of its maker would change that.
+/// It moves the screen to another driver, so it only comes if somebody asks for
+/// it. Intel cards follow once their picture and the way back are proven.
+pub fn on_request(card: &sys::DriverTarget) -> bool {
+    card.basic_picture && matches!(card.id[0], 0x10de | 0x1002)
+}
+/// The same for the card at a place, if no package for it is there yet
+pub fn plain(at: [u8; 3]) -> bool {
+    sys::driver_targets().iter().any(|t| t.place == at && on_request(t) && !exists(&folder(t.id)))
+}
+
 /// Where a file of the package is. Vendors store some as `name.dl_`, a cabinet
 /// with one file or a file packed alone.
 pub(crate) fn source<'a>(files: &'a [String], name: &str) -> Option<&'a String> {

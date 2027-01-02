@@ -58,6 +58,8 @@ pub struct Device {
     pub id: [u16; 2],
     /// No driver serves it
     missing: bool,
+    /// It works, and only somebody who wants it gets another driver.
+    on_request: bool,
     pub hw: model::Hardware,
     pub board: libinf::Hardware,
 }
@@ -88,6 +90,7 @@ pub fn devices() -> Result<Vec<Device>> {
             at: t.place,
             id: t.id,
             missing: t.missing && !t.graphics_stopped,
+            on_request: display::on_request(&t),
             hw: model::Hardware::Pci { location: t.place, id: t.id, class: t.class },
             board: libinf::Hardware {
                 usb: t.usb,
@@ -317,13 +320,15 @@ fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
 }
 
 /// Devices without a driver and newer versions of installed packages. One line
-/// each: `DRIVER ITEM address missing|update id class old new`. The search after
+/// each: `DRIVER ITEM address missing|update|choice id class old new`. A device with
+/// `choice` works, and `install-all` refuses it. The search after
 /// login wants only what the system may install by itself.
 pub fn list(automatic: bool) -> Result<()> {
     let mut done: Vec<[u16; 2]> = Vec::new();
     for d in devices()? {
         let old = windows::installed_version(d.at, &d.board);
-        if done.contains(&d.id) || old.is_none() && !d.missing {
+        let asked = old.is_none() && !d.missing && d.on_request;
+        if done.contains(&d.id) || old.is_none() && !d.missing && (automatic || !asked) {
             continue;
         }
         if d.settled(old.is_some()) {
@@ -341,7 +346,7 @@ pub fn list(automatic: bool) -> Result<()> {
         println!(
             "DRIVER ITEM {} {} {:04X}:{:04X} {:02X}{:02X}{:02X} {} {}",
             d.address,
-            if old.is_some() { "update" } else { "missing" },
+            if asked { "choice" } else if old.is_some() { "update" } else { "missing" },
             d.id[0], d.id[1], class[0], class[1], class[2],
             old.as_deref().unwrap_or("-"),
             if new.is_empty() { "-" } else { &new },
@@ -398,7 +403,7 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
     let d = device(address)?;
     let old = windows::installed_version(d.at, &d.board);
     let above = old.as_deref().and_then(catalog::numbers);
-    if old.is_none() && !d.missing {
+    if old.is_none() && !d.missing && !(chosen && d.on_request) {
         return Err("device");
     }
     println!("DRIVER SEARCH");
