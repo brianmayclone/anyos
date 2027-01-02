@@ -208,7 +208,7 @@ pub(super) fn hall(era: u8, [u, y, v]: [i32; 3], seed: u32) -> Option<Id> {
     }
     // Clerk's desks downstairs and the open council table above.
     if a == 14 && (8..=18).contains(&v) && matches!(y, 1 | 2 | 7 | 8) {
-        return Some(facing(block::SHELF, if u < 0 { 1 } else { 3 }));
+        return Some(facing(block::SHELF, if u < 0 { 3 } else { 1 }));
     }
     if (2..=4).contains(&a) && y == 1 && v == 12 || a <= 4 && y == 7 && v == 20 {
         return Some(block::TABLE);

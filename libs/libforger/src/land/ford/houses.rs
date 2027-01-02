@@ -23,6 +23,14 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
         _ => {}
     }
     use block::*;
+    let facing = |item, direction| {
+        set_cell(Set {
+            item,
+            direction,
+            second: false,
+            open: false,
+        })
+    };
     let a = u.abs();
     let end = depth - 1;
     let show = role == Role::Show;
@@ -142,7 +150,7 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
             return Some(if a == 5 { GLASS } else { WOOD_PLANKS });
         }
         if station && y == 1 && v == 2 && a > 4 && a % 4 != 0 {
-            return Some(BENCH);
+            return Some(facing(CHAIR, 0));
         }
         return Some(AIR);
     }
@@ -191,7 +199,7 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
             });
         }
         if (5..end - 5).contains(&v) && v % 2 == 1 && (2..=7).contains(&a) && y == 1 {
-            return Some(CHAIR);
+            return Some(facing(CHAIR, 2));
         }
     } else if home {
         if v == end - 2 && u == 3 && y == 1 {
@@ -214,33 +222,32 @@ pub fn cell(role: Role, era: u8, [x, y, v]: [i32; 3], seed: u32) -> Option<Id> {
             return Some(TABLE);
         }
         if v == 5 && u == -3 && y == 1 {
-            return Some(CHAIR);
+            return Some(facing(CHAIR, 2));
         }
         if v == end - 1 && u < 0 && y <= 2 {
-            return Some(SHELF);
+            return Some(facing(SHELF, 2));
         }
     } else {
         if u > 1 && u <= w - 2 && v == front + 3 && y == 1 {
-            return Some(if smith {
-                WORKBENCH
-            } else if u == 2 {
-                COUNTER
-            } else {
-                TABLE
-            });
+            return Some(if smith { WORKBENCH } else { TABLE });
         }
         if a == w - 1 && v > front + 4 && v < end - 1 && y <= 3 {
-            return Some(if smith { COBBLESTONE } else { SHELF });
+            return Some(if smith {
+                COBBLESTONE
+            } else {
+                facing(SHELF, if u < 0 { 3 } else { 1 })
+            });
         }
         if inn && u < -1 && u % 3 == 0 && y == 1 && (5..=11).contains(&v) {
             return Some(match v % 4 {
                 0 => TABLE,
-                1 | 3 => CHAIR,
+                1 => facing(CHAIR, 0),
+                3 => facing(CHAIR, 2),
                 _ => AIR,
             });
         }
         if station && v == end - 1 && a <= 6 && y == 3 {
-            return Some(if era >= 3 { PANEL } else { WOOD_PLANKS });
+            return Some(if era >= 3 { AMBER_GLASS } else { WOOD_PLANKS });
         }
     }
     Some(AIR)

@@ -111,3 +111,110 @@ fn ford_front_doors_lead_from_the_street_into_the_interior() {
         }
     }
 }
+
+/// Follow a specific walk from the street. Probing only the destination by
+/// flood fill would also pass when a second, intact staircase masks a gap.
+fn walk(role: Role, era: u8, [x, y, v]: [i32; 3]) {
+    let at = |h| cell(role, era, [x, h, v], 164);
+    assert!(
+        at(y - 1).is_some_and(block::is_solid),
+        "{role:?} era {era} missing floor under {x},{y},{v}"
+    );
+    for h in y..=y + 1 {
+        assert_eq!(
+            at(h),
+            Some(block::AIR),
+            "{role:?} era {era} blocked at {x},{h},{v}"
+        );
+    }
+}
+
+/// Both stair rungs and bell ladder face the next cell along the depth
+/// axis. A rung across a landing needs backing just like the others.
+fn rung(role: Role, era: u8, [x, y, v]: [i32; 3]) {
+    let at = |z| cell(role, era, [x, y, z], 164);
+    assert_eq!(
+        at(v).and_then(block::set).map(|s| (s.item, s.direction)),
+        Some((block::LADDER, 2)),
+        "{role:?} era {era} missing or reversed rung at {x},{y},{v}"
+    );
+    assert!(
+        at(v + 1).is_some_and(block::is_solid),
+        "{role:?} era {era} unsupported rung at {x},{y},{v}"
+    );
+}
+
+#[test]
+fn both_hall_stairs_lead_from_the_market_to_the_council_table() {
+    let hall = Role::Hall;
+    for era in 1..=5 {
+        for v in 0..=7 {
+            walk(hall, era, [15, 1, v]);
+        }
+        for x in 5..=25 {
+            walk(hall, era, [x, 1, 7]);
+            walk(hall, era, [x, 7, 19]);
+        }
+        for x in [5, 25] {
+            for rise in 0..6 {
+                let (y, v) = (rise + 1, rise + 8);
+                rung(hall, era, [x, y, v]);
+                assert_eq!(
+                    cell(hall, era, [x, y - 1, v], 164),
+                    Some(block::WOOD_PLANKS)
+                );
+                // Clear the player's head before moving onto the next tread.
+                for h in y + 1..=y + 2 {
+                    assert_eq!(
+                        cell(hall, era, [x, h, v], 164),
+                        Some(block::AIR),
+                        "era {era} blocked above tread at {x},{h},{v}"
+                    );
+                }
+            }
+            for v in 14..=19 {
+                walk(hall, era, [x, 7, v]);
+            }
+        }
+        assert_eq!(cell(hall, era, [15, 7, 20], 164), Some(block::TABLE));
+    }
+}
+
+#[test]
+fn the_bell_ladder_reaches_each_landing_and_the_open_bell_deck() {
+    let tower = Role::Belfry;
+    for (era, deck) in [(1, 8), (2, 12), (3, 16), (4, 20), (5, 20)] {
+        for v in 0..=6 {
+            walk(tower, era, [4, 1, v]);
+        }
+        assert!(cell(tower, era, [4, 0, 7], 164).is_some_and(block::is_solid));
+        for y in 1..=deck {
+            rung(tower, era, [4, y, 7]);
+            if y % 4 == 0 {
+                walk(tower, era, [4, y + 1, 6]);
+            }
+        }
+        for y in deck + 1..=deck + 2 {
+            assert_eq!(cell(tower, era, [4, y, 7], 164), Some(block::AIR));
+        }
+        for x in 2..=6 {
+            walk(tower, era, [x, deck + 1, 6]);
+        }
+    }
+}
+
+#[test]
+fn station_seats_turn_with_the_platform_and_are_ordinary_chairs() {
+    for era in 1..=5 {
+        let chair = cell(Role::Station, era, [7, 1, 2], 164).unwrap();
+        assert_eq!(block::item(chair), block::CHAIR);
+        for turn in 0..4 {
+            assert_eq!(
+                block::set(block::turned(chair, turn)).unwrap().direction,
+                turn
+            );
+        }
+        let seat = cell(Role::Show, era, [12, 1, 5], 164).unwrap();
+        assert_eq!(block::set(seat).unwrap().direction, 2);
+    }
+}
