@@ -41,6 +41,9 @@ pub(super) struct Plants<'a> {
     bare: bool,
     corners: Corners,
     pub trees: Vec<f32>,
+    /// Group static shapes by their anchor. The bounds include the whole
+    /// model even for a sail or a dripstone crossing the layer boundary.
+    pub devices: [Vec<f32>; super::CHUNK_Y / 16],
     pub sprays: super::foliage::Sprays,
     pub detail: Vec<f32>,
 }
@@ -78,7 +81,7 @@ impl<'a> Plants<'a> {
     }
 
     pub fn new(world: &World, cx: i32, cz: i32, ground: &'a super::ground::Ground, far: bool, bare: bool) -> Self {
-        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, waters: (!far).then(|| Waters::new(world, cx, cz)), far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), detail: Vec::new() }
+        Self { ground, roofs: Roofs::new(world, cx, cz), sky: if far { None } else { Sky::new(world, cx, cz) }, waters: (!far).then(|| Waters::new(world, cx, cz)), far, bare, corners: Corners::new(), sprays: Default::default(), trees: Vec::new(), devices: Default::default(), detail: Vec::new() }
     }
 
     pub fn scan(&mut self, world: &World, x: i32, y: i32, z: i32, face: usize) -> Option<MaskCell> {
@@ -108,7 +111,7 @@ impl<'a> Plants<'a> {
             id if block::is_shaped(id) => {
                 // Nobody looks into a room from so far away.
                 if face == 0 && !(self.far && cell.shelter == Shelter::Roof) {
-                    super::devices::device(&mut self.trees, world, [x, y, z], id);
+                    super::devices::device(&mut self.devices[y as usize / 16], world, [x, y, z], id);
                 }
                 return None;
             }

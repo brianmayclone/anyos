@@ -596,6 +596,43 @@ fn terrain_ranges_trim_only_clipped_layers_and_never_draw_water_as_solid() {
 }
 
 #[test]
+fn static_shapes_follow_their_terrain_layer_in_the_draw_range() {
+    use mesh::{Kind, FLOATS_PER_VERTEX as N};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    chunk.set(3, 4, 3, block::BONES);
+    chunk.set(4, 35, 4, block::TABLE);
+    chunk.set(10, 35, 10, block::CONCRETE);
+    chunk.set(12, 67, 12, block::TABLE);
+    scene.chunks.insert((0, 0), chunk);
+    let m = mesh::build_chunk_mesh(&scene, 0, 0);
+    let draw = |y: f32| {
+        let camera = [
+            0.125, 0., 0., 0.,
+            0., 0.25, 0., 0.,
+            0., 0., 0.125, 0.,
+            -1., -y * 0.25, -1., 1.,
+        ];
+        m.ranges.draw(&camera, Kind::Terrain, false, 0.)
+    };
+    let mut end = 0;
+    for y in [4., 35., 67.] {
+        let (first, count) = draw(y);
+        assert!(count > 0);
+        assert_eq!(first, end);
+        end += count;
+        let band = &m.vertices[first as usize * N..end as usize * N];
+        assert!(band.chunks_exact(N).all(|p| (p[1] - y).abs() <= 1.1));
+        if y == 35. {
+            // The table precedes the ordinary faces, without a second draw.
+            assert!(band[0] < 6. && band[band.len() - N] >= 10.);
+        }
+    }
+    assert_eq!(m.ranges.all(Kind::Terrain), (0, end));
+    assert_eq!(draw(50.), (0, 0));
+}
+
+#[test]
 fn showcase_visibility_compares_the_same_mesh_and_camera() {
     // Match the initial 800x600 camera, before the next streaming pass.
     let mut scene = world::World::new(164);

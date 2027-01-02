@@ -507,7 +507,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
         caves::darken(plants.sky.as_ref(), &mut water_vertices);
         ground.below_trees(world, &mut plants.trees);
         ground.ends(world, &mut plants.trees);
-        for part in layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]) {
+        for part in layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees, &mut plants.detail]) {
             shelter::cover(world, &plants.roofs, plants.sky.as_ref(), part);
         }
         if let Some(rock) = &rock {
@@ -515,23 +515,25 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
             rock.carry(&mut water_vertices);
         }
         if let Some(waters) = &plants.waters {
-            layers.iter_mut().chain([&mut plants.trees]).for_each(|part| waters.mark(part));
+            layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees]).for_each(|part| waters.mark(part));
         }
     }
     if let Some(fire) = &fire {
-        layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
+        layers.iter_mut().chain(&mut plants.devices).chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
     }
     plants.trees.append(&mut fronts);
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
+            + plants.devices.iter().map(Vec::len).sum::<usize>()
             + plants.trees.len() + crowns.len() + hulls.len()
             + sprays.main.len() + sprays.close.len()
             + plants.detail.len()
             + glass.len()
             + water_vertices.len(),
     );
-    for layer in &mut layers {
+    for (devices, layer) in plants.devices.iter_mut().zip(&mut layers) {
+        ranges.append(&mut vertices, devices, Kind::Terrain);
         ranges.append(&mut vertices, layer, Kind::Terrain);
     }
     ranges.append(&mut vertices, &mut plants.trees, Kind::Terrain);
