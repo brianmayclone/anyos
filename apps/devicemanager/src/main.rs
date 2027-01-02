@@ -322,8 +322,8 @@ impl Manager {
                 let plain = d.hardware.is_some_and(|h| matches!(h, model::Hardware::Pci { location, .. } if display::plain(location)));
                 let status = match state {
                     Binding::Bound if plain => t(
-                        "Runs without 3D, search online for the driver of the maker",
-                        "Läuft ohne 3D, Herstellertreiber online suchen",
+                        "Runs without 3D, driver of the maker available",
+                        "Läuft ohne 3D, Herstellertreiber verfügbar",
                     ),
                     Binding::Bound => t("Driver bound", "Treiber zugeordnet"),
                     Binding::Detected => t("Detected", "Erkannt"),
