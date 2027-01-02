@@ -210,6 +210,12 @@ impl City {
         (self.age * (1.1 + self.age * 0.31)) as i32 as f32
     }
 
+    /// Whether houses stand around a place.
+    pub fn lived(&self, x: i32, z: i32) -> bool {
+        let ([i, k], _) = self.split(x, z);
+        (-2..=2).any(|a| (-2..=2).any(|b| self.built(i + a, k + b)))
+    }
+
     /// How many fields have something on them.
     pub fn houses(&self) -> usize {
         self.grown.iter().filter(|g| (1..BARRED).contains(*g)).count()
