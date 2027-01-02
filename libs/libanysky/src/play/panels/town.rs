@@ -23,7 +23,7 @@ impl Draw<'_> {
         let b = self.s.world.building(n).filter(|b| b.kind == Kind::Council)?;
         let k = self.k;
         let a = self.window(694.0, h + 36.0, title(b.level), "");
-        self.tabs(a, &[("Ämter", Window::Town(n)), ("Vorhaben", Window::Projects(n)), ("Straßen", Window::Council(n)), ("Stadtkasse", Window::Purse(n)), ("Jahresbericht", Window::Annual(n))]);
+        self.tabs(a, &[("Ämter", Window::Town(n)), ("Dienste", Window::Services(n)), ("Vorhaben", Window::Projects(n)), ("Straßen", Window::Council(n)), ("Stadtkasse", Window::Purse(n)), ("Jahresbericht", Window::Annual(n))]);
         Some(Area::new(a.x, a.y + 36.0 * k, a.w, a.h - 36.0 * k))
     }
 

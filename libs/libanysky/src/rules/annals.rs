@@ -29,6 +29,8 @@ pub enum Line {
     Lost,
 }
 pub const LINES: usize = 12;
+/// What the office sums up every morning.
+pub const DAILY: [Line; 5] = [Line::Sick, Line::Treated, Line::Attempts, Line::Prevented, Line::Lost];
 /// Seasons that stay in the books.
 pub const KEPT: usize = 4;
 
@@ -58,6 +60,9 @@ pub struct Annals {
     pub closed: u32,
     /// What the last whole year brought, from spring to spring.
     pub year: Option<Season>,
+    /// The same lines as in `DAILY`, since the last morning and for the day before.
+    pub today: [u32; DAILY.len()],
+    pub yesterday: [u32; DAILY.len()],
 }
 
 /// Buildings a town has for everybody, in the order of the books.
@@ -66,6 +71,7 @@ pub const PUBLIC: [Kind; 10] = [Kind::Council, Kind::School, Kind::Kindergarten,
 impl World {
     pub(super) fn book(&mut self, line: Line, n: i64) {
         self.annals.now.0[line as usize] += n;
+        if let Some(k) = DAILY.iter().position(|l| *l == line) { self.annals.today[k] = self.annals.today[k].saturating_add(n as u32); }
     }
 
     /// Every minute of winter: does anybody freeze?
@@ -78,6 +84,16 @@ impl World {
         drop(warm);
         self.book(Line::Winter, 1);
         self.book(Line::Warm, i64::from(all));
+    }
+
+    /// A day has begun. The office tells what there was, if there was anything.
+    pub(super) fn close_day(&mut self) {
+        let a = &mut self.annals;
+        a.yesterday = core::mem::take(&mut a.today);
+        if a.yesterday.iter().any(|n| *n > 0) && self.council_here().is_some() {
+            let said = self.annals.yesterday;
+            self.say(Note::Morning(self.site, said));
+        }
     }
 
     /// The season is over, before anything of the new one is paid.

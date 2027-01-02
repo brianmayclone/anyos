@@ -657,6 +657,7 @@ impl Session {
                 Note::Litter => self.toast(String::from("Ab jetzt füllen sich Mülltonnen: Müllhof und Gemeindebüro halten die Insel sauber"), GOLD),
                 Note::Office(site) => self.toast(say!("{}: Die Bürger wünschen sich ein Gemeindebüro", site.place().name), GOLD),
                 Note::Watch(site, tale) => { let (text, c, _) = super::panels::tale(tale); self.toast(format!("{}: {}", words::t(site.place().name), text), c) }
+                Note::Morning(site, day) => self.toast(say!("{}, der letzte Tag: {}", site.place().name, super::panels::morning(day)), if day[4] > 0 { RED } else { INK }),
                 Note::Sick(site) => self.toast(say!("{}: Menschen sind krank", site.place().name), RED),
                 Note::Annual(site) => self.toast(say!("{}: Der Jahresbericht der Gemeinde ist da", site.place().name), GOLD),
                 Note::Service(site, what, begun) => {

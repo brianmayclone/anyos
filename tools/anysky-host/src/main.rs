@@ -367,6 +367,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 "Drones" => Window::Drones(stage.session.chosen.expect("choose a drone tower first")),
                 "Council" => Window::Council(stage.session.chosen.expect("choose a town office first")),
                 "Town" => Window::Town(stage.session.chosen.expect("choose a town office first")),
+                "Services" => Window::Services(stage.session.chosen.expect("choose a town office first")),
                 "Projects" => Window::Projects(stage.session.chosen.expect("choose a town office first")),
                 "Purse" => Window::Purse(stage.session.chosen.expect("choose a town office first")),
                 "Annual" => Window::Annual(stage.session.chosen.expect("choose a town office first")),

@@ -108,6 +108,7 @@ impl Session {
             Note::Dowsed(pull) => if pull == crate::rules::springs::Pull::Still { Effect::Click } else { Effect::Wish },
             Note::Litter | Note::Office(_) | Note::Annual(_) => Effect::Wish,
             Note::Service(_, _, begun) => if begun { Effect::Coin } else { Effect::Refuse },
+            Note::Morning(..) => Effect::Click,
             Note::Sick(_) => Effect::Refuse,
             Note::Watch(_, tale) => super::panels::tale(tale).2,
             Note::Calm => return,

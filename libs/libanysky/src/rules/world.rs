@@ -168,6 +168,8 @@ pub enum Note {
     Service(Site, u8, bool),
     /// Somebody fell sick where everybody was well.
     Sick(Site),
+    /// What there was on the day before: see `annals::DAILY`.
+    Morning(Site, [u32; super::annals::DAILY.len()]),
     /// What the watch of an isle has to tell.
     Watch(Site, super::security::Tale),
     /// The office tells what the last year was like.

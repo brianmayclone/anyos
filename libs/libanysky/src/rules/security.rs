@@ -224,6 +224,7 @@ impl World {
         let today = (self.now / DAY) as u32 + 1;
         if self.security.dawn < today {
             self.security.dawn = today;
+            self.close_day();
             self.daybreak();
         }
         if dark(self.now) && self.security.dusk < today {

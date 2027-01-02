@@ -21,6 +21,7 @@ pub(super) fn write(o: &mut Out, a: &Annals) {
     o.num(u64::from(a.closed));
     o.num(u64::from(a.year.is_some()));
     if let Some(y) = &a.year { write_season(o, y); }
+    a.today.iter().chain(&a.yesterday).for_each(|n| o.num(u64::from(*n)));
 }
 
 pub(super) fn read(i: &mut In) -> Option<Annals> {
@@ -28,5 +29,6 @@ pub(super) fn read(i: &mut In) -> Option<Annals> {
     for s in &mut a.past { *s = read_season(i)?; }
     a.closed = i.upto(u64::from(u32::MAX))? as u32;
     a.year = if i.upto(1)? == 1 { Some(read_season(i)?) } else { None };
+    for n in a.today.iter_mut().chain(&mut a.yesterday) { *n = i.upto(u64::from(u32::MAX))? as u32; }
     Some(a)
 }

@@ -212,6 +212,11 @@ weiter, auch wenn der Spieler gerade auf einer anderen Insel baut.
 
 ## Umsetzung und Abnahme
 
+**Gemeinsamer Betrieb, lokal spielbar mit Spielstandformat 26.** Im Gemeindebüro zeigt der
+Reiter **Dienste** nebeneinander, wer im Einsatz ist, was wartet und was jeder Dienst pro
+Minute kostet. Jeden Morgen meldet das Büro Erkrankte, Behandelte, Diebstähle und Verluste des
+Vortags, ein ruhiger Tag bleibt ohne Meldung. Mit Schritt 8 sind alle Schritte umgesetzt.
+
 | Schritt | Eingriff in anySky | Woran wir erkennen, dass es funktioniert |
 | --- | --- | --- |
 | 1. Kalender und Wärme | In `rules/time.rs` die Saison aus Spielzeit und gespeichertem Jahresbeginn ableiten. Verbrauch in `people.rs` und Vorschau aus derselben Berechnung speisen. | Ein Haus der Stufe 1 verbraucht auch im Winter keine Briketts. Bei Stufe 2 stimmen Prognose und gemessener Bedarf einschließlich Rundungsresten überein. |

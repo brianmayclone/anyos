@@ -1499,7 +1499,7 @@ fn a_project_is_planned_moved_and_called_off_in_the_town_office() {
         assert_eq!(t.s.world.projects.planned, [None; 2]);
         // The books, before and after the first year.
         for _ in 0..2 {
-            for page in [Window::Purse(n), Window::Annual(n), Window::Town(n), Window::Health] {
+            for page in [Window::Services(n), Window::Purse(n), Window::Annual(n), Window::Town(n), Window::Health] {
                 t.press(Act::Open(page));
                 all_inside(&t, size, "the books");
             }
