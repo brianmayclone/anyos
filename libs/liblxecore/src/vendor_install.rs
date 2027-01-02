@@ -243,6 +243,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     }
     let info = PackageInfo {
         package: name.into(),
+        architecture: config.apt_arch.clone(),
         version: app.version.into(),
         filename: url,
         size: app.size as usize,

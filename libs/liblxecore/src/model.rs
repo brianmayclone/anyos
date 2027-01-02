@@ -3,6 +3,7 @@ use alloc::string::String;
 #[derive(Clone)]
 pub struct PackageInfo {
     pub package: String,
+    pub architecture: String,
     pub version: String,
     pub filename: String,
     pub size: usize,

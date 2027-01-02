@@ -19,21 +19,26 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         disk = work / "test.qcow2"
-        cases = [("upperprobe", "DEB"), ("mixedprobe", "Deb")]
+        cases = [
+            ("upperprobe", "upperprobe_1_all.DEB"),
+            ("mixedprobe", "mixedprobe_1_all.Deb"),
+            ("plainprobe", "probe.deb"),
+            ("renamedprobe", "download_copy.Deb"),
+        ]
         files = [(binary, "/System/bin/lxe")]
-        for name, suffix in cases:
+        for name, filename in cases:
             archive, _ = package(work, name)
-            files.append((archive, f"/{name}_1_all.{suffix}"))
+            files.append((archive, f"/{filename}"))
         overlay(base, disk, files)
         with boot(args, disk, fresh=True, online=False) as guest:
-            for name, suffix in cases:
-                guest.command(f"lxe pkg install-for {name} /{name}_1_all.{suffix}", timeout=90)
+            for name, filename in cases:
+                guest.command(f"lxe pkg install-for {name} /{filename}", timeout=90)
                 status = guest.command(f"lxe run /usr/bin/dpkg-query -s {name}").splitlines()
                 check(f"Package: {name}".encode() in status, "missing package record")
-                check(b"Architecture: all" in status, f"wrong architecture for {suffix}")
+                check(b"Architecture: all" in status, f"wrong architecture for {filename}")
                 payload = guest.command(f"/System/bin/cat /System/var/lxe/rootfs/opt/{name}")
-                check(name.encode() in payload, f"missing payload for {suffix}")
-                print(f"PASS .{suffix} installed with architecture all")
+                check(name.encode() in payload, f"missing payload for {filename}")
+                print(f"PASS {filename} installed with architecture all")
 
 
 if __name__ == "__main__":

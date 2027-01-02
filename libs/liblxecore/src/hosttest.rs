@@ -164,6 +164,7 @@ fn package_info_from_para(config: &LxeConfig, para: &[u8], wanted: &str) -> Opti
     }
     Some(PackageInfo {
         package,
+        architecture: arch,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
         installed_bytes: field_value(para, b"Installed-Size")

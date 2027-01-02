@@ -1095,6 +1095,7 @@ fn package_info_from_para_any(config: &LxeConfig, para: &[u8]) -> Option<Package
     }
     Some(PackageInfo {
         package,
+        architecture: arch,
         version: field_value(para, b"Version").unwrap_or_else(|| String::from("unknown")),
         filename: field_value(para, b"Filename")?,
         installed_bytes: field_value(para, b"Installed-Size")
@@ -1560,6 +1561,7 @@ pub(crate) fn file_info(config: &LxeConfig, deb: &[u8], path: &str) -> Result<Pa
     }
     Ok(PackageInfo {
         package,
+        architecture: arch,
         version,
         filename: String::from(path),
         size: deb.len(),
@@ -2052,9 +2054,10 @@ pub(crate) fn mark_installed(
     ensure_dir(&db_dir);
     let path = installed_package_path(config, &info.package, rootfs);
     let body = alloc::format!(
-        "Package: {}\nVersion: {}\nRootFS: {}\nFilename: {}\nDepends: {}\nPre-Depends: {}\nFiles: {}\n{}",
+        "Package: {}\nVersion: {}\nArchitecture: {}\nRootFS: {}\nFilename: {}\nDepends: {}\nPre-Depends: {}\nFiles: {}\n{}",
         info.package,
         info.version,
+        info.architecture,
         rootfs,
         info.filename,
         info.depends,
@@ -2135,7 +2138,11 @@ fn dpkg_status_record_from_marker(
     let package = marker_field(marker, "Package")?;
     let version = marker_field(marker, "Version")?;
     let filename = marker_field(marker, "Filename").unwrap_or("");
-    let arch = package_arch_from_filename(filename, &config.apt_arch);
+    // Older markers only recorded the archive filename.
+    let arch = marker_field(marker, "Architecture")
+        .filter(|&value| value == "all" || value == config.apt_arch)
+        .map(String::from)
+        .unwrap_or_else(|| package_arch_from_filename(filename, &config.apt_arch));
     let installed_size = installed_size_from_marker(rootfs, marker);
     let mut record = String::new();
     record.push_str("Package: ");
