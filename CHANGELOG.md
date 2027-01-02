@@ -40,6 +40,11 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
 - Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
 
+### Graphics
+
+- With Intel's Windows driver, programs now find the card for Vulkan. Before, the driver refused and the processor drew. Checked on a model that cannot draw itself, not on a real card. (#3105)
+- If a graphics card does not come back after a reset, programs draw with another card or the processor. Before, anyOS tried the same card again every second. (#3105)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network
