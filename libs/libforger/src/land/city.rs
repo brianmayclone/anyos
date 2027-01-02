@@ -182,9 +182,12 @@ impl City {
         // Nobody builds the same on both sides of a fence.
         let far = crate::math::sqrt(u * u + v * v) + unit(n) * 2.4 - 1.2;
         let left = age - far.max(0.0) / (1.1 + age * 0.31);
-        // Few houses ever become a tower, more of them in the middle.
+        // Few houses ever become a tower, more of them in the middle. Whole
+        // quarters stay low.
+        let quarter = dice(self.seed, (self.corner[0] >> 5) + i.div_euclid(7), (self.corner[1] >> 5) + k.div_euclid(6), 146) % 16;
+        let most = if far < 5.0 { LAST } else { [2, 3, 3, 3, 4, 4, 4, 5, 5][quarter.min(8) as usize] + u8::from(quarter > 8) };
         let high = LAST as f32 - 1.0 + if unit(super::mix(n)) < (left - 4.6) * 0.17 { 1.0 } else { 0.0 };
-        if left <= 0.0 { EMPTY } else { (left + 0.999).min(high) as u8 }
+        if left <= 0.0 { EMPTY } else { ((left + 0.999).min(high) as u8).min(most) }
     }
 
     /// Everything as old as this. Fields never go back.
@@ -506,6 +509,21 @@ impl City {
             return;
         }
         (1..4).for_each(|d| chunk.set(lx, (y - d).max(1) as usize, lz, block::COBBLESTONE));
+        // A row of trees between the walk and the houses.
+        let open = edge[0].max(edge[1]) >= WALK;
+        let [near, along] = if edge[0] < WALK { [edge[0], b] } else { [edge[1], a] };
+        if grown >= 2 && !street.crossing && open && near >= 1 {
+            let side = [5, 16, 27].into_iter().map(|at: i32| (along - at).abs()).min().unwrap_or(9);
+            let stem = near == WALK - 2 && side == 0;
+            (1..=7).for_each(|up| {
+                let crown = up >= 5 && side + (near - (WALK - 2)).abs() <= if up == 6 { 2 } else { 1 };
+                if stem && up <= 5 {
+                    chunk.set(lx, y as usize + up as usize, lz, block::WOOD_LOG);
+                } else if crown {
+                    chunk.set(lx, y as usize + up as usize, lz, block::LEAVES);
+                }
+            });
+        }
         // Lamps along the walks, where no street comes in.
         let post = |near: i32, along: i32| near == LANE && (along == 10 || along == 21);
         if grown >= 3 && !street.crossing && (post(edge[0], b) || post(edge[1], a)) {
