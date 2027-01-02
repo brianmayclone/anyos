@@ -204,3 +204,29 @@ u32 WIN(RegisterTypeLib, 12) RegisterTypeLib(LocalTypeLib *lib, const u16 *path,
     __builtin_memcpy(p, L"\\win32", sizeof L"\\win32");
     return msft_write(key, path, n) ? 0 : error;
 }
+
+u32 API SearchPathW(const u16 *, const u16 *, const u16 *, u32, u16 *, u16 **);
+
+u32 WIN(LoadTypeLibEx, 12) LoadTypeLibEx(const u16 *path, u32 kind, void **out) {
+    if (!out) return INVALID_ARG;
+    *out = NULL;
+    // As on PE64, the low five bits select the registration policy.
+    kind &= 0x1f;
+    if (!path || kind > 2) return INVALID_ARG;
+    int relative = !absolute_library(path);
+    u16 full[1024];
+    if (relative) {
+        u32 n = SearchPathW(NULL, path, NULL, 1024, full, NULL);
+        if (!n || n >= 1024) return 0x80029c4a;
+        path = full;
+    }
+    u32 hr = LoadTypeLib(path, out);
+    if (!hr && (kind == 1 || (kind == 0 && relative))) {
+        hr = RegisterTypeLib(*out, path, NULL);
+        if (hr) {
+            msft_release(*out);
+            *out = NULL;
+        }
+    }
+    return hr;
+}

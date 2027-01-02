@@ -37,7 +37,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 LoadLibraryA@4 FreeLi
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS RegOpenKeyExW@20 RegQueryValueExW@24 \
     RegCloseKey@4 RegDeleteTreeW@8 >advapi32.def
 printf '%s\n' 'LIBRARY oleaut32.dll' EXPORTS 'LoadTypeLib@8 @161 NONAME' \
-    'RegisterTypeLib@12 @163 NONAME' SysFreeString@4 >oleaut32.def
+    'RegisterTypeLib@12 @163 NONAME' LoadTypeLibEx@12 SysFreeString@4 >oleaut32.def
 for lib in kernel32 advapi32 oleaut32; do
     llvm-dlltool -m i386 -k -d "$lib.def" -l "$lib.lib"
 done

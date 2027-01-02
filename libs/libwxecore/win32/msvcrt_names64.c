@@ -79,10 +79,6 @@ CRT int _putenv(const char *text) {
     const int n = call;               \
     __builtin_va_end(args);           \
     return n;
-#define UNBOUNDED ((size_t)INT32_MAX)
-// This library is older than the standard: swprintf takes no size.
-CRT int vswprintf(u16 *out, const u16 *format, List args) { return _vsnwprintf(out, UNBOUNDED, format, args); }
-CRT int swprintf(u16 *out, const u16 *format, ...) { VARIADIC(vswprintf(out, format, args)) }
 CRT int _snwprintf(u16 *out, size_t size, const u16 *format, ...) { VARIADIC(_vsnwprintf(out, size, format, args)) }
 CRT int _scprintf(const char *format, ...) { VARIADIC(__stdio_common_vsprintf(2, NULL, 0, format, NULL, args)) }
 CRT int _vscwprintf(const u16 *format, List args) { return __stdio_common_vswprintf(2, NULL, 0, format, NULL, args); }

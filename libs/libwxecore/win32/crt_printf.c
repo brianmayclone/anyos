@@ -41,6 +41,11 @@ EXPORT int _vsnwprintf(u16 *out, size_t size, const u16 *format, List args) {
     int n = call;                         \
     END(args);                            \
     return n;
+// Legacy msvcrt.dll accepts no size argument for these wide functions.
+EXPORT int vswprintf(u16 *out, const u16 *format, List args) {
+    return _vsnwprintf(out, INT32_MAX, format, args);
+}
+EXPORT int swprintf(u16 *out, const u16 *format, ...) { VARIADIC(vswprintf(out, format, args)) }
 EXPORT int printf(const char *format, ...) { VARIADIC(vprintf(format, args)) }
 EXPORT int wprintf(const u16 *format, ...) { VARIADIC(vwprintf(format, args)) }
 #ifndef _M_IX86

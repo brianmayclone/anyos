@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// PE32 UCRT numbered arguments and checked stream output.
+// PE32 MSVCRT wide formatting, UCRT numbered arguments and checked stream output.
 #include <stdarg.h>
 #include <stdint.h>
 typedef unsigned U;
@@ -20,6 +20,9 @@ I int __stdio_common_vfwprintf_s(uint64_t, Stream *, const W *, void *, va_list)
 I Stream *fopen(const char *, const char *);
 I U fread(void *, U, U, Stream *);
 I int fclose(Stream *);
+// Legacy msvcrt.dll takes no buffer size and expects UTF-16 for %s.
+I int swprintf(W *, const W *, ...);
+I int vswprintf(W *, const W *, va_list);
 int _fltused = 1;
 
 static unsigned rejections;
@@ -48,6 +51,29 @@ static int numbered_wide(W *dst, U count, const W *fmt, ...) {
     int n = __stdio_common_vswprintf_p(0, dst, count, fmt, 0, args);
     va_end(args);
     return n;
+}
+
+static int legacy_va(W *dst, const W *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int n = vswprintf(dst, fmt, args);
+    va_end(args);
+    return n;
+}
+
+static void legacy_wide(void) {
+    static const W want[] = L"A\u03a9:-42";
+    enum { count = sizeof want / sizeof *want };
+    W dst[count + 1];
+    for (int via_list = 0; via_list < 2; ++via_list) {
+        for (U i = 0; i <= count; ++i) dst[i] = 0x5a5a;
+        if (via_list)
+            CHECK(legacy_va(dst, L"%s:%d", L"A\u03a9", -42) == count - 1);
+        else
+            CHECK(swprintf(dst, L"%s:%d", L"A\u03a9", -42) == count - 1);
+        for (U i = 0; i < count; ++i) CHECK(dst[i] == want[i]);
+        CHECK(dst[count] == 0x5a5a);
+    }
 }
 
 static void wide_positions(void) {
@@ -116,6 +142,7 @@ void mainCRTStartup(void) {
     INVALID(numbered("%1$s %1$ls", "abc"));
     INVALID(numbered("%1$d %1$lld", 5LL));
     wide_positions();
+    legacy_wide();
     rejections = 0;
     streams();
     CHECK(rejections == 4);

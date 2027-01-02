@@ -7,6 +7,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 >"$work/k.def"
 llvm-dlltool -m i386 -k -d "$work/k.def" -l "$work/k.lib"
+printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS swprintf vswprintf >"$work/msvcrt.def"
+llvm-dlltool -m i386 -d "$work/msvcrt.def" -l "$work/msvcrt.lib"
 imports() {
     local set=$1
     shift
