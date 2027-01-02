@@ -254,7 +254,8 @@ unsafe extern "win64" fn print_list(_component: u32, _level: u32, format: *const
 }
 /// A check in a driver built for tests failed. It goes on, as without a debugger.
 unsafe extern "win64" fn failed_check(what: *const u8, _file: *const u8, line: u32, _message: u64) {
-    let text: &[u8] = if what.is_null() { b"" } else { core::slice::from_raw_parts(what, super::text::strlen(what).min(120)) };
+    let bytes = if what.is_null() { 0 } else { (0..120).take_while(|i| *what.add(*i) != 0).count() };
+    let text: &[u8] = if bytes == 0 { b"" } else { core::slice::from_raw_parts(what, bytes) };
     crate::serial_println!("NT driver: check failed in line {}: {}", line, core::str::from_utf8(text).unwrap_or("?"));
 }
 extern "win64" fn bug_check(code: u32) -> ! {

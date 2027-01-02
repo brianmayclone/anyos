@@ -40,7 +40,7 @@ llvm-dlltool -m i386:x86-64 -d "$out/faults.def" -l "$out/faults.lib"
 clang --target=x86_64-pc-windows-msvc -O1 -ffreestanding -fno-builtin -fno-strict-aliasing -fno-stack-protector -mno-stack-arg-probe -w -c "$here/display_faults.c" -o "$out/display_faults.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/display_faults.sys" "$out/display_faults.obj" "$out/faults.lib"
 # Exceptions that a driver handles itself
-printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nExRaiseStatus\nProbeForRead\nRtlCompareMemory\n__C_specific_handler\n' > "$out/seh.def"
+printf 'LIBRARY ntoskrnl.exe\nEXPORTS\nExRaiseStatus\nProbeForRead\nRtlCompareMemory\nstrlen\nwcslen\nstrnlen\nstrcmp\nstrncmp\nstrncpy_s\nstrcpy_s\nstrcat_s\nmemcpy_s\n__C_specific_handler\n' > "$out/seh.def"
 llvm-dlltool -m i386:x86-64 -d "$out/seh.def" -l "$out/seh_kernel.lib"
 clang --target=x86_64-pc-windows-msvc -O2 -fasync-exceptions -fasynchronous-unwind-tables -ffreestanding -fno-stack-protector -mno-stack-arg-probe -w -c "$here/seh.c" -o "$out/seh.obj"
 lld-link /driver /subsystem:native /entry:DriverEntry /nodefaultlib /dynamicbase /out:"$out/seh.sys" "$out/seh.obj" "$out/seh_kernel.lib"

@@ -628,7 +628,7 @@ def guarded(machine):
         for _ in range(2):
             guest.enter("wxe run /system/bin/pointer64.exe z &")
         time.sleep(3)
-        for bits, letters in ((64, "ckxoenwfffnn"), (32, "ke")):
+        for bits, letters in ((64, "tuyckxoenwfffnn"), (32, "tuke")):
             for letter in letters:
                 visitor(machine, guest, bits, "! " + letter, 81)
                 visitor(machine, guest, bits, "g", 80)

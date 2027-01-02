@@ -24,6 +24,10 @@ impl Trap {
     pub(super) const fn new(at: Registers, code: u32) -> Self {
         Self { at, code, count: 0, info: [0; 2] }
     }
+    /// The fourth argument of the caller, in whose place the function got this
+    pub(super) fn fourth(&self) -> u64 {
+        self.at.general[9]
+    }
 }
 pub(super) const ACCESS_VIOLATION: u32 = 0xc000_0005;
 const DIVIDED_BY_ZERO: u32 = 0xc000_0094;
