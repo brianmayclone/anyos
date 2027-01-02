@@ -47,6 +47,7 @@ uniform vec3 uEye;
 uniform vec3 uMorph;
 uniform vec3 uTurf;
 uniform vec3 uSunDir;
+uniform float uSunHeight;
 uniform vec2 uGround;
 uniform vec3 uGale;
 varying vec2 vTexCoord;
@@ -131,9 +132,10 @@ void main() {
     vec4 surface = vec4(light, substance, gl_Position.w, (ridge > 0.0 ? sunny : 1.0) * (1.0 - 0.8 * land * less * away));
     // A lit window in a street facade, see mesh/facade.rs. Rooms are
     // occupied at different times around sunset, without another upload.
+    // At night uSunDir is the way to the moon, so the height is its own.
     if (aTranslucency <= -4.0 && aTranslucency > -5.0 && light > 2.4) {
         float key = -4.0 - aTranslucency;
-        float on = clamp((0.18 - key * 0.30 - uSunDir.y) * 18.0, 0.0, 1.0);
+        float on = clamp((0.18 - key * 0.30 - uSunHeight) * 18.0, 0.0, 1.0);
         surface.x = mix(0.25, 2.16 + 0.32 * fract(key * 13.0), on);
         surface.y = -0.09 - 0.38 * fract(key * 7.0);
     }

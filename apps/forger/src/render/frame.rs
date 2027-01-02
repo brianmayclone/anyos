@@ -803,6 +803,7 @@ impl Renderer {
         }
         let glow = square(sun.color, 0.55 * sun.visible_opacity);
         gl::uniform3f(self.u_block_sun_dir, dir[0], dir[1], dir[2]);
+        gl::uniform1f(gl::get_uniform_location(self.block_program, "uSunHeight"), sun.dir[1]);
         gl::uniform3f(self.u_fog_color, fog[0], fog[1], fog[2]);
         let (f, dark) = (sun.front, square(sun.front_color, 1.25));
         gl::uniform4f(gl::get_uniform_location(self.block_program, "uFront"), f[0], f[1], f[2], f[3]);

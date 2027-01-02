@@ -1229,7 +1229,9 @@ fn office_windows_have_independent_twilight_and_leave_lamps_alone() {
             for u in &p.uniforms {
                 match u.name.as_str() {
                     "uMVP" | "uLightMVP" => uniforms.extend([[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[0.,0.,0.,1.]]),
-                    "uSunDir" => uniforms.push([0., sun, 1., 0.]),
+                    // With a card for 3D this is the way to the moon at night.
+                    "uSunDir" => uniforms.push([0., if slot == "vSurface" { sun.abs() } else { sun }, 1., 0.]),
+                    "uSunHeight" => uniforms.push([sun, 0., 0., 0.]),
                     "uSunBrightness" => uniforms.push([0.6,0.,0.,0.]),
                     _ => uniforms.push([0.;4]),
                 }
