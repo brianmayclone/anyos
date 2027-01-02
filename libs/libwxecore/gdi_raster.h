@@ -138,10 +138,6 @@ static void raster_stroke_parts(Image *im, Rect clip, Point a, Point b, int styl
   }
 }
 
-static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int width, Color color, int rop) {
-  raster_stroke_parts(im, clip, a, b, style, width, color, rop, 0, 0);
-}
-
 static void raster_rectangle(Image *im, Rect clip, int l, int t, int r, int b, int paint,
                              Color interior, int style, int width, Color outline, int rop,
                              const Rect *parts, unsigned count) {

@@ -194,7 +194,7 @@ static void check_borders(void) {
           Point p[] = {{x,y}, {x+8,y}, {x+8,y+5}, {x,y+5}};
           fill(&a, x, y, x+9, y+6, 0x112233);
           for (int i = 0; i < 4; ++i)
-            raster_stroke(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
+            raster_stroke_parts(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13, NULL, 0);
           raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13, NULL, 0);
           assert(!memcmp(reference, actual, sizeof reference));
           memset(actual, 0, sizeof actual);

@@ -44,6 +44,8 @@ IMPORT int C SetPixelV(H, int, int, u32);
 IMPORT H C CreateSolidBrush(u32);
 IMPORT H C CreatePen(int, int, u32);
 IMPORT int C Rectangle(H, int, int, int, int);
+IMPORT int C Polygon(H, const int (*)[2], int);
+IMPORT int C Polyline(H, const int (*)[2], int);
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
 IMPORT int C MoveToEx(H, int, int, int *);
@@ -134,6 +136,13 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(133, pen && SaveDC(p.dc) && SelectObject(p.dc, pen) && SelectObject(p.dc, red));
             CHECK(134, Rectangle(p.dc, 3, 5, 11, 13));
             CHECK(135, RestoreDC(p.dc, -1) && DeleteObject(pen));
+        }
+        if (own == 22 || own == 23) {
+            static const int points[][2] = {{3, 5}, {10, 5}, {10, 12}, {3, 12}};
+            H pen = CreatePen(0, 1, 0xff0000);
+            CHECK(141, pen && SaveDC(p.dc) && SelectObject(p.dc, pen) && SelectObject(p.dc, red));
+            CHECK(142, own == 22 ? Polygon(p.dc, points, 4) : Polyline(p.dc, points, 4));
+            CHECK(143, RestoreDC(p.dc, -1) && DeleteObject(pen));
         }
         EndPaint(h, &p);
         return 0;
@@ -435,6 +444,26 @@ void mainCRTStartup(void) {
         CHECK(139, GetPixel(dc, 5, y) == expected && GetPixel(dc, 8, y) == expected);
     }
     ReleaseDC(top, dc);
+    // The same points make a filled polygon or an open, unfilled line.
+    for (int open = 0; open <= 1; ++open) {
+        own = 22 + open;
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        ReleaseDC(top, dc);
+        CHECK(144, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        dc = GetDC(top);
+        for (int y = 5; y < 13; ++y)
+            CHECK(140, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+        for (int y = 5; y < 13; ++y) {
+            int edge = y == 5 || y == 12;
+            u32 expected = edge ? 0xff0000 : open ? 0x00ff00 : 0x0000ff;
+            CHECK(145 + open, GetPixel(dc, 5, y) == expected && GetPixel(dc, 8, y) == expected);
+            CHECK(147 + open, GetPixel(dc, 10, y) == 0xff0000);
+            if (!edge) CHECK(149 + open, GetPixel(dc, 3, y) == (open ? 0x00ff00u : 0xff0000u));
+        }
+        ReleaseDC(top, dc);
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
