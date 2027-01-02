@@ -78,30 +78,32 @@ pub fn towering(sky: &str) -> String {
         "    float solid = cover * 0.84;
     if (uPuffs > 0.0 && ray.y > 0.04 && travel > 0.0) {
         float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
-        float stride = min(30.0 / ray.y, 180.0) / 14.0;
+        float stride = min(30.0 / ray.y, 130.0) / 24.0;
         vec3 star = uSunDir.y > -0.06 ? uSunDir : -uSunDir;
         vec2 aside = star.xz / max(abs(star.y), 0.3) * vec2(0.0024, 0.0032) * 9.0;
         float clear = 1.0;
         float shine = 0.0;
-        for (int i = 0; i < 14; i++) {
+        for (int i = 0; i < 24; i++) {
             vec3 spot = origin + ray * (travel + (float(i) + grain) * stride);
             float high = (spot.y - 152.0) / 30.0;
             vec2 at = spot.xz * vec2(0.0024, 0.0032) + vec2(uPhase, 0.0);
-            float curl = (texture2D(uClouds, fract(at * 4.3 + vec2(0.37, high * 0.11))).r - 0.58) * 0.34;
+            // It changes with the height, or billows would be columns.
+            float curl = (texture2D(uClouds, fract(at * 3.1 + vec2(0.37 + high * 0.19, high * 0.26))).r - 0.58) * 0.42;
+            curl += (texture2D(uClouds, fract(at * 9.7 + vec2(high * 0.47, 0.71 - high * 0.39))).r - 0.58) * 0.16;
             float body = texture2D(uClouds, fract(at)).r + curl - uVeil;
-            float dense = clamp((body - 0.26 * high * high) * 4.2, 0.0, 1.0);
+            float dense = clamp((body - 0.30 * high * high) * 3.4, 0.0, 1.0);
             if (dense > 0.0) {
                 // What lies between here and the sun.
                 float above = high + 0.3;
-                float shade = clamp((texture2D(uClouds, fract(at + aside)).r + curl - uVeil - 0.26 * above * above) * 4.2, 0.0, 1.0);
-                float part = 1.0 - exp(-dense * stride * 0.10);
-                shine += clear * part * exp(-1.7 * shade) * (0.5 + 0.5 * clamp(high, 0.0, 1.0));
+                float shade = clamp((texture2D(uClouds, fract(at + aside)).r + curl - uVeil - 0.30 * above * above) * 3.4, 0.0, 1.0);
+                float part = 1.0 - exp(-dense * stride * 0.13);
+                shine += clear * part * exp(-1.9 * shade) * (0.35 + 0.65 * clamp(high * 1.4, 0.0, 1.0));
                 clear *= 1.0 - part;
             }
         }
         float mass = 1.0 - clear;
         float sunny = clamp(shine / max(mass, 0.01) * 1.7, 0.0, 1.0);
-        vec3 belly = mix(uSkyHorizon, uSkyTop, 0.35) * 0.86;
+        vec3 belly = mix(uSkyHorizon, uSkyTop, 0.40) * 0.80;
         // Thin rims before the sun glow.
         vec3 top = vapor * 1.04 + uSunColor * (glow * glow * clear * 0.35 * uSunOpacity);
         vapor = mix(vapor, mix(belly, top, sunny), uPuffs);
