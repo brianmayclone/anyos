@@ -45,7 +45,7 @@ fn look(s: &mut GameState, view: u32) {
     s.player.move_to(at[0], y, at[2]);
     let way = [aim[0] - at[0], aim[2] - at[2]];
     let far = sqrt(way[0] * way[0] + way[1] * way[1]);
-    let rise = if view != 1 { (aim[1] - y) / far } else { 0.16 };
+    let rise = if view != 1 { (y - aim[1]) / far } else { 0.16 };
     (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), rise);
     anyos_std::println!("forger: city seen from {:?}", [at[0], y, at[2]]);
 }
@@ -78,7 +78,7 @@ fn walk(s: &mut GameState, second: u32) {
     s.player.move_to(at[0] as f32 + 0.5, y, at[1] as f32 + 0.5);
     let way = [(aim[0] - at[0]) as f32, (aim[1] - at[1]) as f32];
     let far = sqrt(way[0] * way[0] + way[1] * way[1]);
-    (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), (high - up) / far);
+    (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), (up - high) / far);
     anyos_std::println!("forger: town seen from {:?}", [at[0], y as i32, at[1]]);
 }
 

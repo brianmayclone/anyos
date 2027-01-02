@@ -454,7 +454,17 @@ impl Ford {
             2 => (block::COBBLESTONE, block::GRAVEL, block::COBBLESTONE),
             3 => (block::BASALT, block::CONCRETE, block::LIMESTONE),
             4 => (block::BASALT, block::LIMESTONE, block::LIMESTONE),
-            _ => (block::LIMESTONE, block::CONCRETE, block::LIMESTONE),
+            _ => (block::CONCRETE, block::LIMESTONE, block::CONCRETE),
+        };
+        // Stripes lead over the paved square to the hall, and rings around the well.
+        let round = u * u + (v - 66) * (v - 66);
+        let stripe = u.rem_euclid(9) == 4 || (v - 66).rem_euclid(9) == 0 || (30..=42).contains(&round) || (90..=110).contains(&round);
+        let square = match era {
+            1 => square,
+            2 if stripe => block::BRICK,
+            3 | 4 if stripe => block::COBBLESTONE,
+            LAST if stripe => block::LIMESTONE,
+            _ => square,
         };
         let wide = |far: i32| match far {
             0..=2 => Some(road),
