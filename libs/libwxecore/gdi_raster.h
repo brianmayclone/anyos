@@ -67,9 +67,28 @@ static Color raster_mix(Color pen, Color old, int rop) {
   if (m & 8) out |= pen & old;
   return (old & 0xff000000u) | (out & 0xffffff);
 }
+// Accumulate the union for a wide pen in small tiles. Each column holds
+// 32 rows, so overlapping updates never apply an XOR twice to one stamp.
+static void stroke_tile(Image *im, Rect box, const Rect *parts, unsigned count, Color color, int rop) {
+  uint32_t columns[128] = {0};
+  for (unsigned i = 0; i < count; ++i) {
+    int t = max_i(box.top, parts[i].top), b = min_i(box.bottom, parts[i].bottom);
+    int l = max_i(box.left, parts[i].left), r = min_i(box.right, parts[i].right);
+    if (t >= b || l >= r) continue;
+    uint32_t mask = (UINT32_MAX << (t - box.top)) & (UINT32_MAX >> (32 - (b - box.top)));
+    for (int x = l; x < r; ++x) columns[x - box.left] |= mask;
+  }
+  for (int y = box.top; y < box.bottom; ++y) {
+    Color *line = row(im, y);
+    uint32_t bit = 1u << (y - box.top);
+    for (int x = box.left; x < box.right; ++x)
+      if (columns[x - box.left] & bit) line[x] = raster_mix(color, line[x], rop);
+  }
+}
 // Clip the coverage, never the geometry. This keeps dash phases, stroke
 // endpoints and the four rectangle edges in their original positions.
-static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int width, Color color, int rop) {
+static void raster_stroke_parts(Image *im, Rect clip, Point a, Point b, int style, int width,
+                                Color color, int rop, const Rect *parts, unsigned count) {
   if (style == 5)
     return;
   const int sx = a.x < b.x ? 1 : -1, sy = a.y < b.y ? 1 : -1;
@@ -80,10 +99,19 @@ static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int
   while (a.x != b.x || a.y != b.y) {
     if (pattern[style] & (1u << (i++ & 7))) {
       int l = a.x - width / 2, t = a.y - width / 2;
-      for (int y = max_i(t, clip.top); y < min_i(t + width, clip.bottom); y++) {
-        Color *line = row(im, y);
-        for (int x = max_i(l, clip.left); x < min_i(l + width, clip.right); x++)
-          line[x] = raster_mix(color, line[x], rop);
+      int left = max_i(l, clip.left), right = min_i(l + width, clip.right);
+      int top = max_i(t, clip.top), bottom = min_i(t + width, clip.bottom);
+      if (count && width > 1) {
+        for (int y = top; y < bottom; y += 32)
+          for (int x = left; x < right; x += 128)
+            stroke_tile(im, (Rect){x, y, min_i(x + 128, right), min_i(y + 32, bottom)}, parts, count, color, rop);
+      } else {
+        for (int y = top; y < bottom; y++) {
+          Color *line = row(im, y);
+          for (int x = left; x < right; x++)
+            if (!count || point_in_parts(parts, count, x, y))
+              line[x] = raster_mix(color, line[x], rop);
+        }
       }
     }
     int e = 2 * error;
@@ -96,6 +124,10 @@ static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int
       a.y += sy;
     }
   }
+}
+
+static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int width, Color color, int rop) {
+  raster_stroke_parts(im, clip, a, b, style, width, color, rop, 0, 0);
 }
 
 static void raster_rectangle(Image *im, Rect clip, int l, int t, int r, int b, int paint,

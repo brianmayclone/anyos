@@ -381,7 +381,23 @@ static void test_paint_row(void) {
   }
 }
 
+// One wide XOR stamp crosses both tile boundaries. The overlap is drawn
+// once, and the empty column and the pixels outside the pen remain clear.
+static void test_wide_line_clip(void) {
+  static Color pixels[134 * 134];
+  Image im = {pixels, 134, 134, 0};
+  Rect parts[] = {{0, 0, 120, 134}, {100, 0, 129, 134}, {130, 0, 134, 134}};
+  raster_stroke_parts(&im, image_bounds(&im), (Point){67, 67}, (Point){68, 67},
+                      0, 130, 0xffffff, 7, parts, 3);
+  for (int y = 0; y < 134; ++y)
+    for (int x = 0; x < 134; ++x) {
+      int drawn = x >= 2 && x < 132 && x != 129 && y >= 2 && y < 132;
+      assert(row(&im, y)[x] == (drawn ? 0xffffffu : 0));
+    }
+}
+
 int main(void) {
+  test_wide_line_clip();
   test_paint_row();
   bitfield_rows();
   test_grown_window();

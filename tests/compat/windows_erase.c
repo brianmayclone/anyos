@@ -40,6 +40,13 @@ IMPORT u32 C GetPixel(H, int, int);
 IMPORT u32 C SetPixel(H, int, int, u32);
 IMPORT int C SetPixelV(H, int, int, u32);
 IMPORT H C CreateSolidBrush(u32);
+IMPORT H C CreatePen(int, int, u32);
+IMPORT H C SelectObject(H, H);
+IMPORT int C DeleteObject(H);
+IMPORT int C MoveToEx(H, int, int, int *);
+IMPORT int C LineTo(H, int, int);
+IMPORT int C GetCurrentPositionEx(H, int *);
+IMPORT int C SetBkMode(H, int);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
 static H red, green, blue;
@@ -109,6 +116,14 @@ static H C procedure(H h, u32 m, H w, H l) {
             SetPixelV(p.dc, 7, 9, 0xabcdef);
         }
         if (own == 17) CHECK(107, FrameRect(p.dc, partial, blue));
+        if (own == 18) {
+            H pen = CreatePen(2, 1, 0xff0000); // PS_DOT
+            int pos[2];
+            CHECK(113, pen && SaveDC(p.dc) && SelectObject(p.dc, pen) && SetBkMode(p.dc, 1));
+            CHECK(114, MoveToEx(p.dc, 1, 8, 0) && LineTo(p.dc, 13, 8));
+            CHECK(115, GetCurrentPositionEx(p.dc, pos) && pos[0] == 13 && pos[1] == 8);
+            CHECK(116, RestoreDC(p.dc, -1) && DeleteObject(pen));
+        }
         EndPaint(h, &p);
         return 0;
     }
@@ -352,6 +367,18 @@ void mainCRTStartup(void) {
         CHECK(111, pixel(top, 6, y) == 0x00ff00 && pixel(top, 7, y) == 0x00ff00);
     }
     CHECK(112, pixel(top, 5, 8) == 0x00ff00 && pixel(top, 8, 8) == 0x00ff00);
+    // Dots start at x=1. Clipping must skip x=7 without restarting at x=8.
+    own = 18;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    CHECK(117, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(118, pixel(top, 3, 8) == 0xff0000 && pixel(top, 5, 8) == 0xff0000);
+    CHECK(119, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+    CHECK(120, pixel(top, 8, 8) == 0x00ff00 && pixel(top, 9, 8) == 0xff0000 &&
+               pixel(top, 10, 8) == 0x00ff00);
+    CHECK(121, pixel(top, 1, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

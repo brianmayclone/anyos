@@ -1682,7 +1682,12 @@ EXPORT int LineTo(Handle id, int x, int y) {
       !limited(start.x) || !limited(start.y) || !limited(end.x) || !limited(end.y))
     return 0;
   Object *pen = d->selected[PEN];
-  raster_stroke(im, dc_bounds(d, image_bounds(im)), start, end, pen->style, pen->width, dc_color(d, pen), d->rop);
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
+  raster_stroke_parts(im, dc_bounds(d, image_bounds(im)), start, end, pen->style, pen->width,
+                      dc_color(d, pen), d->rop, slot ? slot->paint_parts : NULL,
+                      slot && d->painting ? slot->paint_count : 0);
+  if (slot) unlock_surface(slot);
   d->pos = (Point){x, y};
   changed(d);
   return 1;
