@@ -21,6 +21,7 @@ def main():
     cli.description = __doc__
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     cli.add_argument("--init", type=Path, help="replacement /System/init for the fixed run")
+    cli.add_argument("--anyui", type=Path, help="libanyui.so matching the init client")
     args = cli.parse_args()
     args.output = args.output.resolve()
     args.output.mkdir(parents=True)
@@ -36,8 +37,13 @@ def main():
             files.append((marker, path))
         if args.init:
             files.append((args.init.resolve(strict=True), "/System/init"))
+        if args.anyui:
+            files.append((args.anyui.resolve(strict=True), "/Libraries/libanyui.so"))
         overlay(base, disk, files)
         with boot(args, disk, fresh=True, online=False, cpus=2) as guest:
+            log = (args.output / "verify.log").read_bytes()
+            if b"compositor: init completed (exit=0)" not in log or b"PANIC:" in log:
+                raise AssertionError("startup failed before the cleanup check")
             for n, path in enumerate(KEEP, start=2):
                 out = guest.command(f"cat {path}", expected_status=0)
                 if f"STAGING_CHECK_{n}".encode() not in out:
