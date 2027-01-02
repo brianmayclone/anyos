@@ -454,6 +454,8 @@ def lent_crash(machine):
         guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
         machine.until(DRAWS, 60, 2)
         guest.enter("wxe run /system/bin/endless.exe &")
+        # On a busy computer loading took half a minute, and the driver had stopped before it came.
+        machine.until(b"wxe spawn: '/system/bin/endless.exe'", 90, 2)
         time.sleep(6)
         linux_gui.check(machine.count(b"wxe run: process") == 1, "the second program ended too early")
         stopped = machine.count(STOPPED)
