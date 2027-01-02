@@ -28,6 +28,8 @@ const SKIRT: i32 = 14;
 /// Water not deeper than this gets filled up, and hills are cut this deep.
 const SHOAL: i32 = 6;
 const CUT: f32 = 26.0;
+/// Fields beyond the last houses where roads begin to wind.
+const EDGE: f32 = 2.0;
 /// How far a city can grow.
 pub const LAST: u8 = 6;
 
@@ -75,6 +77,8 @@ struct Street {
     bridge: bool,
     /// Over rails on the ground.
     crossing: bool,
+    /// Blocks from the line the street follows, like in a field.
+    at: [i32; 2],
 }
 
 pub use super::building::House;
@@ -332,11 +336,14 @@ impl City {
         // A street belongs to the fields on both of its sides.
         let beside = |v: i32| if v < WALK { -1 } else if v >= FIELD - WALK { 1 } else { 0 };
         let (p, q) = (beside(a), beside(b));
+        if let Some(way) = self.country(x, z) {
+            return Some(way);
+        }
         if p == 0 && q == 0 {
             return None;
         }
         let here = self.field(i, k);
-        let street = |grown| Street { y: (self.level(x, z) + 0.5) as i32, grown, bridge: here == WET, crossing: here == RAILS };
+        let street = |grown| Street { y: (self.level(x, z) + 0.5) as i32, grown, bridge: here == WET, crossing: here == RAILS, at: [a, b] };
         let best = [(0, 0), (p, 0), (0, q), (p, q)].map(|(p, q)| self.field(i + p, k + q)).into_iter().filter(|g| *g < BARRED).max().unwrap_or(EMPTY);
         // Big streets go on over water and rails, and far out into the land.
         let core = self.core();
@@ -351,12 +358,43 @@ impl City {
             return ((along || across) && out < if main { 1.7 } else { 0.8 }).then(|| street(if out < 0.45 { 3 } else if out < 0.85 { 2 } else { 1 }));
         }
         if best != EMPTY {
-            return Some(street(best));
+            // Out where houses are small there is no grid. A lane leads past
+            // the doors from one big street to the next.
+            let lane = |v: i32| v.min(FIELD - 1 - v) < LANE;
+            let doors = q != 0 && lane(b) && (self.built(i, if b < WALK { k } else { k + 1 }) || p != 0);
+            return (best >= 3 || along || across || doors).then(|| street(best));
         }
-        // In the open only the lane is left, and it ends bit by bit.
+        // In the open only the lane is left, see `country`.
         let lane = |v: i32| v.min(FIELD - 1 - v) < LANE;
-        let gone = unit(dice(self.seed, x, z, 143)) < (out - 1.25) * 2.2;
-        (clear && main && out < 1.7 && !gone && (along && lane(a) || across && lane(b))).then(|| street(1))
+        let from = self.reach() + EDGE;
+        (clear && main && far(x, 0).max(far(z, 1)) < from && (along && lane(a) || across && lane(b))).then(|| street(1))
+    }
+
+    /// The four roads that lead out of a city. They wind through the land and
+    /// end bit by bit.
+    fn country(&self, x: i32, z: i32) -> Option<Street> {
+        let core = self.core();
+        let way = [x - self.corner[0] - core[0] * FIELD, z - self.corner[1] - core[1] * FIELD];
+        let from = (self.reach() + EDGE) * FIELD as f32;
+        for n in 0..2 {
+            let (along, beside) = (way[1 - n], way[n]);
+            let far = along.abs() as f32 - from;
+            if far < 0.0 || beside.abs() > 24 || along.abs() > WIDE / 2 - FIELD {
+                continue;
+            }
+            let turn = unit(dice(self.seed, n as i32, along.signum(), 147)) * 6.0;
+            let wave = |length: f32, shift: f32| crate::math::sin_cos(far / length + shift).0 - crate::math::sin_cos(shift).0;
+            let aside = (wave(41.0, turn) * 8.0 + wave(17.0, turn * 2.0) * 2.0) * (far / 64.0).min(1.0);
+            let off = beside - crate::math::floor(aside);
+            let ([i, k], _) = self.split(x, z);
+            let here = self.field(i, k);
+            let gone = unit(dice(self.seed, x, z, 143)) < (far / from - 0.5) * 2.5;
+            if (-LANE..LANE).contains(&off) && !gone && !matches!(here, BARRED | OWNED) && !self.built(i, k) {
+                let at = [off.rem_euclid(FIELD), FIELD / 2];
+                return Some(Street { y: (self.level(x, z) + 0.5) as i32, grown: 1, bridge: here == WET, crossing: here == RAILS, at });
+            }
+        }
+        None
     }
 
     /// Height of the ground the city needs here. `None` where the land is free.
@@ -411,10 +449,34 @@ impl City {
         self.field(i, k) >= 2 && self.field(i, k) < BARRED && (0..2).contains(&a) && (0..3).contains(&b)
     }
 
+    /// Whether somebody grows wheat on a field instead of living there.
+    pub fn farm(&self, i: i32, k: i32) -> bool {
+        matches!(self.field(i, k), 1 | 2) && dice(self.seed, self.corner[0] + i, self.corner[1] + k, 148) % 100 < 38
+    }
+
+    /// What is on the ground around small houses: a fence with a gate towards
+    /// the lane, and wheat on the fields between them.
+    fn yard(&self, [i, k]: [i32; 2], [a, b]: [i32; 2]) -> Option<(Id, Id)> {
+        if !matches!(self.field(i, k), 1 | 2) {
+            return None;
+        }
+        let edge = a.min(FIELD - 1 - a).min(b.min(FIELD - 1 - b));
+        let gate = b < FIELD / 2 && (a - FIELD / 2).abs() <= 1;
+        match edge {
+            _ if edge < WALK || gate => None,
+            WALK => Some((block::GRASS, block::FENCE)),
+            _ if !self.farm(i, k) => None,
+            5 => None,
+            // A path between the beds.
+            _ if a % 8 == 3 => None,
+            _ => Some((block::WET_FIELD, block::wheat_cell(block::RIPE))),
+        }
+    }
+
     /// What stands on a field. Towers grow in the middle, houses around them.
     pub fn house(&self, i: i32, k: i32) -> Option<House> {
         let grown = self.field(i, k);
-        if !self.built(i, k) || self.park(i, k) {
+        if !self.built(i, k) || self.park(i, k) || self.farm(i, k) {
             return None;
         }
         let n = dice(self.seed, self.corner[0] + i, self.corner[1] + k, 140);
@@ -456,7 +518,15 @@ impl City {
             let (_, [a, b]) = self.split(x, z);
             let (lx, lz) = ((x - x0) as usize, (z - z0) as usize);
             if let Some(street) = self.street(x, z) {
-                self.pave(street, [a, b], land(x, z), chunk, [lx, lz]);
+                self.pave(street, land(x, z), chunk, [lx, lz]);
+                continue;
+            }
+            if let Some((ground, above)) = self.yard([i, k], [a, b]) {
+                let y = land(x, z).0;
+                if ground != block::GRASS {
+                    chunk.set(lx, y as usize, lz, ground);
+                }
+                chunk.set(lx, y as usize + 1, lz, above);
                 continue;
             }
             let (Some(house), true) = (house, self.built(i, k)) else { continue };
@@ -477,8 +547,8 @@ impl City {
         }
     }
 
-    fn pave(&self, street: Street, [a, b]: [i32; 2], (height, bed): (i32, Option<Bed>), chunk: &mut Chunk, [lx, lz]: [usize; 2]) {
-        let Street { mut y, grown, bridge, .. } = street;
+    fn pave(&self, street: Street, (height, bed): (i32, Option<Bed>), chunk: &mut Chunk, [lx, lz]: [usize; 2]) {
+        let Street { mut y, grown, bridge, at: [a, b], .. } = street;
         let edge = [a, b].map(|v| v.min(FIELD - 1 - v));
         let lane = edge[0] < LANE || edge[1] < LANE;
         if street.crossing {

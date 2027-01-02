@@ -31,16 +31,21 @@ fn look(s: &mut GameState, view: u32) {
     let cross = [city.corner[0] + i * FIELD, city.corner[1] + k * FIELD];
     let (at, aim) = match view {
         0 => ([mx as f32 - 470.0, my as f32 + 62.0, mz as f32 - 330.0], [mx as f32, my as f32 + 10.0, mz as f32]),
+        // The edge, where a road leads out.
+        2 => {
+            let out = (city.reach() + 7.0) * FIELD as f32;
+            ([mx as f32 - 26.0, my as f32 + 40.0, mz as f32 - out], [mx as f32, my as f32 - 8.0, mz as f32 - out + 150.0])
+        }
         _ => ([cross[0] as f32 + 0.5, 0.0, cross[1] as f32 + 6.5], [cross[0] as f32 + 0.5, 0.0, cross[1] as f32 + 200.0]),
     };
     let (x, z) = (at[0] as i32, at[2] as i32);
     s.sim.world.ensure_chunks_around(x, z, 3);
     let ground = s.sim.world.height(x, z) as f32;
-    let y = if view == 0 { at[1].max(ground + 45.0) } else { ground + 1.2 };
+    let y = if view != 1 { at[1].max(ground + if view == 0 { 45.0 } else { 26.0 }) } else { ground + 1.2 };
     s.player.move_to(at[0], y, at[2]);
     let way = [aim[0] - at[0], aim[2] - at[2]];
     let far = sqrt(way[0] * way[0] + way[1] * way[1]);
-    let rise = if view == 0 { (aim[1] - y) / far } else { 0.16 };
+    let rise = if view != 1 { (aim[1] - y) / far } else { 0.16 };
     (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), rise);
     anyos_std::println!("forger: city seen from {:?}", [at[0], y, at[2]]);
 }
@@ -50,7 +55,7 @@ pub fn act(s: &mut GameState, second: u32) {
     if second % LASTS != 0 {
         return;
     }
-    let part = second / LASTS % 6;
+    let part = second / LASTS % 9;
     crate::clock::set_day(86400, [11.0, 18.3, 22.5][part as usize % 3]);
     let w = &mut s.sim.weather;
     w.set(w.season, Kind::Clear, 0.0, 0.0);

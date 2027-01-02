@@ -134,7 +134,9 @@ fn a_city_never_goes_back_and_gets_higher_in_the_middle() {
         println!("age {age}: {:?}", (1..=6).map(|g| before.iter().filter(|v| **v == g).count()).collect::<Vec<_>>());
     }
     if let Ok(file) = std::env::var("FORGER_MAP") {
-        let (c, side) = (world.lines.cities[0].middle, 1200);
+        let side = 1300;
+        world = grown(44, std::env::var("FORGER_AGE").ok().and_then(|a| a.parse().ok()).unwrap_or(8.0));
+        let c = world.lines.cities[0].middle;
         let mut out = format!("P6 {side} {side} 255\n").into_bytes();
         for (x, z) in (0..side * side).map(|n| (c[0] - side / 2 + n % side, c[2] - side / 2 + n / side)) {
             world.generate_chunk(x >> 4, z >> 4);
