@@ -560,6 +560,8 @@ A driver that replaces a running Windows driver starts with the next start.
   the first login and without a question. That is for cards without any driver.
   A card of NVIDIA or AMD that shows the picture of the firmware works already, so its
   driver comes only with a click on it (`display::on_request`).
+  For GeForce RTX 50 and Radeon RX 9000 Microsoft had only packages for complete computers
+  (January 2027), so a card that was bought alone gets no offer.
   If it fails, the screen may be dark, so the computer restarts with its standard display
   as soon as somebody is there (`sight::after_failure`). Intel's is not
   offered for such a card yet. It asks the catalog for the exact
