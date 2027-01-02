@@ -364,7 +364,25 @@ static void bitfield_rows(void) {
   assert(DeleteObject(bm) && DeleteDC(dc));
 }
 
+static void test_paint_row(void) {
+  Rect parts[] = {{60, 1, 65, 3}, {64, 2, 128, 4}, {MAX_EDGE - 1, 2, MAX_EDGE, 4}};
+  Surface slot = {.paint_parts = parts, .paint_count = 3};
+  Rect clip = {63, 0, MAX_EDGE, 6};
+  uint64_t bits[MAX_EDGE / 64 + 1];
+  memset(bits, 0xaa, sizeof bits);
+  for (int y = 0; y <= 4; ++y) {
+    assert(paint_row(&slot, clip, y, bits) == (y == 4 ? clip.bottom : y + 1));
+    for (int x = 0; x < MAX_EDGE; ++x) {
+      int covered = (y >= 1 && y < 3 && x >= 63 && x < 65) ||
+                    (y >= 2 && y < 4 && ((x >= 64 && x < 128) || x == MAX_EDGE - 1));
+      assert(((bits[x / 64] >> (x % 64)) & 1) == (unsigned)covered);
+    }
+    assert(bits[MAX_EDGE / 64] == UINT64_C(0xaaaaaaaaaaaaaaaa));
+  }
+}
+
 int main(void) {
+  test_paint_row();
   bitfield_rows();
   test_grown_window();
   test_layered();

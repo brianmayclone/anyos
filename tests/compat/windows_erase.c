@@ -178,7 +178,6 @@ void mainCRTStartup(void) {
         CHECK(42 + erase, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
         CHECK(44, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     }
-#ifdef _M_IX86
     // A non-idempotent operation must invert the overlap only once.
     static const int a[4] = {3, 5, 9, 13}, b[4] = {5, 5, 11, 13};
     own = 5;
@@ -189,7 +188,15 @@ void mainCRTStartup(void) {
     UpdateWindow(top);
     CHECK(47, pixel(top, 4, 8) == 0xff00ff && pixel(top, 7, 8) == 0xff00ff &&
               pixel(top, 10, 8) == 0xff00ff && pixel(top, 11, 8) == 0x00ff00);
-#endif
+    // DSTINVERT must preserve both pixels between disjoint update rectangles.
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 100, 100}, green);
+    ReleaseDC(top, dc);
+    CHECK(48, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(49, pixel(top, 4, 8) == 0xff00ff && pixel(top, 9, 8) == 0xff00ff);
+    CHECK(50, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+    CHECK(51, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
