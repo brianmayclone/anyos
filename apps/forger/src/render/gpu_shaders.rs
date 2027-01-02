@@ -1405,6 +1405,8 @@ void main() {
     float roll = fract(uTime * 1.4323945 + torn * 0.7);
     float wave = clamp(1.0 - abs(vShore + (torn - 0.45) * 0.4 - 0.15 - roll * 0.8) * 11.0, 0.0, 1.0) * roll * (1.0 - roll) * 3.0;
     float foam = max(line * (0.3 + 0.6 * lace), wave * lace) * clamp(vShore * 8.0, 0.0, 1.0);
+    // The line is at 1, behind it lies land, which may be level with it.
+    foam *= clamp((1.3 - vShore) * 5.0, 0.0, 1.0);
     // In a strong wind the crests break and leave streaks behind.
     float broken = texture2D(uVariation, fract(vWorld.xz * vec2(0.031, 0.083) + vec2(uTime * 0.12, 0.0))).r;
     float cap = clamp((vCrest.x - 0.16 + (broken - 0.45) * 0.9 + (bubbles - 0.45) * 0.45) * 3.2, 0.0, 1.0);

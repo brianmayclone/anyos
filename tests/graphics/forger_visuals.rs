@@ -242,6 +242,40 @@ fn natural_banks_fade_but_built_walls_keep_the_water() {
     }
 }
 
+/// Ground as high as the surface has no line where both meet. It lies beyond
+/// that line, or the whole cell would be white with foam.
+#[test]
+fn level_ground_in_the_water_is_not_covered_with_foam() {
+    use mesh::{Kind, FLOATS_PER_VERTEX as N};
+    let mut scene = world::World::new(0);
+    let mut chunk = world::Chunk::new();
+    let y = world::SEA_LEVEL as usize;
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        chunk.set(x, y - 2, z, block::SAND);
+        let id = if (6..9).contains(&x) && (6..9).contains(&z) { block::DIRT } else if [x, z] == [12, 12] { block::COBBLESTONE } else { block::WATER };
+        chunk.set(x, y - 1, z, id);
+        chunk.set(x, y, z, id);
+    }
+    chunk.survey();
+    scene.chunks.insert((0, 0), chunk);
+    let near = mesh::build_chunk_mesh(&scene, 0, 0);
+    let (first, count) = near.ranges.all(Kind::Water);
+    let water = &near.vertices[first as usize * N..(first + count) as usize * N];
+    // A piece of land and a single stone.
+    let inside = |v: &&[f32]| v[3] <= -1.0 && [6.0..=9.0, 12.0..=13.0].iter().any(|r| r.contains(&v[0]) && r.contains(&v[2]));
+    let all: Vec<_> = water.chunks_exact(N).filter(inside).map(|v| v[5]).collect();
+    assert!(!all.is_empty(), "high water still gets there");
+    // FS_SHORE: the line is at -0.8, nothing is left of it from -1.04 on. It
+    // runs between the corners, where the ground goes down into the water.
+    assert!(all.iter().all(|light| *light <= -1.04 || *light > -0.5), "{all:?}");
+    assert!(all.iter().any(|light| *light <= -1.04));
+    assert!(render_text().contains("foam *= clamp((1.3 - vShore) * 5.0, 0.0, 1.0);"));
+}
+
+fn render_text() -> &'static str {
+    include_str!("../../apps/forger/src/render/gpu_shaders.rs")
+}
+
 #[test]
 fn the_colour_of_a_lake_has_no_seam_between_chunks() {
     let mut scene = world::World::new(164);

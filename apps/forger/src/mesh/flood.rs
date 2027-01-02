@@ -20,10 +20,16 @@ fn thin(deep: f32) -> f32 {
     (deep / EDGE).clamp(-1.0, 1.0) * 0.8 - 0.8
 }
 
+/// Beyond the line by so much that `FS_SHORE` shows no foam any more.
+const LEVEL: f32 = -1.05;
+
 /// More of it is lost where land reaches around a corner, so that the edge runs
 /// in curves and not from corner to corner.
+/// The same where the land is level with the water: nothing rises out of it
+/// there, so all of it would be the line and white with foam.
 fn rounded(deep: f32, wet: usize) -> f32 {
-    thin(deep) - [0.25, 0.25, 0.08, 0.0, 0.0][wet]
+    let level = if deep * deep < 0.0004 { LEVEL } else { 0.0 };
+    (thin(deep) - [0.25, 0.25, 0.08, 0.0, 0.0][wet]).min(level)
 }
 
 /// The same shallow edge on the near mesh and distant regions. Only the
