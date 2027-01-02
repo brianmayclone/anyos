@@ -224,6 +224,15 @@ fn families_of_the_town_at_the_ford_stay_through_its_ages() {
         // By day somebody is out on the square.
         let out = people.iter().filter(|c| c.mind.home.is_some_and(|h| (c.pos[0] - h.bed[0] as f32).abs().max((c.pos[2] - h.bed[2] as f32).abs()) > 6.0)).count();
         assert!(out >= 2, "{out} of {} are out at {age}", people.len());
+        // Everybody has a bed of their own, which they reach from the door.
+        let homes: Vec<_> = people.iter().filter_map(|c| c.mind.home).collect();
+        for (i, h) in homes.iter().enumerate() {
+            let far = math::length([(h.step[0] - h.bed[0]) as f32, 0.0, (h.step[2] - h.bed[2]) as f32]);
+            assert!(far <= 5.5, "{far} from the door to bed {} at {age}", h.address.1);
+            assert!(homes[..i].iter().all(|o| o.bed != h.bed), "two in bed {} at {age}", h.address.1);
+        }
+        assert!(homes.iter().any(|h| homes.iter().any(|o| o.step == h.step && o.bed != h.bed)), "nobody lives together at {age}");
+        assert!(life.creatures.iter().filter(|c| matches!(c.species, Species::Hen | Species::Deer)).count() <= 14);
         seen.push(people.iter().filter_map(|c| Some((c.mind.home?.address.1, c.master & 255))).collect());
     }
     // The same house has the same name over its door.

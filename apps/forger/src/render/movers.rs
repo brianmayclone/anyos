@@ -160,10 +160,11 @@ impl Movers {
         let creatures = &life.creatures[..];
         let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
         for c in creatures {
-            let tall = c.species.size().1;
+            let tall = c.size().1;
             self.damp.step(Whose::Creature(c.id), super::damp::open(world, c.pos, tall), super::damp::soaked(world, c.pos, tall), dt);
         }
-        for (id, pos) in people.iter().map(|p| (p.id, p.pos)).chain([(me.0, me.1)]) {
+        // Seen from outside, the own figure is among the people too.
+        for (id, pos) in people.iter().filter(|p| p.id != me.0).map(|p| (p.id, p.pos)).chain([(me.0, me.1)]) {
             self.damp.step(Whose::Person(id), super::damp::open(world, pos, 1.8), super::damp::soaked(world, pos, 1.8), dt);
         }
         self.damp.done();

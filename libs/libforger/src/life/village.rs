@@ -207,10 +207,13 @@ impl Life {
         let Some(town) = world.lines.ford.as_ref().filter(|t| t.lives(floor(p.pos[0]), floor(p.pos[2]))) else { return };
         let site = town.well();
         let homes: Vec<Home> = (0..land::ford::PLOTS.len()).filter_map(|n| town.doorway(n).map(|[step, bed]| Home { address: (site, n as u8), step, bed })).collect();
-        // Most houses have room for two.
-        let second = homes.iter().filter(|h| h.address.1 % 3 != 0).map(|h| {
-            let beside = [1, -1].map(|d| [h.bed[0] + d, h.bed[1], h.bed[2]]).into_iter().find(|c| super::path::stands(world, *c, 2)).unwrap_or(h.bed);
-            Home { address: (site, h.address.1 + FAMILY), step: h.step, bed: beside }
+        // Most houses have room for two, side by side as seen from the door.
+        let second = homes.iter().filter(|h| h.address.1 % 3 != 0).filter_map(|h| {
+            let [x, y, z] = h.bed;
+            let deep = (h.step[0] - x).abs() > (h.step[2] - z).abs();
+            let beside = [1, -1].map(|d| if deep { [x, y, z + d] } else { [x + d, y, z] });
+            let bed = beside.into_iter().find(|c| super::path::stands(world, *c, 2))?;
+            Some(Home { address: (site, h.address.1 + FAMILY), step: h.step, bed })
         });
         let all: Vec<Home> = homes.iter().copied().chain(second).collect();
         self.move_in(world, site, &all, p, |_, home| name(home.address));
@@ -223,9 +226,13 @@ impl Life {
         };
         let close = |at: V3| length(sub(at, p.pos)) < AWAKE;
         let here = self.creatures.iter().filter(|c| c.species == species && close(c.pos)).count();
+        if here >= most || self.wild_animals() >= super::ANIMALS {
+            return;
+        }
         let door = homes.iter().filter(|h| h.address.1 % 4 == 1).map(|h| h.step).filter(|c| super::path::stands(world, *c, 2)).map(crate::physics::centre);
-        let door = door.filter(|at| close(*at) && length(sub(*at, p.pos)) > 14.0).nth(here);
-        if let (true, Some(at)) = (here < most, door) {
+        let free = |at: V3| !self.creatures.iter().any(|c| length(sub(c.pos, at)) < 3.0);
+        let door = door.filter(|at| close(*at) && length(sub(*at, p.pos)) > 14.0).find(|at| free(*at));
+        if let Some(at) = door {
             self.add(species, at);
         }
     }

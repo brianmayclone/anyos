@@ -492,6 +492,11 @@ impl Life {
         }
     }
 
+    /// How many run about that belong to nobody.
+    fn wild_animals(&self) -> usize {
+        self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.species.is_adrift() && !c.farm.kept).count()
+    }
+
     fn spawn(&mut self, world: &World, people: &[Person], dark: bool) {
         if people.is_empty() {
             return;
@@ -501,7 +506,7 @@ impl Life {
         if dark && !self.howled && wolf::cold(world, cell(add(who.pos, [0.0, 0.1, 0.0])), self.winter) && self.random.next() % 60 == 0 {
             self.howl(world, who);
         }
-        let animals = self.creatures.iter().filter(|c| c.is_animal() && c.species != Species::Spider && !c.species.is_adrift() && !c.farm.kept).count();
+        let animals = self.wild_animals();
         let walkers = self.creatures.iter().filter(|c| c.species == Species::Husk).count();
         let species = if dark && walkers < dread::crowd(self.lore.nights) && people.iter().any(|p| p.mortal) {
             Species::Husk

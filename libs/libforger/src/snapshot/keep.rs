@@ -41,6 +41,8 @@ impl WorldSnapshot {
                 None => {
                     let taken = Taken::new(&world.lines, self.modifications.keys().copied(), self.lived());
                     world.found_late(&taken);
+                    // It stays there, also when this save is opened again.
+                    self.cities = world.lines.ford.is_some().then(|| world.city_rows());
                 }
             }
         }
