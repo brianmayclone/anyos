@@ -157,7 +157,10 @@ static void print(const char *s) {
 typedef int (__stdcall *DllEntry)(void *, u32, void *);
 typedef struct { void *base; Callback tls; DllEntry entry; } DllRecord;
 _Static_assert(sizeof(DllRecord) == 12, "PE32 DLL initialization record");
-enum { MAX_DLL_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord) };
+// Keep the kernel startup layout intact. Run-time loads may need several
+// callback records per module in the 1024-slot PE32 TLS vector.
+enum { STARTUP_RECORDS = (0xa000 - 0x9200) / sizeof(DllRecord), MAX_DLL_RECORDS = 4096 };
+static DllRecord extra_records[MAX_DLL_RECORDS - STARTUP_RECORDS];
 typedef struct {
     u32 debug;
     int lock, depth;
@@ -168,10 +171,13 @@ void __stdcall LeaveCriticalSection(CS *);
 static CS loader_lock = {.lock = -1};
 static u8 no_thread_calls[MAX_DLL_RECORDS];
 static u32 attached;
-static DllRecord *records(void) { return PTR(process_block() + 0x9200); }
+static DllRecord *record_at(u32 index) {
+    if (index < STARTUP_RECORDS) return PTR(process_block() + 0x9200 + index * sizeof(DllRecord));
+    return &extra_records[index - STARTUP_RECORDS];
+}
 static u32 record_count(void) {
     u32 count = 0;
-    while (count < MAX_DLL_RECORDS && __atomic_load_n(&records()[count].base, __ATOMIC_ACQUIRE))
+    while (count < MAX_DLL_RECORDS && __atomic_load_n(&record_at(count)->base, __ATOMIC_ACQUIRE))
         ++count;
     return count;
 }
@@ -180,7 +186,7 @@ static u32 record_count(void) {
 u32 wxe_module_at(u32 index) {
     u32 last = 0;
     for (u32 i = 0, n = record_count(); i < n; ++i) {
-        u32 base = U(records()[i].base);
+        u32 base = U(record_at(i)->base);
         if (base == UINT32_MAX || base == last) continue;
         if (!index--) return base;
         last = base;
@@ -193,7 +199,7 @@ static u32 module_reference(u32 base, u32 operation) { return wxe_call(0x323, ba
 static int application_module(u32 base) {
     if (!base || base == UINT32_MAX) return 0;
     for (u32 i = 0, n = record_count(); i < n; ++i)
-        if (U(records()[i].base) == base)
+        if (U(record_at(i)->base) == base)
             return 1;
     return 0;
 }
@@ -205,7 +211,7 @@ int WIN(DisableThreadLibraryCalls, 4) DisableThreadLibraryCalls(u32 base) {
         return 0;
     }
     for (u32 i = 0, n = record_count(); i < n; ++i)
-        if (U(records()[i].base) == base)
+        if (U(record_at(i)->base) == base)
             __atomic_store_n(&no_thread_calls[i], 1, __ATOMIC_RELEASE);
     return 1;
 }
@@ -222,7 +228,7 @@ static int dll_notify_locked(u32 reason) {
         u32 index = attach ? i : n - 1 - i;
         if (reason >= 2 && __atomic_load_n(&no_thread_calls[index], __ATOMIC_ACQUIRE))
             continue;
-        DllRecord *dll = &records()[index];
+        DllRecord *dll = record_at(index);
         if (dll->tls)
             dll->tls(dll->base, reason, whole_process);
         if (dll->entry && !dll->entry(dll->base, reason, whole_process) && reason == 1)
@@ -1324,21 +1330,23 @@ again:
         SetLastError(1114);
         return 0;
     }
-    DllRecord *record = &records()[index];
     for (u32 i = 0; i <= count; ++i) {
         __atomic_store_n(&no_thread_calls[index + i], 0, __ATOMIC_RELAXED);
-        record[i].tls = init.tls[i];
-        record[i].entry = i == count ? PTR((u32)init.entry) : NULL;
-        __atomic_store_n(&record[i].base, PTR(base), __ATOMIC_RELEASE);
+        DllRecord *record = record_at(index + i);
+        record->tls = init.tls[i];
+        record->entry = i == count ? PTR((u32)init.entry) : NULL;
+        __atomic_store_n(&record->base, PTR(base), __ATOMIC_RELEASE);
     }
     for (u32 i = 0; i < count; ++i)
         init.tls[i](PTR(base), 1, NULL);
-    if (record[count].entry && !record[count].entry(PTR(base), 1, NULL)) {
+    DllEntry entry = record_at(index + count)->entry;
+    if (entry && !entry(PTR(base), 1, NULL)) {
         // Keep indices stable if DllMain loaded another plug-in recursively.
         for (u32 i = 0; i <= count; ++i) {
-            record[i].tls = NULL;
-            record[i].entry = NULL;
-            __atomic_store_n(&record[i].base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
+            DllRecord *record = record_at(index + i);
+            record->tls = NULL;
+            record->entry = NULL;
+            __atomic_store_n(&record->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
         }
         wxe_call(0x279, base, 0, 0, 0);
         SetLastError(1114);
@@ -1523,7 +1531,7 @@ u32 WIN(LoadLibraryA, 4) LoadLibraryA(const char *s) { return load(s, 0, 0, 0); 
 // Called under the loader lock. Records of other DLLs keep their places.
 static void unload_plugin(u32 base) {
     for (u32 i = record_count(); i--;) {
-        DllRecord *dll = &records()[i];
+        DllRecord *dll = record_at(i);
         if (U(dll->base) != base) continue;
         if (i < attached) {
             if (dll->tls) dll->tls(dll->base, 0, NULL);
@@ -1533,8 +1541,8 @@ static void unload_plugin(u32 base) {
         dll->entry = NULL;
         __atomic_store_n(&dll->base, PTR(UINT32_MAX), __ATOMIC_RELEASE);
     }
-    for (u32 i = record_count(); i && U(records()[i - 1].base) == UINT32_MAX; --i) {
-        __atomic_store_n(&records()[i - 1].base, NULL, __ATOMIC_RELEASE);
+    for (u32 i = record_count(); i && U(record_at(i - 1)->base) == UINT32_MAX; --i) {
+        __atomic_store_n(&record_at(i - 1)->base, NULL, __ATOMIC_RELEASE);
         if (attached >= i) attached = i - 1;
     }
     module_reference(base, MODULE_UNLOAD);

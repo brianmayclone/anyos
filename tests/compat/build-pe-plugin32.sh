@@ -9,6 +9,7 @@ printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS LoadLibraryExW@12 LoadLibraryW@4 Lo
 llvm-dlltool -m i386 -k -d "$tmp/kernel32.def" -l "$tmp/kernel32.lib"
 extra=()
 if [[ ${2:-} == --sibling ]]; then extra=(-DSIBLING); fi
+if [[ ${2:-} == --many ]]; then extra=(-DMANY); fi
 for mode in PROBE PLUGIN REJECT STATIC; do
     clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
         -D"$mode" "${extra[@]}" -c "$(dirname "$0")/windows_plugin32.c" -o "$tmp/$mode.obj"
@@ -21,3 +22,7 @@ for mode in PLUGIN REJECT STATIC; do
 done
 lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1/plugin32.exe" \
     "$tmp/PROBE.obj" "$tmp/kernel32.lib"
+if [[ ${2:-} == --many ]]; then
+    mkdir -p "$1/many"
+    for i in {000..199}; do cp "$1/static32.dll" "$1/many/$i.dll"; done
+fi

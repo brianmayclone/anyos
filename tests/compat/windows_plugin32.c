@@ -63,7 +63,7 @@ static void check_link(void) {
     if (!FreeLibrary(h) || !DeleteFileW(link)) ExitProcess(34);
 }
 // The last FreeLibrary detaches the DLL. The next load starts afresh, even
-// after more rounds than the module table has room for.
+// after repeated unloads and reloads.
 static void check_unload(U h, const uint16_t *path) {
     volatile U detached = 0;
     for (U round = 0; round < 300; ++round) {
@@ -101,6 +101,21 @@ void mainCRTStartup(void) {
         ExitProcess(7);
     if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114 ||
         GetModuleHandleW(L"reject32.dll")) ExitProcess(5);
+#ifdef MANY
+    // Cross both the startup record table and the initial module limit.
+    // The following TLS, rejection and unload checks run in the extension.
+    char path[] = "C:\\many\\000.dll";
+    for (U i = 0; i < 200; ++i) {
+        path[8] = '0' + i / 100;
+        path[9] = '0' + i / 10 % 10;
+        path[10] = '0' + i % 10;
+        U module = LoadLibraryA(path);
+        if (!module) ExitProcess(35);
+        U (__stdcall *value)(void) = GetProcAddress(module, "Attached");
+        if (!value || value() != 42) ExitProcess(36);
+    }
+    if (LoadLibraryW(L"C:\\reject32.dll") || GetLastError() != 1114) ExitProcess(37);
+#endif
     check_tls();
     check_link();
 #ifdef SIBLING

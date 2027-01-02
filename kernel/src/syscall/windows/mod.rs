@@ -260,8 +260,10 @@ const MAX_VARIABLE: usize = 32768;
 /// Largest UTF-16 environment block in bytes that a new process may get.
 const MAX_ENVIRONMENT: usize = 0x5_0000;
 pub(crate) const MAX_WXE_MODULES_PER_PROCESS: usize = 192;
-// Win64 dynamic modules use one index in the existing one-page TLS vector.
-// Keep launch-time import graphs and PE32 at their existing smaller bound.
+// Runtime-loaded modules use one pointer each in the one-page TLS vector.
+// Keep the lower launch-time bound for dependency graphs.
+#[cfg(target_arch = "x86_64")]
+pub(crate) const MAX_WXE_DYNAMIC_MODULES32: usize = 4096 / 4;
 #[cfg(target_arch = "x86_64")]
 pub(crate) const MAX_WXE_DYNAMIC_MODULES64: usize = 4096 / 8;
 // Name lookup uses binary search. Allow the full 16-bit ordinal index range.
@@ -2346,7 +2348,7 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     let pe32 = {
         let table = WXE_PROCESSES.lock();
         let process = table.iter().find(|p| p.pd == pd)?;
-        if process.pe32_imports.is_some() && unload32::vacant(process) >= MAX_WXE_MODULES_PER_PROCESS {
+        if process.pe32_imports.is_some() && unload32::vacant(process) >= MAX_WXE_DYNAMIC_MODULES32 {
             return None;
         }
         process.pe32_imports.clone().map(|imports| {
