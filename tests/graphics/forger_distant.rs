@@ -303,3 +303,67 @@ fn far_land_lies_in_the_shade_of_its_trees() {
         assert!(rims[0].len() > 8 && rims[0].iter().all(|(z, a)| rims[1].get(z).is_none_or(|b| (a - b).abs() < 0.01)), "level {level}");
     }
 }
+
+/// Fields are as large as whole chunks. Single stalks are for those who stand
+/// beside them, and the chunk says that it looks different up close.
+#[test]
+fn a_field_costs_little_from_a_distance() {
+    let mut w = world::World::with_land(42, 1);
+    for (z, x) in (-1..=1).flat_map(|z| (-1..=1).map(move |x| (z, x))) {
+        w.generate_chunk(x, z);
+    }
+    let count = |w: &world::World, near| {
+        let m = mesh::viewed(w, 0, 0, near);
+        (m.vertices.len() / F / 3, m.rooms, m.vertices)
+    };
+    let bare = count(&w, false).0;
+    for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+        w.set_block(x, 150, z, block::STONE);
+        w.set_block(x, 151, z, block::WET_FIELD);
+        w.set_block(x, 152, z, block::wheat_cell(block::RIPE));
+    }
+    let (apart, beside) = (count(&w, false), count(&w, true));
+    assert_eq!((apart.1, beside.1), (Some(false), Some(true)));
+    assert!(apart.0 - bare < 20_000, "{} triangles", apart.0 - bare);
+    assert!(beside.0 > apart.0 * 4, "no single stalks: {}", beside.0);
+    let high = |v: &[f32]| v.chunks_exact(F).map(|v| v[1]).fold(0.0, f32::max);
+    assert!((high(&apart.2) - high(&beside.2)).abs() < 0.3);
+
+    w.shallow = true;
+    for (z, x) in (-1..=SIDE).flat_map(|z| (-1..=SIDE).map(move |x| (z, x))) {
+        w.generate_chunk(x, z);
+    }
+    let far = distant::region(&w, [0, 0], false);
+    let field: Vec<_> = far.vertices.chunks_exact(3 * F).filter(|t| t[1] > 150.5 && t[1] < 153.5 && t[0] <= 16.0 && t[2] <= 16.0 && t[0] >= 0.0 && t[2] >= 0.0).collect();
+    assert!(!field.is_empty() && field.len() < 1_500, "{} triangles", field.len());
+    // Tops look up, seen from above they turn the way all others do.
+    for t in field.iter().filter(|t| t[7] > 0.9) {
+        let p = |k: usize| [t[k * F], t[k * F + 1], t[k * F + 2]];
+        let (a, b, c) = (p(0), p(1), p(2));
+        assert!((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0.0);
+    }
+}
+
+/// Nobody looks through the flank of ripe wheat beside what is lower.
+#[test]
+fn a_distant_field_is_closed_beside_lower_wheat() {
+    for stage in [1, 3, block::RIPE] {
+        let mut w = world::World::with_land(42, 1);
+        w.shallow = true;
+        for (z, x) in (-1..=SIDE).flat_map(|z| (-1..=SIDE).map(move |x| (z, x))) {
+            w.generate_chunk(x, z);
+        }
+        for x in 4..=5 {
+            w.set_block(x, 151, 4, block::WET_FIELD);
+            w.set_block(x, 152, 4, block::wheat_cell(if x == 4 { block::RIPE } else { stage }));
+        }
+        let far = distant::region(&w, [0, 0], false);
+        let flank: Vec<f32> = far.vertices.chunks_exact(F).filter(|v| v[0] == 5.0 && v[1] >= 152.0 && v[1] < 153.0 && v[2] >= 4.0 && v[2] <= 5.0 && v[6] > 0.9).map(|v| v[1]).collect();
+        let (low, high) = flank.iter().fold((f32::MAX, 0.0f32), |(a, b), y| (a.min(*y), b.max(*y)));
+        match stage {
+            1 => assert!(low == 152.0 && high > 152.8, "{low} {high}"),
+            3 => assert!(low > 152.4 && low < 152.6 && high > 152.8, "{low} {high}"),
+            _ => assert!(flank.is_empty()),
+        }
+    }
+}

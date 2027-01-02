@@ -245,3 +245,29 @@ fn lifts_of_towers_are_known_while_their_land_is_loaded() {
     world.stream_around(&[(x + 4000, z, 2)], 999, |_, _| ());
     assert!(!world.machines.iter().any(|c| (c[0] - x).abs() < 100));
 }
+
+/// A lane past small houses is narrower than a street and has no walk a trunk
+/// could stand on. Half of its trees used to hang in the air.
+#[test]
+fn no_crown_hangs_in_the_air() {
+    for (seed, age) in [(164, 4.0), (164, 8.0), (44, 6.0)] {
+        let mut world = grown(seed, age);
+        let city = world.lines.cities[0].clone();
+        let [cx, cz] = city.corner.map(|v| v >> 4);
+        // Every ninth field and the chunks around it.
+        for (i, k) in (4..SIDE - 4).step_by(9).flat_map(|i| (4..SIDE - 4).step_by(5).map(move |k| (i * 2, k * 2))) {
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                world.generate_chunk(cx + i + x, cz + k + z);
+            }
+            let (x0, z0) = ((cx + i) * 16, (cz + k) * 16);
+            for (x, z) in (0..256).map(|n| (x0 + n % 16, z0 + n / 16)) {
+                for y in (2..250).filter(|y| world.get_block(x, *y, z) == block::LEAVES) {
+                    let wood = (0..49).any(|n| (-4..=3).any(|up| world.get_block(x + n % 7 - 3, y + up, z + n / 7 - 3) == block::WOOD_LOG));
+                    // Hedges stand on the ground of a roof.
+                    let hedge = world.get_block(x, y - 1, z) == block::GRASS;
+                    assert!(wood || hedge, "{seed} at {age}: leaves at {:?}", [x, y, z]);
+                }
+            }
+        }
+    }
+}

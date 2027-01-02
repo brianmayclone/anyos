@@ -234,6 +234,8 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     let mut glass: Vec<f32> = Vec::new();
     let mut torches = Vec::new();
     let mut plants = vegetation::Plants::new(world, cx, cz, ground, far, bare);
+    let near = rooms && !far;
+    plants.close = near;
     let mut vertex_count: u32 = 0;
     let mut water_vertex_count: u32 = 0;
     let mut mask_a: Vec<Option<MaskCell>> = Vec::new();
@@ -559,7 +561,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     vertex_count += water_vertex_count;
 
     ChunkMesh {
-        rooms,
+        rooms: rooms.or((plants.crops && !far).then_some(near)),
         sky: plants.sky,
         ranges,
         torches,

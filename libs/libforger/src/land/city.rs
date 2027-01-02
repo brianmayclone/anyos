@@ -362,7 +362,9 @@ impl City {
             // the doors from one big street to the next.
             let lane = |v: i32| v.min(FIELD - 1 - v) < LANE;
             let doors = q != 0 && lane(b) && (self.built(i, if b < WALK { k } else { k + 1 }) || p != 0);
-            return (best >= 3 || along || across || doors).then(|| street(best));
+            // It has no walks, so no trees either.
+            let whole = best >= 3 || along || across;
+            return (whole || doors).then(|| street(if whole { best } else { best.min(1) }));
         }
         // In the open only the lane is left, see `country`.
         let lane = |v: i32| v.min(FIELD - 1 - v) < LANE;
