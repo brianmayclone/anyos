@@ -9,6 +9,7 @@
 intptr_t __stdcall SendMessageW(uintptr_t, u32, uintptr_t, intptr_t);
 extern void *wxe_own_proc(u32 h);
 u32 __stdcall GetFocus(void);
+int __stdcall IsChild(uintptr_t, uintptr_t);
 enum { KILL = 8, SET = 7, ROOT_END = 0x40000000 };
 typedef struct { u32 tid, window, away; } Told;
 static Told told[THREADS];
@@ -48,11 +49,11 @@ int wxe_focus_leave(u32 h, u32 old) {
 void wxe_focus_arrive(u32 h, u32 old) {
     if (h) send(h, SET, old == h ? 0 : old);
 }
-u32 wxe_focus_root(void) {
+u32 wxe_focus_target(void) {
     wxe_window_lock();
     const Told *known = record();
     const u32 h = known ? known->window : 0;
-    const int mine = h && h < ROOT_END && !known->away && wxe_window_thread(h) == GetCurrentThreadId();
+    const int mine = h && !known->away && wxe_window_thread(h) == GetCurrentThreadId();
     wxe_window_unlock();
     return mine ? h : 0;
 }
@@ -61,5 +62,8 @@ int wxe_focus_activated(u32 active) {
     Told *known = record();
     if (known) known->away = !active;
     wxe_window_unlock();
-    return active && !GetFocus();
+    if (!active) return 0;
+    // Another top-level window on the same thread can still own the focus.
+    const u32 focus = GetFocus();
+    return focus != active && (!focus || !IsChild(active, focus));
 }

@@ -378,7 +378,7 @@ int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
         return 0;
     }
     if (msg == 0x06) { // An activated window gets the keyboard, unless a control has it
-        if (wxe_focus_activated((u16)w && !(w >> 16))) SetFocus(h);
+        if (wxe_focus_activated((u16)w && !(w >> 16) ? h : 0)) SetFocus(h);
         return 0;
     }
     if (msg == 0x14) return wxe_default_erase(h, w);
@@ -508,8 +508,10 @@ int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
     return before;
 }
 u32 WIN(GetFocus, 0) GetFocus(void) {
-    const u32 control = wxe_call(0x156, 0, 0, 0, 0);
-    return control ? control : wxe_focus_root();
+    // A newer surface on this thread may be in front of the focused control.
+    const u32 target = wxe_focus_target();
+    const u32 control = wxe_call(0x156, target, 0, 0, 0);
+    return control ? control : target;
 }
 uintptr_t __stdcall GetFocus(void);
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
@@ -530,7 +532,7 @@ u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
 // The user chose a control of the desktop. The program may have moved the focus
 // since then, and that counts.
 void wxe_focus_follow(uintptr_t h) {
-    if (h && GetFocus() == h) SetFocus((u32)h);
+    if (h && wxe_call(0x156, h, 0, 0, 0) == h) SetFocus((u32)h);
 }
 int WIN(GetPointerDevices, 8) GetPointerDevices(u32 *count, void *entries) {
     return wxe_call(0x171, U(count), U(entries), 0, 0);

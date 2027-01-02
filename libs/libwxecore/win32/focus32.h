@@ -9,7 +9,7 @@ enum {
 };
 int wxe_focus_leave(uint32_t h, uint32_t old);
 void wxe_focus_arrive(uint32_t h, uint32_t old);
-// The top-level window with the focus itself, which the host does not name.
-uint32_t wxe_focus_root(void);
-// WM_ACTIVATE: whether an activated window still has to get the focus.
+// A live window last told about focus selects the surface for the host query.
+uint32_t wxe_focus_target(void);
+// WM_ACTIVATE: pass the activated HWND, or zero on deactivation or minimization.
 int wxe_focus_activated(uint32_t active);

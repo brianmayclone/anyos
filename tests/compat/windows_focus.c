@@ -132,6 +132,19 @@ void mainCRTStartup(void) {
     CHECK(SetFocus(0) == windows[0]);
     CHECK(heard(1, 809, 0, 0));
     CHECK(!GetFocus());
+#ifndef TEST_CLIP
+    // WM_ACTIVATE (WA_ACTIVE) preserves a focused descendant only within its own root.
+    H other = CreateWindowExW(0, kind.name, L"other", 0x10cf0000, 390, 60, 300, 200, 0, 0, kind.module, 0);
+    CHECK(other);
+    SetFocus(windows[1]);
+    CHECK(GetFocus() == windows[1]);
+    count = 0;
+    DefWindowProcW(windows[0], 6, 1, (L)other);
+    CHECK(GetFocus() == windows[1] && heard(0, 0, 0, 0));
+    DefWindowProcW(other, 6, 1, (L)windows[0]);
+    CHECK(GetFocus() == other);
+    CHECK(DestroyWindow(other));
+#endif
     CHECK(DestroyWindow(windows[0]));
     ExitProcess(0);
 }
