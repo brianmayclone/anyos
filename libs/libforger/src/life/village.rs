@@ -167,6 +167,7 @@ impl Life {
         }
         self.village.vacant.retain(|_, age| *age < VACANT);
         for p in people {
+            self.tend_ford(world, p);
             let Some(site) = world.village(floor(p.pos[0]), floor(p.pos[2])) else { continue };
             self.village.trade_routes(world, &site);
             self.village.markets.at(site.pos, Region::Meadow).lit = world.lit(site.pos);
@@ -174,20 +175,36 @@ impl Life {
             let first = told && world.lines.at_stop(site.pos) == Some(0);
             let old = land::houses(&site).map(|house| Home { address: (site.pos, house.number), step: house.step(), bed: house.bed() });
             let new = self.village.newcomers.iter().copied().filter(|h| h.address.0 == site.pos);
-            for (i, home) in old.chain(new).collect::<Vec<_>>().into_iter().enumerate() {
-                let [x, y, z] = home.bed;
-                let at = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
-                let lives = self.creatures.iter().any(|c| c.mind.home.is_some_and(|h| h.address == home.address));
-                if lives || self.village.vacant.contains_key(&home.address) || length(sub(at, p.pos)) > AWAKE || !super::path::stands(world, home.bed, 2) {
-                    continue;
-                }
-                let trade = self.village.markets.at(site.pos, Region::Meadow).trade_of(home.address.1);
-                let c = self.add(Species::Villager, at);
-                c.mind.home = Some(home);
-                c.master = if told { role(home.address, first.then_some(i)) } else { name(home.address) } as u32 | (trade as u32) << 8;
-            }
+            let first = first.then_some(0);
+            let homes: Vec<Home> = old.chain(new).collect();
+            self.move_in(world, site.pos, &homes, p, |i, home| if told { role(home.address, first.map(|n| n + i)) } else { name(home.address) });
             self.village.survey(world, &site);
         }
+    }
+
+    /// Who lives in these houses is there when somebody comes near.
+    fn move_in(&mut self, world: &World, site: Cell, homes: &[Home], p: &Person, name: impl Fn(usize, &Home) -> u8) {
+        for (i, home) in homes.iter().enumerate() {
+            let [x, y, z] = home.bed;
+            let at = [x as f32 + 0.5, y as f32, z as f32 + 0.5];
+            let lives = self.creatures.iter().any(|c| c.mind.home.is_some_and(|h| h.address == home.address));
+            if lives || self.village.vacant.contains_key(&home.address) || length(sub(at, p.pos)) > AWAKE || !super::path::stands(world, home.bed, 2) {
+                continue;
+            }
+            let trade = self.village.markets.at(site, Region::Meadow).trade_of(home.address.1);
+            let c = self.add(Species::Villager, at);
+            c.mind.home = Some(*home);
+            c.master = name(i, home) as u32 | (trade as u32) << 8;
+        }
+    }
+
+    /// The town at the ford has its own people. A family stays in its house
+    /// through all ages.
+    fn tend_ford(&mut self, world: &World, p: &Person) {
+        let Some(town) = world.lines.ford.as_ref().filter(|t| t.lives(floor(p.pos[0]), floor(p.pos[2]))) else { return };
+        let site = town.well();
+        let homes: Vec<Home> = (0..land::ford::PLOTS.len()).filter_map(|n| town.doorway(n).map(|[step, bed]| Home { address: (site, n as u8), step, bed })).collect();
+        self.move_in(world, site, &homes, p, |_, home| name(home.address));
     }
 
     pub(super) fn mourn(&mut self, c: &Creature) {

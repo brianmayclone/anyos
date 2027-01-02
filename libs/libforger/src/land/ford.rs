@@ -265,6 +265,26 @@ impl Ford {
         ([x - half[0] - 1, z - half[1] - 1], half.map(|h| h * 2 + 3))
     }
 
+    /// The ground beside the well.
+    pub fn well(&self) -> [i32; 3] {
+        let [x, z] = self.world([0, 61]);
+        [x, LEVEL, z]
+    }
+
+    /// Where the people of a house stand before its door, and inside.
+    pub fn doorway(&self, n: usize) -> Option<[[i32; 3]; 2]> {
+        let p = PLOTS[n];
+        if self.eras[n] == 0 || matches!(p.role, Role::Hall | Role::Belfry | Role::Station) {
+            return None;
+        }
+        let front = p.role.size()[1] / 2;
+        Some([-front - 2, 3 - front].map(|v| {
+            let [a, b] = turned([0, v], p.turn);
+            let [x, z] = self.world([p.at[0] + a, p.at[1] + b]);
+            [x, LEVEL + 1, z]
+        }))
+    }
+
     pub fn rows(&self) -> Rows {
         let mut all = alloc::vec![[!NUMBER, (self.age * 1000.0) as i32, 0]];
         all.extend(self.eras.iter().enumerate().filter(|(_, e)| **e > 0).map(|(n, e)| [NUMBER, n as i32, *e as i32]));
