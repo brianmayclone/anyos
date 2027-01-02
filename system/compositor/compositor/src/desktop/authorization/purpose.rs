@@ -83,6 +83,10 @@ pub(crate) fn purpose(line: &str) -> Purpose {
         ("/System/bin/driverctl", _) => tr("Change the drivers of this computer?", "Die Treiber dieses Computers ändern?"),
         ("/System/bin/settingsctl", "printer") => tr("Change the default printer?", "Den Standarddrucker ändern?"),
         ("/System/bin/settingsctl", "computer-name") => tr("Change the name of this computer?", "Den Namen dieses Computers ändern?"),
+        ("/System/bin/settingsctl", "file-versions") => match second {
+            "on" => tr("Keep earlier versions of files?", "Frühere Versionen von Dateien behalten?"),
+            _ => tr("Stop keeping earlier versions of files?", "Keine früheren Versionen von Dateien mehr behalten?"),
+        },
         ("/System/bin/settingsctl", "remote-desktop") => match second {
             "on" => tr("Allow remote access to this computer?", "Den Fernzugriff auf diesen Computer einschalten?"),
             "off" => tr("Turn off remote access to this computer?", "Den Fernzugriff auf diesen Computer ausschalten?"),

@@ -10236,6 +10236,8 @@
   "Formulas on other sheets lose what they take from it.": "Les formules d'autres feuilles perdent ce qu'elles y prennent.",
   "Several values": "Plusieurs valeurs",
   "Change the name of this computer?": "Modifier le nom de cet ordinateur ?",
+  "Keep earlier versions of files?": "Conserver les versions précédentes des fichiers ?",
+  "Stop keeping earlier versions of files?": "Ne plus conserver les versions précédentes des fichiers ?",
   "Pictures that are not part of the copy": "Images qui ne font pas partie de la copie",
   "The end of a very long text": "La fin d’un texte très long",
   "Not everything could be pasted:": "Tout n’a pas pu être collé :",
