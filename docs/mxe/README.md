@@ -168,8 +168,11 @@ the NVIDIA Windows driver. `GL_RENDERER` named the card, and no picture was wron
 | x86_64 | 994 | 124 | 68 ms |
 | ARM64 | 1086 | 136 | 60 ms |
 
-Each picture was read back twice for the check then, now only every 16th is. OpenGL is
-slower there than Metal and Vulkan, see [issue #3105](https://github.com/brianmayclone/anyos/issues/3105).
+Each picture was read back twice for the check then, now only every 16th is. On 2 January
+the ARM64 program drew 4097 pictures with the system of 0.7.12302, 512 per second and the
+longest 68 ms, none of the checked ones wrong. Other programs on the host slow this down a lot:
+with builds running there, a run the same night reached 202 per second. Compare only runs
+with the same load on the host.
 
 If the graphics service ends or the card is lost while a program draws, the program
 goes on, but its OpenGL calls do nothing from then on and it gets no new context.
