@@ -166,9 +166,16 @@ pub(super) fn crate_box(s: &mut Shape, at: V3, k: f32) {
     s.paint(BRASS).block([at[0], at[1] + k * 0.42, at[2]], [k * 1.04, k * 0.14, k * 1.04]);
 }
 
+/// The look of a fusion chamber from an older game, and how much smaller it is.
+pub(super) const SMALL: u32 = 2;
+pub(super) const SHRUNK: f32 = 0.8;
+
 pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
     let mut shape = Shape::new(how);
     let s = &mut shape;
+    if kind == Kind::Fusion && look == SMALL {
+        s.m = sized([SHRUNK; 3]);
+    }
     let [w, d] = kind.spec().size.map(|v| v as f32);
     if !matches!(kind, Kind::Solar | Kind::Acre) {
         plinth(s, w, d);

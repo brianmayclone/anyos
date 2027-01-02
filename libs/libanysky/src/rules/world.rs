@@ -79,17 +79,19 @@ pub struct Building {
     pub paused: u8,
     /// The isle and the good its drones fly for.
     pub relay: Option<(u8, Good)>,
+    /// A fusion chamber from an older game with no room for the new size.
+    pub small: bool,
 }
 
 impl Building {
     pub fn new(kind: Kind, x: i32, y: i32, turn: u8) -> Self {
         Building {
             kind, plan: None, x, y, turn, on: true, has: [0; 3], done: [0; 3], coming: [0; 3], work: None, stamp: 0, rate: 0, level: 1, raise: None,
-            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
+            people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None, small: false,
         }
     }
     pub fn size(&self) -> [i32; 2] {
-        self.kind.size(self.turn)
+        if self.small { super::chamber::SMALL } else { self.kind.size(self.turn) }
     }
     pub fn fields(&self) -> impl Iterator<Item = [i32; 2]> {
         let ([w, h], x, y) = (self.size(), self.x, self.y);

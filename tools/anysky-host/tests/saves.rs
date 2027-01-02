@@ -132,3 +132,39 @@ fn an_excavator_yard_becomes_a_construction_company_of_level_one() {
         assert_eq!(b - again.stock[g as usize], n as i32, "{g:?}");
     }
 }
+
+/// Chambers stood on four by four fields. Free ground makes them larger, a
+/// road beside them stays and keeps them small.
+#[test]
+fn fusion_chambers_of_version_19_grow_where_there_is_room() {
+    use libanysky::rules::{sites::Site, World};
+    let sound = |w: &World, n: u16| {
+        let b = w.building(n).unwrap();
+        assert_eq!(w.fields.iter().filter(|f| f.building == n + 1).count() as i32, b.size()[0] * b.size()[1]);
+        assert!(b.fields().all(|[x, y]| w.field(x, y).building == n + 1));
+    };
+    let old = include_bytes!("saves/v19.save");
+    assert_eq!(old[6], 19);
+    let mut w = save::read(old).expect("version 19");
+    let launch = w.isle_at(Site::Launch).unwrap();
+    w.visit(launch);
+    let n = w.all().find(|(_, b)| b.kind == Kind::Fusion).unwrap().0;
+    // The heart of the isle is in the way.
+    let sound_again = |w: &mut World, size: [i32; 2]| {
+        for w in [&save::read(&save::write(w)).unwrap(), &*w] {
+            assert_eq!(w.building(n).unwrap().size(), size);
+            sound(w, n);
+        }
+    };
+    sound_again(&mut w, [4, 4]);
+    // The same chamber on open ground between a road and a dock: there is
+    // room to one side only.
+    let (x, y) = (36, 36);
+    for f in w.fields.iter_mut().filter(|f| f.building == n + 1) { f.building = 0; }
+    for i in 0..16 { w.fields[libanysky::rules::island::index(x + i % 4, y + i / 4)].building = n + 1; }
+    let b = w.buildings[n as usize].as_mut().unwrap();
+    (b.x, b.y) = (x, y);
+    sound_again(&mut w, [4, 4]);
+    w.widen_chambers();
+    sound_again(&mut w, [5, 5]);
+}

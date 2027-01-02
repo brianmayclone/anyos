@@ -2,6 +2,7 @@
 //! same world and the same commands always give the same result, whether time
 //! passes in front of the player or while the game is closed.
 
+mod chamber;
 pub mod seasons;
 pub mod maintenance;
 pub mod crops;

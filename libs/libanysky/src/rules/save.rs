@@ -32,7 +32,9 @@ use super::world::{Building, Work, World};
 mod haul;
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 19;
+pub const VERSION: u16 = 20;
+/// Fusion chambers on five by five fields.
+const CHAMBERS: u16 = 20;
 /// Large dump trucks, for which carts make room, and their sheds.
 const SHEDS: u16 = 19;
 /// Construction companies and the stock in their trucks and at their sites.
@@ -299,6 +301,7 @@ fn write_isle(o: &mut Out, w: &World) {
         o.num(u64::from(b.mood));
         o.num(b.plan.map_or(0, |n| u64::from(n) + 1));
         write_span(o, b.raise);
+        if b.kind == Kind::Fusion { o.num(u64::from(b.small)); }
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -606,6 +609,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     if version == SHORT_SIGHT {
         w.everywhere(World::extend_sight);
     }
+    if version < CHAMBERS {
+        w.everywhere(World::widen_chambers);
+    }
     w.everywhere(World::lay_out);
     if version <= DULL {
         w.everywhere(World::look_around);
@@ -912,6 +918,9 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             if b.raise.is_some() && (b.kind != Kind::House || b.level > 3) {
                 return None;
             }
+        }
+        if b.kind == Kind::Fusion {
+            b.small = version < CHAMBERS || i.upto(1)? == 1;
         }
         let floor = w.field(b.x, b.y).level;
         for [x, y] in b.fields() {

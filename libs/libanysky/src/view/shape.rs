@@ -360,6 +360,36 @@ impl Shape {
         }
         self
     }
+    /// A round pipe along a bent way that lies in one plane, `side` stands
+    /// upright on that plane. Light flows over the bends, the ends stay open.
+    pub fn sweep(&mut self, way: &[V3], r: f32, side: V3, sides: usize) -> &mut Self {
+        if way.len() < 2 || self.tiny(r * 2.0) {
+            return self;
+        }
+        let sides = self.round(sides, r);
+        let circle = Circle::new(sides);
+        let k = 1.0 / SIZES[self.skin as usize & 15];
+        let turns = floor(TAU * r * k + 0.5).max(1.0);
+        let ahead = |i: usize| normalize(sub(way[(i + 1).min(way.len() - 1)], way[i.saturating_sub(1)]));
+        let out = |i: usize, j: usize| {
+            let [c, s] = circle.at(j);
+            add(scale(side, c), scale(cross(ahead(i), side), s))
+        };
+        let mut far = 0.0;
+        for i in 0..way.len() - 1 {
+            let next = far + length(sub(way[i + 1], way[i])) * k;
+            for j in 0..sides {
+                let n = [out(i, j), out(i, j + 1), out(i + 1, j + 1), out(i + 1, j)];
+                let (p, q) = (way[i], way[i + 1]);
+                let at = [add(p, scale(n[0], r)), add(p, scale(n[1], r)), add(q, scale(n[2], r)), add(q, scale(n[3], r))];
+                let (a, b) = (j as f32 / sides as f32 * turns, (j + 1) as f32 / sides as f32 * turns);
+                let (f, g) = (ahead(i), ahead(i + 1));
+                self.quad_uv(at, n, [[a, far], [b, far], [b, next], [a, next]], [cross(f, n[0]), cross(f, n[1]), cross(g, n[2]), cross(g, n[3])]);
+            }
+            far = next;
+        }
+        self
+    }
     /// A tube that stands upright.
     pub fn post(&mut self, [x, y, z]: V3, h: f32, r: f32, sides: usize) -> &mut Self {
         self.tube([x, y, z], [x, y + h, z], r, r, sides)

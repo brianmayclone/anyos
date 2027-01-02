@@ -8,8 +8,6 @@ use super::{skin, tanks};
 use crate::math::*;
 use crate::rules::Kind;
 
-/// Rotor, sun and flame.
-const PLASMA: Paint = [0.55, 0.80, 1.0, 1.9];
 const ENAMEL: Paint = [0.72, 0.70, 0.64, 0.45];
 const EARTH: Paint = [0.24, 0.16, 0.10, 0.0];
 
@@ -478,22 +476,7 @@ pub fn model(s: &mut Shape, kind: Kind) {
             hall(s, [-0.95, 0.1, 0.95], [0.75, 0.6, 0.7], WOOD, BRASS);
             s.paint(SHEET_ROOF).gable([-0.95, 0.7, 0.95], [0.9, 0.3, 0.85]);
         }
-        Kind::Fusion => {
-            s.paint(IRON).post([0.0, 0.1, 0.0], 0.5, 1.8, 24);
-            s.paint(BRASS).ring([0.0, 0.6, 0.0], 1.8, 0.08, 28).rivets([0.0, 0.35, 0.0], 1.81, 0.06, 28);
-            s.paint(ENAMEL).of(skin::PLATE).ring([0.0, 1.2, 0.0], 1.15, 0.42, 28);
-            for k in 0..8 {
-                s.within(turned(1, k as f32 * TAU / 8.0), |s| {
-                    s.within(mul(&moved([1.15, 1.2, 0.0]), &turned(0, PI / 2.0)), |s| { s.paint(COPPER).ring([0.0; 3], 0.47, 0.075, 16); });
-                    s.paint(IRON).block([1.62, 0.55, 0.0], [0.16, 0.8, 0.2]);
-                });
-            }
-            s.paint(COPPER).post([0.0, 0.6, 0.0], 1.35, 0.36, 14).dome([0.0, 1.95, 0.0], [0.36, 0.3, 0.36], 14);
-            for (x, z) in [(-1.65, -1.65), (1.65, -1.65), (-1.65, 1.65), (1.65, 1.65)] {
-                s.paint(IRON).post([x, 0.1, z], 1.4, 0.07, 8).paint(PLASTER).ball([x, 1.6, z], [0.1, 0.15, 0.1], 8);
-            }
-            gauge(s, 0, [0.0, 0.36, 1.8], 0.16);
-        }
+        Kind::Fusion => super::reactor::model(s),
         _ => {}
     }
 }
@@ -687,21 +670,14 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
             }
             gear(s, [0.0, 2.85, 0.3], 0.0, progress * 12.0, 0.2, 8, BRASS);
         }
-        Kind::Fusion => {
-            let k = light * (0.9 + 0.1 * sin(t * 11.0));
-            s.paint([PLASMA[0], PLASMA[1], PLASMA[2], 1.0 + 0.95 * k]).ring([0.0, 1.64, 0.0], 1.15, 0.05, 28);
-            for i in 0..3 {
-                let a = t * 2.2 + i as f32 * TAU / 3.0;
-                s.paint([0.9, 0.95, 1.0, 1.0 + 0.98 * light]).ball([cos(a) * 1.15, 1.66, sin(a) * 1.15], [0.10, 0.06, 0.10], 7);
-            }
-            s.within(mul(&moved([0.0, 2.35, 0.0]), &turned(1, t * 0.8)), |s| { s.paint(BRASS).ring([0.0; 3], 0.3, 0.025, 16); });
-        }
+        Kind::Fusion => super::reactor::moving(s, t, light),
         _ => {}
     }
 }
 
 pub fn vents(kind: Kind) -> &'static [(V3, bool)] {
     match kind {
+        Kind::Fusion => super::reactor::VENTS,
         Kind::SteamTank => &[([0.0, 1.75, 0.0], false)],
         Kind::ElectricBoiler => &[([-0.2, 1.98, 0.0], false)],
         Kind::TractorYard => &[([0.05, 2.0, -0.5], true)],

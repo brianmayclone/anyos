@@ -18,7 +18,7 @@ use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, bodies, buildings, bus, diggers, ground, heart, leisure, links, loco, rail, ship, skin, tractor, vehicles, yards};
+use super::{actors, bodies, buildings, bus, diggers, ground, heart, leisure, links, loco, rail, reactor, ship, skin, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, BURIED, CABLE, HIGH, LEGACY, MEDIUM, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::land::high;
@@ -187,6 +187,7 @@ pub(super) fn look_of(b: &Building) -> u32 {
     match (b.kind, b.level) {
         (Kind::House, 1) => h % 3,
         (Kind::House, _) => h % 4,
+        (Kind::Fusion, _) if b.small => buildings::SMALL,
         _ => 0,
     }
 }
@@ -412,6 +413,7 @@ impl Painter {
         let mut smoke = Sprites::default();
         let mut crafts: Vec<(Craft, V3, f32)> = Vec::new();
         let mut hearts: Vec<(M4, f32)> = Vec::new();
+        let mut chambers: Vec<(M4, f32)> = Vec::new();
         let mut signals = Sprites::default();
         let right = normalize(cross(sub(cam.at, eye), [0.0, 1.0, 0.0]));
         let up = cross(right, normalize(sub(cam.at, eye)));
@@ -429,7 +431,8 @@ impl Painter {
             let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let active = world.running(b);
             let light = if active { 1.0 } else { 0.0 };
-            let m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
+            let mut m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
+            if b.small { m = mul(&m, &sized([buildings::SHRUNK; 3])); }
             let level = if b.kind == Kind::Acre { world.crop_status(n).current } else { b.level };
             if b.kind == Kind::Observatory {
                 let tower = world.scope(n);
@@ -449,6 +452,9 @@ impl Painter {
             }
             if b.kind == Kind::Heart {
                 hearts.push((m, phase));
+            }
+            if b.kind == Kind::Fusion && active {
+                chambers.push((m, phase));
             }
             let warm = active && (b.kind != Kind::House || b.people > 0);
             if warm && !signs && !self.simple {
@@ -629,6 +635,9 @@ impl Painter {
             }
             for (m, phase) in hearts {
                 heart::shine(&mut shine, face, eye, &m, phase, warm, self.simple);
+            }
+            for (m, phase) in chambers {
+                reactor::shine(&mut shine, face, eye, &m, phase, warm, self.simple);
             }
             for p in lamps {
                 let near = add(p, scale(normalize(sub(eye, p)), 0.05));
