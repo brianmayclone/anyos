@@ -67,7 +67,11 @@ ruhen Zusatzangebote, Grundversorgung und bereits erworbene Abschlüsse bleiben 
 
 ## Vom Spielplatz in die Werkstatt
 
-Für den ersten Versuch bekommt jedes bewohnte Haus eine kleine Gruppe von zwei Kindern.
+**Lokal spielbar mit Spielstandformat 24.** Unter **Feierabend** stehen Spielplatz,
+Kindergarten und Schule. Über **Bewohner** oder ein bewohntes Haus öffnet man die
+Familienübersicht. In der Beispielstadt sind bereits Gruppen bereit für eine Lehre.
+
+Jedes bewohnte Haus bekommt eine kleine Gruppe von zwei Kindern.
 Sie zählt getrennt von den bisherigen Erwachsenen, zahlt keine Abgaben und besetzt keine
 Arbeitsplätze. Der Haushaltsbedarf deckt die Kinder zunächst mit ab. Ein Schuljahr ist
 ein Spielzyklus, keine Simulation biologischer Lebensjahre.
@@ -78,10 +82,13 @@ ein Spielzyklus, keine Simulation biologischer Lebensjahre.
    den Bonus nicht. Am Nachmittag sind Kinder auf dem Weg dorthin zu sehen.
 2. **Schule.** Ab der Mechanikerstufe versorgt eine Schule zwölf Kinder im selben Radius.
    Zu Saisonbeginn erhalten zuerst die am längsten wartenden Gruppen Plätze, bei Gleichstand
-   entscheidet die Entfernung, dann die Hausnummer. Jede Gruppe belegt genau eine Schule.
+   haben Gruppen mit aktivem Kindergarten im Umkreis von acht Feldern Vorrang.
+   Danach entscheiden Entfernung und Hausnummer. Über **Schulplätze** lässt sich
+   für 200 Kronen eine zweite Schicht kaufen, die dauerhaft vier weitere Plätze schafft. Jede Gruppe belegt genau eine Schule.
    Nach zwei besuchten Saisons ist sie bereit für die Lehre. Unterbrechungen erhalten den Fortschritt.
 3. **Ausbildung.** Ein Makerspace und ein ausgewählter Betrieb bieten gemeinsam eine
-   Lehrstelle für eine Gruppe. Eine Saison lang wird dort mit Werkzeug geübt. Fehlt es,
+   Lehrstelle für eine Gruppe. Am ersten Saisonwechsel nach mindestens einer vollen Saison
+   verbraucht der Abschluss ein Werkzeug aus dem Insellager. Fehlt es,
    pausiert die Lehre. Der Betrieb produziert regulär weiter. Erst der Abschluss bringt
    für ein Jahr 10 % kürzere Produktionszeiten im Ausbildungsbetrieb, höchstens einmal je Betrieb.
 4. **Generationenwechsel.** Die Absolventen gehen in der bestehenden Belegschaft auf.

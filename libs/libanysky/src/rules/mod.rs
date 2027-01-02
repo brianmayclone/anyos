@@ -33,6 +33,7 @@ pub mod lotse;
 pub mod memory;
 pub mod mood;
 pub mod people;
+pub mod education;
 pub mod pleas;
 pub mod rails;
 pub mod relay;

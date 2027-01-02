@@ -10,6 +10,7 @@
 mod farm;
 mod hands;
 mod meet;
+mod pupils;
 mod ways;
 mod wide;
 mod works;
@@ -154,6 +155,7 @@ pub struct Street {
     things: Vec<u16>,
     /// The way from a house to a monument, and which one that is.
     sights: Vec<(u16, Vec<[i32; 2]>, u16)>,
+    pupils: pupils::Journeys,
     /// Who works on the fields, and when somebody last looked for more of them.
     pub hands: Vec<Hand>,
     pub tractors: Vec<Tractor>,
@@ -170,7 +172,7 @@ impl Default for Street {
     fn default() -> Street {
         let all = CELLS * CELLS;
         let grid = Grid { cars: vec![NOBODY; all], feet: vec![0; all], claims: vec![NOBODY; all], claimed: Vec::new(), trains: Vec::new(), closed: Vec::new() };
-        Street { movers: Vec::new(), grid, now: None, seen: 0, looked: 0, ids: 0, things: Vec::new(), sights: Vec::new(), hands: Vec::new(), tractors: Vec::new(), hired: 0, hauled: Vec::new(), lost: 0, caught: 0 }
+        Street { movers: Vec::new(), grid, now: None, seen: 0, looked: 0, ids: 0, things: Vec::new(), sights: Vec::new(), pupils: pupils::Journeys::default(), hands: Vec::new(), tractors: Vec::new(), hired: 0, hauled: Vec::new(), lost: 0, caught: 0 }
     }
 }
 
@@ -576,6 +578,7 @@ impl Street {
             self.seen = world.changed;
             self.roadworks(world);
             self.sights = meet::sights(world);
+            self.pupils.clear();
             self.looked = 0;
             self.drivers(world);
             self.hire(world, if share > 3 { 1 } else { 3 }, true);
@@ -697,26 +700,37 @@ impl Street {
     /// Who should be there: all carts, and residents by day.
     fn muster(&mut self, world: &World, share: u32, night: f32) {
         // Who, which way, and what stands at its end.
-        let mut wanted: Vec<(Who, Option<&Vec<[i32; 2]>>, u16)> = Vec::new();
+        let mut wanted: Vec<(Who, Option<&[[i32; 2]]>, u16)> = Vec::new();
         let evening = evenings(world, night);
+        self.pupils.refresh(world);
         let depots: Vec<_> = world.all().filter(|(_, b)| b.kind == Kind::Depot).collect();
         for (d, depot) in &depots {
             wanted.extend((0..depot.carts.len()).map(|c| (Who::Cart(*d, c as u8), None, *d)));
         }
         for (n, house) in world.all().filter(|(_, b)| b.kind == Kind::House && b.people > 0) {
-            let way = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).min_by_key(|r| r.1).map(|r| &r.2);
+            // Children may walk between two neighbouring buildings even
+            // before a depot reaches their street.
+            let outing = self.pupils.trip(n);
+            if let Some((to, path)) = outing {
+                let count = if share > 3 { 1 } else { usize::from(house.education.children) };
+                wanted.extend(pupils::slots(n).take(count).map(|k| (Who::Walker(n, k), Some(path), to)));
+            }
+            let way = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.0 == n).min_by_key(|r| r.1).map(|r| r.2.as_slice());
             let Some(way) = way.filter(|w| walks(world, w)) else { continue };
             // At night most stay in.
-            let out = evening.iter().find(|e| e.0 == n).map(|e| &e.1);
+            let out = evening.iter().find(|e| e.0 == n).map(|e| e.1.as_slice());
             let sight = self.sights.iter().find(|e| e.0 == n);
             wanted.extend((0..u32::from(house.people).div_ceil(share)).filter_map(|k| {
                 let h = hash(seed(n, k));
+                if (outing.is_some() || house.education.children == 0) && actors::age(seed(n, k)) == Age::Child {
+                    return None;
+                }
                 // One after the other goes out instead of to work.
                 let going = out.filter(|_| night > 0.15 + 0.6 * unit(hash(h ^ 9)));
                 (unit(h) >= night * if going.is_some() { 0.45 } else { 0.75 }).then(|| match (going, sight) {
                     (Some(going), _) => (Who::Walker(n, k), Some(going), n),
                     // Every third one goes to see something.
-                    (None, Some((_, way, to))) if hash(h ^ 10) % 3 == 0 => (Who::Walker(n, k), Some(way), *to),
+                    (None, Some((_, way, to))) if hash(h ^ 10) % 3 == 0 => (Who::Walker(n, k), Some(way.as_slice()), *to),
                     _ => (Who::Walker(n, k), Some(way), n),
                 })
             }));
@@ -724,7 +738,7 @@ impl Street {
         // The omnibus drives along the longest road there is.
         let longest = depots.iter().flat_map(|(_, b)| &b.reach).filter(|r| r.2.len() > 3 && walks(world, &r.2) && !r.2.iter().any(|f| self.hauled.contains(f))).max_by_key(|r| r.2.len());
         if let Some((_, _, way)) = longest {
-            wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way), n)));
+            wanted.extend(world.all().filter(|(_, b)| b.kind == Kind::BusYard && b.on && b.work.is_some()).take(2).map(|(n, _)| (Who::Bus(n), Some(way.as_slice()), n)));
         }
         let keep_bus = !self.grid.closed.is_empty();
         let mut found = vec![false; wanted.len()];
@@ -733,7 +747,7 @@ impl Street {
             if matches!(m.who, Who::Farm(_)) || matches!(m.who, Who::Walker(_, k) if k >= HIRED) {
                 return true;
             }
-            let place = wanted.iter().position(|w| w.0 == m.who && w.1.is_none_or(|way| (keep_bus && matches!(m.who, Who::Bus(_))) || m.stop.is_some() || m.path.as_ref().is_some_and(|p| p.fields == *way)));
+            let place = wanted.iter().position(|w| w.0 == m.who && w.1.is_none_or(|way| (keep_bus && matches!(m.who, Who::Bus(_))) || m.stop.is_some() || m.path.as_ref().is_some_and(|p| p.fields.as_slice() == way)));
             match place {
                 Some(i) => found[i] = true,
                 None => self.grid.release(m),
@@ -760,7 +774,7 @@ impl Street {
             }
             if let (Who::Walker(n, k), Some(way)) = (who, way) {
                 let path = match &last {
-                    Some((house, path)) if *house == n && path.fields == *way => path.clone(),
+                    Some((house, path)) if *house == n && path.fields.as_slice() == way => path.clone(),
                     _ => Rc::new(Path::stroll(world, way, to, if to == n { 0.0 } else { 0.35 }, body)),
                 };
                 last = Some((n, path.clone()));

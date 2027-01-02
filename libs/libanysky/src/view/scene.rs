@@ -430,7 +430,7 @@ impl Painter {
             let Some(dot) = by.dot(add(middle(world, b), [0.0, 1.5, 0.0]), REACH + 1.5) else { continue };
             s.dot = dot;
             // All street clocks show island time, including after loading a game.
-            let phase = if matches!(b.kind, Kind::ClockColumn | Kind::Council) { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
+            let phase = if matches!(b.kind, Kind::ClockColumn | Kind::Council | Kind::School | Kind::Playground) { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let active = world.running(b);
             let light = if active { 1.0 } else { 0.0 };
             let mut m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
@@ -440,7 +440,13 @@ impl Painter {
                 let tower = world.scope(n);
                 s.within(m, |s| leisure::telescope(s, tower.level, phase, world.tracking(n)));
             } else {
-                s.within(m, |s| buildings::moving(s, b.kind, level, phase, b.progress(world.now), light));
+                let progress = if b.kind == Kind::Playground {
+                    let day = world.now % weather::DAY;
+                    let playing = (weather::DAY / 4..weather::DAY / 2).contains(&day)
+                        && world.opened(n) && world.guests(n).any(|h| h.education.children > 0);
+                    u8::from(playing) as f32
+                } else { b.progress(world.now) };
+                s.within(m, |s| buildings::moving(s, b.kind, level, phase, progress, light));
             }
             if let Some(part) = b.raising(world.now) {
                 s.within(m, |s| super::scaffold::scaffold(s, part));

@@ -135,8 +135,7 @@ impl Chart {
         let bottom = a.y + a.h - 12.0 * k;
         wheel(p, Part::Small, right - 51.0 * k, bottom - 10.0 * k, 23.0, 0.78);
         let dial = [right - 19.5 * k, bottom - 22.0 * k];
-        wheel(p, Part::Dial, dial[0], dial[1], 37.0, 0.86);
-        p.needle(dial, 18.0 * k, 0.64, false);
+        p.gauge(dial, 18.5 * k, 0.64);
     }
 
     /// The orbital dock is a brass spindle on the chart, with the beacon at its hub.

@@ -7,6 +7,7 @@ mod bodies;
 pub mod buildings;
 pub mod bus;
 pub mod camera;
+mod campus;
 mod cardroom;
 pub(crate) mod chart;
 pub mod cast;

@@ -192,7 +192,7 @@ pub fn page(scale: f32) -> Vec<u8> {
         }
     }
     // Machine parts, photographed from the front.
-    for (part, shape) in [(Dial, dial()), (Gear, gear(12, 5)), (Small, gear(9, 4)), (Lever, lever()), (Knob, knob())] {
+    for (part, shape) in [(Gear, gear(12, 5)), (Small, gear(9, 4)), (Lever, lever())] {
         let [x0, y0, x1, y1] = part.place(scale).map(|v| v as usize);
         let picture = photo::take(&shape, &ONE, [x1 - x0, y1 - y0], 3, 1.0);
         for (i, c) in picture.iter().enumerate() {
@@ -245,27 +245,6 @@ fn gear(teeth: usize, spokes: usize) -> Shape {
         s.paint(IRON).ball([cos(a) * 0.46, sin(a) * 0.46, 0.09], [0.05, 0.05, 0.03], 6);
     }
     s.paint(COPPER).ball([0.0, 0.0, 0.12], [0.11, 0.11, 0.08], 10);
-    s
-}
-fn dial() -> Shape {
-    let mut s = fine();
-    s.within(turned(0, PI / 2.0), |s| {
-        s.paint(METAL).lathe([0.0; 3], &[[0.0, 1.0], [0.10, 1.0], [0.18, 0.93], [0.16, 0.84], [0.06, 0.80]], 24, true);
-        s.paint([0.88, 0.82, 0.66, 1.0]).lathe([0.0; 3], &[[0.05, 0.82], [0.05, 0.0]], 24, false);
-    });
-    for k in 0..13 {
-        let a = PI * (1.25 - 1.5 * k as f32 / 12.0);
-        let long = if k % 3 == 0 { 0.16 } else { 0.09 };
-        s.paint([0.10, 0.08, 0.06, 0.0]).within(mul(&turned(2, a), &moved([0.66, 0.0, 0.07])), |s| { s.block([0.0, -0.015, 0.0], [long, 0.03, 0.01]); });
-    }
-    s
-}
-fn knob() -> Shape {
-    let mut s = dial();
-    s.within(turned(0, PI / 2.0), |s| {
-        s.paint(METAL).lathe([0.0; 3], &[[0.06, 0.52], [0.16, 0.52], [0.18, 0.40], [0.34, 0.36], [0.36, 0.30], [0.36, 0.0]], 18, false);
-    });
-    s.paint(IRON).within(turned(2, 0.6), |s| { s.block([0.0, 0.05, 0.38], [0.05, 0.28, 0.02]); });
     s
 }
 fn lever() -> Shape {

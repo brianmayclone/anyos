@@ -44,6 +44,7 @@ mod cards;
 mod chosen;
 mod fleet;
 mod homes;
+mod education;
 mod isles;
 mod mind;
 mod plants;
@@ -102,6 +103,9 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Help) => d.help(),
         Some(Window::Plants) => d.plants(),
         Some(Window::Homes) => d.homes(),
+        Some(Window::Education) => d.education(),
+        Some(Window::Classes) => d.classes(),
+        Some(Window::Apprentices(n)) => d.apprentices(n),
         Some(Window::Bench) => d.bench(),
         Some(Window::Plans) => d.plans(),
         Some(Window::Isles) => d.isles(),
@@ -312,7 +316,7 @@ impl Draw<'_> {
         if free > 110.0 * k {
             self.p.vessel([name.x + name.w + free / 2.0, a.y + 31.0 * k], 100.0 * k, self.s.clock);
         }
-        self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin(self.s.clock * 2.1), false);
+        self.p.gauge([r - 74.0 * k, a.y + 31.0 * k], 20.0 * k, 0.45 + 0.05 * sin(self.s.clock * 2.1));
         if foot > 20.0 {
             let y = b - 22.0 * k;
             self.p.piece(Part::Knob, [l + 60.0 * k, y], 1.0);

@@ -106,6 +106,9 @@ pub fn at(world: &World, hands: &[Hand], n: u16, b: &Building) -> Vec<Somebody> 
             put(world, &mut out, b, [-0.55, -0.15], IN, 2, 41, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
             put(world, &mut out, b, [0.22, 0.76], IN, 1, 12, Pose { deed: Deed::Tinker, time: t, ..Pose::STILL });
         }
+        Kind::School | Kind::Kindergarten if world.now % weather::DAY < weather::DAY / 4 && world.opened(n) => {
+            schoolyard(world, n, b, &mut out);
+        }
         Kind::Observatory if world.opened(n) => stars(world, n, b, &mut out),
         _ => {}
     }
@@ -194,6 +197,31 @@ fn home(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
             let deed = if u > 4.3 && u < end - 1.6 { talk(k == 0, h, t) } else { Deed::Free };
             put(world, out, b, p, turn, b.level, n, Pose { deed, step, time: t, age: actors::age(n), lantern: false });
         }
+    }
+}
+
+/// Two classmates compare notes beside the front steps during the morning break.
+fn schoolyard(world: &World, n: u16, b: &Building, out: &mut Vec<Somebody>) {
+    let t = seconds(world);
+    let school = b.kind == Kind::School;
+    let Some((home, h)) = world.all().find(|(i, h)| {
+        let e = h.education;
+        if e.children == 0 || e.lessons >= 2 { return false; }
+        let class = e.school.filter(|&s| world.opened(s));
+        if school {
+            class == Some(n)
+        } else {
+            class.is_none() && crate::rules::mood::apart(h, b) <= crate::rules::mood::NEAR
+                && world.near_child_place(*i, b.kind) == Some(n)
+        }
+    }) else { return };
+    let [x, z] = if school { [0.52, 1.13] } else { [-0.29, 0.70] };
+    let topic = u32::from(home) * 17;
+    for i in 0..u32::from(h.education.children) {
+        let p = [x + i as f32 * 0.34, z];
+        let deed = talk(i == 0, topic, t);
+        let pose = Pose { deed, time: t, age: Age::Child, ..Pose::STILL };
+        put(world, out, b, p, if i == 0 { 0.0 } else { PI }, h.level, hash(topic + i), pose);
     }
 }
 

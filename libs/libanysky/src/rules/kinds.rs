@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 79;
+pub const COUNT: usize = 82;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -25,6 +25,7 @@ pub enum Kind {
     BeamPump,
     WasteYard, WastePlant,
     Council,
+    Playground, Kindergarten, School,
 }
 
 /// What a machine does over and over again.
@@ -151,6 +152,9 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { recipe: makes(4000, &[], &[(Organic, 1), (Residue, 1)]), workers: 4, upkeep: 3, needs: Some(Topic::Cleaning), ..spec("Müllhof", "Ein Dampfwagen leert die Tonnen der Häuser bis 40 Straßenfelder weit. Der Hof trennt Bioabfall und Restmüll.", [3, 2], 24, 350, &[(Steel, 12), (Gear, 4)]) },
     Spec { recipe: makes(8000, &[(Residue, 1)], &[]), workers: 4, crew: 1, upkeep: 4, needs: Some(Topic::WastePower), ..spec("Müllkraftwerk", "Verbrennt Restmüll zu 60 kW Strom. Es läuft auch, wenn niemand den Strom braucht.", [3, 3], 34, 900, &[(Steel, 20), (Brass, 12), (Gear, 6)]) },
     Spec { workers: 3, upkeep: 2, ..spec("Gemeindebüro", "Schickt einen Straßenkehrer zu den Müllhaufen. Ausgebaut zum Rathaus sind es drei. Eines je Insel, ab 30 Einwohnern.", [2, 2], 18, 150, &[(Steel, 6)]) },
+    spec("Spielplatz", "Schaukel und Karussell erfüllen Geselligkeit für Familien im Umkreis von 8 Feldern.", [3, 2], 6, 90, &[(Steel, 3), (Brass, 2)]),
+    Spec { workers: 1, upkeep: 1, ..spec("Kindergarten", "Bei gleicher Wartezeit haben Kinder im Umkreis von 8 Feldern Vorrang bei der Einschulung.", [3, 2], 12, 160, &[(Steel, 6), (Brass, 3)]) },
+    Spec { workers: 2, upkeep: 2, needs: Some(Topic::Mechanics), ..spec("Schule", "12 Schulplätze im Umkreis von 8 Feldern. Nach zwei Saisons können Kinder eine Lehre beginnen.", [3, 3], 22, 350, &[(Steel, 12), (Gear, 4), (Cloth, 4)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -171,6 +175,7 @@ pub const ALL: [Kind; COUNT] = [
     Kind::BeamPump,
     Kind::WasteYard, Kind::WastePlant,
     Kind::Council,
+    Kind::Playground, Kind::Kindergarten, Kind::School,
 ];
 
 impl Kind {
@@ -199,7 +204,7 @@ impl Kind {
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::School | Kind::Kindergarten | Kind::Playground | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {

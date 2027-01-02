@@ -1,13 +1,14 @@
 //! Texts of the game itself: goods, buildings, goals and the story, in the order
 //! of the German ones.
 
-pub static WORDS: [(&str, &str); 564] = [
+pub static WORDS: [(&str, &str); 570] = [
     ("10 Einheiten Rechenleistung für alle Inseln. Am Rohr heizt seine Abwärme mit 15 kW.", "10 units of computing power for all islands. On a pipe its waste heat gives 15 kW."),
     ("10 Felder und Umspannwerke für Signaltechniker", "10 fields and substations for signal technicians"),
     ("10 bis 60 kW Strom, je nach Wind.", "10 to 60 kW of power, depending on the wind."),
     ("10 bis 60 kW Strom, je nach Wind. Jede Stufe über dem Tal bringt 5 % mehr.", "10 to 60 kW of power, depending on the wind. Every step above the valley adds 5 %."),
     ("1000 kW Strom. Braucht 10 Einheiten Rechenleistung zur Steuerung.", "1000 kW of power. Needs 10 units of computing power to control it."),
     ("1000 kW aus einer Kammer", "1000 kW from one chamber"),
+    ("12 Schulplätze im Umkreis von 8 Feldern. Nach zwei Saisons können Kinder eine Lehre beginnen.", "12 school places within 8 tiles. Children can start an apprenticeship after two seasons."),
     ("15 Felder und Umspannwerke für Orbitalisten", "15 fields and substations for orbitalists"),
     ("20 Orbitalisten bringen die Station in den Orbit.", "20 orbitalists bring the station into orbit."),
     ("30 Kristalle und alles, was wir können. Finde heraus, warum LOTSE verstummte.", "30 crystals and all that we can do. Find out why LOTSE fell silent."),
@@ -67,6 +68,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Baut Elektronenröhren.", "Builds electron tubes."),
     ("Baut Luftschiffe und rüstet Siedler für neue Inseln aus. Braucht den Inselrand.", "Builds airships and equips settlers for new islands. Needs the edge of the island."),
     ("Baut Röhrenradios für Signaltechniker.", "Builds tube radios for signal technicians."),
+    ("Bei gleicher Wartezeit haben Kinder im Umkreis von 8 Feldern Vorrang bei der Einschulung.", "Children within 8 tiles get priority when waiting times for school are equal."),
     ("Bergbau", "Mining"),
     ("Bergungsturm", "Salvage tower"),
     ("Besiedle das Startfeld, baue den Startturm und starte den Satelliten.", "Settle the launch site, build the launch tower and launch the satellite."),
@@ -310,6 +312,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Keine Straße zum Lager", "No road to the depot"),
     ("Kernwerk", "Core works"),
     ("Kessel brauchen 5 % weniger Briketts und Wasser", "Boilers need 5 % less briquettes and water"),
+    ("Kindergarten", "Kindergarten"),
     ("Kleidung", "Clothes"),
     ("Klein und schnell", "Small and fast"),
     ("Kleine Karten", "Small cards"),
@@ -415,6 +418,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Rührwerk", "Agitator"),
     ("Satellit", "Satellite"),
     ("Sauberkeit", "Cleanliness"),
+    ("Schaukel und Karussell erfüllen Geselligkeit für Familien im Umkreis von 8 Feldern.", "Swings and a carousel meet the social needs of families within 8 tiles."),
     ("Schicke ein Forschungsschiff los. Es misst Stürme, findet Wracks und vielleicht eine Insel.", "Send out a research ship. It measures storms, finds wrecks and perhaps an island."),
     ("Schlepper, Äcker und Brot", "Tractors, fields and bread"),
     ("Schlepperhof", "Tractor yard"),
@@ -434,6 +438,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Schrottfänger", "Scrap catcher"),
     ("Schrottfänger brauchen den Inselrand. Verlängere die Straße dorthin.", "Scrap catchers need the edge of the island. Extend the road to it."),
     ("Schrägaufzüge", "Inclined lifts"),
+    ("Schule", "School"),
     ("Schwebekern", "Hover core"),
     ("Sechste Stunde: Der Strom ist weg. Der Dampf hält durch.", "Sixth hour: the power is gone. The steam holds out."),
     ("Sein Glühkopfschlepper bestellt bis zu 6 Äcker im Umkreis von 10 Feldern.", "Its hot-bulb tractor tills up to 6 fields within 10 fields."),
@@ -456,6 +461,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Speichert Dampf: 100 kW für 80 Sekunden. An ein Rohr anschließen.", "Stores steam: 100 kW for 80 seconds. Connect it to a pipe."),
     ("Speichert Strom als Wasser: Steht sie neben einer Stufe im Bach, füllt sie den See darüber.", "Stores power as water: beside a step in the stream it fills the lake above."),
     ("Speichert Strom: 100 kW für eine Minute. Hilft nachts und bei Flaute.", "Stores power: 100 kW for one minute. Helps at night and in a calm."),
+    ("Spielplatz", "Playground"),
     ("Stahl", "Steel"),
     ("Stahl und Messing werden in der Getriebewerkstatt zu Getrieben.", "Steel and brass become gearboxes in the gear workshop."),
     ("Startet im Orbit, dorthin, wo LOTSE zuletzt gehört wurde.", "Starts in orbit, for the place where LOTSE was last heard."),

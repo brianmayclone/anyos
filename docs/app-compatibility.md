@@ -90,6 +90,8 @@ Linux host tests for the anySky fusion chamber cover generation at 25% condition
 
 On the Linux desktop build, toggling **Hide green** in signal view dimmed healthy buildings in a populated town. Amber and red warnings remained visible. Switching views with Tab retained the filter, and a second click restored the green signals.
 
+The local anySky family system uses save format 24. Linux host tests cover the eight-tile playground boundary, kindergarten priority, school capacity, interrupted schooling, apprenticeship reservations, tool consumption and the expiry of the production bonus. A crane transfer between islands retains completed lessons and assigns the children to a local school. The host renderer shows the three new buildings and the family register. These checks do not establish guest runtime behavior.
+
 The local anySky infrastructure tests cover power across a 15-field span, a disconnected span just beyond that limit, and underground pipe failures on occupied roads. Host traffic tests exercise diversions, queues, repair and reloading outstanding deliveries. The x86-64 anyOS executable builds, and the Linux renderer shows mast beacons, marked wires and road barriers. The steam-road host tests cover construction and upgrades before and after laboratory research, including a saved research project and roads loaded from an older town.
 
 Local voltage tests cover research, staffing, interrupted repairs, 5/10/15-tile spans, both transformer types and losses during generation, charging and discharge. A version 11 town with a 15-tile direct connection was also checked through a version 12 save and reload.

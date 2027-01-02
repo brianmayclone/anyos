@@ -180,7 +180,7 @@ impl Plan {
             (b.x - first) * if b.kind == Makerspace { 20 } else { 0 }
         } else if b.kind.leisure() || b.kind == ReadingBox {
             (mid - (self.split - 5)).abs() * 20 + if near(b.kind) { 400 } else { 0 }
-        } else if b.kind.decoration() {
+        } else if b.kind.decoration() || matches!(b.kind, School | Playground | Kindergarten) {
             let all = homes().count() as i32;
             (all - homes().filter(|(_, o)| apart(o, b) <= b.kind.reach()).count() as i32) * 10 + if near(b.kind) { 400 } else { 0 }
         } else if matches!(b.kind, Wind | Solar) {
@@ -237,6 +237,7 @@ impl Plan {
         if matches!(kind, SteamTank | Battery) {
             new.charge = 5000;
         }
+        if kind == House { w.birth(n); }
         Some(n)
     }
     fn put(&self, w: &mut World, list: &[(Kind, usize)]) {
@@ -408,6 +409,7 @@ fn home(w: &mut World) {
     p.put(w, &[(RadioShop, 1), (Pharmacy, 1), (SuitShop, 1), (HullShop, 1), (FuelShop, 1), (Bakery, 1), (Drones, 2), (Puncher, 1), (Reader, 1), (SmallReader, 1)]);
     p.put(w, &[(Condenser, 17), (Tank, 14), (Kitchen, 10), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
     features::farming(w);
+    p.put(w, &[(School, 1), (Playground, 1), (Kindergarten, 1)]);
     p.put(w, &[(Printworks, 1), (ReadingBox, 2)]);
     features::service(w);
 }

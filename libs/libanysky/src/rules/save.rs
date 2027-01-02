@@ -10,6 +10,7 @@ use super::cards::{self, Card, Sign, What};
 use super::carts::{Cart, Trip};
 use super::earth::{self, Dig, Task};
 use super::errands::Kit;
+use super::education::{Education, FIELD_COUNT};
 use super::goods::{self, Good};
 use super::ideas;
 use super::island::{self, Ground, Item, Top};
@@ -36,7 +37,9 @@ mod springs;
 mod waste;
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 23;
+pub const VERSION: u16 = 24;
+/// Families, schools and apprenticeships.
+const FAMILIES: u16 = 24;
 /// Heaps, sweepers and the town office.
 const COUNCIL: u16 = 23;
 /// Bins, waste yards and their vans.
@@ -96,6 +99,7 @@ const EIGHTEENTH: [usize; 5] = [32, 9, 74, 47, 9];
 const NINETEENTH: [usize; 5] = [32, 9, 75, 47, 9];
 const TWENTIETH: [usize; 5] = [32, 9, 76, 49, 9];
 const TWENTY_FIRST: [usize; 5] = [34, 9, 78, 51, 9];
+const TWENTY_THIRD: [usize; 5] = [34, 9, 79, 51, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -204,6 +208,22 @@ fn read_link(i: &mut In, w: &World) -> Option<Link> {
     let [a, b] = link.ends();
     let long = between(a, b)?.0.len() as i32;
     (1..=link.span.long()).contains(&long).then_some(link)
+}
+
+// Most buildings have neither pupils nor an active training bonus.
+fn write_school(o: &mut Out, state: Education) {
+    let present = state != Education::default();
+    o.num(u64::from(present));
+    if present {
+        for value in state.fields() { o.num(value); }
+    }
+}
+
+fn read_school(i: &mut In, kind: Kind, version: u16) -> Option<Education> {
+    if version < FAMILIES || i.upto(1)? == 0 { return Some(Education::default()); }
+    let mut fields = [0; FIELD_COUNT];
+    for value in &mut fields { *value = i.num()?; }
+    Education::from_fields(fields).filter(|state| state.valid_for(kind))
 }
 
 fn write_isle(o: &mut Out, w: &World) {
@@ -319,6 +339,7 @@ fn write_isle(o: &mut Out, w: &World) {
         o.num(b.plan.map_or(0, |n| u64::from(n) + 1));
         write_span(o, b.raise);
         if b.kind == Kind::Fusion { o.num(u64::from(b.small)); }
+        write_school(o, b.education);
     }
     o.num(w.trains.len() as u64);
     for t in &w.trains {
@@ -504,6 +525,7 @@ pub fn write(w: &mut World) -> Vec<u8> {
             o.num(u64::from(k.attachment));
             o.num(u64::from(k.service_mode));
             o.num(u64::from(k.electric));
+            write_school(&mut o, k.education);
             if k.kind == Kind::Drones {
                 for level in k.drone_levels { o.num(u64::from(level)); }
             }
@@ -553,7 +575,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else if version < COUNCIL { TWENTY_FIRST } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else if version < COUNCIL { TWENTY_FIRST } else if version < FAMILIES { TWENTY_THIRD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -641,6 +663,13 @@ pub fn read(bytes: &[u8]) -> Option<World> {
     if version < SPRINGS { w.springs = Default::default(); }
     w.everywhere(World::lay_out);
     if version < SPRINGS { w.everywhere(World::lay_veins); }
+    if version < FAMILIES {
+        w.everywhere(|w| {
+            for n in 0..w.buildings.len() as u16 {
+                if w.building(n).is_some_and(|b| b.kind == Kind::House && b.people > 0) { w.birth(n); }
+            }
+        });
+    }
     if version <= DULL {
         w.everywhere(World::look_around);
     }
@@ -891,7 +920,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         }
         b.stamp = i.upto(u64::from(u32::MAX))? as u32;
         // A tuned dust trap can work at 170 % on top of the Glass isle's triple output.
-        let top_rate = if version > STANDARD { 5100 } else { 4000 };
+        let top_rate = if version >= FAMILIES { 5667 } else if version > STANDARD { 5100 } else { 4000 };
         b.rate = i.small(top_rate)?;
         let (some, left, since, rate) = (i.upto(1)?, i.upto(1_000_000_000)?, i.upto(w.now)?, i.small(top_rate)?);
         b.work = (some == 1).then_some(Work { left, since, rate });
@@ -957,6 +986,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
         if b.kind == Kind::Fusion {
             b.small = version < CHAMBERS || i.upto(1)? == 1;
         }
+        b.education = read_school(i, b.kind, version)?;
         let floor = w.field(b.x, b.y).level;
         for [x, y] in b.fields() {
             let f = w.fields.get_mut(if island::inside(x, y) { island::index(x, y) } else { usize::MAX })?;
@@ -980,7 +1010,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             }
         }
     }
-    Some(())
+    w.education_valid().then_some(())
 }
 
 fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<()> {
@@ -1093,6 +1123,8 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                 let (attachment, service_mode, electric) = if version > PRE_SEASONS {
                     (i.upto(3)? as u8, i.upto(2)? as u8, i.upto(1)? == 1)
                 } else { (0, 0, false) };
+                let education = read_school(i, kind, version)?;
+                if education != education.packed() || (education.children > 0 && people == 0) || education.until > w.now.saturating_add(4 * super::seasons::LENGTH) { return None; }
                 let mut drone_levels = [1; 4];
                 if version >= DRONE_MODELS && kind == Kind::Drones {
                     for level in &mut drone_levels {
@@ -1100,7 +1132,7 @@ fn read_travels(i: &mut In, w: &mut World, version: u16) -> Option<()> {
                         if *level == 0 { return None; }
                     }
                 }
-                s.kit = Some(Kit { kind, level, plan, drone_levels, attachment, service_mode, electric, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
+                s.kit = Some(Kit { education, kind, level, plan, drone_levels, attachment, service_mode, electric, people: people.min(if kind == Kind::House { beds(level) } else { 0 }) });
             }
         }
         if s.ends[0] == s.ends[1] || s.until < s.since || s.load.iter().map(|n| u32::from(*n)).sum::<u32>() > u32::from(s.space()) {

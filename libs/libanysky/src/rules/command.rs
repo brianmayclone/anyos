@@ -57,6 +57,8 @@ pub enum Command {
     Span { span: Span, from: [i32; 2], to: [i32; 2] },
     Switch { building: u16 },
     Upgrade { building: u16 },
+    SecondShift { school: u16 },
+    Apprentice { home: u16, business: u16 },
     UpgradeDrone { building: u16, slot: u8 },
     UpgradeDigger(u16),
     /// Make a town hall of a town office.
@@ -272,6 +274,8 @@ impl World {
                 b.paused = 0;
                 self.lay_out();
             }
+            Command::SecondShift { school } => self.second_shift(school)?,
+            Command::Apprentice { home, business } => self.apprentice(home, business)?,
             Command::UpgradeDrone { building, slot } => self.upgrade_drone(building, slot)?,
             Command::UpgradeDigger(n) => self.upgrade_digger(n)?,
             Command::UpgradeCouncil(n) => self.upgrade_council(n)?,

@@ -48,7 +48,7 @@ impl Draw<'_> {
             let radius=(4.+level*2.)*k;
             self.p.line([x-radius*0.66,y-radius],[x+radius*0.66,y+radius],3.*k,GOLD);
         }
-        if s.level >= 3 { self.p.gauge(pos(106.,87.),13.*k,s.seconds[at] as f32 / s.duration() as f32,false); }
+        if s.level >= 3 { self.p.gauge(pos(106.,87.),13.*k,s.seconds[at] as f32 / s.duration() as f32); }
         self.p.dot(beam(41.+level*6.), (2.+level)*k, [0.30,0.82,0.97,1.]);
         self.p.frame(sky,false);
         self.centered(Font::Small,box_at(0.,121.,230.,22.),GOLD,NAMES[s.level as usize-1]);
