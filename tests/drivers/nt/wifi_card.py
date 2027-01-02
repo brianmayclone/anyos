@@ -23,6 +23,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parents[1] / "compat"), str(HERE.parent), str(HERE.parent / "mediatek")]
 from run import Guest  # noqa: E402, of tests/compat, before others change the path
+import air  # noqa: E402
 from card import MediaTek  # noqa: E402
 from common_base import DISK, overlay  # noqa: E402
 from intel_card import Intel9260  # noqa: E402
@@ -50,8 +51,8 @@ def settings(inf, config, work):
     return "".join(line + "\n" for line in text.splitlines() if line.startswith("value="))
 
 
-def search(guest, path, log):
-    """Sign in, and let the system search for networks."""
+def search(guest, path, log, join):
+    """Sign in, and let the system search for networks and join the one of `air.py`."""
     with socket.socket(socket.AF_UNIX) as monitor:
         monitor.settimeout(8)
         for _ in range(100):
@@ -62,7 +63,8 @@ def search(guest, path, log):
             monitor.connect(str(path))
             system = Guest(guest, monitor, log, False)
             system.login(False)
-            for command in "wifi scan", "wifi status":
+            steps = [f'wifi connect "{air.NAME.decode()}" "{air.PASSWORD.decode()}"'] if join else []
+            for command in ["wifi scan", *steps, "wifi status"]:
                 print(f"$ {command}", system.command(command, timeout=60).decode(errors="replace")[-1500:], sep="\n")
         except (OSError, RuntimeError, AssertionError) as error:
             print(f"the search did not finish: {type(error).__name__}: {error}")
@@ -82,6 +84,7 @@ def main():
     cli.add_argument("--seconds", type=int, default=60)
     cli.add_argument("--trace", type=int, default=1)
     cli.add_argument("--search", action="store_true", help="sign in and search for networks")
+    cli.add_argument("--join", action="store_true", help="the same, and join the modelled network")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -114,9 +117,9 @@ def main():
                 "-device", "ahci,id=ahci0", "-device", "ide-hd,drive=os,bus=ahci0.0", "-serial", f"file:{log}",
                 "-monitor", f"unix:{short / 'monitor'},server=on,wait=off"],
                 stdout=(work / "qemu.log").open("w"), stderr=subprocess.STDOUT)
-            if args.search:
-                search(guest, short / "monitor", log)
-            end = time.monotonic() + (5 if args.search else args.seconds)
+            if args.search or args.join:
+                search(guest, short / "monitor", log, args.join)
+            end = time.monotonic() + (5 if args.search or args.join else args.seconds)
             while time.monotonic() < end and guest.poll() is None:
                 time.sleep(1)
             ran = guest.poll() is None

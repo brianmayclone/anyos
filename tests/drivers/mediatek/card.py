@@ -32,7 +32,7 @@ class MediaTek(Card):
     def reset(self):
         super().reset()
         self.started, self.loaded, self.waiting, self.commands, self.raised = False, 0, [], [], False
-        self.search = None
+        self.search, self.later, self.air = None, [], air.AccessPoint(self.log)
         self.put(0x40200, self.chip)  # 0x70010200 through the window for other addresses
         self.put(VERSION, VERSIONS[self.chip])  # the maker's drivers wait for it after waking the radio part
         self.put(OWNER, 4)
@@ -71,10 +71,10 @@ class MediaTek(Card):
             head[32] = {0x4f: 0x4d}.get(extended, extended)
         self.answer(EVENTS, bytes(head) + body)
 
-    def hear(self, frame, channel=air.CHANNEL, strength=-50):
+    def hear(self, frame, channel=air.CHANNEL, strength=-50, peer=0x3ff):
         """A frame from the air, with the strength in the third group of its report."""
         everyone = frame[4] & 1
-        words = (2 << 27 | 32 + len(frame), 1 << 13 | 0x3ff, 1 << 30 | 12 << 8,
+        words = (2 << 27 | 32 + len(frame), 1 << 13 | peer, 1 << 30 | 12 << 8,
                  channel << 8 | (3 if everyone else 1) << 16, 0, 0,
                  1 << 24 | 11, ((strength + 110) * 2) * 0x01010101)
         self.answer(FRAMES, struct.pack("<8I", *words) + frame)
@@ -116,8 +116,33 @@ class MediaTek(Card):
             # Takes its time: a driver notes only after the command that it searches.
             self.search = [time.monotonic() + .1, 2, p[64:65]]
 
+    def sent(self, data, whole=False):
+        """A frame for the air. Its parts lie elsewhere, and the driver wants to know when they are free."""
+        words = struct.unpack_from("<8I", data)
+        # Frames for the management of the radio follow at once, in the queue of the commands.
+        numbers = () if whole else struct.unpack_from("<4H", data, 32)
+        frame = data[32:] if whole else b""
+        for at in () if whole else range(40, len(data) - 11, 12):
+            first, one, two, second = struct.unpack_from("<IHHI", data, at)
+            for place, length in (first, one), (second, two):
+                if length & 0xfff:
+                    frame += self.dma_read(place, length & 0xfff)
+            if (one | two) & 0x8000:
+                break
+        peer, form = words[1] & 0x3ff, words[1] >> 16 & 3
+        self.log(f"SENT form {form} peer {peer}, {len(frame)} bytes: {frame[:64].hex()}, report {data[:64].hex()}")
+        if words[5] & 0xff:
+            self.answer(EVENTS, struct.pack("<8I8x", 40, 0, 1 << 6 | 11, 0, peer << 16, words[5] << 24 & 0xff << 24, 0, 0))
+        for number in (n & 0x7fff for n in numbers if n & 0x8000):
+            self.answer(EVENTS, struct.pack("<4I", 6 << 27 | 1 << 16 | 16, 0, 1 << 31 | peer << 14, number << 16 | 1))
+        for i, reply in enumerate(self.air.hear(frame, form == 0) if len(frame) > 23 else []):
+            self.later.append((time.monotonic() + .02 * (i + 1), reply, peer))
+
     def step(self):
         status = 0
+        while self.later and time.monotonic() > self.later[0][0]:
+            _, frame, peer = self.later.pop(0)
+            self.hear(frame, peer=peer)
         if self.search and time.monotonic() > self.search[0]:
             _, beacons, number = self.search
             if beacons:
@@ -136,8 +161,12 @@ class MediaTek(Card):
                 data = self.dma_read(first, length)
                 if queue == DOWNLOAD:
                     self.loaded += length
+                elif queue == COMMANDS and len(data) >= 56 and data[6] & 3 == 2:
+                    self.sent(data, True)
                 elif queue == COMMANDS:
                     self.command(data)
+                elif length >= 52:
+                    self.sent(data)
                 self.dma_write(place + 4, struct.pack("<I", control | 1 << 31))
                 at = (at + 1) % size
                 self.put(ring + 12, at)
