@@ -352,12 +352,13 @@ fn mesh_dirty(s: &mut crate::state::GameState, (px, pz): (i32, i32), view: i32) 
     let next = world
         .chunks
         .iter()
-        .filter(|(_, chunk)| chunk.dirty)
-        .map(|(&(x, z), _)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
+        .filter_map(|(&key, chunk)| chunk.dirty.then_some(key))
+        .chain(s.renderer.rooms_changed((px, pz)))
+        .map(|(x, z)| ((x - px).pow(2) + (z - pz).pow(2), x, z))
         .filter(|&(_, x, z)| (x - px).abs().max((z - pz).abs()) <= view && world.enclosed(x, z))
         .min();
     let Some((_, cx, cz)) = next else { return false };
-    let mut m = mesh::build_chunk_mesh(&s.sim.world, cx, cz);
+    let mut m = mesh::viewed(world, cx, cz, mesh::within_reach((px, pz), (cx, cz)));
     if s.renderer.shades_far() {
         let (first, count) = m.ranges.all(mesh::Kind::Terrain);
         let own = first as usize * mesh::FLOATS_PER_VERTEX..(first + count) as usize * mesh::FLOATS_PER_VERTEX;

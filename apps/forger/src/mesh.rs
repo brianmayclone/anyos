@@ -10,6 +10,8 @@ use crate::textures::{self, Face};
 use crate::world::World;
 use crate::{block, surface};
 
+#[path = "mesh/facade.rs"]
+mod facade;
 #[path = "mesh/distant.rs"]
 pub mod distant;
 #[path = "mesh/crops.rs"]
@@ -171,6 +173,7 @@ impl MaskCell {
 
 #[allow(dead_code)] // Tests look at the parts.
 pub struct ChunkMesh {
+    pub rooms: Option<bool>,
     /// Light below ground, for what moves there. `None` in open land.
     pub sky: Option<skylight::Sky>,
     pub ranges: Ranges,
@@ -191,12 +194,25 @@ pub fn build_chunk_mesh(world: &World, cx: i32, cz: i32) -> ChunkMesh {
 
 /// The same with or without cutout shoots, see `foliage::without_shoots`.
 pub fn chunk_mesh(world: &World, cx: i32, cz: i32, bare: bool) -> ChunkMesh {
-    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare)
+    street(world, cx, cz, bare, false)
+}
+
+/// Resolve rooms in all neighbouring chunks before reaching their entrances.
+pub fn within_reach((px, pz): (i32, i32), (x, z): (i32, i32)) -> bool {
+    (x - px).abs().max((z - pz).abs()) <= 1
+}
+
+pub fn viewed(world: &World, cx: i32, cz: i32, rooms: bool) -> ChunkMesh {
+    street(world, cx, cz, foliage::bare(), rooms)
+}
+
+fn street(world: &World, cx: i32, cz: i32, bare: bool, rooms: bool) -> ChunkMesh {
+    build(world, cx, cz, &ground::Ground::new(world, cx, cz).unblended(bare).shaded(world), false, bare, rooms)
 }
 
 /// `far` leaves out grown ground and everything too small to be seen from
 /// afar, see `distant`.
-fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool) -> ChunkMesh {
+fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, bare: bool, rooms: bool) -> ChunkMesh {
     let surface = world.chunks.get(&(cx, cz)).filter(|_| !far).and_then(surface::build);
     let mut ranges = Ranges::default();
     let mut layers: [Vec<f32>; CHUNK_Y / 16] = Default::default();
@@ -221,6 +237,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
 
     if max_y == 0 {
         return ChunkMesh {
+            rooms: None,
             sky: None,
             vertices: Vec::new(),
             ranges,
@@ -234,6 +251,10 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     }
 
     let mut cells = cells::Cells::new(world, cx, cz, max_y);
+    let mut fronts = Vec::new();
+    let rooms = if cells.windows {
+        facade::build(&mut cells, [base_x, base_z], max_y as i32, rooms, far, &mut fronts, &mut glass)
+    } else { None };
     let slopes = if far { Vec::new() } else { shingles::find(world, cx, cz) };
     slopes.iter().for_each(|([x, z], p)| cells.hide(*x, p.y, *z));
     let arches = viaduct::find(world, cx, cz, &mut cells);
@@ -478,6 +499,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     if let Some(fire) = &fire {
         layers.iter_mut().chain([&mut plants.trees, &mut plants.detail]).for_each(|part| fire.mark(part));
     }
+    plants.trees.append(&mut fronts);
     let detail_vertex_count = (plants.detail.len() / FLOATS_PER_VERTEX) as u32;
     let mut vertices = Vec::with_capacity(
         vertex_count as usize * FLOATS_PER_VERTEX
@@ -510,6 +532,7 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     vertex_count += water_vertex_count;
 
     ChunkMesh {
+        rooms,
         sky: plants.sky,
         ranges,
         torches,

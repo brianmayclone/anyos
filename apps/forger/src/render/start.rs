@@ -253,6 +253,7 @@ impl Renderer {
             u_aspect,
             a_sky_pos,
             chunk_vbos: BTreeMap::new(),
+            rooms: BTreeMap::new(),
             fov: FOV,
             yaw: 0.0,
             pitch: 0.0,

@@ -55,6 +55,8 @@ mod relief;
 mod tokamak;
 #[path = "../../libs/libforger/src/world.rs"]
 mod world;
+#[path = "forger_towers.rs"]
+mod towers;
 
 #[test]
 fn voxel_skips_cover_only_empty_space_and_use_the_largest_aligned_cube() {

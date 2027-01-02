@@ -1229,3 +1229,5 @@ python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup
 2. [Find or open an issue](https://github.com/brianmayclone/anyos/issues). Describe the last successful action and the first failure. Keep credentials, private paths, raw logs and third-party packages out of the report.
 3. Update the two marks independently. Verify saved output by reopening it. Check the [Store catalog](../apps/store/catalog.tsv) and the subsystem guide for stale claims, then update the review date.
 4. Run `python3 tests/compat/app_counts.py --write` to refresh counts. Run without `--write` to verify them and see the separate installation and task totals.
+
+**Forger skyline (#2303)** · [Host mesh tests](../tests/graphics/forger_towers.rs) cover a 120-block tower on a 32 × 32 plot, edited windows, lamps, ceilings and the switch to detailed rooms. The furnished fixture without lamps uses 5,888 triangles from the street and 592 per plot in the distant region. These are geometry counts, not frame rates. Rooms within one chunk retain their detailed meshes.
