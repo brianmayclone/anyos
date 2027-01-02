@@ -286,6 +286,13 @@ fn main() {
             match mode.as_str() {
                 "open" => open_files(),
                 "full" => full(),
+                // What init has set, without any change of it here
+                "state" => {
+                    let _ = fs::mkdir(ROOT);
+                    let file = format!("{ROOT}/state{}.txt", uptime_ms());
+                    (1..=2).for_each(|generation| write(&file, &content(50, generation, 4096)));
+                    println!("VG3203 STATE {}", versions::list(&file).unwrap().len());
+                }
                 other => panic!("no such check: {other}"),
             }
         }

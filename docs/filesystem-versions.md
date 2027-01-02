@@ -2,7 +2,7 @@
 
 Design for #3203. A file in scope keeps its earlier contents. Nobody sees them in a folder, only in the
 properties of the file. Update copies hold replaced system files until the new system has started.
-Off until power-failure, full-disk and speed tests pass. Code: `kernel/src/fs/exfat/versions/`.
+On since the power-failure, full-disk and speed tests passed. Code: `kernel/src/fs/exfat/versions/`.
 
 ## On the disk
 
@@ -80,7 +80,7 @@ One version per edit: none if the newest is younger than 60 seconds. Then all fo
 days. At most 100 per file, 50,000 per user and 100,000 per volume, since all are in memory: a new one takes the place of the oldest of the same file or user, and without one there is no new version. At most 10 % of the volume in total, files up to 1 GiB. Scope: system volume, below `/Users`. Left out: names that
 start with a dot or `~`, `Library`, `AppData`, `node_modules`, `target`; temporary, log, database and virtual disk
 files by extension; everything in a `protected::scope`; files with several names; swap; files that another system has not written to their end, because a version would show what was on the disk before. The clock can be wrong: each hour
-at most 1/64 of all versions (or 16) goes by age, none for an hour after a jump, and none while the newest version is from the future. Values: `kernel/versions/*` in confd, set by `init`, off by default. The VFS decides by
+at most 1/64 of all versions (or 16) goes by age, none for an hour after a jump, and none while the newest version is from the future. Values: `kernel/versions/*` in confd, set by `init`, on by default. Version 2 of that manifest turns them on where version 1 had stored them as off; whoever turns them off after that keeps them off. The VFS decides by
 path and passes the answer down, the file system knows no paths of users.
 
 ## Rights

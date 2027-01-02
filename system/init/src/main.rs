@@ -9,7 +9,7 @@ use anyos_std::process;
 use anyos_std::{Box, String};
 use libami::{AmiClient, AmiValue};
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, RegistryScope, ServiceSchema,
+    default_bool, default_int, default_string, manifest, migration_bool, RegistryScope, ServiceSchema,
 };
 
 use libanyui_client as ui;
@@ -55,17 +55,18 @@ const MAX_SWAP_SIZE_MB: i64 = 2047;
 const KERNEL_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "kernel",
     RegistryScope::System,
-    1,
+    2,
     &["swap", "versions"],
     &[
         default_bool("swap/enabled", true),
         default_string("swap/path", DEFAULT_SWAP_PATH),
         default_int("swap/size_mb", DEFAULT_SWAP_SIZE_MB),
-        default_bool("versions/enabled", false),
+        default_bool("versions/enabled", true),
         default_int("versions/merge_seconds", 60),
         default_int("versions/largest_file_mb", 1024),
     ],
-    &[],
+    // Stored as off where version 1 ran, as nothing could change it yet.
+    &[migration_bool(2, "versions/enabled", true)],
 );
 const KERNEL_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("init", &KERNEL_MANIFEST);
 
