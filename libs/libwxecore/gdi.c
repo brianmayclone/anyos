@@ -1684,7 +1684,7 @@ EXPORT int LineTo(Handle id, int x, int y) {
   Object *pen = d->selected[PEN];
   Surface *slot = d->window ? lock_surface(id) : NULL;
   if (d->window && !slot) return 0;
-  raster_stroke_parts(im, dc_bounds(d, image_bounds(im)), start, end, pen->style, pen->width,
+  stroke_clipped(im, dc_bounds(d, image_bounds(im)), &d->hole, start, end, pen->style, pen->width,
                       dc_color(d, pen), d->rop, slot ? slot->paint_parts : NULL,
                       slot && d->painting ? slot->paint_count : 0);
   if (slot) unlock_surface(slot);

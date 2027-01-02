@@ -552,6 +552,22 @@ void mainCRTStartup(void) {
     CHECK(181, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
     UpdateWindow(top);
     CHECK(186, painted == 1);
+    // An odd-width cut exposes a paused or restarted dot pattern.
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    H dotted = CreatePen(2, 1, 0xff0000); // PS_DOT
+    int end[2];
+    CHECK(188, dotted && SaveDC(dc) && SelectObject(dc, dotted) && SetBkMode(dc, 1));
+    CHECK(189, IntersectClipRect(dc, 3, 5, 11, 13) == 2 && ExcludeClipRect(dc, 5, 6, 8, 12) == 3);
+    CHECK(190, MoveToEx(dc, 1, 8, 0) && LineTo(dc, 13, 8) && GetCurrentPositionEx(dc, end));
+    CHECK(191, RestoreDC(dc, -1) && DeleteObject(dotted));
+    CHECK(187, GetPixel(dc, 5, 8) == 0x00ff00 && GetPixel(dc, 6, 8) == 0x00ff00 && GetPixel(dc, 7, 8) == 0x00ff00);
+    for (int x = 1; x <= 13; ++x) {
+        int dot = x == 3 || x == 9;
+        CHECK(192, GetPixel(dc, x, 8) == (dot ? 0xff0000u : 0x00ff00u));
+    }
+    CHECK(193, end[0] == 13 && end[1] == 8);
+    ReleaseDC(top, dc);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

@@ -1276,7 +1276,7 @@ int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     // A one pixel line of an inside frame pen is an ordinary solid line.
-    raster_stroke_parts(&im, dc_bounds(d, w, h), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
+    stroke_clipped(&im, dc_bounds(d, w, h), &d->hole, start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
                         opaque_color(d, d->pen == STOCK + 19 ? d->dc_pen : p->color), d->rop,
                         paint_parts[d - contexts], d->painting ? d->paint_count : 0);
     d->position = (Point){x, y};

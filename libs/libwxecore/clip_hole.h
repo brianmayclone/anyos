@@ -54,3 +54,15 @@ static int clip_next(const ClipHole *hole, Rect *clip, int *clipped, ClipWalk *w
     ++walk->at;
     return 1;
 }
+
+// Split only the device clip. Each piece sees the same start and endpoint,
+// so the pen pattern advances across the cut and wide stamps stay clipped.
+static void stroke_clipped(Image *im, Rect clip, const ClipHole *hole, Point a, Point b,
+                           int style, int width, Color color, int rop, const Rect *parts, unsigned count) {
+    ClipWalk walk = {0};
+    int clipped = 1;
+    while (clip_next(hole, &clip, &clipped, &walk)) {
+        if (clip.left >= clip.right || clip.top >= clip.bottom) continue;
+        raster_stroke_parts(im, clip, a, b, style, width, color, rop, parts, count);
+    }
+}

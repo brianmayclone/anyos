@@ -396,6 +396,20 @@ static void test_wide_line_clip(void) {
     }
 }
 
+static void test_wide_line_cut(void) {
+  Color pixels[49] = {0};
+  Image im = {pixels, 7, 7, 0};
+  ClipHole hole = {{2, 2, 4, 5}, 1};
+  Rect parts[] = {{1, 0, 5, 7}, {3, 0, 7, 7}};
+  stroke_clipped(&im, image_bounds(&im), &hole, (Point){3, 3}, (Point){4, 3},
+                 0, 7, 0xffffff, 7, parts, 2);
+  for (int y = 0; y < 7; ++y)
+    for (int x = 0; x < 7; ++x) {
+      int cut = x >= 2 && x < 4 && y >= 2 && y < 5;
+      assert(row(&im, y)[x] == (x && !cut ? 0xffffffu : 0));
+    }
+}
+
 static void test_focus_overlap(void) {
   Color pixels[32] = {0};
   Image im = {pixels, 8, 4, 0};
@@ -424,6 +438,7 @@ int main(void) {
   test_rectangle_union();
   test_focus_overlap();
   test_wide_line_clip();
+  test_wide_line_cut();
   test_paint_row();
   bitfield_rows();
   test_grown_window();
