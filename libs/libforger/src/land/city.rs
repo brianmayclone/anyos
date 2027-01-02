@@ -286,7 +286,14 @@ impl City {
         }
         let ([i, k], [a, b]) = self.split(x, z);
         let lot = |v: i32| (WALK..FIELD - WALK).contains(&v);
-        (self.built(i, k) && lot(a) && lot(b)).then(|| self.lot(i, k))
+        if !self.built(i, k) || !lot(a) || !lot(b) {
+            return None;
+        }
+        // The yard follows the street, but never buries a window.
+        let (floor, street) = (self.lot(i, k), (self.level(x, z) + 0.5) as i32);
+        let (u, v) = (a - FIELD / 2, b - FIELD / 2);
+        let level = self.house(i, k).is_some_and(|h| h.covers(u, v) || u.abs() <= 2 && v < 0);
+        Some(if level { floor } else { street.min(floor) })
     }
 
     /// Level the ground below streets and houses, and lead the land to them.
@@ -406,10 +413,11 @@ impl City {
             (1, _) if bridge => block::WOOD_PLANKS,
             (0 | 1, true) => block::GRAVEL,
             (0 | 1, false) => return,
-            (2, true) => block::COBBLESTONE,
-            (2, false) => block::GRAVEL,
+            _ if bridge || street.crossing => if lane { block::BASALT } else { block::CONCRETE },
+            // All of these follow a slope without steps.
+            (2, true) => block::GRAVEL,
             (_, true) => block::BASALT,
-            _ => block::CONCRETE,
+            _ => block::LIMESTONE,
         };
         chunk.set(lx, y as usize, lz, id);
         (1..=2).for_each(|up| chunk.set(lx, y as usize + up, lz, block::AIR));
@@ -432,7 +440,6 @@ impl City {
         if grown >= 3 && !street.crossing && (post(edge[0], b) || post(edge[1], a)) {
             (1..=3).for_each(|up| chunk.set(lx, y as usize + up, lz, block::FENCE));
             chunk.set(lx, y as usize + 4, lz, block::LAMP_ON);
-            chunk.wall(lx, lz);
         }
     }
 }
