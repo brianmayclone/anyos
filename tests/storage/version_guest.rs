@@ -38,7 +38,8 @@ fn content(owner: u32, generation: u32, bytes: usize) -> Vec<u8> {
 
 fn write(path: &str, data: &[u8]) {
     let mut file = File::create(path).unwrap();
-    file.write_all(data).unwrap();
+    // One call takes 256 MiB at most.
+    data.chunks(64 * MIB).for_each(|part| file.write_all(part).unwrap());
     file.finish().unwrap();
 }
 
@@ -82,7 +83,8 @@ fn same(file: &mut File, want: &[u8]) -> bool {
     let mut data = vec![0u8; want.len()];
     let mut at = 0;
     while at < data.len() {
-        match file.read(&mut data[at..]) {
+        let end = want.len().min(at + 64 * MIB);
+        match file.read(&mut data[at..end]) {
             Ok(n) if n > 0 => at += n,
             _ => return false,
         }
