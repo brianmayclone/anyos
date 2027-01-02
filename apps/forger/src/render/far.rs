@@ -140,7 +140,7 @@ impl Far {
             let changes = world.changes([(key.0 * SIDE - 1) * 16, (key.1 * SIDE - 1) * 16], (SIDE + 2) * 16).collect();
             let trodden = world.lines.trodden.within([key.0 * SIDE - 1, key.1 * SIDE - 1], SIDE + 2);
             self.ordered = Some((key, stamp(world, key)));
-            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes, trodden, cities: world.lines.cities.clone() });
+            worker::order(worker::Order { of: self.of, key, fine: fine(&key), blooming: world.blooming, changes, trodden, cities: world.lines.cities.clone(), ford: world.lines.ford.clone() });
         }
     }
 
@@ -205,6 +205,7 @@ fn stamp(world: &World, (rx, rz): (i32, i32)) -> u32 {
         near(x, rx) && near(z, rz)
     });
     let towns = world.lines.cities.iter().fold(0, |sum: u32, c| sum.rotate_left(9) ^ c.mark([rx * REGION, rz * REGION], REGION));
+    let towns = towns ^ world.lines.ford.as_ref().map_or(0, |f| f.mark([rx * REGION, rz * REGION], REGION));
     changes.fold(u32::from(blooming) ^ towns, |sum, ([x, y, z], id)| (sum ^ (x ^ y << 10 ^ z << 18) as u32 ^ id as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
 }
 

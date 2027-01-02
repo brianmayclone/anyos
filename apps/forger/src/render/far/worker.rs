@@ -21,6 +21,7 @@ pub struct Order {
     /// Chunks without new flowers.
     pub trodden: Vec<[i32; 3]>,
     pub cities: Vec<alloc::sync::Arc<crate::land::city::City>>,
+    pub ford: Option<alloc::sync::Arc<crate::land::ford::Ford>>,
 }
 
 pub struct Done {
@@ -124,10 +125,15 @@ fn build(world: &mut World, order: &Order) -> Region {
         !world.changes(from, (SIDE + 2) * 16).eq(order.changes.iter().copied())
     };
     let same = world.lines.cities.len() == order.cities.len() && world.lines.cities.iter().zip(&order.cities).all(|(a, b)| alloc::sync::Arc::ptr_eq(a, b));
-    if !same || differs(world) {
+    let still = match (&world.lines.ford, &order.ford) {
+        (Some(a), Some(b)) => alloc::sync::Arc::ptr_eq(a, b),
+        (a, b) => a.is_none() && b.is_none(),
+    };
+    if !same || !still || differs(world) {
         world.chunks.clear();
     }
     world.lines.cities = order.cities.clone();
+    world.lines.ford = order.ford.clone();
     world.lines.trodden = Kept::of(&order.trodden);
     world.modifications = order.changes.iter().map(|&([x, y, z], id)| ((x, y, z), id)).collect();
     world.chunks.retain(|&(x, z), _| around(x, x0) && around(z, z0));

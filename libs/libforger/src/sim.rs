@@ -670,7 +670,7 @@ impl Sim {
         self.traction.step(&mut self.world, &mut self.rails.wire, &self.circuit, dt);
         turbines::feed(&mut self.world, [&self.reactors.given, &self.boilers.given, &self.rings.given]);
         let supplied = self.streets.step(&mut self.world, &self.circuit.served, dt);
-        if !self.world.lines.cities.is_empty() {
+        if !self.world.lines.cities.is_empty() || self.world.lines.ford.is_some() {
             let near: Vec<V3> = people.iter().map(|p| p.pos).collect();
             self.world.build_cities(&near, dt);
         }

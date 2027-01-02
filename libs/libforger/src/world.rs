@@ -628,7 +628,7 @@ impl World {
         }
         // Canopies and stair flights straddle the centre of a city plot.
         // Rebuild both halves after an edit, even across a chunk boundary.
-        if self.lines.cities.iter().any(|city| city.holds(x, z)) {
+        if self.lines.cities.iter().any(|city| city.holds(x, z)) || self.lines.ford.as_ref().is_some_and(|f| f.holds(x, z)) {
             self.reach(x, z, 3);
         }
         let tree = |id| block::is_leaves(id) || id == block::WOOD_LOG;

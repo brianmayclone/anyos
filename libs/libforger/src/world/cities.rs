@@ -8,12 +8,16 @@ use alloc::vec::Vec;
 use super::World;
 use crate::block;
 use crate::land::city::{self, Rows, FIELD, SIDE};
+use crate::land::ford;
 
 /// Ages a city gains in a second with and without electricity, and where it
 /// ends without.
 const BRIGHT: f32 = 1.0 / 1200.0;
 const DARK: f32 = 1.0 / 2400.0;
 const HAMLET: f32 = 2.5;
+/// The same for the town at the ford, which needs light for its third age.
+const YEARS: f32 = 1.0 / 1800.0;
+const CANDLES: f32 = 2.9;
 /// How old one can get.
 pub const OLDEST: f32 = 8.4;
 /// Kilowatts every building wants.
@@ -43,17 +47,29 @@ impl World {
             });
         }
         self.lines.cities = all.into_iter().map(Arc::new).collect();
+        self.lines.ford = ford::find(&self.lines).map(|mut town| {
+            town.grow(1.0);
+            rows.iter().filter(|r| r[0] == ford::NUMBER || r[0] == !ford::NUMBER).for_each(|r| {
+                town.take(*r);
+            });
+            Arc::new(town)
+        });
     }
 
     /// What has become of the cities, to be kept and told to guests.
     pub fn city_rows(&self) -> Rows {
-        self.lines.cities.iter().enumerate().flat_map(|(n, c)| c.rows(n as i32)).collect()
+        let ford = self.lines.ford.iter().flat_map(|f| f.rows());
+        self.lines.cities.iter().enumerate().flat_map(|(n, c)| c.rows(n as i32)).chain(ford).collect()
     }
 
     /// The host says that something was built.
     pub fn hear_of_city(&mut self, rows: &Rows) {
         for row in rows {
             let n = if row[0] < 0 { !row[0] } else { row[0] } as usize;
+            if n == ford::NUMBER as usize {
+                self.take_ford(*row);
+                continue;
+            }
             let Some(city) = self.lines.cities.get_mut(n) else { continue };
             let before = city.reach();
             let Some(fresh) = Arc::make_mut(city).take(*row) else { continue };
@@ -70,6 +86,7 @@ impl World {
             for n in 0..self.lines.cities.len() {
                 self.grow_city(n, people);
             }
+            self.grow_ford(people);
         }
         self.renew(people);
     }
@@ -105,6 +122,49 @@ impl World {
         }
         if wider || fresh.is_some() {
             self.soil(n, fresh.unwrap_or_default(), wider);
+        }
+    }
+
+    /// One house after the other goes into the next age.
+    fn grow_ford(&mut self, people: &[[f32; 3]]) {
+        let Some(town) = &self.lines.ford else { return };
+        let end = if self.towns.values().any(|share| *share >= super::ENOUGH) { ford::LAST as f32 + 1.0 } else { CANDLES };
+        let age = if town.age < end { (town.age + YEARS * PAUSE).min(end) } else { town.age };
+        let clear = |n: usize| {
+            let (from, size) = town.ground(n);
+            let away = |p: &[f32; 3]| (0..2).any(|i| {
+                let middle = from[i] + size[i] / 2;
+                (p[i * 2] as i32 - middle).abs() > size[i] / 2 + 12
+            });
+            people.iter().all(away) && !self.changed(from, size[0].max(size[1]))
+        };
+        let next = (0..ford::PLOTS.len()).map(|n| (n, town.due(n, age))).find(|(n, era)| *era > town.eras[*n] && clear(*n));
+        let mut rows = alloc::vec![[!ford::NUMBER, (age * 1000.0) as i32, 0]];
+        rows.extend(next.map(|(n, era)| [ford::NUMBER, n as i32, era as i32]));
+        // Guests hear of it when there is something to see.
+        let before = town.era();
+        let mut later = (**town).clone();
+        later.age = age;
+        let seen = next.is_some() || later.era() != before;
+        rows.iter().for_each(|row| self.take_ford(*row));
+        if seen {
+            self.sites.news.extend(rows);
+        } else if let Some(town) = &mut self.lines.ford {
+            Arc::make_mut(town).age = age;
+        }
+    }
+
+    fn take_ford(&mut self, row: [i32; 3]) {
+        let Some(town) = &mut self.lines.ford else { return };
+        let before = town.era();
+        let fresh = Arc::make_mut(town).take(row);
+        let town = self.lines.ford.as_ref().expect("still there");
+        let on = |(x, z): &(i32, i32)| {
+            let near = |from: [i32; 2], size: [i32; 2]| x * 16 <= from[0] + size[0] + 1 && x * 16 + 16 >= from[0] && z * 16 <= from[1] + size[1] + 1 && z * 16 + 16 >= from[1];
+            fresh.is_some_and(|n| near(town.ground(n).0, town.ground(n).1)) || town.era() != before && town.lives(x * 16, z * 16)
+        };
+        if fresh.is_some() || town.era() != before {
+            self.sites.stale.extend(self.chunks.keys().copied().filter(on));
         }
     }
 
@@ -145,10 +205,15 @@ impl World {
         }
     }
 
+    /// Whether houses may come up in a chunk by themselves.
+    fn grows(&self, x: i32, z: i32) -> bool {
+        self.lines.cities.iter().any(|c| c.holds(x, z)) || self.lines.ford.as_ref().is_some_and(|f| f.lives(x, z))
+    }
+
     /// Lifts that came with a house run like those somebody has put up.
     pub(super) fn know_lifts(&mut self, cx: i32, cz: i32) {
         let (x0, z0) = (cx * 16, cz * 16);
-        if !self.lines.cities.iter().any(|c| c.holds(x0, z0)) {
+        if !self.grows(x0, z0) {
             return;
         }
         let Some(chunk) = self.chunks.get(&(cx, cz)) else { return };
@@ -160,7 +225,7 @@ impl World {
     /// Lifts people have put up themselves go on without their land.
     pub(super) fn forget_lifts(&mut self, cx: i32, cz: i32) {
         let (x0, z0) = (cx * 16, cz * 16);
-        if self.lines.cities.iter().any(|c| c.holds(x0, z0)) {
+        if self.grows(x0, z0) {
             let here = |c: &[i32; 3]| c[0] >> 4 == cx && c[2] >> 4 == cz;
             let own = &self.modifications;
             self.machines.retain(|c| !here(c) || own.contains_key(&(c[0], c[1], c[2])));

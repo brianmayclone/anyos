@@ -52,6 +52,8 @@ pub mod castle;
 pub mod cove;
 #[path = "land/city.rs"]
 pub mod city;
+#[path = "land/ford.rs"]
+pub mod ford;
 #[path = "land/clearing.rs"]
 pub mod clearing;
 
@@ -255,6 +257,7 @@ impl Lines {
             cove.shape(x, z, &mut c);
         }
         self.cities.iter().for_each(|city| city.shape(x, z, self.bed(x, z), &mut c));
+        self.ford.iter().for_each(|ford| ford.shape(x, z, &mut c));
         c
     }
 
@@ -392,6 +395,7 @@ pub fn fill(lines: &Lines, cx: i32, cz: i32, shallow: bool, chunk: &mut Chunk) {
         cove.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk);
     }
     lines.cities.iter().for_each(|city| city.build(x0, z0, &|x, z| (at(x - x0, z - z0).height, lines.bed(x, z)), chunk));
+    lines.ford.iter().for_each(|ford| ford.build(x0, z0, &|x, z| at(x - x0, z - z0).height, chunk));
 }
 
 /// How high caves may reach in a column, and whether lava stands in them.

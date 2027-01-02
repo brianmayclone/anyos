@@ -70,7 +70,7 @@ impl WorldSnapshot {
         self.lake = sim.world.lake();
         self.kept = Some(sim.world.lines.kept.rows());
         self.trodden = Some(sim.world.lines.trodden.rows());
-        self.cities = (!sim.world.lines.cities.is_empty()).then(|| sim.world.city_rows());
+        self.cities = (!sim.world.lines.cities.is_empty() || sim.world.lines.ford.is_some()).then(|| sim.world.city_rows());
         self.modifications = sim.moored();
         self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();

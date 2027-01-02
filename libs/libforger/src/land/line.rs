@@ -407,11 +407,13 @@ pub struct Lines {
     wayside: OnceCell<Wayside>,
     /// Towns that grow. None in worlds that have not asked for them.
     pub cities: Vec<Arc<super::city::City>>,
+    /// The small town at a ford, in the same worlds.
+    pub ford: Option<Arc<super::ford::Ford>>,
 }
 
 impl Lines {
     pub fn new(of: Origin) -> Self {
-        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default(), cities: Vec::new() }
+        Self { of, legs: Default::default(), sites: Default::default(), finds: Default::default(), volcanoes: Default::default(), cove: Default::default(), kept: Default::default(), trodden: Default::default(), wayside: Default::default(), cities: Vec::new(), ford: None }
     }
 
     /// The place whose ground reaches this column.

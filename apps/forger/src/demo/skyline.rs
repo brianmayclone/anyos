@@ -50,6 +50,38 @@ fn look(s: &mut GameState, view: u32) {
     anyos_std::println!("forger: city seen from {:?}", [at[0], y, at[2]]);
 }
 
+/// The town at the ford in one of its ages, seen from the bridge, from the
+/// square and from above.
+pub fn town(s: &mut GameState, age: f32) -> Demo {
+    if let Some(mut town) = crate::land::ford::find(&s.sim.world.lines) {
+        town.grow(age);
+        s.sim.world.lines.ford = Some(alloc::sync::Arc::new(town));
+    }
+    s.player.set_flying(true);
+    Demo::of(Scene::steps(walk))
+}
+
+fn walk(s: &mut GameState, second: u32) {
+    if second % LASTS != 0 {
+        return;
+    }
+    let part = (second / LASTS % 6) as usize;
+    crate::clock::set_day(86400, [10.5, 21.0][part / 3]);
+    let w = &mut s.sim.weather;
+    w.set(w.season, Kind::Clear, 0.0, 0.0);
+    w.settle();
+    let Some(town) = s.sim.world.lines.ford.clone() else { return };
+    let (from, up, to, high) = [([2, -34], 9.0, [0, 100], 7.0), ([9, 38], 2.2, [-6, 110], 9.0), ([-95, -45], 62.0, [0, 80], 0.0)][part % 3];
+    let (at, aim) = (town.world(from), town.world(to));
+    s.sim.world.ensure_chunks_around(at[0], at[1], 3);
+    let y = town.pos[1] as f32 + up;
+    s.player.move_to(at[0] as f32 + 0.5, y, at[1] as f32 + 0.5);
+    let way = [(aim[0] - at[0]) as f32, (aim[1] - at[1]) as f32];
+    let far = sqrt(way[0] * way[0] + way[1] * way[1]);
+    (s.player.yaw, s.player.pitch) = (atan2(way[0], -way[1]), (high - up) / far);
+    anyos_std::println!("forger: town seen from {:?}", [at[0], y as i32, at[1]]);
+}
+
 /// The next light every few seconds.
 pub fn act(s: &mut GameState, second: u32) {
     if second % LASTS != 0 {
