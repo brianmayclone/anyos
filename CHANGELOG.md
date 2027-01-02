@@ -20,6 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
 - The Display page shows the real size and scale again after a change that was taken back because a display changed meanwhile. (#3182)
+- Device Manager no longer scrolls sideways at 200 % on a small screen, and numbers displays that have no name of their own. (#2261)
 
 ### Forger
 

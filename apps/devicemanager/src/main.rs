@@ -94,6 +94,8 @@ const MIN_H: u32 = 370;
 impl Manager {
     fn new(read_only: bool) -> Self {
         let (_, _, w, h) = ui::work_area();
+        // A low window scrolls. Room for that bar keeps it from scrolling sideways too.
+        let bar = if h < MIN_H + 28 { 12 } else { 0 };
         let win = ui::Window::new(
             if read_only {
                 t("Device Manager (read-only)", "Gerätemanager (schreibgeschützt)")
@@ -102,7 +104,7 @@ impl Manager {
             },
             -1,
             -1,
-            w.saturating_sub(28).clamp(MIN_W, 872),
+            w.saturating_sub(28).clamp(MIN_W + bar, 872),
             h.saturating_sub(60).clamp(MIN_H, 548),
         );
         win.set_min_size(MIN_W, MIN_H);
