@@ -170,7 +170,7 @@ impl Question {
         let (deed, names) = if local {
             ("local", "")
         } else if linux { prompt.subject().split_once(' ').unwrap_or_default() } else { ("", prompt.subject()) };
-        let count: usize = names.split_ascii_whitespace().map(|n| n.strip_prefix('+').and_then(|n| n.parse().ok()).unwrap_or(1)).sum();
+        let count: usize = names.split_ascii_whitespace().filter(|_| linux).map(|n| n.strip_prefix('+').and_then(|n| n.parse().ok()).unwrap_or(1)).sum();
         let (install, remove, repair) = (tr("Install", "Installieren"), tr("Remove", "Entfernen"), tr("Repair", "Reparieren"));
         let allow = tr("Authorize", "Erlauben");
         let one = count == 1;
@@ -212,8 +212,20 @@ impl Question {
             Action::Applications => (tr("wants to change the programs of all users.", "möchte Programme für alle Benutzer ändern."), allow, ""),
             Action::RunAsAdmin | Action::Commands => ("", allow, ""),
         };
+        // The kernel lets the program change this place only.
+        let place = if prompt.action == Action::Applications { prompt.subject() } else { "" };
+        let folder = place.strip_suffix('/');
+        let (wish, names) = match (folder, place.rsplit_once('/')) {
+            (Some(folder), _) => (tr("wants to change what all users have in {}.", "möchte den Inhalt von {} für alle Benutzer ändern."), folder),
+            (None, Some((_, name))) if anyos_std::fs::lstat(place, &mut [0; 7]) == 0 =>
+                (tr("wants to change {} for all users.", "möchte {} für alle Benutzer ändern."), name),
+            (None, Some((_, name))) => (tr("wants to add {} for all users.", "möchte {} für alle Benutzer hinzufügen."), name),
+            _ => (wish, names),
+        };
         let mut text = format!("{} {}", tr("Program:", "Programm:"), if app.is_empty() { tr("unknown", "unbekannt") } else { app });
-        if !names.is_empty() {
+        if !place.is_empty() {
+            text.push_str(&format!("\n{} {}", tr("Location:", "Ort:"), visible(place)));
+        } else if !names.is_empty() {
             let label = if linux { tr("Packages:", "Pakete:") } else { tr("Driver:", "Treiber:") };
             text.push_str(&format!("\n{label} {}", visible(names)));
         }
@@ -226,7 +238,8 @@ impl Question {
         }
         text.push_str(&format!("\n{scope}"));
         let removal = prompt.action == Action::LinuxRemoval;
-        let notes: Vec<String> = Some(note).filter(|n| !n.is_empty() && !removal).map(String::from).into_iter().collect();
+        let mut notes: Vec<String> = Some(note).filter(|n| !n.is_empty() && !removal).map(String::from).into_iter().collect();
+        notes.extend(wording::destination(place, |line| width(13, line, scale) <= px(BESIDE_ICON, scale)));
         let whole = format!("{who} {}", wish.replacen('#', &count.to_string(), 1));
         Self {
             verb,

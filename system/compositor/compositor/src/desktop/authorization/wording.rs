@@ -82,6 +82,17 @@ fn batch(args: &str) -> Option<&str> {
     (ends(name, &[".bat", ".cmd"]) && !rest.contains(['&', '|', '<', '>'])).then_some(name)
 }
 
+/// The sentence names the item. Show its parent even with the details closed.
+/// A trailing slash denotes a whole folder, already named in the sentence.
+pub(crate) fn destination(place: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let Some((parent, name)) = place.rsplit_once('/') else { return Vec::new() };
+    if name.is_empty() || parent.is_empty() {
+        return Vec::new();
+    }
+    let label = format!("{} {{}}", tr("Location:", "Ort:"));
+    sentence(&label, parent, 2, fits)
+}
+
 /// A name with at most `keep` characters. The middle goes, the ending stays.
 fn shorter(name: &[char], keep: usize) -> String {
     if name.len() <= keep {

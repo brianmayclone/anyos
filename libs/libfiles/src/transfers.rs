@@ -63,6 +63,21 @@ pub fn shared_folder(folder: &str) -> bool {
     ["Applications", "Library"].iter().any(|root| top.eq_ignore_ascii_case(root))
 }
 
+/// The kernel protects entries through /Library/KIND/MAKER. Within the
+/// maker's folder the normal directory permissions decide instead.
+pub fn needs_approval(folder: &str) -> bool {
+    let mut parts = folder.split('/').filter(|s| !s.is_empty());
+    let Some(top) = parts.next() else { return false };
+    top.eq_ignore_ascii_case("Applications")
+        || top.eq_ignore_ascii_case("Library") && parts.nth(1).is_none()
+}
+
+/// What to ask for before something new gets into a shared folder: the one
+/// place it will have, or the whole folder for several or a very long name.
+pub fn place_to_ask(folder: &str, only: Option<String>) -> String {
+    only.filter(|path| path.len() < 128).unwrap_or_else(|| format!("{}/", folder.trim_end_matches('/')))
+}
+
 fn allowed(src: &str, dst: &str) -> bool {
     valid_path(src)
         && valid_path(dst)
@@ -103,13 +118,21 @@ pub fn move_to(src: &str, dir: &str) -> bool {
     if !allowed(src, &dst) {
         return false;
     }
-    let Some(cross) = crate::volumes::with_mounts(|mounts| crosses_mount(src, &dst, mounts)) else {
+    let Some(rename) = crate::volumes::with_mounts(|mounts| can_rename(src, &dst, mounts)) else {
         return false;
     };
-    if !cross {
+    if rename {
         return fs::rename(src, &dst) == 0;
     }
     move_across(src, &dst).is_some()
+}
+
+fn can_rename(src: &str, dst: &str, mounts: &str) -> Option<bool> {
+    let cross = crosses_mount(src, dst, mounts)?;
+    // A rename preserves ownership and open writers. Even a source in
+    // /Library can belong to a user, so only the destination decides.
+    let (parent, _) = dst.rsplit_once('/')?;
+    Some(!cross && !needs_approval(parent))
 }
 
 // Never move a mount point or a tree which contains another filesystem.
@@ -377,6 +400,37 @@ mod tests {
         for path in ["/", "", "/Applications2", "/Libraries", "/Users/ann/Applications", "/Users/ann/Library"] {
             assert!(!shared_folder(path), "{path}");
         }
+    }
+    #[test]
+    fn approval_depends_on_the_entry_being_created() {
+        for parent in ["/Applications", "/Applications/Games/Foo", "/Library", "/library/Fonts/"] {
+            assert!(needs_approval(parent), "{parent}");
+        }
+        for parent in ["/Library/Fonts/Maker", "/LIBRARY/Fonts/Maker/Subfolder"] {
+            assert!(shared_folder(parent));
+            assert!(!needs_approval(parent), "{parent}");
+        }
+        assert!(!needs_approval("/Users/Shared"));
+    }
+    #[test]
+    fn question_names_one_place_or_the_folder() {
+        let one = String::from("/Applications/Paint.app");
+        assert_eq!(place_to_ask("/Applications", Some(one.clone())), one);
+        assert_eq!(place_to_ask("/Applications/", None), "/Applications/");
+        assert_eq!(place_to_ask("/Library/Fonts", Some("x".repeat(128))), "/Library/Fonts/");
+    }
+    #[test]
+    fn moves_requiring_approval_create_a_fresh_copy() {
+        let mounts = "/\texfat\t1\n/Volumes/disk1\texfat\t3\n";
+        let src = "/Library/Fonts/Maker/Example";
+        for dst in ["/Applications/Example", "/applications/Tools/Example", "/Library/Fonts/Example"] {
+            assert_eq!(can_rename(src, dst, mounts), Some(false), "{dst}");
+        }
+        assert_eq!(can_rename("/Users/Ann/Example", "/Applications/Example", mounts), Some(false));
+        assert_eq!(can_rename(src, "/Library/Fonts/Other/Example", mounts), Some(true));
+        assert_eq!(can_rename(src, "/Users/Ann/Example", mounts), Some(true));
+        assert_eq!(can_rename(src, "/Volumes/disk1/Example", mounts), Some(false));
+        assert_eq!(can_rename("/Volumes", "/Applications/Volumes", mounts), None);
     }
     #[test]
     fn mount_boundaries() {

@@ -67,6 +67,16 @@ unknown applications. Trusted identities depend on the integrity of the
 installed system images. This mechanism provides no package signing or
 attestation of arbitrary installed software.
 
+`Action::Applications.ask(path)` names one place in `/Applications` or `/Library`. The dialog
+shows it, and the kernel allows changes only there, or with `/` at the end only to what is in that
+folder. This approval does not expire after ten minutes, so a long copy is not cut off. It ends
+with the guard, the thread or the session. Finder asks this way. `ask` also tells a refusal
+(`Denied`) from a question that nobody answered (`Expired`) and a full queue (`Busy`).
+
+When the destination requires approval, Finder copies the item, compares the copy and only then
+deletes the original. This also applies to sources inside a maker’s folder in `/Library`, where
+ordinary permissions apply. Renaming would keep the old owner and any open writers.
+
 ## Running one program as root
 
 `sudo` starts one program as root after an administrator has agreed at this computer. An

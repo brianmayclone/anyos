@@ -33,6 +33,7 @@ pub(crate) const WAIT: u32 = 1;
 pub(crate) const ALLOWED: u32 = 2;
 const DENIED: u32 = 3;
 pub(crate) const BUSY: u32 = 4;
+const EXPIRED: u32 = 5;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
 /// Drivers that the owner of the computer built. They run in the kernel, so
@@ -113,13 +114,19 @@ struct Request {
 }
 
 impl Request {
+    /// An answer for one place holds until the program gives it back or its
+    /// thread ends: a large copy must not stop half way.
+    fn lasting(&self) -> bool {
+        self.state == ALLOWED && self.action == APPLICATIONS && self.subject[0] != 0
+    }
+
     fn live(&self, session: u32, now: u64) -> bool {
         let ttl = if self.state == ALLOWED {
             ACTIVE_MS
         } else {
             PENDING_MS
         };
-        self.owner.session == session && now.wrapping_sub(self.since) < ttl
+        self.owner.session == session && (self.lasting() || now.wrapping_sub(self.since) < ttl)
     }
 }
 
@@ -177,8 +184,14 @@ pub(crate) fn allowed(action: u32) -> bool {
 /// Whether the caller may change `/Applications`. The tools of LXE publish the
 /// programs of an approved installation there. WXE brings the start menu of
 /// Windows there after every installer, which an account may run for itself.
-pub(crate) fn applications() -> bool {
-    if allowed(APPLICATIONS) {
+/// An answer for one place covers `path` only there.
+pub(crate) fn applications(path: &str) -> bool {
+    if unasked(APPLICATIONS) {
+        return true;
+    }
+    // Before the lock of the queue, this needs memory.
+    let place = crate::fs::vfs::path::normalize_path(path);
+    if granted(|r| r.action == APPLICATIONS && covers(&r.subject, &place)) {
         return true;
     }
     if scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::AnyOs {
@@ -189,6 +202,19 @@ pub(crate) fn applications() -> bool {
     scheduler::current_system_image() == WINDOWS_TOOL
         || linux_tool()
         || granted(|r| scope(r.action) == LINUX_RUNTIME && LINUX_TOOLS.contains(&r.image))
+}
+
+/// Whether an answer about `subject` holds for a normalized `path`. No subject stands for
+/// all places, one with `/` at the end for what is in that folder.
+pub(crate) fn covers(subject: &[u8], path: &str) -> bool {
+    let end = subject.iter().position(|&b| b == 0).unwrap_or(subject.len());
+    let place = &subject[..end];
+    if place.is_empty() {
+        return true;
+    }
+    let Some((start, rest)) = path.as_bytes().split_at_checked(place.len()) else { return false };
+    start.eq_ignore_ascii_case(place)
+        && if place.ends_with(b"/") { !rest.is_empty() } else { rest.is_empty() || rest[0] == b'/' }
 }
 
 /// Whether this is LXE while it may change the Linux environment. The grant
@@ -315,6 +341,16 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
         }
         subject[..end].copy_from_slice(&name[..end]);
     }
+    // The prompt shows the place, and the answer holds for it alone.
+    if op == 1 && arg == APPLICATIONS {
+        let Some(place) = copy_user_bytes(ptr, subject.len(), subject.len()) else { return DENIED };
+        let end = place.iter().position(|&b| b == 0).unwrap_or(place.len());
+        let named = core::str::from_utf8(&place[..end]).is_ok_and(crate::fs::vfs::shared_place);
+        if end == place.len() || (end != 0 && !named) {
+            return DENIED;
+        }
+        subject[..end].copy_from_slice(&place[..end]);
+    }
     // LXE names the packages it is about to change. An empty text asks in general.
     if op == 1 && matches!(arg, LINUX_PACKAGES | LINUX_SETUP) && LINUX_TOOLS.contains(&image) {
         if let Some(name) = copy_user_bytes(ptr, 64, 64) {
@@ -358,6 +394,11 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
                 return state;
             }
         }
+    }
+    // A previous queue scan may already have removed the unanswered
+    // question. A refusal, in contrast, stays until the requester sees it.
+    if op == 2 && arg == APPLICATIONS {
+        return EXPIRED;
     }
     if op != 1 {
         return DENIED;
@@ -522,6 +563,9 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
         r.failures += 1;
         if op == 5 || r.failures >= 3 {
             r.state = DENIED;
+            if r.action == APPLICATIONS {
+                r.since = now;
+            }
         }
         // After wrong passwords there is a pause already, with its own answer.
         if op == 5 && !(request.action == elevation::ELEVATE && elevation::paused(request.owner.uid, now)) {

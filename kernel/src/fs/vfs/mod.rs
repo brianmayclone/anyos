@@ -8,7 +8,7 @@ pub(crate) mod confined;
 pub(crate) mod enter;
 pub(crate) mod protected;
 mod removal;
-pub(crate) use protected::{maintains, maintains_entry};
+pub(crate) use protected::{maintains, maintains_entry, shared_place};
 pub(crate) mod foreign;
 pub(crate) use mounts::may_eject;
 pub(crate) use protected::{fixed_place, linux_software, shared_library, system_image, RDPD, SCREENSHOT, SETTINGS, VNCD};

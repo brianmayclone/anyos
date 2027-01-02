@@ -80,6 +80,33 @@ fn main() {
     println!("APPROVAL_SCOPED_OK");
     setup_and_program();
     println!("APPROVAL_SETUP_OK");
+    one_place();
+    println!("APPROVAL_PLACE_OK");
+}
+
+/// The answer about one application changes no other one.
+fn one_place() {
+    const APP: &str = "/Applications/approval-test.app";
+    assert!(Applications.ask("/Applications/Terminal.app").is_err());
+    assert!(Applications.ask("/System/bin/").is_err());
+    println!("APPROVAL_PLACE_READY");
+    let approval = Applications.ask(APP).unwrap();
+    drop(Applications.ask(APP).unwrap());
+    assert!(Applications.ask("/Applications/approval-other.app").is_err());
+    assert!(Applications.ask("/Applications/").is_err());
+    assert_eq!(fs::mkdir("/Applications/approval-other.app"), ERROR);
+    assert_eq!(fs::mkdir("/Library/approval-other"), ERROR);
+    assert_eq!(fs::mkdir(APP), 0);
+    let file = "/applications/Approval-test.app/a";
+    let fd = fs::open(file, WRITE);
+    assert_ne!(fd, ERROR);
+    assert_eq!(fs::write(fd, b"abc"), 3);
+    assert_eq!(fs::rename(file, "/Applications/approval-other"), ERROR);
+    fs::close(fd);
+    assert_eq!(fs::unlink(file), 0);
+    assert_eq!(fs::unlink(APP), 0);
+    drop(approval);
+    assert_eq!(fs::mkdir(APP), ERROR);
 }
 
 /// One answer for LXE and a program. It counts for this thread alone and is

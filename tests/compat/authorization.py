@@ -68,6 +68,11 @@ def check_user(guest, mouse):
     guest.screenshot("setup")
     mouse((653, 521), "left-down", "left-up")
     guest.wait(b"APPROVAL_SETUP_OK", 10)
+    guest.wait(b"APPROVAL_PLACE_READY", 10)
+    time.sleep(1)
+    guest.screenshot("place")
+    mouse((653, 521), "left-down", "left-up")
+    guest.wait(b"APPROVAL_PLACE_OK", 10)
     guest.wait(guest.done, 5)
     time.sleep(1)
     # The system start has set up WXE, so this asks nobody.

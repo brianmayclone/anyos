@@ -1142,6 +1142,8 @@ python3 tests/compat/airsim_frames.py frames.csv --expected-frames 1500 --warmup
 
 **Forger materials (#2303)** · Host checks covered 128² and 512² colour, normal and surface maps for ten materials. The [visual tests](../tests/graphics/forger_visuals.rs) cover tile borders, normal lengths, compression and texture file round trips. These checks give no hardware frame rate or guest compatibility result.
 
+**Finder shared-folder approval (#3199)** · On clean x86-64 guest `5647ae911dbe` with the updated kernel, compositor, UI library and Finder, a standard account [copied a text file](../tests/compat/finder_approval.py) into `/Applications`. The German dialog showed the target in both themes, including the numbered name for a second copy. Escape and a 90-second timeout dismissed the dialog without copying. After approval on retry and cancellation of the duplicate, disk readback found the original and one byte-identical copy.
+
 ## Updating this page
 
 [How we choose and test everyday apps](desktop-app-testing.md)

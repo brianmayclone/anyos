@@ -21,7 +21,7 @@ mod syscall {
             pub const WINDOWS_RUNTIME: u32 = 2;
             pub const OWN_DRIVERS: u32 = 7;
             pub const APPLICATIONS: u32 = 9;
-            pub fn applications() -> bool {
+            pub fn applications(_: &str) -> bool {
                 false
             }
             pub fn linux_tool() -> bool {
