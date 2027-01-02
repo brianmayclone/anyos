@@ -18,6 +18,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - With a newer Mesa (23.3 or later) in the Linux folder, OpenGL programs can use the graphics card. Before, the processor drew them. Checked in a virtual machine with Mesa 25.0.7, not with a real card. (#3105)
 
+### Windows programs
+
+- When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network
