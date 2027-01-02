@@ -533,8 +533,10 @@ attempts. After installation it selects Remove and declines that request
 as well. Open must still launch XZoom and display its first window without
 an intervening error alert.
 
-The two file cancellation checks use an empty Downloads folder and a dummy
-file with a long name containing spaces. They decline the first LXE request, then check
+The two file cancellation checks require a test account that has already
+accepted the Store terms, an empty Downloads folder and
+`dpkg-deb` on the host. A temporary overlay supplies a generated Debian
+package with a long filename containing spaces. They decline the first LXE request, then check
 that retrying opens the file picker before a second LXE invocation.
 A missing approval should leave one neutral status line with the retry
 action. No alert should need dismissal. Package errors still show an alert.
