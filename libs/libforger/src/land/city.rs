@@ -513,7 +513,9 @@ impl City {
         let open = edge[0].max(edge[1]) >= WALK;
         let [near, along] = if edge[0] < WALK { [edge[0], b] } else { [edge[1], a] };
         if grown >= 2 && !street.crossing && open && near >= 1 {
-            let side = [5, 16, 27].into_iter().map(|at: i32| (along - at).abs()).min().unwrap_or(9);
+            // Doors look to this side, and nothing stands in front of them.
+            let door = edge[0] >= WALK && b < WALK;
+            let side = [5, 16, 27].into_iter().filter(|at| !(door && *at == 16)).map(|at: i32| (along - at).abs()).min().unwrap_or(9);
             let stem = near == WALK - 2 && side == 0;
             (1..=7).for_each(|up| {
                 let crown = up >= 5 && side + (near - (WALK - 2)).abs() <= if up == 6 { 2 } else { 1 };

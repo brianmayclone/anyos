@@ -21,6 +21,7 @@ use land::city::{self, City, BARRED, FIELD, SIDE};
 use world::World;
 
 const SEEDS: [u32; 6] = [1, 44, 164, 77_777, 123_456, 0xDEAD_BEEF];
+const WALK_TALL: i32 = 9;
 const WIDE: i32 = FIELD * SIDE;
 
 fn new(seed: u32) -> World {
@@ -95,6 +96,9 @@ fn streets_can_be_walked_and_every_house_has_its_door_at_one() {
             let front = z + 16 - h.half[1];
             assert_eq!(world.get_block(x + 16, lot + 1, front), block::AIR, "door of {i} {k}");
             assert_eq!(world.get_block(x + 16, lot + 1, front - 1), block::AIR, "before the door of {i} {k}");
+            // Nor does a tree stand on the walk before it.
+            let wood = |id| id == block::WOOD_LOG || block::is_leaves(id);
+            assert!((1..WALK_TALL).all(|up| (0..4).all(|d| !wood(world.get_block(x + 16, lot + up - 2, z + d)))), "tree before {i} {k}");
             assert!(block::is_solid(world.get_block(x + 16, lot + h.top(), z + 16)), "roof of {i} {k}");
         }
         println!("  {steep} high steps in {steps}");
