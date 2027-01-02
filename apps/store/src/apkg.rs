@@ -367,7 +367,7 @@ fn shortcut_id(info: &str) -> Option<&str> {
 pub enum ShortcutChange {
     Unchanged,
     Version,
-    Replaced,
+    Reload,
 }
 
 impl PackageInfo {
@@ -379,9 +379,11 @@ impl PackageInfo {
             return Unchanged;
         }
         let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return Unchanged };
-        let Some(info) = bundle_info(path) else { return Unchanged };
+        // Discovery skips unreadable metadata. Do not retain actions from
+        // a previous launcher when its identity can no longer be checked.
+        let Some(info) = bundle_info(path) else { return Reload };
         if shortcut_id(&info) != Some(id.as_str()) {
-            return Replaced;
+            return Reload;
         }
         let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return Unchanged };
         if version == self.version {

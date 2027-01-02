@@ -150,7 +150,7 @@ fn heading(view: &ui::View, s: &str, x: i32, y: i32, w: u32) {
 pub fn detail(state: &mut AppState, index: usize, w: u32, h: u32) {
     let key = state.packages[index].key();
     if state.edition_page.key.as_ref() != Some(&key) {
-        if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Replaced) {
+        if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload) {
             state.reload();
             return;
         }

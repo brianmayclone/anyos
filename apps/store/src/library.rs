@@ -132,7 +132,7 @@ impl AppState {
             self.show(detail);
         } else if let Some(index) = self.detail {
             match self.packages[index].refresh_shortcut() {
-                apkg::ShortcutChange::Replaced => self.reload(),
+                apkg::ShortcutChange::Reload => self.reload(),
                 apkg::ShortcutChange::Version => self.render(),
                 apkg::ShortcutChange::Unchanged => {}
             }

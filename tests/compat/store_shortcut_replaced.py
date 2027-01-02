@@ -25,6 +25,9 @@ def fixture(work):
             f"wxe_link=ProgramData/Microsoft/Windows/Start Menu/Programs/{name}.lnk\n"
         )
         files.append((conf, f"/Applications/Probe.app/{leaf}"))
+    oversized = work / "oversized"
+    oversized.write_bytes((work / "again").read_bytes().ljust(8193, b" "))
+    files.append((oversized, "/Applications/Probe.app/oversized"))
     return files
 
 
@@ -87,7 +90,16 @@ def exercise(guest, mouse):
     check(refreshed.crop(header) == updated.crop(header), "title click opened stale details")
     selected = page("selected", (340, 210))
     check(selected.crop(title) == second.crop(title), "updated launcher title missing")
-    print("PASS title click refreshed the stale row before opening details")
+    print("PASS title click refreshed the stale row before opening details", flush=True)
+
+    replace("oversized")
+    returned = page("oversized")
+    reselected = page("without-shortcut", (110, 222))
+    check(returned.crop(header) == reselected.crop(header), "oversized shortcut still open")
+    count = (245, 132, 325, 163)
+    check(returned.crop(count) != updated.crop(count), "installed count unchanged")
+    check(returned.crop(row) != updated.crop(row), "unreadable launcher still listed")
+    print("PASS oversized metadata closed the stale detail and removed its row")
 
 
 if __name__ == "__main__":

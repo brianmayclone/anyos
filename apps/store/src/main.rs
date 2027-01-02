@@ -188,7 +188,7 @@ fn action(index: usize) {
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
             let path = path.clone();
-            if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Replaced) {
+            if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Reload) {
                 state.reload();
                 return;
             }
