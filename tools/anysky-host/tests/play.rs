@@ -415,6 +415,8 @@ fn full(size: [f32; 2]) -> Table {
     for _ in 0..8 {
         t.s.act(Act::Copy);
     }
+    // Everything there is was made in the meantime.
+    t.s.report = Some(libanysky::play::session::Report { away: 9_000_000, made: [1_234_567; libanysky::rules::goods::COUNT], earned: 1_234_567 });
     t
 }
 

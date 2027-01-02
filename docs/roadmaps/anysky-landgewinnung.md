@@ -247,6 +247,7 @@ Hier entsteht ihre erste Fassung, nur mit dem Bauhof. Das Kehren ist Daueraufgab
 
 - Der Müllwagen beginnt bei der vollsten Tonne und nimmt dann jeweils die nächste, höchstens 40 Felder vom Hof. Er fährt nur auf Straßen.
 - Abriss, getrennte Straßen und Laden mitten in der Tour verdoppeln oder verlieren keinen Müll.
+- Hat das Lager nur noch für eine der beiden Abfallsorten Platz, sortiert der Hof weiter und kippt die andere über den Rand. Das Müllkraftwerk bekommt seinen Brennstoff also auch ohne Kompostwerk.
 - Das Kompostwerk wechselt ab 8 Bioabfall im Lager von Algen zu Abfall und bei 0 zurück.
 - Der Straßenkehrer erreicht nur Haufen am selben Straßennetz wie das Gemeindebüro. Je Insel gibt es ein Büro.
 - **Ohne Müllhof** quellen die Tonnen dauerhaft über. Die Kehrer halten dann die Straßen sauber, die 4 Punkte Abzug bleiben.

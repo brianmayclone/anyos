@@ -88,6 +88,12 @@ impl Building {
             people: 0, hunger: [0; NEED], content: 0, quarter: 0, mood: 0, carts: Vec::new(), reach: Vec::new(), near: Vec::new(), fall: 0, pool: 0, visit: None, charge: 0, paused: 0, relay: None,
         }
     }
+    /// Whether what it has made keeps it from making more. A waste yard goes on
+    /// as long as it has room for one half of the waste.
+    pub fn clogged(&self, r: &super::kinds::Recipe) -> bool {
+        let full = r.gives.iter().enumerate().filter(|(i, t)| self.done[*i] + t.1 > holds(self.kind, t.0)).count();
+        full > 0 && (self.kind != Kind::WasteYard || full == r.gives.len())
+    }
     pub fn size(&self) -> [i32; 2] {
         self.kind.size(self.turn)
     }
@@ -502,7 +508,7 @@ impl World {
         if b.work.is_some() {
             return;
         }
-        if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || r.gives.iter().enumerate().any(|(i, t)| b.done[i] + t.1 > holds(b.kind, t.0)) {
+        if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || b.clogged(&r) {
             return;
         }
         let sorts = b.kind == Kind::WasteYard;
@@ -555,11 +561,15 @@ impl World {
         let Some(b) = self.building_mut(n) else { return };
         b.work = None;
         let kind = b.kind;
+        // What a waste yard has no room for goes over the edge.
+        let mut kept = [0; 3];
         for (i, t) in r.gives.iter().enumerate() {
-            b.done[i] += t.1;
+            kept[i] = if kind == Kind::WasteYard { t.1.min(holds(kind, t.0).saturating_sub(b.done[i])) } else { t.1 };
+            b.done[i] += kept[i];
         }
-        for t in r.gives {
-            self.made[t.0 as usize] += u64::from(t.1);
+        for (i, t) in r.gives.iter().enumerate() {
+            self.made[t.0 as usize] += u64::from(kept[i]);
+            self.tip_over(t.1 - kept[i]);
         }
         if kind == Kind::Paver {
             self.pave(n);

@@ -78,7 +78,7 @@ impl Draw<'_> {
         let light = if b.on { 1.0 } else { 0.45 };
         self.p.icon(kind_icon(b.kind), Area::new(a.x + 3.0 * k, a.y + 5.0 * k, 32.0 * k, 32.0 * k), light);
         let x = a.x + 40.0 * k;
-        self.text(Font::Text, x, y1, if b.on { GOLD } else { PALE }, spec.name);
+        self.text(Font::Text, x, y1, if b.on { GOLD } else { PALE }, if b.kind == Kind::Council { crate::rules::council::title(b.level) } else { spec.name });
         let (state, c) = match goals::trouble(w, n) {
             _ if !b.on && !w.fusion_locked(n) => (String::from(match b.paused { 0 => "Abgeschaltet", 9 => "Von einer Regel angehalten", _ => "Von LOTSE angehalten" }), PALE),
             Some((text, good)) => (good.map_or(String::from(text), |g| say!("{} {}", text, g.name())), RED),
