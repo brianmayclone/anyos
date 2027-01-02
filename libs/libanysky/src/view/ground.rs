@@ -7,11 +7,12 @@ use alloc::vec::Vec;
 use super::shape::*;
 use super::skin::*;
 use crate::math::*;
-use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE, STATION, VOLTAGE};
+use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, SIDE, STATION};
 use crate::rules::land::{high, Lie};
 use crate::rules::sites::Site;
 use crate::rules::World;
 
+mod cables;
 pub(crate) mod pylons;
 pub use pylons::MAST_HEIGHT;
 
@@ -738,66 +739,54 @@ fn lines_at(s: &mut Shape, world: &World, [x, y]: [i32; 2], how: Detail) {
     if f.above & (PYLON | STATION) != 0 {
         pylons::field(s, world, x, y);
     }
-    for (line, h) in [(PIPE, PIPE_HEIGHT), (CABLE, CABLE_HEIGHT)] {
-        if f.above & line == 0 || (line == PIPE && f.above & BURIED != 0) {
+    if f.above & CABLE != 0 {
+        cables::field(s, world, x, y);
+    }
+    if f.above & PIPE == 0 || f.above & BURIED != 0 {
+        return;
+    }
+    let h = PIPE_HEIGHT;
+    let c = [cx, h, cz];
+    let links = [0u8, 1, 2, 3].map(|side| {
+        let [a, b] = World::neighbour(x, y, side);
+        joins(world, a, b, PIPE)
+    });
+    let straight = links == [true, false, true, false] || links == [false, true, false, true];
+    for (side, linked) in links.into_iter().enumerate() {
+        if !linked {
             continue;
         }
-        let pipe = line == PIPE;
-        let c = if pipe { [cx, h, cz] } else { [cx + 0.3, h, cz + 0.3] };
-        let links = [0u8, 1, 2, 3].map(|side| {
-            let [a, b] = World::neighbour(x, y, side);
-            if pipe { return joins(world, a, b, PIPE); }
-            let other = world.field(a, b);
-            if other.above & CABLE != 0 {
-                crate::rules::energy::connected(f.above, other.above)
-            } else {
-                f.above & (VOLTAGE | STATION) == 0 && joins(world, a, b, CABLE)
-            }
-        });
-        let straight = links == [true, false, true, false] || links == [false, true, false, true];
-        for (side, linked) in links.into_iter().enumerate() {
-            if !linked {
-                continue;
-            }
-            let [a, b] = World::neighbour(0, 0, side as u8);
-            let to = [c[0] + a as f32 * 0.5, h - if pipe { 0.0 } else { 0.06 }, c[2] + b as f32 * 0.5];
-            if pipe {
-                if world.field(x + a, y + b).above & BURIED != 0 {
-                    s.paint(COPPER).post([to[0], 0.0, to[2]], h, 0.075, 8);
-                    s.paint(BRASS).post([to[0], 0.06, to[2]], 0.08, 0.105, 8);
-                }
-                s.paint(COPPER).tube(c, to, 0.075, 0.075, 8);
-                s.paint(BRASS).tube([to[0] - a as f32 * 0.05, h, to[2] - b as f32 * 0.05], to, 0.1, 0.1, 8);
-            } else {
-                s.paint(COAL).tube(c, to, 0.018, 0.018, 4);
-            }
-            // Up a wall to where the neighbour begins.
-            let edge = |x: i32, y: i32, a: f32, b: f32| { let [m, gx, gz] = world.plane(x, y); m + gx * a + gz * b };
-            let [nx, ny] = World::neighbour(x, y, side as u8);
-            let (a, b) = (a as f32 * 0.5, b as f32 * 0.5);
-            let up = edge(nx, ny, -a, -b) - edge(x, y, a, b);
-            if up > 0.02 {
-                let r = if pipe { 0.075 } else { 0.018 };
-                s.paint(if pipe { COPPER } else { COAL }).tube(to, [to[0], to[1] + up, to[2]], r, r, if pipe { 8 } else { 4 });
-                if pipe {
-                    s.paint(BRASS).ball(to, [0.1; 3], 8).ball([to[0], to[1] + up, to[2]], [0.1; 3], 8);
-                }
-            }
+        let [a, b] = World::neighbour(0, 0, side as u8);
+        let to = [cx + a as f32 * 0.5, h, cz + b as f32 * 0.5];
+        if world.field(x + a, y + b).above & BURIED != 0 {
+            s.paint(COPPER).post([to[0], 0.0, to[2]], h, 0.075, 8);
+            s.paint(BRASS).post([to[0], 0.06, to[2]], 0.08, 0.105, 8);
         }
-        if pipe {
-            if !straight {
-                s.paint(BRASS).ball(c, [0.11; 3], 8);
-            }
-            if !straight || (x + y) % 3 == 0 {
-                // The feet stand beside roads and belts.
-                s.paint(IRON).block([cx - 0.46, 0.0, cz - 0.46], [0.05, h - 0.08, 0.05]).block([cx + 0.46, 0.0, cz + 0.46], [0.05, h - 0.08, 0.05]);
-                s.tube([cx - 0.46, h - 0.1, cz - 0.46], [cx + 0.46, h - 0.1, cz + 0.46], 0.02, 0.02, 4);
-            }
-        } else if f.above & (PYLON | STATION) != 0 {
-            s.paint(COPPER).tube(c, [cx, h, cz], 0.03, 0.03, 5);
-        } else if !straight || (x + y) % 3 == 0 {
-            s.paint(DARK_WOOD).post([c[0], 0.0, c[2]], h - 0.05, 0.03, 5);
-            s.paint(PLASTER).ball([c[0], h, c[2]], [0.045, 0.06, 0.045], 6);
+        s.paint(COPPER).tube(c, to, 0.075, 0.075, 8);
+        s.paint(BRASS).tube([to[0] - a as f32 * 0.05, h, to[2] - b as f32 * 0.05], to, 0.1, 0.1, 8);
+        let up = step(world, [x, y], [x + a, y + b], [to[0], to[2]]);
+        if up > 0.02 {
+            let top = [to[0], h + up, to[2]];
+            s.paint(COPPER).tube(to, top, 0.075, 0.075, 8);
+            s.paint(BRASS).ball(to, [0.1; 3], 8).ball(top, [0.1; 3], 8);
         }
     }
+    if !straight {
+        s.paint(BRASS).ball(c, [0.11; 3], 8);
+    }
+    if !straight || (x + y) % 3 == 0 {
+        // The feet stand beside roads and belts.
+        s.paint(IRON).block([cx - 0.46, 0.0, cz - 0.46], [0.05, h - 0.08, 0.05]).block([cx + 0.46, 0.0, cz + 0.46], [0.05, h - 0.08, 0.05]);
+        s.tube([cx - 0.46, h - 0.1, cz - 0.46], [cx + 0.46, h - 0.1, cz + 0.46], 0.02, 0.02, 4);
+    }
+}
+
+/// How much higher the second field lies than the first at this place, where
+/// a line climbs the wall between them.
+fn step(world: &World, from: [i32; 2], to: [i32; 2], [px, pz]: [f32; 2]) -> f32 {
+    let at = |[x, y]: [i32; 2]| {
+        let [m, gx, gz] = world.plane(x, y);
+        m + gx * (px - x as f32 - 0.5) + gz * (pz - y as f32 - 0.5)
+    };
+    at(to) - at(from)
 }

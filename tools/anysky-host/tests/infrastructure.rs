@@ -316,3 +316,31 @@ fn other_gate(side_by_side: bool) {
     assert!(w.building(kitchen).unwrap().has[0] > 0);
     assert_eq!(street.lost, 0);
 }
+
+/// Beside a building on any side, a row of cables goes down once, into a box
+/// that stands on its own fields. Nothing ends in the air before the walls.
+#[test]
+fn cables_go_down_into_a_box_beside_a_building() {
+    use libanysky::view::{ground, shape::{Detail, FLOATS}};
+    let (x, y) = (6, 6);
+    let mut w = island();
+    build(&mut w, Kind::Wind, x, y);
+    let [wide, deep] = w.building(w.field(x, y).building - 1).unwrap().size();
+    // Before and behind on both axes: the row, and the line its boxes stand on.
+    for (row, along_x, edge) in [(y - 1, true, y), (y + deep, true, y + deep), (x - 1, false, x), (x + wide, false, x + wide)] {
+        let (from, long) = if along_x { (x, wide) } else { (y, deep) };
+        for k in from..from + long {
+            let [a, b] = if along_x { [k, row] } else { [row, k] };
+            w.fields[index(a, b)].above = CABLE;
+        }
+        let with = ground::lines(&w, [0, 0], Detail::BEST);
+        // Places on the boxes: low and close to the building.
+        let boxes: std::collections::BTreeSet<i32> = with.v.chunks_exact(FLOATS).filter_map(|v| {
+            let (across, along) = if along_x { (v[2], v[0]) } else { (v[0], v[2]) };
+            assert!((across - row as f32 - 0.5).abs() <= 0.5 + 0.02, "row {row}: {across} reaches beyond its field");
+            (v[1] - w.plane(x, y)[0] < 0.2 && (across - edge as f32).abs() < 0.13).then_some(along.floor() as i32)
+        }).collect();
+        assert_eq!(boxes.into_iter().collect::<Vec<_>>(), [from], "row {row}, along x: {along_x}");
+        w.fields.iter_mut().for_each(|f| f.above = 0);
+    }
+}
