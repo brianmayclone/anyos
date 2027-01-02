@@ -16,6 +16,7 @@ use crate::rules::mood::Lack;
 use crate::rules::goods;
 use crate::rules::lotse::LIST;
 use crate::rules::pleas::WISHES;
+use crate::rules::projects::NAMES;
 use crate::rules::island::{Ground, Top, BURIED, CABLE, PIPE, PYLON, STATION};
 use crate::rules::land::{Lie, BASE};
 use crate::rules::research::TOPICS;
@@ -67,6 +68,8 @@ pub struct Session {
     pub filter: usize,
     pub(super) row_at: usize,
     pub chosen: Option<u16>,
+    /// A car of the town that was clicked at.
+    pub car: Option<super::cars::Car>,
     /// Houses that go without this are marked.
     pub sought: Option<Lack>,
     pub speed: u32,
@@ -117,6 +120,8 @@ pub struct Session {
 
     // What the windows show.
     pub page: usize,
+    /// The project that is looked at, and the number of its place.
+    pub project: (u8, usize),
     /// The stock panel pages independently of the open window.
     pub stock_page: usize,
     /// What of the plan of all research is at the upper left, and whether the
@@ -192,11 +197,11 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, rise: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, rise: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, car: None, sought: None,
             speed: 1, signal: false, hide_green: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
-            press: Press::default(), page: 0, stock_page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
+            press: Press::default(), page: 0, project: (0, 0), stock_page: 0, plan_at: [0.0; 2], slides: false, place: Site::Home, ship: None, christens: None, entry: 0, row: None, field: String::new(), draft: Default::default(), revising: None, card: Default::default(), picked: None, stack: 0, order: Default::default(), fresh: false, sky: 1, clock: 0.0,
             sound: Sound::default(), heard_at: 0.0, heard_for: (None, false), rolled: true,
         }
     }
@@ -227,7 +232,7 @@ impl Session {
         self.stock_page = 0;
         (self.tool, self.chosen, self.window, self.report, self.pulled) = (None, None, None, None, None);
         (self.speed, self.signal, self.rest, self.unsaved) = (1, false, 0.0, 0.0);
-        (self.page, self.place, self.ship, self.entry) = (0, Site::Home, None, 0);
+        (self.page, self.place, self.ship, self.entry, self.project) = (0, Site::Home, None, 0, (0, 0));
         (self.filter, self.row_at, self.sought) = (0, 0, None);
         self.toasts.clear();
         self.voyage = None;
@@ -557,10 +562,6 @@ impl Session {
         }
     }
 
-    fn choose(&mut self) {
-        self.chosen = self.below().and_then(|[x, y]| self.world.field(x, y).building.checked_sub(1));
-    }
-
     pub(super) fn run(&mut self, command: Command) -> bool {
         match self.world.run(command) {
             Ok(()) => {
@@ -654,6 +655,15 @@ impl Session {
                     self.toast(say!("{}: Bewohner wünschen sich {} {} {}", site.place().name, w.count, w.good.name(), w.what), GOLD);
                 }
                 Note::Litter => self.toast(String::from("Ab jetzt füllen sich Mülltonnen: Müllhof und Gemeindebüro halten die Insel sauber"), GOLD),
+                Note::Office(site) => self.toast(say!("{}: Die Bürger wünschen sich ein Gemeindebüro", site.place().name), GOLD),
+                Note::Watch(site, tale) => { let (text, c, _) = super::panels::tale(tale); self.toast(format!("{}: {}", words::t(site.place().name), text), c) }
+                Note::Morning(site, day) => self.toast(say!("{}, der letzte Tag: {}", site.place().name, super::panels::morning(day)), if day[4] > 0 { RED } else { INK }),
+                Note::Sick(site) => self.toast(say!("{}: Menschen sind krank", site.place().name), RED),
+                Note::Annual(site) => self.toast(say!("{}: Der Jahresbericht der Gemeinde ist da", site.place().name), GOLD),
+                Note::Service(site, what, begun) => {
+                    let name = NAMES[usize::from(what) % NAMES.len()];
+                    if begun { self.toast(say!("{}: {} hat begonnen", site.place().name, name), GREEN) } else { self.toast(say!("{}: {} ist nicht bezahlt", site.place().name, name), RED) }
+                }
                 Note::Dug => self.toast(String::from("Im Gelände ist alles erledigt"), GREEN),
                 Note::Dowsed(pull) => match pull {
                     Pull::Strong => self.toast(String::from("Die Rute schlägt aus: Hier liegt eine Wasserader!"), GREEN),
@@ -729,6 +739,7 @@ impl Session {
             t.2 -= dt;
         }
         self.toasts.retain(|t| t.2 > 0.0);
+        self.forget_car();
         if self.chosen.is_some_and(|n| self.world.building(n).is_none()) {
             self.chosen = None;
         }

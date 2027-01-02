@@ -35,7 +35,7 @@ impl World {
         for (n, b) in self.all() {
             if b.kind == Kind::House {
                 if let Some(&(_, base)) = needs(b.level).iter().find(|t| t.0 == good) {
-                    used += 2 * u64::from(demand(season, good, base, b.people));
+                    used += 2 * u64::from(self.uses(n, good, base, season));
                 }
             } else if let Some(work) = b.work.filter(|_| b.on) {
                 let Some(r) = self.recipe(n) else { continue };

@@ -93,23 +93,51 @@ pub fn person(s: &mut Shape, level: u8, n: u32, step: f32) {
 
 /// The same, doing something.
 pub fn act(s: &mut Shape, level: u8, n: u32, pose: &Pose) {
-    let look = look(level, n, pose.age);
+    wearing(s, level, n, &look(level, n, pose.age), pose);
+}
+
+/// Somebody of the town watch: a long dark coat and a tall helmet.
+pub fn watch(s: &mut Shape, n: u32, pose: &Pose) {
+    const BLUE: Paint = [0.085, 0.115, 0.19, 0.05];
+    let l = look(2, n, Age::Grown);
+    wearing(s, 2, n, &Look { below: BLUE, coat: BLUE, vest: [0.52, 0.38, 0.17, 0.4], skirt: false, hat: WATCH, carries: 4, ..l }, pose);
+}
+
+/// Somebody who steals: dark cloth, a flat cap and a scarf up to the nose.
+pub fn thief(s: &mut Shape, n: u32, pose: &Pose) {
+    const DARK: Paint = [0.10, 0.09, 0.09, 0.0];
+    let l = look(1, n, Age::Grown);
+    wearing(s, 1, n, &Look { below: DARK, coat: DARK, vest: [0.24, 0.07, 0.06, 0.0], skirt: false, beard: false, hat: THIEF, carries: 4, ..l }, pose);
+}
+
+/// A doctor or nurse: a white coat and a green cap.
+pub fn healer(s: &mut Shape, n: u32, pose: &Pose) {
+    let l = look(2, n, Age::Grown);
+    wearing(s, 2, n, &Look { coat: [0.64, 0.62, 0.55, 0.0], vest: [0.14, 0.34, 0.25, 0.1], hat: HEALER, carries: 4, ..l }, pose);
+}
+
+/// Hats that only belong to an office, or to the opposite of one.
+const WATCH: u32 = 20;
+const THIEF: u32 = 21;
+const HEALER: u32 = 22;
+
+fn wearing(s: &mut Shape, level: u8, n: u32, look: &Look, pose: &Pose) {
     // The right hand is taken by a stick, a basket or the like.
-    let holds = !pose.deed.busy() && level < 4 && (pose.age == Age::Old || holds(level >= 2, &look));
+    let holds = !pose.deed.busy() && level < 4 && (pose.age == Age::Old || holds(level >= 2, look));
     let j = joints(pose, look.wide, n, holds);
     s.within(sized([look.tall; 3]), |s| {
         match level {
-            4.. => diver(s, &look, &j),
-            _ => body(s, level, n, &look, &j),
+            4.. => diver(s, look, &j),
+            _ => body(s, level, n, look, &j),
         }
         if level == 3 {
-            s.within(j.trunk, |s| signaller(s, &look, pose.step));
+            s.within(j.trunk, |s| signaller(s, look, pose.step));
             s.within(mul(&j.trunk, &j.head), headphones);
         }
         if holds && pose.age == Age::Old {
             tools::stick(s, j.hands[0]);
         } else if holds {
-            carry(s, level >= 2, &look, j.hands[0]);
+            carry(s, level >= 2, look, j.hands[0]);
         }
         tools::draw(s, pose, &j);
     });
@@ -201,7 +229,7 @@ fn body(s: &mut Shape, level: u8, n: u32, l: &Look, j: &Joints) {
         });
     }
     let child = l.age == Age::Child;
-    let name = [n, u32::from(level) * 8 + l.age as u32 * 2];
+    let name = [n, u32::from(level) * 8 + l.age as u32 * 2 + l.hat / 20 * (64 + 64 * (l.hat % 20))];
     s.within(j.trunk, |s| {
         // Who sits has the skirt around the knees and not around the hips.
         s.part([4, name[0], name[1] + u32::from(sits), 0, 0], false, |s| trunk(s, fine, l, w, sits));
@@ -339,6 +367,17 @@ fn head(s: &mut Shape, fine: bool, l: &Look, y: f32) {
         s.within(mul(&moved([-0.002, brim, 0.0]), &sized([1.0, 1.0, 0.94])), |s| { s.paint(paint).of(CLOTH).lathe([0.0; 3], profile, 10, false); });
     };
     match (fine, l.skirt, l.hat) {
+        (_, _, WATCH) => {
+            round(s, l.coat, &[[-0.006, 0.0], [-0.006, 0.0460], [0.000, 0.0450], [0.004, 0.0350], [0.030, 0.0320], [0.055, 0.0210], [0.064, 0.0]]);
+            s.paint(BRASS).of(BRUSHED).lathe([-0.002, brim, 0.0], &[[0.003, 0.0362], [0.010, 0.0356]], 10, false).post([-0.002, brim + 0.062, 0.0], 0.018, 0.0045, 5);
+            s.ball([0.030, brim + 0.026, 0.0], [0.0050, 0.0110, 0.0095], 6);
+        }
+        (_, _, THIEF) => {
+            round(s, l.coat, &[[0.0, 0.0330], [0.006, 0.0410], [0.015, 0.0400], [0.021, 0.0]]);
+            s.paint(l.coat).of(CLOTH).taper([0.038, brim - 0.002, 0.0], [0.038, 0.005, 0.048], 0.8);
+            s.paint(l.vest).lathe([0.002, y - 0.010, 0.0], &[[0.0, 0.026], [0.014, 0.0345], [0.034, 0.0345], [0.036, 0.0]], 9, false);
+        }
+        (_, _, HEALER) => round(s, l.vest, &[[-0.010, 0.0330], [0.010, 0.0345], [0.024, 0.0300], [0.027, 0.0]]),
         (true, false, 0..=3) => {
             // A top hat with a gear in its band.
             let high = 0.062 + (l.hat % 3) as f32 * 0.010;

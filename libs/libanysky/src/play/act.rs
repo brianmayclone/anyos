@@ -62,6 +62,17 @@ pub enum Window {
     Drones(u16),
     Digger(u16),
     Council(u16),
+    /// The departments of the town office, and its projects.
+    Town(u16),
+    Projects(u16),
+    /// All public services side by side.
+    Services(u16),
+    Purse(u16),
+    Annual(u16),
+    /// The sick of the isle and who looks after them.
+    Health,
+    /// What happens at night: everything, or one depot or station of the watch.
+    Security(Option<u16>),
     Research,
     Trade,
     Report,
@@ -146,6 +157,9 @@ pub enum Act {
     /// A train for the chosen station.
     Train(bool),
     SellTrain,
+    /// One kind of project of the town office, and another place for it.
+    Project(u8),
+    Aim(usize),
     /// Turn pages in the window.
     Page(i8),
     StockPage(usize),
@@ -197,7 +211,7 @@ pub const WORKSHOP: usize = 2;
 
 pub static GROUPS: [Group; 8] = [
     Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, SteamRoad, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
-    Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::WasteYard), Build(Kind::Council), Build(Kind::Condenser), Build(Kind::Pump), Dowse, Build(Kind::BeamPump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
+    Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::WasteYard), Build(Kind::Council), Build(Kind::Practice), Build(Kind::Ambulance), Build(Kind::Hospital), Build(Kind::GuardPost), Build(Kind::Precinct), Build(Kind::Condenser), Build(Kind::Pump), Dowse, Build(Kind::BeamPump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Playground), Build(Kind::Kindergarten), Build(Kind::School), Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::Printworks), Build(Kind::ReadingBox), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith), Build(Kind::RepairShop)] },
     Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::WastePlant), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },

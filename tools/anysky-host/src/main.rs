@@ -15,7 +15,8 @@
 //!   key r              also tab, escape, space, delete
 //!   look x y turn tilt far                         camera at once
 //!   leak turn tilt far wait until a flange of a steam pipe leaks and look at it
-//!   near Heart turn tilt far high   the same at the first building of this kind
+//!   near Heart turn tilt far high   the same at the first building of this kind,
+//!                      `Play` is the playground on wheels
 //!   field x y          mouse over this field       at x y: click this field
 //!   tool Boiler        take a tool               pull x y x y: use it from field to field
 //!   known Auftrieb Wind   only these topics are researched, by how their names begin
@@ -23,6 +24,8 @@
 //!   noon               let time pass until it is bright and calm
 //!   storm 3            let time pass until a storm of this strength
 //!   show Tractor x y z turn roll    also LargeEngine, SmallEngine, Track, Ship: put it there
+//!   service 0 1        a project of the town office (0 to 4) in its first or second place
+//!   season 2           let time pass until the next autumn begins, 0 is spring
 //!   title              the start screen, with some saved games
 //!   open Settings      a window             act Continue: some of the buttons
 //!   evening            town with a Makerspace; open Bench brings up its workbench
@@ -42,6 +45,7 @@
 //!   shot name          writes name.png             time
 
 mod courier;
+mod civic;
 mod demo;
 mod gl;
 mod pen;
@@ -58,6 +62,7 @@ use libanysky::play::act::{Act, Leave, Tool, Window};
 use libanysky::play::shelf::Shelf;
 use libanysky::play::{Button, Input, Key, Pocket, Session};
 use libanysky::rules::island::{Ground, Top};
+use libanysky::rules::projects::Project;
 use libanysky::rules::research::{topic, TOPICS};
 use libanysky::rules::trade::{Deal, Order};
 use libanysky::rules::{goals, Command, goods, kinds, save, World};
@@ -146,6 +151,32 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
             "life" => stage.settle(demo::life()),
+            "civic" => stage.settle(civic::town()),
+            "car" => stage.session.car = libanysky::play::cars::Car::all(&stage.session.world).get(num(1) as usize).copied(),
+            // Look at one of the cars on the road: number, turn, tilt, distance.
+            "carview" => {
+                let w = &stage.session.world;
+                let at = libanysky::play::cars::Car::all(w).get(num(1) as usize).and_then(|c| c.at(w)).expect("no such car");
+                let c = &mut stage.session.cam;
+                c.goal = (at, num(2), num(3), num(4));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            // Look at a thief, or at the shed with the loot: turn, tilt, distance.
+            "thiefview" => {
+                let w = &stage.session.world;
+                let field = w.security.crime.as_ref().map(|c| c.ride.field_at(w.now)).or(w.security.hide.map(|h| h.field)).expect("no thief");
+                let [x, y] = libanysky::rules::island::place(usize::from(field));
+                let c = &mut stage.session.cam;
+                c.goal = ([x as f32 + 0.5, 0.0, y as f32 + 0.5], num(1), num(2), num(3));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            "thief" => {
+                let w = &mut stage.session.world;
+                // 0 alone, 1 with a gang, 2 with a gang and nobody at the watch.
+                if num(1) > 1.0 { w.buildings.iter_mut().flatten().filter(|b| matches!(b.kind, libanysky::rules::Kind::GuardPost | libanysky::rules::Kind::Precinct)).for_each(|b| b.on = false); }
+                civic::tempt(w, num(1) > 0.0);
+            }
+            "sick" => civic::sicken(&mut stage.session.world, num(1) as usize),
             "farm" => stage.settle(demo::farm()),
             // Until this part of the day in thousandths, night begins at 500.
             "hour" => {
@@ -304,6 +335,19 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
                 };
                 stage.session.show(craft, [num(2), num(3), num(4)], num(5), num(6));
             }
+            "service" => {
+                let w = &mut stage.session.world;
+                let first = |kind: kinds::Kind| w.all().find(|(_, b)| b.kind == kind).map_or(0, |(n, _)| n);
+                let at = match num(1) as u8 { 1 => first(kinds::Kind::School), 2 => w.lanes(1).first().copied().expect("no families at a road"), _ => first(kinds::Kind::Depot) };
+                w.projects.active[num(2) as usize] = Project::from(num(1) as u8, at);
+            }
+            "season" => {
+                let w = &mut stage.session.world;
+                let (now, want) = (w.season_index() % 4, num(1) as u64);
+                let seasons = (want + 3 - now) % 4 + 1;
+                w.advance(seasons * 600_000 - w.season_elapsed());
+                w.notes.clear();
+            }
             "title" => {
                 let mut pocket = Pocket { time: 1_800_000_000, ..Pocket::default() };
                 pocket.files.insert("settings.txt".into(), b"moved=1\n".to_vec());
@@ -316,10 +360,17 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "open" => stage.session.act(Act::Open(match word(1) {
                 "Seasons" => Window::Seasons,
+                "Health" => Window::Health,
+                "Security" => Window::Security(stage.session.chosen),
                 "Education" => Window::Education,
                 "Classes" => Window::Classes,
                 "Drones" => Window::Drones(stage.session.chosen.expect("choose a drone tower first")),
                 "Council" => Window::Council(stage.session.chosen.expect("choose a town office first")),
+                "Town" => Window::Town(stage.session.chosen.expect("choose a town office first")),
+                "Services" => Window::Services(stage.session.chosen.expect("choose a town office first")),
+                "Projects" => Window::Projects(stage.session.chosen.expect("choose a town office first")),
+                "Purse" => Window::Purse(stage.session.chosen.expect("choose a town office first")),
+                "Annual" => Window::Annual(stage.session.chosen.expect("choose a town office first")),
                 "Digger" => Window::Digger(stage.session.chosen.expect("choose an excavator yard first")),
                 "Maintenance" => Window::Maintenance(stage.session.chosen.unwrap_or(u16::MAX)),
                 "Paper" => Window::Paper,
@@ -424,7 +475,8 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             // Look at the first building of a kind: turn, tilt, distance, height.
             "near" => {
                 let w = &stage.session.world;
-                let p = w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(_, b)| [b.x as f32 + b.size()[0] as f32 / 2.0, 0.0, b.y as f32 + b.size()[1] as f32 / 2.0]).expect("no such building");
+                let lane = w.projects.active.iter().flatten().find_map(|p| if let Project::Play(i) = p { Some(libanysky::rules::island::place(usize::from(*i))) } else { None }).filter(|_| word(1) == "Play");
+                let p = lane.map(|[x, y]| [x as f32 + 0.5, 0.0, y as f32 + 0.5]).or_else(|| w.all().find(|(_, b)| format!("{:?}", b.kind) == word(1)).map(|(_, b)| [b.x as f32 + b.size()[0] as f32 / 2.0, 0.0, b.y as f32 + b.size()[1] as f32 / 2.0])).expect("no such building");
                 let c = &mut stage.session.cam;
                 c.goal = ([p[0], stage.session.world.height_at(p[0], p[2]) + num(5), p[2]], num(2), num(3), num(4));
                 (c.at, c.turn, c.tilt, c.far) = c.goal;

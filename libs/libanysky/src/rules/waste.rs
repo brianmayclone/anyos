@@ -79,6 +79,10 @@ pub(super) struct Ways {
 }
 
 impl Ways {
+    /// Milliseconds to a field that can be reached.
+    pub(super) fn ms(&self, i: usize) -> Option<u32> {
+        Some(self.from[i].0).filter(|ms| *ms < u32::MAX)
+    }
     pub(super) fn reached(&self, i: usize) -> bool {
         self.from[i].0 < u32::MAX
     }

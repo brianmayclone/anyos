@@ -176,6 +176,8 @@ pub struct Painter {
     fleet: diggers::Fleet,
     vans: super::waste::Vans,
     sweepers: super::council::Sweepers,
+    healers: super::care::Healers,
+    watchmen: super::watch::Watchmen,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -250,7 +252,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), vans: Default::default(), sweepers: Default::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), vans: Default::default(), sweepers: Default::default(), healers: Default::default(), watchmen: Default::default(), letters, simple: false,
         }
     }
 
@@ -464,6 +466,9 @@ impl Painter {
                 } else { b.progress(world.now) };
                 s.within(m, |s| buildings::moving(s, b.kind, level, phase, progress, light));
             }
+            if b.kind == Kind::Playground && world.season_index() % 4 == 3 && s.dot < 0.02 && world.opened(n) && (0.06..0.48).contains(&((world.now % weather::DAY) as f32 / weather::DAY as f32)) {
+                super::year::sledge(&mut s, world, n, phase);
+            }
             if let Some(part) = b.raising(world.now) {
                 s.within(m, |s| super::scaffold::scaffold(s, part));
             }
@@ -533,6 +538,9 @@ impl Painter {
         springs::dowser(world, &by, &mut s, &mut below, signs);
         self.vans.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         self.sweepers.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
+        self.healers.draw(world, &by, &mut s, [&mut smoke, &mut below], &mut lamps, face, t, night, signs || self.simple, steam);
+        self.watchmen.draw(world, &by, &mut s, [&mut smoke, &mut below], &mut lamps, face, t, night, signs || self.simple, steam);
+        super::services::draw(world, &by, &mut s, [&mut smoke, &mut below], &mut lamps, face, night, signs || self.simple, steam);
         self.fleet.step(world, dt);
         self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         links::moving(&mut s, world, t, |at| by.dot(at, 1.5));

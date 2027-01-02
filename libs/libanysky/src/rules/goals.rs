@@ -148,6 +148,25 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
     if b.kind == Kind::Council && !world.council_open() {
         return Some(("Keine Straße für die Kehrer", None));
     }
+    if matches!(b.kind, Kind::GuardPost | Kind::Precinct) {
+        if world.street_doors(b).is_empty() {
+            return Some(("Keine Straße für die Streife", None));
+        }
+        if world.beat_of(n).is_empty() {
+            return Some(("Kein Lager an der Straße zu bewachen", None));
+        }
+    }
+    if b.kind == Kind::Ambulance {
+        if world.health.cars.get(&n).is_some_and(|c| c.ride.stuck) {
+            return Some(("Der Wagen findet nicht zurück", None));
+        }
+        if world.street_doors(b).is_empty() {
+            return Some(("Keine Straße für den Wagen", None));
+        }
+        if !world.all().any(|(_, b)| matches!(b.kind, Kind::Practice | Kind::Hospital)) {
+            return Some(("Keine Praxis und kein Spital auf der Insel", None));
+        }
+    }
     if b.kind == Kind::BeamPump && !world.drilled(b) {
         return Some(("Der Bagger bohrt noch", None));
     }

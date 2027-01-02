@@ -52,7 +52,7 @@ impl World {
         for (i, (good, use_)) in NEEDS.iter().enumerate() {
             let living = self.all().filter(|(_, b)| b.kind == Kind::House && i < needs(b.level).len());
             // Each house asks for whole pieces.
-            self.kept[i] = living.map(|(_, b)| super::seasons::demand(self.season_index(), *good, *use_, b.people).div_ceil(1000).max(1) as i32).sum();
+            self.kept[i] = living.map(|(n, _)| self.uses(n, *good, *use_, self.season_index()).div_ceil(1000).max(1) as i32).sum();
         }
     }
 
@@ -66,8 +66,9 @@ impl World {
         let Some(b) = self.building(n).filter(|b| b.kind == Kind::House) else { return };
         let (level, people, mut hunger, mut content) = (b.level, b.people, b.hunger, b.content);
         let list = needs(level);
+        let season = self.season_index();
         for (i, (good, use_)) in list.iter().enumerate() {
-            hunger[i] = (hunger[i] + super::seasons::demand(self.season_index(), *good, *use_, people)).min(20_000);
+            hunger[i] = (hunger[i] + self.uses(n, *good, *use_, season)).min(20_000);
             let pieces = (hunger[i] / 1000) as i32;
             let stock = &mut self.stock[*good as usize];
             let there = served && *stock >= pieces.max(1);
@@ -94,6 +95,7 @@ impl World {
         let pays = i64::from(grown) * i64::from(2 * all + 6 * happy) * i64::from(level) * (100 + thanks(mood)) / i64::from(1000 * all);
         self.crowns += pays;
         self.earned += pays;
+        self.book(super::annals::Line::Taxes, pays);
         if grown != people || other {
             self.count_hands();
             self.share_energy();

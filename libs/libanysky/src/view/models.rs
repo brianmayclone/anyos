@@ -12,7 +12,7 @@ use super::light::SUN;
 use super::scene::{look_of, middle, quarter, Craft};
 use super::shade::{Area, Shade, Stand};
 use super::shape::{Detail, Shape, FLOATS};
-use super::{buildings, skin};
+use super::{buildings, skin, year};
 use crate::math::*;
 use crate::rules::island::{index, Ground, Top, PYLON, SIDE, STATION};
 use crate::rules::land::{high, TOP};
@@ -94,6 +94,8 @@ impl Model {
 struct Tile {
     land: Model,
     lines: Model,
+    /// Blossoms, leaves or frost.
+    year: Model,
     /// The usual tile box misses the top of a tower and lines crossing into another tile.
     overhead: bool,
     /// What throws shadows on it, and how far.
@@ -215,6 +217,14 @@ impl Models {
                     show(gl, mesh);
                 }
             }
+            if let Some(dot) = ground_dot.filter(|d| !simple && grade(*d) < 2) {
+                let season = world.season_index() as usize % 4;
+                t.year.state = hash(t.lines.state ^ t.land.state.rotate_left(5) ^ season as u32);
+                let mesh = t.year.get(gl, grade(dot), &mut self.haste, |g| year::tile(world, at, season, Models::detail(simple, g)));
+                if mesh.count > 0 && by.sight.has(mesh.lo, mesh.hi) {
+                    show(gl, mesh);
+                }
+            }
         }
         if let Some(keel) = self.keel.as_ref().filter(|k| by.sight.has(k.lo, k.hi)) {
             show(gl, keel);
@@ -252,7 +262,7 @@ impl Models {
             let at = [i % (SIDE / TILE), i / (SIDE / TILE)];
             if self.tiles.len() <= i as usize {
                 let none = || Shape { thrift: 1.0, ..Shape::new(casts) };
-                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, overhead: false, casts: [(none(), None), (none(), None)] });
+                self.tiles.push(Tile { land: Model { state: 1, ..Model::default() }, lines: Model { state: 1, ..Model::default() }, year: Model::default(), overhead: false, casts: [(none(), None), (none(), None)] });
             }
             let tile = &mut self.tiles[i as usize];
             tile.overhead = false;

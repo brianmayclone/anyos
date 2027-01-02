@@ -71,6 +71,7 @@ impl World {
         }
         self.crowns += sum;
         self.earned += sum.max(0);
+        self.book(super::annals::Line::Trade, sum);
         if sum != 0 {
             self.say(Note::Traded(sum));
         }

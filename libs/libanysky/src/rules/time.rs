@@ -42,6 +42,14 @@ pub enum Event {
     Van(u16),
     /// This sweeper is done with a heap.
     Swept(u8),
+    /// Somebody is with the sick of this house, or they are well again.
+    Care(u16),
+    /// The ambulance of a station is where it wanted to go.
+    Rescue(u16),
+    /// The patrol of a station, a thief, or the investigator of a station goes on.
+    Patrol(u16),
+    Crime,
+    Sleuth(u16),
 }
 
 #[derive(Default)]

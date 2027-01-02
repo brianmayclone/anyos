@@ -58,6 +58,8 @@ pub struct Bot {
     waits: String,
     /// The next depot belongs here.
     near: Option<[i32; 2]>,
+    /// Builds nothing for everybody, not even a yard for the waste.
+    pub private: bool,
     /// When something was last built on each isle.
     built: [u64; 9],
     /// Who has been looked at in this round.
@@ -81,7 +83,7 @@ fn soon(b: &Building) -> u8 {
 
 impl Bot {
     pub fn new(w: World, steps: Vec<Step>) -> Bot {
-        Bot { found: RefCell::default(), full: RefCell::default(), w, steps, at: 0, reached: Vec::new(), log: Vec::new(), waits: String::new(), near: None, built: [0; 9], seen: Vec::new(), narrow: Vec::new(), stuck: Vec::new(), rescue: false }
+        Bot { found: RefCell::default(), full: RefCell::default(), w, steps, at: 0, reached: Vec::new(), log: Vec::new(), waits: String::new(), near: None, private: false, built: [0; 9], seen: Vec::new(), narrow: Vec::new(), stuck: Vec::new(), rescue: false }
     }
 
     fn enter(&mut self, site: Site) -> bool {
@@ -506,7 +508,7 @@ impl Bot {
             }
         }
         // Bins that stay full make people unhappy: one yard is not enough for them.
-        if self.w.knows(Topic::Cleaning) && self.w.crowns > 1600 && self.full_bins() * 5 > self.w.count(Kind::House)
+        if !self.private && self.w.knows(Topic::Cleaning) && self.w.crowns > 1600 && self.full_bins() * 5 > self.w.count(Kind::House)
             && self.w.count(Kind::WasteYard) as u32 * 100 < self.w.living() {
             // The window of a house says when no van gets there: then the yard goes beside it.
             self.near = self.w.all().find(|(n, b)| b.kind == Kind::House && self.w.way_to_depot(*n).is_some() && !self.w.collected(*n)).map(|(_, b)| [b.x, b.y]);

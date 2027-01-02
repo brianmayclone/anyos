@@ -137,6 +137,9 @@ impl Draw<'_> {
         } else if let Some(f) = w.feast.filter(|f| f.until > w.now) {
             self.text(Font::Text, a.x, y, GREEN, &say!("Es wird gefeiert, noch {}.", clock(f.until - w.now)));
             self.button(Area::new(a.x, y + 28.0 * k, 110.0 * k, 26.0 * k), Act::GoTo(f.house), false, "Zum Fest");
+        } else if w.wants_office() {
+            self.text(Font::Text, a.x, y, INK, "ein Gemeindebüro für die Insel");
+            self.button(Area::new(a.x, y + 28.0 * k, 130.0 * k, 26.0 * k), Act::Pick(Tool::Build(Kind::Council)), true, "Bauen");
         } else {
             self.p.block(self.l, Font::Small, [a.x, y], a.w, PALE, "Gerade wünscht sich niemand etwas Besonderes.");
         }

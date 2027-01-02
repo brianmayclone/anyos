@@ -30,12 +30,16 @@ impl Draw<'_> {
             + if b.kind.boils().is_some() { 3.0 } else { 0.0 };
         // A door to the window that belongs to it.
         let door = match b.kind {
+            Kind::House if w.health.cases.contains_key(&n) => Some((Window::Health, "Gesundheit")),
             Kind::House if b.people > 0 => Some((Window::Education, "Familien & Bildung")),
             Kind::School => Some((Window::Classes, "Schulplätze")),
             Kind::Playground | Kind::Kindergarten => Some((Window::Education, "Familien & Bildung")),
             Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
             Kind::Digger => Some((Window::Digger(n), "Bauunternehmen")),
-            Kind::Council => Some((Window::Council(n), "Straßenreinigung")),
+            Kind::Council => Some((Window::Town(n), council::title(b.level))),
+            Kind::Practice | Kind::Ambulance | Kind::Hospital => Some((Window::Health, "Gesundheit")),
+            Kind::GuardPost | Kind::Precinct => Some((Window::Security(Some(n)), "Stadtwache")),
+            Kind::Depot if w.tempting() => Some((Window::Security(Some(n)), "Bewachung")),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),
@@ -169,6 +173,8 @@ impl Draw<'_> {
         if house {
             self.tidy_notes(n, &mut notes);
         }
+        self.health_notes(n, &mut notes);
+        self.security_notes(n, &mut notes);
         if b.kind == Kind::Council {
             notes.push(say!("Kehrer unterwegs: {} von {}", w.council.sweeps.iter().flatten().count(), council::sweepers(b.level)));
             notes.push(say!("Müllhaufen: {} von {}", w.council.heaps.len(), council::HEAPS));

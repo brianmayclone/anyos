@@ -129,6 +129,8 @@ impl Session {
                 }
             }
             Act::StockPage(page) => self.stock_page = page,
+            Act::Project(what) => self.project = (what, 0),
+            Act::Aim(at) => self.project.1 = at,
             Act::Page(d) => self.page = self.page.saturating_add_signed(d.into()),
             Act::PaperPress => self.world.paper.press_on = !self.world.paper.press_on,
             Act::BoxIssue(n) => {

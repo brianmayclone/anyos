@@ -338,7 +338,7 @@ das Pult die Abweichung und den erwarteten Mehrverbrauch an Wasser und Medizinro
 
 ### Gesundheit und öffentliche Sicherheit
 
-Geplant sind zwei weitere Dienste der Gemeinde. Im Winter konkurrieren eine mobile
+Zwei weitere Dienste der Gemeinde sind [lokal spielbar](#gemeinde-gesundheit-und-stadtwache-ab-spielstandformat-26). Im Winter konkurrieren eine mobile
 Sprechstunde und eine zusätzliche Nachtstreife um denselben freien Platz im Gemeindebüro.
 Wer Wohnviertel gut versorgt und Lagerwege beleuchtet, hat mehr Spielraum im Haushalt.
 
@@ -967,6 +967,28 @@ Engpass in der Produktion hat, kann dort nach zwei Schulsaisons einen Lehrbetrie
 wählen. Ein freier Makerspace betreut die Gruppe. Der Abschluss verkürzt die
 Produktionszeit des Betriebs für ein Spieljahr um zehn Prozent.
 [Regeln für Schulplätze und Lehre](anysky-stadtleben.md#vom-spielplatz-in-die-werkstatt)
+
+### Gemeinde, Gesundheit und Stadtwache ab Spielstandformat 26
+
+87 Gebäude, neu sind Arztpraxis, Rettungswache, Inselspital, Wachstube und Polizeirevier.
+
+- **Gemeinde.** Das Büro betreut ein Vorhaben pro Jahreszeit, das Rathaus zwei. Die Stadtkasse
+  rechnet jede Jahreszeit ab, im Frühling folgt der Jahresbericht. **Dienste** zeigt alle
+  öffentlichen Dienste nebeneinander, jeden Morgen kommt eine Meldung über den Vortag.
+- **Gesundheit.** Wem Wasser, Nahrung oder im Winter Briketts fehlen, wird krank. Ärzte gehen zu
+  Fuß, der Dampfkrankenwagen bringt Kranke in ein reserviertes Bett.
+- **Stadtwache.** Nachts locken überschüssiger Stahl, Messing und Getriebe Diebe an. Laternen,
+  Streifen und Ermittler halten dagegen.
+- **Bilder dazu:** Im Script legt `civic` eine kleine Stadt mit allen Diensten an, `sick 3` macht drei
+  Häuser krank, `thief 0` bis `thief 2` führen in die Nacht eines Diebstahls. `carview` und
+  `thiefview` richten die Kamera auf Fahrzeuge und Diebe.
+
+Die ganze Partie in `tests/whole` reagiert empfindlich: Ein Stahl weniger am Anfang verschiebt das Ende
+um Stunden. Auf Hügelinseln schaffte der Testspieler in 24 Partien ohne Diebe 14 in der vorgesehenen Zeit,
+in 24 mit Dieben 7. Deshalb darf er dort bis zu fünfmal neu beginnen. Ob Diebe das Spiel spürbar
+bremsen, ist damit nicht geklärt.
+
+[Regeln und Spielwerte](anysky-stadtleben.md#gesundheit-und-rettungsdienst)
 
 ## Ideen
 

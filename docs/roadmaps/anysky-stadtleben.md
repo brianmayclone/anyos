@@ -46,6 +46,16 @@ Der Bau bleibt auch nach Ablauf des Wunsches verfügbar. Ein Büro pro Insel bra
 Straßenanschluss, Personal und Platz. Der Ausbau zum Rathaus kostet Stahl und Messing
 und erlaubt zwei verschiedene Vorhaben gleichzeitig. Weitere Büros vervielfachen die Wirkung nicht.
 
+**Lokal spielbar mit Spielstandformat 26.** Sobald 30 Menschen auf einer Insel wohnen, wünschen
+sie sich ein Gemeindebüro. Ein Klick darauf zeigt die Ämter, unter **Vorhaben** wählt man für die
+nächste Jahreszeit aus: Wärmestube (nur im Herbst), zweite Schulschicht, mobiler Spielplatz, mobile
+Sprechstunde und zusätzliche Nachtstreife. Das Rathaus betreut zwei verschiedene zugleich.
+
+Die **Stadtkasse** bucht jede Krone einer Jahreszeit unter Abgaben, Handel, Unterhalt oder
+Vorhaben und zeigt die letzten vier Jahreszeiten. Im Frühling folgt der **Jahresbericht**:
+wie viele Winterminuten die Häuser warm waren, wie viele Gruppen einen Abschluss schafften
+und welche Aufgaben offen sind. Ein Klick auf eine Aufgabe führt zum Haus oder Betrieb.
+
 | Dienst | Daueraufgabe | Befristetes Vorhaben für eine Jahreszeit |
 | --- | --- | --- |
 | Einwohnermeldeamt | Zeigt Kinder, Schulbedarf und freie Plätze je Viertel | Schulamt organisiert eine zweite Schicht mit vier zusätzlichen Plätzen an einer Schule |
@@ -102,6 +112,17 @@ reist der Lernstand mit und die Platzvergabe beginnt vor Ort neu.
 
 ## Gesundheit und Rettungsdienst
 
+**Lokal spielbar mit Spielstandformat 26.** Unter **Versorgung** stehen Arztpraxis,
+Rettungswache und Inselspital. Ein Haus mit blauem Kreuz ist krank. Ein Klick auf ein
+Fahrzeug zeigt Ziel, Aufgabe und Ankunft, das **Gesundheitsamt** im Rathaus die Plätze,
+die Fälle und die eiserne Reserve an Medizin.
+
+Sobald Mechaniker auf einer Insel wohnen, wird krank, wem drei Minuten lang Wasser oder
+Nahrung fehlen, im Winter auch Briketts. Ein Badehaus in der Nähe verdoppelt diese Zeit. Ein
+Arzt geht zu Häusern in der Umgebung zu Fuß, andere holt der Dampfkrankenwagen in ein freies
+Bett, das vom Losfahren an reserviert ist. Eine Behandlung dauert zwei Minuten, im Spital mit
+Medizin eine. Ohne Hilfe wird jeder nach sechs Minuten von selbst gesund, niemand stirbt.
+
 **Ein Winterabend in der unteren Gasse.** Drei Häuser melden Erkrankungen, die Praxis
 hat zwei Plätze. Ein Luftschiff bringt erst morgen Medizin. Die Gemeinde kann eine
 mobile Sprechstunde bezahlen. Dann fehlt der Platz für die zusätzliche Nachtstreife
@@ -136,6 +157,15 @@ darf die natürliche Genesung nie verzögern. Frei werdende Plätze gehen zuerst
 die am längsten wartende Gruppe. Unterwegs reservierte Betten zeigt die Karte separat.
 
 ## Stadtwache und Kriminalität
+
+**Lokal spielbar mit Spielstandformat 26.** Unter **Versorgung** stehen Wachstube und
+Polizeirevier. Ein Lager anklicken und **Bewachung** wählen: Der Bericht nennt Risiko, freien
+Überschuss, Beleuchtung, nächste Streife und möglichen Verlust. Bei einer gewählten Wache
+legt ein Klick auf die Lager der Karte die Runde fest. Ohne Auswahl geht die Streife zum
+nächsten Lager. Ermittler beginnen morgens von selbst mit dem dringendsten Fall, im Fenster
+kann man sie auch gezielt schicken. Läutet die Glocke, versucht der Dampfwagen, vor den Dieben
+am Ausgang der Insel zu sein. Untersucht der Ermittler die Spuren am Tor noch am selben Tag,
+bleibt die Bande weg.
 
 Ab 30 Bewohnern und zwei Depots auf derselben Insel entsteht nachts Gelegenheit für Diebstahl.
 Die erste Nacht zeigt nur Hinweise. Ein Messingauge am Depot öffnet den Bericht mit
@@ -181,6 +211,11 @@ Die Gemeinde fasst Fälle pro Morgen zusammen. Laufende Dienste arbeiten selbsts
 weiter, auch wenn der Spieler gerade auf einer anderen Insel baut.
 
 ## Umsetzung und Abnahme
+
+**Gemeinsamer Betrieb, lokal spielbar mit Spielstandformat 26.** Im Gemeindebüro zeigt der
+Reiter **Dienste** nebeneinander, wer im Einsatz ist, was wartet und was jeder Dienst pro
+Minute kostet. Jeden Morgen meldet das Büro Erkrankte, Behandelte, Diebstähle und Verluste des
+Vortags, ein ruhiger Tag bleibt ohne Meldung. Mit Schritt 8 sind alle Schritte umgesetzt.
 
 | Schritt | Eingriff in anySky | Woran wir erkennen, dass es funktioniert |
 | --- | --- | --- |

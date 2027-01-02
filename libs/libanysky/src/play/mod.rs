@@ -2,6 +2,7 @@
 //! around it only hands in what the player does and how much time has passed.
 
 pub mod act;
+pub mod cars;
 mod control;
 pub mod ears;
 pub mod panels;

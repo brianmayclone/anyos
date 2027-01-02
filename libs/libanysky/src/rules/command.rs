@@ -11,6 +11,7 @@ use super::land::{Lie, BASE, TOP};
 use super::links::Span;
 use super::lotse::{Mode, Rule, RULES};
 use super::memory::Order;
+use super::projects::Project;
 use super::research::Topic;
 use super::ships::{Class, CRESTS, PAINTS};
 use super::sites::Site;
@@ -65,6 +66,16 @@ pub enum Command {
     UpgradeCouncil(u16),
     /// The sweepers clean the quarter around this field first.
     Sweep { x: i32, y: i32 },
+    /// What the town office takes care of in the next season.
+    Plan(Project),
+    /// Do not do this kind of project after all.
+    DropPlan(u8),
+    /// So much medicine hospitals leave for the houses.
+    KeepMedicine(u16),
+    /// Put a depot on the tour of a guard post, or take it off.
+    Tour { station: u16, depot: u16 },
+    /// Send the investigator of a precinct there.
+    Investigate { station: u16, trail: super::security::Trail },
     Study(Topic),
     Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
@@ -120,7 +131,8 @@ pub enum Refused {
     Straight, Long, Low, Bare, Basin,
     Searched, Dowser, NoVein,
     Berth, Falls, Native,
-    Second, Few, NoOffice,
+    Second, Few, NoOffice, NoLane, NotWinter, Slots,
+    Tour, Case,
 }
 
 impl Refused {
@@ -195,6 +207,11 @@ impl Refused {
             Refused::Second => "Auf jeder Insel gibt es nur ein Gemeindebüro",
             Refused::Few => "Ein Gemeindebüro braucht 30 Einwohner auf der Insel",
             Refused::NoOffice => "Dafür brauchst du auf dieser Insel ein Gemeindebüro",
+            Refused::NoLane => "Der Spielplatz braucht eine Straße",
+            Refused::NotWinter => "Die Wärmestube wird im Herbst für den Winter geplant",
+            Refused::Tour => "Eine Runde führt zu höchstens drei Lagern",
+            Refused::Case => "Der Ermittler arbeitet an einem anderen Fall",
+            Refused::Slots => "Mehr kann die Gemeinde in einer Saison nicht betreuen",
             Refused::Flows => "Das Wasser fände keinen Weg mehr",
             Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
             Refused::Long => "So weit reicht das nicht",
@@ -280,6 +297,11 @@ impl World {
             Command::UpgradeDigger(n) => self.upgrade_digger(n)?,
             Command::UpgradeCouncil(n) => self.upgrade_council(n)?,
             Command::Sweep { x, y } => self.prefer(x, y)?,
+            Command::Plan(project) => self.plan_project(project)?,
+            Command::DropPlan(what) => self.drop_project(what)?,
+            Command::KeepMedicine(n) => self.keep_medicine(n)?,
+            Command::Tour { station, depot } => self.mark_depot(station, depot)?,
+            Command::Investigate { station, trail } => self.investigate(station, trail)?,
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
             Command::Found(site) => self.found_isle(site)?,

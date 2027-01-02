@@ -32,6 +32,14 @@ mod bar;
 mod crops;
 mod drones;
 mod council;
+mod health;
+mod security;
+mod services;
+pub(super) use services::morning;
+pub(super) use security::tale;
+mod annals;
+mod projects;
+mod town;
 mod digger;
 mod maintenance;
 mod observatory;
@@ -87,12 +95,20 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         }
         d.tools();
         d.chosen();
+        d.car();
     }
     match s.window {
         Some(Window::Crops(n)) => d.crops(n),
         Some(Window::Drones(n)) => d.drones(n),
         Some(Window::Digger(n)) => d.digger(n),
         Some(Window::Council(n)) => d.council(n),
+        Some(Window::Town(n)) => d.town(n),
+        Some(Window::Projects(n)) => d.projects(n),
+        Some(Window::Services(n)) => d.services(n),
+        Some(Window::Purse(n)) => d.purse(n),
+        Some(Window::Health) => d.health(),
+        Some(Window::Security(n)) => d.security(n),
+        Some(Window::Annual(n)) => d.annual(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),
         Some(Window::Paper) => d.paper(),

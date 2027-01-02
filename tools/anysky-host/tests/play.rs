@@ -1449,6 +1449,8 @@ fn the_map_of_the_town_office_calls_the_sweepers_and_builds_the_town_hall() {
         let n = w.field(26, 35).building - 1;
         t.s.chosen = Some(n);
         t.frame();
+        t.press(Act::Open(Window::Town(n)));
+        all_inside(&t, size, "departments");
         t.press(Act::Open(Window::Council(n)));
         all_inside(&t, size, "town office");
         let sweeps: Vec<Act> = t.s.spots.iter().map(|s| s.1).filter(|a| matches!(a, Act::Do(Command::Sweep { .. }))).collect();
@@ -1460,6 +1462,78 @@ fn the_map_of_the_town_office_calls_the_sweepers_and_builds_the_town_hall() {
         assert_eq!(t.s.world.building(n).unwrap().level, 2);
         assert!(!t.s.spots.iter().any(|s| s.1 == Act::Do(Command::UpgradeCouncil(n))));
         all_inside(&t, size, "town hall");
+    }
+}
+
+#[test]
+fn a_project_is_planned_moved_and_called_off_in_the_town_office() {
+    use libanysky::rules::projects::Project;
+    use libanysky::rules::{goods, Command};
+    for size in [[800.0, 600.0], [1920.0, 1080.0]] {
+        let mut t = Table::new(size);
+        let w = &mut t.s.world;
+        w.anywhere = true;
+        w.stock = [150; goods::COUNT];
+        w.run(Command::Build { kind: Kind::Council, x: 26, y: 35, turn: 0 }).unwrap();
+        w.run(Command::Build { kind: Kind::Depot, x: 32, y: 24, turn: 0 }).unwrap();
+        let (n, new) = (w.field(26, 35).building - 1, w.field(32, 24).building - 1);
+        let old = w.all().find(|(_, b)| b.kind == Kind::Depot).unwrap().0;
+        assert_ne!(old, new);
+        t.s.chosen = Some(n);
+        t.frame();
+        t.press(Act::Open(Window::Town(n)));
+        t.press(Act::Open(Window::Projects(n)));
+        for what in 0..5 {
+            t.press(Act::Project(what));
+            all_inside(&t, size, "a project");
+        }
+        t.press(Act::Do(Command::Plan(Project::Watch(old))));
+        assert_eq!(t.s.world.projects.planned[0], Some(Project::Watch(old)));
+        // The button is gone, so a double click finds nothing.
+        assert!(!t.s.spots.iter().any(|s| s.1 == Act::Do(Command::Plan(Project::Watch(old)))));
+        t.press(Act::Aim(1));
+        t.press(Act::Do(Command::Plan(Project::Watch(new))));
+        assert_eq!(t.s.world.projects.planned, [Some(Project::Watch(new)), None]);
+        all_inside(&t, size, "a planned project");
+        t.press(Act::Do(Command::DropPlan(4)));
+        assert_eq!(t.s.world.projects.planned, [None; 2]);
+        // The books, before and after the first year.
+        for _ in 0..2 {
+            for page in [Window::Services(n), Window::Purse(n), Window::Annual(n), Window::Town(n), Window::Health] {
+                t.press(Act::Open(page));
+                all_inside(&t, size, "the books");
+            }
+            t.s.window = Some(Window::Town(n));
+            t.frame();
+            for page in [Window::Security(None), Window::Security(Some(old))] {
+                t.press(Act::Open(page));
+                all_inside(&t, size, "the watch");
+            }
+            t.s.world.advance(4 * 600_000);
+            t.s.window = Some(Window::Town(n));
+            t.frame();
+        }
+    }
+}
+
+#[test]
+fn the_map_of_the_watch_puts_depots_on_a_tour() {
+    use libanysky::rules::{goods, Command};
+    for size in [[800.0, 600.0], [1920.0, 1080.0]] {
+        let mut t = Table::new(size);
+        let w = &mut t.s.world;
+        (w.anywhere, w.stock) = (true, [150; goods::COUNT]);
+        w.run(Command::Build { kind: Kind::Precinct, x: 26, y: 35, turn: 0 }).unwrap();
+        w.run(Command::Build { kind: Kind::Depot, x: 32, y: 24, turn: 0 }).unwrap();
+        let (station, depot) = (w.field(26, 35).building - 1, w.field(32, 24).building - 1);
+        t.s.chosen = Some(station);
+        t.frame();
+        t.press(Act::Open(Window::Security(Some(station))));
+        all_inside(&t, size, "a station");
+        t.press(Act::Do(Command::Tour { station, depot }));
+        assert_eq!(t.s.world.beat_of(station), [depot]);
+        t.press(Act::Do(Command::Tour { station, depot }));
+        assert!(t.s.world.security.tours.is_empty());
     }
 }
 

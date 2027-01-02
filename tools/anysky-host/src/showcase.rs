@@ -407,9 +407,9 @@ fn home(w: &mut World) {
     p.put(w, &[(Fusion, 1), (TractorYard, 1), (Acre, 1), (Depot, 9), (Lab, 3), (Computer, 3), (SynthHall, 2), (BusYard, 1), (Paver, 1), (RepairShop, 2), (Digger, 1)]);
     p.put(w, &[(Boiler, 6), (ElectricBoiler, 9), (Turbine, 1), (Lifter, 13), (SteamTank, 3), (Battery, 2), (Wind, 2), (Solar, 2)]);
     p.put(w, &[(RadioShop, 1), (Pharmacy, 1), (SuitShop, 1), (HullShop, 1), (FuelShop, 1), (Bakery, 1), (Drones, 2), (Puncher, 1), (Reader, 1), (SmallReader, 1)]);
-    p.put(w, &[(Condenser, 17), (Tank, 14), (Kitchen, 10), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
+    p.put(w, &[(Condenser, 14), (Tank, 11), (Kitchen, 8), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
     features::farming(w);
-    p.put(w, &[(School, 1), (Playground, 1), (Kindergarten, 1)]);
+    p.put(w, &[(School, 1), (Playground, 1), (Kindergarten, 1), (Practice, 1), (Ambulance, 1), (Hospital, 1), (GuardPost, 1), (Precinct, 1)]);
     p.put(w, &[(Printworks, 1), (ReadingBox, 2)]);
     features::service(w);
 }

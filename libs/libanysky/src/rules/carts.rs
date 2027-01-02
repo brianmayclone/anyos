@@ -157,6 +157,8 @@ impl World {
         }
         self.find_rounds();
         self.find_heaps();
+        self.find_playground();
+        self.tend();
     }
 
     pub(super) fn roads(&self, n: u16, clear: bool) -> Vec<(u16, u16, Vec<[i32; 2]>)> {
