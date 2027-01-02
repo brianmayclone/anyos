@@ -2141,7 +2141,6 @@ fn dpkg_status_record_from_marker(
     // Older markers only recorded the archive filename.
     let arch = marker_field(marker, "Architecture")
         .filter(|&value| value == "all" || value == config.apt_arch)
-        .map(String::from)
         .unwrap_or_else(|| package_arch_from_filename(filename, &config.apt_arch));
     let installed_size = installed_size_from_marker(rootfs, marker);
     let mut record = String::new();
@@ -2156,7 +2155,7 @@ fn dpkg_status_record_from_marker(
     record.push('\n');
     record.push_str("Maintainer: LXE Bootstrap <root@anyos>\n");
     record.push_str("Architecture: ");
-    record.push_str(&arch);
+    record.push_str(arch);
     record.push('\n');
     record.push_str("Version: ");
     record.push_str(version);
@@ -2253,15 +2252,12 @@ pub(crate) fn dpkg_status_record_is_lxe(paragraph: &str) -> bool {
         || paragraph.contains("Description: LXE bootstrapped Debian package")
 }
 
-fn package_arch_from_filename(filename: &str, default_arch: &str) -> String {
+fn package_arch_from_filename<'a>(filename: &str, default_arch: &'a str) -> &'a str {
+    // LXE only installs packages for the configured architecture or for all.
+    // A renamed archive may end in an arbitrary suffix such as "_copy".
     let basename = filename.rsplit('/').next().unwrap_or(filename);
     let stem = crate::local_file::strip_deb_suffix(basename).unwrap_or(basename);
-    if let Some((_, arch)) = stem.rsplit_once('_') {
-        if !arch.is_empty() {
-            return String::from(arch);
-        }
-    }
-    String::from(default_arch)
+    if stem.ends_with("_all") { "all" } else { default_arch }
 }
 
 fn installed_size_from_marker(rootfs: &str, marker: &str) -> usize {
