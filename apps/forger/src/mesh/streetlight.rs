@@ -78,7 +78,11 @@ pub(super) fn build(
 fn intact(c: &Cells, x: i32, y: i32, z: i32, ford: bool) -> bool {
     let paving = |id| {
         matches!(id, block::LIMESTONE | block::CONCRETE)
-            || ford && matches!(id, block::GRAVEL | block::COBBLESTONE | block::BRICK)
+            || ford
+                && matches!(
+                    id,
+                    block::GRAVEL | block::COBBLESTONE | block::BRICK | block::GREEN_GLASS
+                )
     };
     if !paving(c.get(x, y, z))
         || c.get(x, y - 1, z) != block::COBBLESTONE

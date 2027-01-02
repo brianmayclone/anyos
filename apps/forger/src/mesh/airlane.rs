@@ -22,6 +22,7 @@ struct Loop {
     across: V3,
     along: V3,
     radius: f32,
+    road: bool,
 }
 
 impl Loop {
@@ -35,6 +36,7 @@ impl Loop {
             centre: [x as f32 + 0.5, town.pos[1] as f32 + 14., z as f32 + 0.5],
             across: axis([1, MID]),
             along: axis([0, MID + 1]),
+            road: false,
             radius: BEND + if lane == 0 { -2. } else { 2. },
         }
     }
@@ -167,13 +169,11 @@ fn blocked(world: &World, path: &Loop) -> bool {
     // straight sections and bends. Include the cell corners and the swing
     // of the engines on the tighter turn.
     let (a, b) = if path.across[0] == 0. { (B, A) } else { (A, B) };
-    let road = path.centre[1]
-        == world
-            .lines
-            .ford
-            .as_ref()
-            .map_or(-1., |town| town.pos[1] as f32 + 1.);
-    let (bottom, top) = if road { (y, y + 3) } else { (y - 2, y + 1) };
+    let (bottom, top) = if path.road {
+        (y, y + 3)
+    } else {
+        (y - 2, y + 1)
+    };
     let low = path.radius - 2.5;
     let high = path.radius + 2.5;
     if world.modifications.is_empty() {
@@ -208,7 +208,7 @@ impl Traffic {
         misses: impl Fn(V3) -> bool,
     ) {
         let era = town.era();
-        if era == 2 {
+        if town.age == 0. || era == 2 {
             return;
         }
         let first = Loop::new(town, 0);
@@ -226,6 +226,7 @@ impl Traffic {
         for lane in 0..2 {
             let mut path = Loop::new(town, lane);
             if era != 5 {
+                path.road = true;
                 path.centre[1] = town.pos[1] as f32 + 1.;
                 path.radius = BEND + if lane == 0 { -1.23 } else { 1.23 };
             }
@@ -259,7 +260,10 @@ impl Traffic {
                         Turn::facing(scale(forward, -direction)),
                         era,
                         tram,
-                        now as f32 * 0.001,
+                        // Ground travel in blocks. Keep wheel phase precise after many hours.
+                        ((now as f64 * (4.0 * (A + B) + TAU * path.radius) as f64 / period as f64)
+                            % (0.52 * core::f64::consts::TAU * 64.0))
+                            as f32,
                         dot(d, d) < 52. * 52.,
                     );
                 }
@@ -342,6 +346,9 @@ fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
     let mut draw = |out: &mut Vec<f32>, town: &Ford, eye, now| {
         traffic.draw(out, &scene, town, eye, now, |_, _| {}, |_| false)
     };
+    town.age = 0.;
+    draw(&mut mesh, &town, eye, 0);
+    assert!(mesh.is_empty());
     for age in [1.5, 2.5, 3.5, 4.5] {
         town.grow(age);
         mesh.clear();
@@ -360,6 +367,13 @@ fn lights_and_cars_arrive_only_in_the_future_and_clear_the_bell() {
         assert!(mesh != next);
     }
     mesh.clear();
+    let [rx, rz] = town.world([0, 27]);
+    let mut obstruction = World::with_land(44, 9);
+    obstruction
+        .modifications
+        .insert((rx, town.pos[1] + 3, rz), block::STONE);
+    Traffic::default().draw(&mut mesh, &obstruction, &town, eye, 0, |_, _| {}, |_| false);
+    assert!(mesh.is_empty());
     town.grow(9.);
     draw(&mut mesh, &town, add(eye, [500., 0., 0.]), 0);
     assert!(mesh.is_empty());

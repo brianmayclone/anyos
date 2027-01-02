@@ -11,7 +11,7 @@ pub(super) fn vehicle(
     turn: Turn,
     era: u8,
     tram: bool,
-    time: f32,
+    travel: f32,
     close: bool,
 ) {
     let mut model = Model {
@@ -21,7 +21,7 @@ pub(super) fn vehicle(
         close,
     };
     match era {
-        1 => model.wagon(time),
+        1 => model.wagon(travel),
         3 | 4 => model.electric(era, tram),
         _ => {}
     }
@@ -76,7 +76,7 @@ impl Model<'_> {
         self.sweep(ring(a), ring(b), id, 1.);
     }
 
-    fn wheels(&mut self, width: f32, z: f32, r: f32, wood: bool, time: f32) {
+    fn wheels(&mut self, width: f32, z: f32, r: f32, wood: bool, travel: f32) {
         let count = if self.close { 12 } else { 6 };
         let edge = |i: i32, x: f32, radius: f32| {
             let (s, c) = sin_cos(i as f32 * TAU / count as f32);
@@ -112,7 +112,7 @@ impl Model<'_> {
             if self.close {
                 if wood {
                     for i in 0..4 {
-                        let (s, c) = sin_cos(time * -4. + i as f32 * TAU / 8.);
+                        let (s, c) = sin_cos(travel / r + i as f32 * TAU / 8.);
                         let d = [0., r * 0.94 * c, r * 0.94 * s];
                         let centre = [x - sign * 0.07, r, z];
                         self.beam(sub(centre, d), add(centre, d), 0.04, 0.023, WOOD_PLANKS);
@@ -123,9 +123,9 @@ impl Model<'_> {
         }
     }
 
-    fn wagon(&mut self, time: f32) {
-        self.wheels(0.9, -2.14, 0.52, true, time);
-        self.wheels(0.9, -0.43, 0.52, true, time);
+    fn wagon(&mut self, travel: f32) {
+        self.wheels(0.9, -2.14, 0.52, true, travel);
+        self.wheels(0.9, -0.43, 0.52, true, travel);
         self.layer(
             [0.49, 0.64, -2.64, 0.21],
             [1.13, 0.77, -2.72, 0.23],
@@ -149,7 +149,7 @@ impl Model<'_> {
                 self.face([p[3], p[2], p[1], p[0]], WOOL, 0.7);
             }
         }
-        let phase = time * 7.;
+        let phase = travel * (TAU / (0.52 * TAU / 2.));
         let bob = sin_cos(phase * 2.).0 * 0.035;
         // The shafts run on either side of the horse's shoulders.
         for x in [-0.38, 0.38] {
