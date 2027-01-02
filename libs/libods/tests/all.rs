@@ -308,3 +308,25 @@ fn long_shared_texts_are_refused_before_they_fill_the_memory() {
     assert_eq!(libods::write(&book, libods::Kind::Ods).unwrap_err(), libods::Error::TooLarge);
     assert!(start.elapsed().as_millis() < 500);
 }
+
+/// An error has no stored result, so the reader calculates everything. It does not know the
+/// language and the year yet.
+#[test]
+fn results_follow_the_language_that_is_set_after_reading() {
+    let mut book = Workbook::new();
+    book.locale = libnumfmt::Locale::of("de");
+    book.now = 46_000.0;
+    let sheet = book.add_sheet("A").unwrap();
+    for (place, formula) in [("A1", "1/0"), ("A2", "1.5&\"\""), ("A3", "VALUE(\"3.3.\")")] {
+        book.load_formula(sheet, at(place), formula, Grammar::ENGLISH, Value::Empty, StyleId(0));
+    }
+    book.loaded(true);
+    let results = |book: &Workbook| ["A1", "A2", "A3"].map(|place| book.sheets()[0].value(at(place)).clone());
+    let right = results(&book);
+    assert_eq!(right[1], Value::text("1,5"));
+    assert_eq!(right[2], Value::Number(45_719.0));
+    let mut again = read(&write(&book, Kind::Ods).unwrap().0).unwrap().book;
+    (again.locale, again.now) = (book.locale, book.now);
+    again.loaded(false);
+    assert_eq!(results(&again), right);
+}

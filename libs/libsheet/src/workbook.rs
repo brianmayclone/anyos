@@ -43,6 +43,8 @@ pub struct Workbook {
     pub(crate) links: Links,
     /// The current time as a number of a sheet. The program sets it before it calculates.
     pub now: f64,
+    /// A reader has calculated everything, before the program could set the time and the language
+    early: bool,
     /// For RAND. The program sets it once.
     pub seed: u64,
     /// For texts that become numbers and the other way. The program sets it to the language of the user.
@@ -70,6 +72,7 @@ impl Workbook {
             kept: Vec::new(),
             links: Links::default(),
             now: 0.0,
+            early: false,
             seed: 1,
             locale: libnumfmt::Locale::of("en"),
         }
@@ -135,11 +138,13 @@ impl Workbook {
     }
     /// Must be called once after the last `load_…`. Learns what depends on what. Stored results
     /// stay, except those that change with time. `everything` calculates all formulas, for
-    /// files that have no results.
+    /// files that have no results. A program calls it again after it has set the time and the
+    /// language. What a reader had to calculate without them is then calculated again.
     pub fn loaded(&mut self, everything: bool) {
         self.round_typed();
         self.link_all();
-        if everything {
+        let early = core::mem::replace(&mut self.early, everything);
+        if everything || early {
             self.calculate_all();
         } else {
             self.calculate_volatile();
