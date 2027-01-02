@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import air  # noqa: E402
 from pci_card import Card, config_space  # noqa: E402
 
 STATUS, MASK, EVENTS, FRAMES = 0xd4200, 0xd4204, 0xd4500, 0xd4520
@@ -68,6 +69,14 @@ class MediaTek(Card):
             head[32] = {0x4f: 0x4d}.get(extended, extended)
         self.answer(EVENTS, bytes(head) + body)
 
+    def hear(self, frame, channel=air.CHANNEL, strength=-50):
+        """A frame from the air, with the strength in the third group of its report."""
+        everyone = frame[4] & 1
+        words = (2 << 27 | 32 + len(frame), 1 << 13 | 0x3ff, 1 << 30 | 12 << 8,
+                 channel << 8 | (3 if everyone else 1) << 16, 0, 0,
+                 1 << 24 | 11, ((strength + 110) * 2) * 0x01010101)
+        self.answer(FRAMES, struct.pack("<8I", *words) + frame)
+
     def abilities(self):
         def part(kind, data):
             return struct.pack("<II", kind, len(data)) + data
@@ -102,7 +111,9 @@ class MediaTek(Card):
             scan = True
         self.event(self.REPORTS.get(number, 1) if legacy else 1, sequence, 36, body, p[41])
         if scan:
-            self.event(0x0d, 0, 36, bytes(64))
+            for i in range(2):
+                self.hear(air.beacon(len(self.commands) + i))
+            self.event(0x0d, 0, 36, p[64:65] + bytes(483))  # with the number of this search
 
     def step(self):
         status = 0
