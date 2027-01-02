@@ -22,6 +22,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 anyos_std::entry!(main);
 
 mod assets;
+mod driver_staging;
 mod retire_asl;
 mod retire_code;
 mod user_files;
@@ -342,6 +343,7 @@ fn worker_entry() {
     }
     retire_asl::migrate(recovering);
     retire_code::migrate(recovering);
+    driver_staging::clean(recovering);
     user_files::take_over(recovering, set_status);
 
     if wait_for_confd_ready() {

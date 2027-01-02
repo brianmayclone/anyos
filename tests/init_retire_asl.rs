@@ -7,6 +7,8 @@ pub use std::{format, println, string::String, vec::Vec};
 mod retire_asl;
 #[path = "../system/init/src/retire_code.rs"]
 mod retire_code;
+#[path = "../system/init/src/driver_staging.rs"]
+mod driver_staging;
 
 use std::fs as host;
 use std::os::unix::fs::symlink;
@@ -256,4 +258,55 @@ fn other_programs_under_the_former_name_and_links_stay() {
     symlink(path("/Applications/anyOS Studio.app"), path(CODE)).unwrap();
     retire_code::migrate(false);
     assert!(path(CODE).is_symlink());
+}
+
+const STAGED: &str = "/System/Drivers/download/sub/driver.sys";
+
+#[test]
+fn abandoned_driver_download_goes_before_login_only() {
+    let _fixture = Fixture::new();
+    write(STAGED, "partial");
+    let keep = [
+        "/System/Drivers/download-old/package.cab",
+        "/System/Drivers/nt/installed/driver.sys",
+        "/Users/test/.cache/drivers/package.cab",
+    ];
+    for name in keep {
+        write(name, "keep");
+    }
+    symlink(path("/System/Drivers/nt"), path("/System/Drivers/download/link")).unwrap();
+    write("/System/live", "");
+    driver_staging::clean(false);
+    check(STAGED, "partial");
+    host::remove_file(path("/System/live")).unwrap();
+    driver_staging::clean(true);
+    check(STAGED, "partial");
+    write("/busy", "");
+    driver_staging::clean(false);
+    check(STAGED, "partial");
+    host::remove_file(path("/busy")).unwrap();
+    driver_staging::clean(false);
+    assert!(!path("/System/Drivers/download").exists());
+    driver_staging::clean(false);
+    for name in keep {
+        check(name, "keep");
+    }
+}
+
+#[test]
+fn driver_download_requires_real_directories() {
+    let _fixture = Fixture::new();
+    write("/other/download/sub/driver.sys", "keep");
+    symlink(path("/other"), path("/System/Drivers")).unwrap();
+    driver_staging::clean(false);
+    check(STAGED, "keep");
+    host::remove_file(path("/System/Drivers")).unwrap();
+    host::create_dir(path("/System/Drivers")).unwrap();
+    symlink(path("/other/download"), path("/System/Drivers/download")).unwrap();
+    driver_staging::clean(false);
+    check(STAGED, "keep");
+    host::remove_file(path("/System/Drivers/download")).unwrap();
+    write("/System/Drivers/download", "file");
+    driver_staging::clean(false);
+    check("/System/Drivers/download", "file");
 }
