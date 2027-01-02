@@ -442,7 +442,8 @@ def blind(machine):
         text = b"\n".join(machine.record(guest))
         linux_gui.check(b" trying" in text and b" failed" not in text, f"the record: {text!r}")
         for bits in (64, 32):
-            guest.command(f"wxe run /system/bin/work{bits}.exe", 120, expected_status=0)
+            # It ends with 77 once all its points are right and its private data came back.
+            guest.command(f"wxe run /system/bin/work{bits}.exe", 120, expected_status=77)
             print(f"PASS blind: a program with {bits} bits draws on it", flush=True)
         time.sleep(12)     # longer than the watch waits for a sign of the driver
         linux_gui.check(not machine.count(STOPPED) and not machine.count(SILENT) and not machine.count(ON), "the driver did not stay")
