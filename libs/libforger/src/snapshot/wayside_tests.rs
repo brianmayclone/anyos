@@ -174,9 +174,9 @@ fn a_lake_beyond_all_reach_has_flowers_but_no_way() {
 
 #[test]
 fn the_town_of_an_older_world_stays_where_it_was_found() {
-    let of = Origin { seed: 44, land: crate::land::NEWEST };
-    let first = { let mut w = World::with_land(of.seed, of.land); w.found_cities(&Default::default()); w.lines.ford.clone().expect("a town").pos };
-    let mut old = fresh_world(of.seed, of.land, true);
+    let (seed, land) = (44, crate::land::NEWEST);
+    let first = { let mut w = World::with_land(seed, land); w.found_cities(&Default::default()); w.lines.ford.clone().expect("a town").pos };
+    let mut old = fresh_world(seed, land, true);
     old.summary.id = "old".into();
     old.cities = None;
     old.modifications.insert((first[0] + 200, 70, first[2]), block::BRICK);
