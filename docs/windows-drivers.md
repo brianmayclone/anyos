@@ -252,6 +252,28 @@ completed.
 Intel's `e1i63x64.sys` served the emulated 82574L in the same way: DHCP and
 repeated 64 MiB downloads. It has not run on a physical card.
 
+## Wi-Fi drivers on trial
+
+A Wi-Fi driver can start and find networks but still join none. Without a
+network there is no way to get another driver, so "it runs" is not enough.
+
+- A new driver that replaces a working one stays on trial until there is a
+  connection with an address. The former package waits in
+  `/System/Drivers/nt.former`.
+- A minute after the first attempt without success, the former package returns
+  and starts without a restart, if the card can be reset. A message says so,
+  and the version is marked in `nt.tried` for later versions of anyOS as well.
+- A wrong password does not count, unless the former driver was connected to
+  the same network just before the change.
+- Nothing is decided where no known network is in reach. The trial goes on
+  after a restart.
+- A package for exactly this card that an earlier anyOS installed beside one
+  for several cards goes on trial once as well. If it fails, it is removed, and
+  the card uses the other one. Where no other package is left, nothing changes.
+
+`sysupdate wifi-trial` watches. `libs/libwindrivers/src/wifi_trial.rs` decides,
+`libs/libdevices/src/wireless.rs` keeps the packages.
+
 ## Framework and Wi-Fi drivers
 
 `class=wdf` loads drivers that are written against KMDF. So far they have to be

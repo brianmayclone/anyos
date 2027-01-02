@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Network
 
+- **Wi-Fi that works keeps its driver.** System Update no longer replaces it, also not with "install all". A new Wi-Fi driver that somebody chooses is on trial: if it does not connect to a known network within a minute, or gets no address, the former driver returns by itself and that version is not offered again. This also helps computers on which an update up to 0.7.12302 replaced a working driver, if the former package is still there. Checked with simulated drivers only. (#1898)
 - A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
 - With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
 - Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
