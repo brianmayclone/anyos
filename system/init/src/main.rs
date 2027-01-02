@@ -9,7 +9,7 @@ use anyos_std::process;
 use anyos_std::{Box, String};
 use libami::{AmiClient, AmiValue};
 use libconf_schema::{
-    default_bool, default_int, default_string, manifest, migration_bool, RegistryScope, ServiceSchema,
+    default_int, kernel, manifest, RegistryScope, ServiceSchema,
 };
 
 use libanyui_client as ui;
@@ -48,28 +48,10 @@ const POWER_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
 );
 const POWER_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("init", &POWER_MANIFEST);
 
-const DEFAULT_SWAP_PATH: &str = "/swap";
-const DEFAULT_SWAP_SIZE_MB: i64 = 256;
 const MIN_SWAP_SIZE_MB: i64 = 8;
 const MAX_SWAP_SIZE_MB: i64 = 2047;
 
-const KERNEL_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
-    "kernel",
-    RegistryScope::System,
-    2,
-    &["swap", "versions"],
-    &[
-        default_bool("swap/enabled", true),
-        default_string("swap/path", DEFAULT_SWAP_PATH),
-        default_int("swap/size_mb", DEFAULT_SWAP_SIZE_MB),
-        default_bool("versions/enabled", true),
-        default_int("versions/merge_seconds", 60),
-        default_int("versions/largest_file_mb", 1024),
-    ],
-    // Stored as off where version 1 ran, as nothing could change it yet.
-    &[migration_bool(2, "versions/enabled", true)],
-);
-const KERNEL_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("init", &KERNEL_MANIFEST);
+const KERNEL_SCHEMA: ServiceSchema<'static> = kernel::schema("init");
 
 /// The same proportions as the introduction in Settings
 const DIALOG_W: u32 = 440;
@@ -271,15 +253,11 @@ fn apply_kernel_config() {
 
 /// Earlier versions of files, see `docs/filesystem-versions.md`.
 fn apply_versions_config() {
-    if !KERNEL_SCHEMA.read_bool("versions/enabled").unwrap_or(false) {
+    if !KERNEL_SCHEMA.read_bool(kernel::VERSIONS).unwrap_or(false) {
         return;
     }
-    let number = |key, other, most| KERNEL_SCHEMA.read_i64(key).unwrap_or(other).clamp(0, most) as u64;
-    let settings = anyos_std::fs::versions::Settings {
-        enabled: true,
-        merge_seconds: number("versions/merge_seconds", 60, 86_400) as u32,
-        largest_file: number("versions/largest_file_mb", 1024, 1 << 20) << 20,
-    };
+    let (merge_seconds, largest_file) = kernel::version_limits(&KERNEL_SCHEMA);
+    let settings = anyos_std::fs::versions::Settings { enabled: true, merge_seconds, largest_file };
     if let Err(e) = anyos_std::fs::versions::configure(&settings) {
         println!("init: no versions of files: {:?}", e);
     }
@@ -297,7 +275,7 @@ fn apply_swap_config() {
     let enabled = KERNEL_SCHEMA.read_bool("swap/enabled").unwrap_or(true);
     let path = KERNEL_SCHEMA
         .read_string("swap/path")
-        .unwrap_or_else(|| String::from(DEFAULT_SWAP_PATH));
+        .unwrap_or_else(|| String::from(kernel::SWAP_PATH));
 
     if path.is_empty() || !path.starts_with('/') {
         println!("init: invalid kernel/swap/path '{}'", path);
@@ -312,7 +290,7 @@ fn apply_swap_config() {
 
     let size_mb = KERNEL_SCHEMA
         .read_i64("swap/size_mb")
-        .unwrap_or(DEFAULT_SWAP_SIZE_MB)
+        .unwrap_or(kernel::SWAP_SIZE_MB)
         .clamp(MIN_SWAP_SIZE_MB, MAX_SWAP_SIZE_MB) as u32;
 
     // Native SWAPON can reserve a private, preallocated exFAT stream

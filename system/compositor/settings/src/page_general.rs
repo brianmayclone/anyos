@@ -122,6 +122,23 @@ fn build_preferences_card(panel: &ui::View) {
 
     layout::build_separator(&card);
 
+    let versions_row = layout::build_setting_row(&card, i18n::t("Keep earlier versions of files"), false);
+    let kept = libconf_schema::kernel::schema("settings").read_bool(libconf_schema::kernel::VERSIONS);
+    let versions_toggle = layout::add_toggle_to_row(&versions_row, kept.unwrap_or(false));
+    versions_toggle.on_checked_changed(move |e| {
+        let (on, toggle) = (e.checked, ui::Control::from_id(e.id));
+        toggle.set_enabled(false);
+        crate::change::apply(if on { "file-versions on" } else { "file-versions off" }, move |result| {
+            toggle.set_enabled(true);
+            if let Err(text) = result {
+                toggle.set_state(u32::from(!on));
+                ui::MessageBox::show(ui::MessageBoxType::Alert, i18n::t(&text), None);
+            }
+        });
+    });
+
+    layout::build_separator(&card);
+
     // Serial Verbose toggle — controls whether userspace stdout/stderr
     // and driver messages are forwarded to the serial console.
     let serial_row = layout::build_setting_row(&card, i18n::t("Serial Verbose"), false);

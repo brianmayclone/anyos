@@ -559,6 +559,8 @@
   "Screen edge": "Borde de la pantalla",
   "Serial": "Puerto serie",
   "Serial Verbose": "Puerto serie con información detallada",
+  "Keep earlier versions of files": "Conservar versiones anteriores de los archivos",
+  "This disk cannot keep earlier versions of files.": "Este disco no puede conservar versiones anteriores de los archivos.",
   "Shown on the login screen and the deskbar.": "Se muestra en la pantalla de inicio de sesión y en la barra del escritorio.",
   "Signed in as": "Sesión iniciada como",
   "System Shortcuts": "Atajos del sistema",

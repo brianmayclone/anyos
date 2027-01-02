@@ -559,6 +559,8 @@
   "Screen edge": "Krawędź ekranu",
   "Serial": "Port szeregowy",
   "Serial Verbose": "Szczegółowy dziennik portu szeregowego",
+  "Keep earlier versions of files": "Zachowuj wcześniejsze wersje plików",
+  "This disk cannot keep earlier versions of files.": "Ten dysk nie może przechowywać wcześniejszych wersji plików.",
   "Shown on the login screen and the deskbar.": "Widoczne na ekranie logowania i pasku biurka.",
   "Signed in as": "Zalogowano jako",
   "System Shortcuts": "Skróty systemowe",

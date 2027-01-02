@@ -560,6 +560,8 @@
   "Screen edge": "Bildschirmrand",
   "Serial": "Seriennummer",
   "Serial Verbose": "Serielle Protokollierung",
+  "Keep earlier versions of files": "Frühere Versionen von Dateien behalten",
+  "This disk cannot keep earlier versions of files.": "Auf diesem Datenträger können keine früheren Versionen von Dateien behalten werden.",
   "Shown on the login screen and the deskbar.": "Auf dem Anmeldebildschirm und in der Menüleiste sichtbar.",
   "Signed in as": "Angemeldet als",
   "System Shortcuts": "Systemweite Kürzel",

@@ -7,14 +7,15 @@
 mod services;
 
 use alloc::vec::Vec;
-use anyos_std::{args, ipc, net, printing, process, println, sys};
-use libconf_schema::computer;
+use anyos_std::{args, fs::versions, ipc, net, printing, process, println, sys};
+use libconf_schema::{computer, kernel};
 
 anyos_std::entry!(main);
 
 const USAGE: &str = "settingsctl - Change one setting of the computer\n\n\
 Usage: settingsctl printer ADDRESS|none\n       \
 settingsctl computer-name NAME\n       \
+settingsctl file-versions on|off\n       \
 settingsctl remote-desktop on|off PORT standard|h264 [USER...]\n       \
 settingsctl network ADAPTER dhcp\n       \
 settingsctl network ADAPTER static ADDRESS NETMASK GATEWAY DNS\n       \
@@ -30,6 +31,7 @@ fn main() -> u32 {
     let result = match words[..] {
         ["printer", address] => printing::configure(if address == "none" { "" } else { address }),
         ["computer-name", name] => computer_name(name),
+        ["file-versions", state] => file_versions(state),
         ["remote-desktop", state, port, codec, ref users @ ..] => remote_desktop(state, port, codec, users),
         ["service", name, ref values @ ..] if !values.is_empty() => services::service(name, values),
         ["website", name, ref values @ ..] if !values.is_empty() => services::website(name, values),
@@ -61,6 +63,26 @@ fn computer_name(name: &str) -> Result<(), &'static str> {
     let _ = saved.register();
     saved.write_string(computer::NAME, name).map_err(|_| FAILED)?;
     (sys::set_hostname(name) == 0).then_some(()).ok_or(FAILED)
+}
+
+/// Without new ones, the earlier versions that exist stay until they are old or
+/// somebody needs the space.
+fn file_versions(state: &str) -> Result<(), &'static str> {
+    const FAILED: &str = "The change could not be saved.";
+    let enabled = match state {
+        "on" => true,
+        "off" => false,
+        _ => return Err(FAILED),
+    };
+    let saved = kernel::schema("settingsctl");
+    let _ = saved.register();
+    let before = saved.read_bool(kernel::VERSIONS).ok_or(FAILED)?;
+    saved.write_bool(kernel::VERSIONS, enabled).map_err(|_| FAILED)?;
+    let (merge_seconds, largest_file) = kernel::version_limits(&saved);
+    versions::configure(&versions::Settings { enabled, merge_seconds, largest_file }).map_err(|_| {
+        let _ = saved.write_bool(kernel::VERSIONS, before);
+        "This disk cannot keep earlier versions of files."
+    })
 }
 
 fn remote_desktop(state: &str, port: &str, codec: &str, users: &[&str]) -> Result<(), &'static str> {

@@ -4675,6 +4675,8 @@
   "Screen edge": "Bord de l'écran",
   "Serial": "Numéro de série",
   "Serial Verbose": "Journalisation série",
+  "Keep earlier versions of files": "Conserver les versions précédentes des fichiers",
+  "This disk cannot keep earlier versions of files.": "Ce disque ne peut pas conserver les versions précédentes des fichiers.",
   "Shown on the login screen and the deskbar.": "Affiché sur l'écran de connexion et dans la barre de menus.",
   "Signed in as": "Connecté en tant que",
   "System Shortcuts": "Raccourcis système",

@@ -157,6 +157,52 @@ fn full() {
     println!("VG3203 FULL_OK");
 }
 
+const LARGE: usize = 512 * MIB;
+
+/// Large old versions, small new ones, and a disk on which an update of 700 MiB
+/// only fits if some of the large ones go.
+fn before_update() {
+    configure();
+    let _ = fs::mkdir(ROOT);
+    let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
+    for generation in 1..=4 {
+        write(&large, &content(40, generation, LARGE));
+    }
+    for generation in 1..=4 {
+        write(&note, &content(41, generation, 4096));
+    }
+    let free = space("before")[0];
+    let mut writer = File::create(&format!("{ROOT}/fill.bin")).unwrap();
+    let data = content(70, 1, 4 * MIB);
+    for _ in 0..(free - 1300 * MIB as i64) / (4 * MIB as i64) {
+        writer.write_all(&data).unwrap();
+    }
+    writer.finish().unwrap();
+    fs::sync();
+    let [free, reclaimable, _] = space("filled");
+    assert!(free - reclaimable < 700 * MIB as i64, "the update would fit without versions giving way");
+    println!("VG3203 BEFORE_OK");
+}
+
+/// After the start of the new system: what is kept is whole.
+fn after_update() {
+    let (large, note) = (format!("{ROOT}/large.bin"), format!("{ROOT}/note.txt"));
+    assert!(same(&mut File::open(&large).unwrap(), &content(40, 4, LARGE)));
+    assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
+    let history = versions::list(&note).unwrap();
+    assert_eq!(history.len(), 3, "small new versions went before large old ones");
+    for (version, generation) in history.iter().zip([3, 2, 1]) {
+        assert!(same(&mut versions::open(&note, version.id).unwrap(), &content(41, generation, 4096)));
+    }
+    let left = versions::list(&large).unwrap();
+    assert!(left.len() < 3, "nothing gave way");
+    for (version, generation) in left.iter().zip([3, 2]) {
+        assert!(same(&mut versions::open(&large, version.id).unwrap(), &content(40, generation, LARGE)));
+    }
+    space("after");
+    println!("VG3203 AFTER_OK");
+}
+
 /// Programs that have the file open or mapped while its content goes elsewhere
 fn open_files() {
     const SIZE: usize = 3 * MIB + 512;
@@ -286,12 +332,14 @@ fn main() {
             match mode.as_str() {
                 "open" => open_files(),
                 "full" => full(),
+                "before-update" => before_update(),
+                "after-update" => after_update(),
                 // What init has set, without any change of it here
                 "state" => {
                     let _ = fs::mkdir(ROOT);
                     let file = format!("{ROOT}/state{}.txt", uptime_ms());
                     (1..=2).for_each(|generation| write(&file, &content(50, generation, 4096)));
-                    println!("VG3203 STATE {}", versions::list(&file).unwrap().len());
+                    println!("VG3203 STATE {} of {}", versions::list(&file).unwrap().len(), versions::usage("/").unwrap().versions);
                 }
                 other => panic!("no such check: {other}"),
             }

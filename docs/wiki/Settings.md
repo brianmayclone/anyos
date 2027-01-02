@@ -8,7 +8,7 @@ something is.
 | Page | What you find there |
 | --- | --- |
 | Profile | Picture, name and password |
-| General | Language, keyboard layout, time, name of the computer |
+| General | Language, keyboard layout, time, name of the computer, earlier versions of files |
 | Software Update | New versions, drivers, automatic updates of Android programs |
 | Display | Resolution, scale, wallpaper, light or dark |
 | Dock | Place, size, automatic hiding |
