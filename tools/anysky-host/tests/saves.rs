@@ -143,7 +143,7 @@ fn fusion_chambers_of_version_19_grow_where_there_is_room() {
         assert_eq!(w.fields.iter().filter(|f| f.building == n + 1).count() as i32, b.size()[0] * b.size()[1]);
         assert!(b.fields().all(|[x, y]| w.field(x, y).building == n + 1));
     };
-    let old = include_bytes!("saves/v19.save");
+    let old = include_bytes!("saves/v19-chamber.save");
     assert_eq!(old[6], 19);
     let mut w = save::read(old).expect("version 19");
     let launch = w.isle_at(Site::Launch).unwrap();
@@ -167,4 +167,19 @@ fn fusion_chambers_of_version_19_grow_where_there_is_room() {
     sound_again(&mut w, [4, 4]);
     w.widen_chambers();
     sound_again(&mut w, [5, 5]);
+}
+
+/// `v19.save` is a town from before the dowser. Its stream never ends, and
+/// veins lie below it as if they had always been there.
+#[test]
+fn an_old_isle_has_veins_of_its_own() {
+    let mut w = save::read(include_bytes!("saves/v19.save")).expect("version 19");
+    let (veins, count) = (w.springs.veins.clone(), w.all().count());
+    assert!(count >= 3 && veins.len() >= 2 && veins.iter().all(|v| !v.found) && w.springs.beds.is_empty());
+    assert!((0..w.fields.len()).all(|i| !w.runs_dry(i)));
+    let mut again = save::read(&save::write(&mut w)).expect("readable");
+    assert!(again.springs.veins == veins && again.all().count() == count);
+    w.advance(3_600_000);
+    again.advance(3_600_000);
+    assert!(save::write(&mut w) == save::write(&mut again));
 }

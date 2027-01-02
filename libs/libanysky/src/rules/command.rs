@@ -47,6 +47,10 @@ pub enum Command {
     Strip { from: [i32; 2], to: [i32; 2] },
     /// A new bed for the stream.
     Canal { from: [i32; 2], to: [i32; 2] },
+    /// Look for water in the area with this field in it.
+    Dowse { x: i32, y: i32 },
+    /// A beam pump with its left upper field here, and the bed for its water.
+    Bore { x: i32, y: i32, to: [i32; 2] },
     /// Call off a job of the excavators.
     DropDig(u8),
     /// A lift, a viaduct or a tunnel.
@@ -55,6 +59,10 @@ pub enum Command {
     Upgrade { building: u16 },
     UpgradeDrone { building: u16, slot: u8 },
     UpgradeDigger(u16),
+    /// Make a town hall of a town office.
+    UpgradeCouncil(u16),
+    /// The sweepers clean the quarter around this field first.
+    Sweep { x: i32, y: i32 },
     Study(Topic),
     Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
@@ -108,7 +116,9 @@ pub enum Refused {
     Steep, Slope, Level,
     NoDigger, NoMiller, NoDredger, Swamped, Held, Even, Sheer, Source, Mouth, Flows,
     Straight, Long, Low, Bare, Basin,
+    Searched, Dowser, NoVein,
     Berth, Falls, Native,
+    Second, Few, NoOffice,
 }
 
 impl Refused {
@@ -126,6 +136,9 @@ impl Refused {
             Refused::Unknown => "Das muss erst erforscht werden",
             Refused::NoLab => "Dafür brauchst du ein Labor",
             Refused::FusionRevision => "Revision auf 100 % erforderlich",
+            Refused::Searched => "Hier wurde schon gesucht",
+            Refused::Dowser => "Der Rutengänger ist noch unterwegs",
+            Refused::NoVein => "Hier ist keine Wasserader bekannt",
             Refused::Busy => "Das geht gerade nicht",
             Refused::Unhappy => "Erst muss das Haus voll und zufrieden sein",
             Refused::Apart => "Das muss an die Insel anschließen",
@@ -177,6 +190,9 @@ impl Refused {
             Refused::Berth => "Hafen und Werft brauchen hier freien Himmel",
             Refused::Falls => "Hier stürzt der Bach über den Rand",
             Refused::Native => "Abtragen lässt sich nur freies, angeschüttetes Land am Rand",
+            Refused::Second => "Auf jeder Insel gibt es nur ein Gemeindebüro",
+            Refused::Few => "Ein Gemeindebüro braucht 30 Einwohner auf der Insel",
+            Refused::NoOffice => "Dafür brauchst du auf dieser Insel ein Gemeindebüro",
             Refused::Flows => "Das Wasser fände keinen Weg mehr",
             Refused::Straight => "Das geht nur in gerader Linie zwischen zwei Feldern",
             Refused::Long => "So weit reicht das nicht",
@@ -206,6 +222,10 @@ impl World {
             Command::Repair { building, action } => self.repair_action(building, action)?,
             Command::Build { kind, x, y, turn } => {
                 self.can_build(kind, x, y, turn)?;
+                if kind == Kind::BeamPump {
+                    self.has_machine(Kind::Digger)?;
+                    if self.digs.len() >= super::earth::JOBS { return Err(Refused::Swamped); }
+                }
                 self.pay(kind.spec().crowns, kind.spec().goods)?;
                 self.found(kind, x, y, turn % 4);
                 self.tidy_digs();
@@ -240,6 +260,8 @@ impl World {
             Command::Reclaim { from, to, rise } => self.reclaim(from, to, rise)?,
             Command::Strip { from, to } => self.strip(from, to)?,
             Command::Canal { from, to } => self.canal(from, to)?,
+            Command::Dowse { x, y } => self.dowse(x, y)?,
+            Command::Bore { x, y, to } => self.bore(x, y, to)?,
             Command::DropDig(n) => self.drop_dig(n)?,
             Command::Span { span, from, to } => self.span(span, from, to)?,
             Command::Trade { good, .. } if !good.traded() => return Err(Refused::Nothing),
@@ -252,6 +274,8 @@ impl World {
             }
             Command::UpgradeDrone { building, slot } => self.upgrade_drone(building, slot)?,
             Command::UpgradeDigger(n) => self.upgrade_digger(n)?,
+            Command::UpgradeCouncil(n) => self.upgrade_council(n)?,
+            Command::Sweep { x, y } => self.prefer(x, y)?,
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
             Command::Found(site) => self.found_isle(site)?,
@@ -378,6 +402,7 @@ impl World {
         if kind.spec().only.is_some_and(|s| s != self.site) && !self.anywhere {
             return Err(Refused::Site);
         }
+        if kind == Kind::Council { self.council_needs()?; }
         let b = super::world::Building::new(kind, x, y, turn % 4);
         for [x, y] in b.fields() {
             self.free(x, y)?;
@@ -396,6 +421,9 @@ impl World {
         }
         if kind.spec().stream && !b.around().any(|([x, y], _)| self.field(x, y).ground == Ground::Water) {
             return Err(Refused::Stream);
+        }
+        if kind == Kind::BeamPump && !self.anywhere && !self.vein_at(x + 1, y + 1).is_some_and(|v| v.found) {
+            return Err(Refused::NoVein);
         }
         if kind == Kind::Weir && self.basin(&b).is_empty() {
             return Err(Refused::Basin);

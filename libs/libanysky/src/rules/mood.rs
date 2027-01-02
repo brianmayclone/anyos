@@ -1,6 +1,7 @@
 //! How content the people of a house are, from 0 to 100. Up to 60 points come
 //! from the goods they get, up to 40 from what is around the house: quiet, and
-//! places to go to after work. Decorations and feasts give extra points.
+//! places to go to after work. Decorations, feasts and a bin that was emptied
+//! give extra points. Waste in the streets costs some of them.
 //! What they cannot have yet is not asked for.
 
 use alloc::vec::Vec;
@@ -64,7 +65,7 @@ impl Lack {
 impl Kind {
     pub fn loud(self) -> bool {
         matches!(self, Kind::Press | Kind::Sorter | Kind::Foundry | Kind::GearShop | Kind::Smith | Kind::Boiler | Kind::Turbine | Kind::Lifter | Kind::Station | Kind::Paver
-            | Kind::TractorYard | Kind::Yard | Kind::HullShop | Kind::Pad | Kind::Salvage | Kind::Fusion | Kind::Makerspace | Kind::Reader | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher)
+            | Kind::TractorYard | Kind::Yard | Kind::HullShop | Kind::Pad | Kind::Salvage | Kind::Fusion | Kind::Makerspace | Kind::Reader | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::BeamPump | Kind::WastePlant)
     }
     /// Whether people go there after work.
     pub fn leisure(self) -> bool {
@@ -183,11 +184,12 @@ impl World {
     pub(super) fn ask(&mut self, house: u16) -> bool {
         let quarter = self.quarter_of(house);
         let feast = if self.feasts(house) { FEAST } else { 0 };
+        let tidy = self.tidiness(house);
         let decoration = u32::from(self.decoration_bonus(house) + self.building(house).map_or(0, |b| self.view(b)));
         let Some(b) = self.building_mut(house) else { return false };
         let (goods, places) = (needs(b.level).len() as u32, comforts(b.level).len() as u32);
         let got = (b.content & ((1 << goods) - 1)).count_ones();
-        let mood = (60 * got / goods + 40 * quarter.count_ones() / places + feast + decoration).min(100) as u8;
+        let mood = ((60 * got / goods + 40 * quarter.count_ones() / places + feast + decoration + u32::from(tidy.0)).min(100) as u8).saturating_sub(tidy.1);
         let other = b.people > 0 && zeal(mood) != zeal(b.mood);
         (b.quarter, b.mood) = (quarter, mood);
         other

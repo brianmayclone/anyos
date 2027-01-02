@@ -174,7 +174,7 @@ impl Grid {
         if self.transformed {
             for &n in members {
                 let Some(b) = w.building(n) else { continue };
-                if b.kind.dynamo() || matches!(b.kind, Kind::Battery | Kind::Screw | Kind::Fusion) {
+                if b.kind.dynamo() || matches!(b.kind, Kind::Battery | Kind::Screw | Kind::Fusion | Kind::WastePlant) {
                     self.routes.insert(n, self.efficiencies(n));
                 }
             }

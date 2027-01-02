@@ -43,6 +43,8 @@ pub enum Task {
     Tunnel(Link, u16),
     /// New land over the sky.
     Fill(Fill),
+    /// Down to the vein below the pump on this field, so many steps are left.
+    Bore(u16, u16),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -85,7 +87,7 @@ impl Task {
     /// Who can do it.
     pub fn machine(&self) -> Kind {
         match self {
-            Task::Ground { rock: false, .. } | Task::Fill(_) => Kind::Digger,
+            Task::Ground { rock: false, .. } | Task::Fill(_) | Task::Bore(..) => Kind::Digger,
             Task::Ground { .. } | Task::Tunnel(..) => Kind::Miller,
             Task::Canal(_) => Kind::Dredger,
         }
@@ -97,6 +99,7 @@ impl Task {
             Task::Canal(_) => "Bachbett",
             Task::Tunnel(..) => "Tunnel",
             Task::Fill(_) => "Neues Land",
+            Task::Bore(..) => "Quelle bohren",
         }
     }
 }
@@ -265,6 +268,8 @@ impl World {
         match dig.task {
             Task::Tunnel(link, _) => self.refund_link(&link),
             Task::Fill(mut fill) => self.take_back(&mut fill),
+            // Nobody wants a pump without a well.
+            Task::Bore(at, _) => if let Some(n) = self.bores(at) { self.demolish(n)?; },
             _ => {}
         }
         self.lay_out();
@@ -278,6 +283,7 @@ impl World {
             Task::Canal(fields) => fields.len() as u32,
             Task::Tunnel(_, left) => u32::from(*left),
             Task::Fill(fill) => fill.steps(),
+            Task::Bore(_, left) => u32::from(*left),
         }
     }
 
@@ -296,6 +302,7 @@ impl World {
                 }
                 Task::Canal(fields) => fields.last()?.0,
                 Task::Tunnel(link, _) => link.from,
+                Task::Bore(at, _) => *at,
                 Task::Fill(fill) => {
                     if level < fill.required || self.waiting_for(fill).is_some() { return None; }
                     self.next_load(fill)?.0
@@ -334,6 +341,8 @@ impl World {
         Some(match &self.digs[n].task {
             Task::Ground { .. } => ([f32::from(at % ROW as u16), f32::from(at / ROW as u16)], None),
             Task::Canal(_) => (place(usize::from(at)).map(|v| v as f32 + 0.5), None),
+            // Beside the pump, with the arm over the hole.
+            Task::Bore(..) => { let [x, y] = place(usize::from(at)); ([x as f32 + 3.6, y as f32 + 1.5], Some(2)) }
             Task::Tunnel(link, _) => {
                 let [a, b] = link.ends();
                 (a.map(|v| v as f32 + 0.5), between(a, b).map(|b| b.1))
@@ -402,6 +411,11 @@ impl World {
                     self.heap();
                 }
                 Task::Fill(fill) => laid = self.fill_up(fill),
+                Task::Bore(_, left) => {
+                    *left = left.saturating_sub(1);
+                    laid = *left == 0;
+                    self.heap();
+                }
             }
             self.digs.insert(n, dig);
             self.changed = self.changed.wrapping_add(1);
@@ -454,6 +468,7 @@ impl World {
                 *left > 0
             }
             Task::Fill(fill) => self.tidy_fill(fill),
+            Task::Bore(at, left) => *left > 0 && self.bores(*at).is_some(),
         });
         self.digs = digs;
         if self.digs.is_empty() && self.here == self.looks {

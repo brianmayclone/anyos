@@ -18,7 +18,7 @@ use super::sign::{self, Sign};
 use super::sprites::{Face, Sprites};
 use super::street::Street;
 use super::traffic::TRUCK;
-use super::{actors, bodies, buildings, bus, diggers, ground, heart, leisure, links, loco, rail, reactor, ship, skin, tractor, vehicles, yards};
+use super::{actors, bodies, buildings, bus, diggers, ground, heart, leisure, links, loco, rail, reactor, ship, skin, springs, tractor, vehicles, yards};
 use crate::math::*;
 use crate::rules::island::{place, Top, BURIED, CABLE, HIGH, LEGACY, MEDIUM, PIPE, PYLON, SIDE, STATION, VOLTAGE};
 use crate::rules::land::high;
@@ -174,6 +174,8 @@ pub struct Painter {
     /// Who drives and walks on the roads.
     pub street: Street,
     fleet: diggers::Fleet,
+    vans: super::waste::Vans,
+    sweepers: super::council::Sweepers,
     pub letters: Letters,
     /// Fewer people, no smoke and plain light, for computers without a graphics card.
     pub(super) simple: bool,
@@ -248,7 +250,7 @@ impl Painter {
             puffs_page: gl.texture(None, [skin::PUFFS as i32; 2], &skin::puffs(), false),
             skin_page: None,
             shade_page: None, grey_page: None, swift_clouds: None, models: Models::new(false), shown: Vec::new(), passage: None, wet: 0.0,
-            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), letters, simple: false,
+            phases: Vec::new(), moving: None, corners: Vec::new(), parts: Some(Box::default()), smoke: None, reader: None, front: None, back: None, sign_at: None, sign: Sign::default(), street: Street::default(), fleet: Default::default(), vans: Default::default(), sweepers: Default::default(), letters, simple: false,
         }
     }
 
@@ -428,7 +430,7 @@ impl Painter {
             let Some(dot) = by.dot(add(middle(world, b), [0.0, 1.5, 0.0]), REACH + 1.5) else { continue };
             s.dot = dot;
             // All street clocks show island time, including after loading a game.
-            let phase = if b.kind == Kind::ClockColumn { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
+            let phase = if matches!(b.kind, Kind::ClockColumn | Kind::Council) { (world.now % weather::DAY) as f32 / 1000.0 } else { self.phases[n as usize] };
             let active = world.running(b);
             let light = if active { 1.0 } else { 0.0 };
             let mut m = mul(&moved(middle(world, b)), &quarter_matrix(b.turn));
@@ -506,6 +508,9 @@ impl Painter {
         self.trains(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
         self.ships(world, &by, &mut s, &mut smoke, &mut crafts, face, t, signs, steam);
         self.yards(world, &by, &mut s, [&mut smoke, &mut signals, &mut below], &mut crafts, face, t, signs, steam);
+        springs::dowser(world, &by, &mut s, &mut below, signs);
+        self.vans.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
+        self.sweepers.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         self.fleet.step(world, dt);
         self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         links::moving(&mut s, world, t, |at| by.dot(at, 1.5));

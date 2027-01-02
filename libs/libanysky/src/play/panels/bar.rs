@@ -205,7 +205,7 @@ impl Draw<'_> {
         };
         let rows = show.len().div_ceil(columns);
         // Move a little closer before turning pages.
-        let row = if (rows as f32 * 20.5 * k..rows as f32 * row).contains(&available) { available / rows as f32 } else { row };
+        let row = if (rows as f32 * 20.0 * k..rows as f32 * row).contains(&available) { available / rows as f32 } else { row };
         let paged = rows > 1 && rows as f32 * row > available;
         let footer = if paged { 30.0 * k } else { 0.0 };
         let visible_rows = if paged { ((available - footer) / row).max(1.0) as usize } else { rows };

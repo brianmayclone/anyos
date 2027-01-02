@@ -498,6 +498,18 @@ impl Bot {
             && self.build(Kind::RepairShop) {
             return true;
         }
+        // One sweeper is not enough for a city.
+        if self.w.council.heaps.len() > 20 && self.w.crowns > 3000 {
+            let office = self.w.council_here().map(|c| c.0);
+            if office.is_some_and(|n| self.w.run(Command::UpgradeCouncil(n)).is_ok()) {
+                return true;
+            }
+        }
+        // Bins that stay full make people unhappy: one yard is not enough for them.
+        if self.w.knows(Topic::Cleaning) && self.w.crowns > 1600 && self.full_bins() * 5 > self.w.count(Kind::House)
+            && self.w.count(Kind::WasteYard) as u32 * 100 < self.w.living() && self.build(Kind::WasteYard) {
+            return true;
+        }
         if self.unthrottle() {
             return true;
         }
@@ -531,6 +543,10 @@ impl Bot {
             }
         }
         false
+    }
+
+    fn full_bins(&self) -> usize {
+        self.w.all().filter(|(n, b)| b.kind == Kind::House && self.w.bin_fill(*n) >= 1000).count()
     }
 
     /// Something new needs half a minute until its carts have come around.
@@ -856,6 +872,9 @@ impl Bot {
                 self.w.visit(0);
                 let w = &self.w;
                 self.log.push(format!("{:>6} -- {} crowns, {} buildings, {:?} people, hands {:?}, weight {:?}, waits: {}", w.now / 1000, w.crowns, w.everyone().count(), [1, 2, 3, 4].map(|l| w.people(l)), w.hands, w.weight(), self.waits));
+                let moods: Vec<u32> = w.all().filter(|(_, b)| b.kind == Kind::House).map(|(_, b)| u32::from(b.mood)).collect();
+                self.log.push(format!("       ## mood {}, {} of {} bins full, {} without a van, {} yards, {} heaps, office {:?}", moods.iter().sum::<u32>() / moods.len().max(1) as u32, self.full_bins(), moods.len(),
+                    w.all().filter(|(n, b)| b.kind == Kind::House && !w.collected(*n)).count(), w.count(Kind::WasteYard), w.council.heaps.len(), w.council_here().map(|c| c.1.level)));
                 for k in 1..w.isles.len() as u8 {
                     let s: Vec<String> = goods::ALL.into_iter().map(|g| (g, w.stock_of(k)[g as usize])).filter(|t| t.1 > 0).map(|t| format!("{:?} {}", t.0, t.1)).collect();
                     self.log.push(format!("       >> {:?}: {}", w.site_of(k), s.join(" ")));

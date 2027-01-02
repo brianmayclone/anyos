@@ -124,7 +124,7 @@ impl Painter {
             let floor = high(world.fields[i].level);
             let Some(dot) = by.dot([x as f32 + 0.5, floor, y as f32 + 0.5], 1.0) else { continue };
             s.dot = dot;
-            let Some(side) = side else { continue };
+            let Some(side) = side.filter(|_| !world.runs_dry(i)) else { continue };
             let [nx, ny] = World::neighbour(x, y, side);
             let next = world.field(nx, ny);
             let sky = next.ground == Ground::Sky;

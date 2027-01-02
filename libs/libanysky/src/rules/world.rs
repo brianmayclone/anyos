@@ -151,6 +151,10 @@ pub enum Note {
     Dug,
     /// The makerspaces have an idea.
     Idea,
+    /// The dowser is done.
+    Dowsed(super::springs::Pull),
+    /// From now on there is waste: a town from before the bins was opened.
+    Litter,
 }
 
 pub struct World {
@@ -160,6 +164,9 @@ pub struct World {
     pub maintenance: super::maintenance::Maintenance,
     pub observatory: super::observatory::Observatory,
     pub paper: super::paper::Paper,
+    pub springs: super::springs::Springs,
+    pub waste: super::waste::Waste,
+    pub council: super::council::Council,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -239,7 +246,7 @@ impl World {
     fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
-            observatory: Default::default(), paper: Default::default(),
+            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -262,6 +269,7 @@ impl World {
         w.at(60_000, Event::Minute);
         w.at(super::lotse::EVERY, Event::Think);
         w.lay_out();
+        w.lay_veins();
         w
     }
 
@@ -345,6 +353,7 @@ impl World {
             Kind::House => self.at(self.now + 3000, Event::House(n)),
             Kind::Dock => self.at(self.now + 30_000, Event::Trader(n)),
             Kind::Weir => self.dam(n),
+            Kind::BeamPump => self.drill(n),
             _ => {}
         }
         n
@@ -372,6 +381,7 @@ impl World {
         self.find_nets();
         self.share_falls();
         self.share_lakes();
+        self.share_water();
         self.maintenance_lines();
         self.find_ways();
         self.count_hands();
@@ -424,6 +434,9 @@ impl World {
                 Event::Ship(n) => self.ship_event(n),
                 Event::Settle(n) => Site::from(n).into_iter().for_each(|s| self.settle(s)),
                 Event::Flight(n) => space::ALL.get(n as usize).into_iter().for_each(|m| self.landed(*m)),
+                Event::Dowsed => self.dowsed(),
+                Event::Van(n) => self.van(n),
+                Event::Swept(n) => self.swept(n),
                 Event::Think => self.think(),
             }
         }
@@ -494,7 +507,9 @@ impl World {
         if r.takes.iter().enumerate().any(|(i, t)| b.has[i] < t.1) || r.gives.iter().enumerate().any(|(i, t)| b.done[i] + t.1 > holds(b.kind, t.0)) {
             return;
         }
+        let sorts = b.kind == Kind::WasteYard;
         self.planted(n);
+        if sorts { self.sort_out(n); }
         let Some(b) = self.building_mut(n) else { return };
         for (i, t) in r.takes.iter().enumerate() {
             b.has[i] -= t.1;
@@ -560,7 +575,7 @@ impl World {
         if refresh { self.share_energy(); }
         self.push_out(n);
         self.begin(n);
-        if kind.fired() && self.building(n).is_some_and(|b| b.work.is_none()) {
+        if kind.feeds() && self.building(n).is_some_and(|b| b.work.is_none()) {
             self.share_energy();
         }
     }
@@ -569,6 +584,7 @@ impl World {
     pub(super) fn give(&mut self, n: u16, good: Good) -> bool {
         let room = self.room();
         let recipe = self.recipe(n);
+        let asked = self.asks(n, good);
         let Some(b) = self.building_mut(n) else { return false };
         if b.kind == Kind::Depot {
             let s = &mut self.stock[good as usize];
@@ -577,7 +593,7 @@ impl World {
             return fits;
         }
         let Some(i) = recipe.as_ref().and_then(|r| r.takes.iter().position(|t| t.0 == good)) else { return false };
-        if b.has[i] + b.coming[i] >= wants(b.kind, good) {
+        if b.has[i] + b.coming[i] >= asked {
             return false;
         }
         b.has[i] += 1;
@@ -585,10 +601,15 @@ impl World {
         true
     }
 
+    /// How much of a good it wants to have lying there.
+    pub fn asks(&self, n: u16, good: Good) -> u16 {
+        if good == Good::Water && self.irrigated(n) { return 0; }
+        self.building(n).map_or(0, |b| wants(b.kind, good))
+    }
     /// Material has arrived.
     pub(super) fn supplied(&mut self, n: u16) {
         self.begin(n);
-        if self.building(n).is_some_and(|b| b.kind.fired()) {
+        if self.building(n).is_some_and(|b| b.kind.feeds()) {
             self.share_energy();
         }
     }

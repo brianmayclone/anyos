@@ -28,6 +28,8 @@ pub enum Tool {
     /// Drawn from one field to another: ground, a bed for the stream, a link.
     Shape(Shaping),
     Canal,
+    /// Look for water below the ground.
+    Dowse,
     /// New land over the sky, and taking it away.
     Reclaim,
     Strip,
@@ -59,6 +61,7 @@ pub enum Window {
     Maintenance(u16),
     Drones(u16),
     Digger(u16),
+    Council(u16),
     Research,
     Trade,
     Report,
@@ -191,10 +194,10 @@ pub const WORKSHOP: usize = 2;
 
 pub static GROUPS: [Group; 8] = [
     Group { name: "Wege", icon: TOOL_ICONS, tools: &[Road, SteamRoad, Belt, Splitter, Rail, Build(Kind::Station), Build(Kind::Depot), Build(Kind::Dock), Build(Kind::Drones), Build(Kind::Yard), Build(Kind::Paver), Build(Kind::BusYard), Platform, Clear] },
-    Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::Condenser), Build(Kind::Pump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
+    Group { name: "Versorgung", icon: GOODS + Kind::Kitchen as usize, tools: &[Build(Kind::House), Build(Kind::WasteYard), Build(Kind::Council), Build(Kind::Condenser), Build(Kind::Pump), Dowse, Build(Kind::BeamPump), Build(Kind::Tank), Build(Kind::Kitchen), Build(Kind::TractorYard), Build(Kind::Acre), Build(Kind::Bakery), Build(Kind::Weaver), Build(Kind::Greenhouse), Build(Kind::Pharmacy), Build(Kind::Lab), Build(Kind::Lifter)] },
     Group { name: "Feierabend", icon: GOODS + Kind::Tavern as usize, tools: &[Build(Kind::Tavern), Build(Kind::Bath), Build(Kind::Makerspace), Build(Kind::Cinema), Build(Kind::Observatory), Build(Kind::Printworks), Build(Kind::ReadingBox), Build(Kind::BrassLamp), Build(Kind::SteamFountain), Build(Kind::ClockColumn), Build(Kind::AviatorStatue), Build(Kind::AutomatonStatue)] },
     Group { name: "Metall", icon: GOODS + Kind::Foundry as usize, tools: &[Build(Kind::Catcher), Build(Kind::Sorter), Build(Kind::Foundry), Build(Kind::GearShop), Build(Kind::Smith), Build(Kind::RepairShop)] },
-    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },
+    Group { name: "Energie", icon: GOODS + Kind::Boiler as usize, tools: &[Build(Kind::Press), Build(Kind::Boiler), Build(Kind::ElectricBoiler), Pipe, Build(Kind::SteamTank), Build(Kind::Turbine), Build(Kind::Wind), Build(Kind::Solar), Build(Kind::WaterWheel), Build(Kind::WastePlant), Build(Kind::Fusion), Build(Kind::Battery), Cable, Mast(0), Substation(MEDIUM), Mast(MEDIUM), Substation(HIGH), Mast(HIGH)] },
     Group { name: "Technik", icon: GOODS + Kind::CoreShop as usize, tools: &[Build(Kind::DustTrap), Build(Kind::GlassWorks), Build(Kind::TubeShop), Build(Kind::RadioShop), Build(Kind::CoreShop), Build(Kind::Computer), Build(Kind::SynthHall), Build(Kind::Salvage), Build(Kind::Puncher), Build(Kind::Reader), Build(Kind::SmallReader)] },
     Group { name: "Raumfahrt", icon: GOODS + Kind::Pad as usize, tools: &[Build(Kind::HullShop), Build(Kind::FuelShop), Build(Kind::SuitShop), Build(Kind::Pad), Build(Kind::Radiator), Build(Kind::CrystalOven)] },
     Group { name: "Gelände", icon: TOOL_ICONS + 17, tools: &[Reclaim, Strip, Shape(Shaping::Level), Shape(Shaping::Ramp), Shape(Shaping::Raise), Shape(Shaping::Lower), Canal, Tool::Span(Span::Lift), Tool::Span(Span::Viaduct), Tool::Span(Span::Tunnel), Build(Kind::Grabber), Build(Kind::Crusher), Build(Kind::Composter), Build(Kind::Digger), Build(Kind::TipperShed), Build(Kind::Miller), Build(Kind::Dredger), Build(Kind::Weir), Build(Kind::Screw)] },
@@ -207,7 +210,7 @@ impl Tool {
     }
     /// Drawn from the field where the button goes down to where it comes up.
     pub fn draws(self) -> bool {
-        matches!(self, Shape(_) | Canal | Reclaim | Strip | Tool::Span(_))
+        matches!(self, Shape(_) | Canal | Dowse | Build(Kind::BeamPump) | Reclaim | Strip | Tool::Span(_))
     }
     pub fn icon(self) -> usize {
         match self {
@@ -228,6 +231,7 @@ impl Tool {
             Rail => TOOL_ICONS + 7,
             Shape(how) => TOOL_ICONS + 14 + how as usize,
             Canal => TOOL_ICONS + 18,
+            Dowse => TOOL_ICONS + 24,
             Reclaim => TOOL_ICONS + 22,
             Strip => TOOL_ICONS + 23,
             Tool::Span(span) => TOOL_ICONS + 19 + span as usize,
@@ -252,6 +256,7 @@ impl Tool {
             Shape(Shaping::Raise) => "Anheben",
             Shape(Shaping::Lower) => "Absenken",
             Canal => "Bachbett",
+            Dowse => "Wasser suchen",
             Reclaim => "Land anschütten",
             Strip => "Land abtragen",
             Tool::Span(Span::Lift) => "Schrägaufzug",
@@ -261,6 +266,7 @@ impl Tool {
     }
     pub fn text(self) -> &'static str {
         match self {
+            Build(Kind::BeamPump) => "Von einer gefundenen Ader bis zum Rand oder zu anderem Wasser ziehen: Dort gräbt der Kanalbagger das Bett. Ein Klick baut nur die Pumpe.",
             Build(k) | Plan(_, k) => k.spec().text,
             Unload(..) => "Das Kranschiff setzt es ab, wo du klickst. Es kostet nichts.",
             SteamRoad => "Straße mit unterirdischem Dampfrohr. Bei einem Rohrbruch wird das Feld gesperrt. Bis zu 3 Kronen je Feld.",
@@ -282,6 +288,7 @@ impl Tool {
             Shape(Shaping::Lower) => "Fläche aufziehen: Sie wird um eine Stufe tiefer. Der Abraum kommt ins Lager.",
             Reclaim => "Vom Ufer aus eine Fläche aufziehen. Mausrad oder + und - ändern die Höhe. Für höhere Ufer den Baggerhof ausbauen.",
             Strip => "Fläche aufziehen: Freies, angeschüttetes Land am Rand verschwindet wieder. Stein und Erde kommen ins Lager.",
+            Dowse => "Ein Rutengänger sucht in 8 × 8 Feldern nach einer Wasserader. 50 Kronen, eine Minute. Zuckt die Rute, liegt eine in der Nähe.",
             Canal => "Vom Wasser bis zum Rand oder zu anderem Wasser ziehen. Der Kanalbagger gräbt immer bergab. Mit Abreißen wird ein Bett wieder zugeschüttet.",
             Tool::Span(Span::Lift) => "Zieht Karren über jeden Hang und jede Felswand. Bis zu 12 Felder in gerader Linie.",
             Tool::Span(Span::Viaduct) => "Eine Straße über Täler, Bäche, Himmel und andere Wege. Bis zu 16 Felder in gerader Linie.",
@@ -301,6 +308,7 @@ impl Tool {
             Rail => Some(Topic::Rails),
             Shape(_) => Some(Topic::Earth),
             Canal => Some(Topic::Hydraulics),
+            Dowse => Some(Topic::Dowsing),
             Reclaim | Strip => Some(Topic::Reclaim),
             Tool::Span(span) => Some(span.topic()),
             _ => None,

@@ -204,6 +204,8 @@ fn a_wish_is_granted_and_celebrated() {
     assert_eq!(w.run(Command::Grant), Err(Refused::Missing(wish.good)));
     assert_eq!(w.plea, Some(plea));
     rich(&mut w);
+    // What waste in the streets costs is not what this is about.
+    let mood = |w: &World, n: u16| mood(w, n) + w.tidiness(n).1;
     let before = mood(&w, plea.house);
     w.run(Command::Grant).unwrap();
     assert_eq!(w.stock[wish.good as usize], 400 - i32::from(wish.count));

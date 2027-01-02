@@ -351,7 +351,7 @@ pub static WORDS: [(&str, &str); 564] = [
     ("Lufthafen", "Air dock"),
     ("Luftschifferdenkmal", "Airship pilot monument"),
     ("Luftschiffwerft", "Airship yard"),
-    ("Lässt Algen zu Erde reifen. Läuft ohne Energie.", "Lets algae ripen into soil. Runs without energy."),
+    ("Lässt Algen zu Erde reifen, ab 8 Bioabfall im Lager diesen. Läuft ohne Energie.", "Lets algae ripen into soil, or organic waste once 8 pieces are in stock. Needs no energy."),
     ("Macht aus 100 kW Dampf 60 kW Strom.", "Makes 60 kW of power from 100 kW of steam."),
     ("Macht aus 100 kW Strom 80 kW Dampf, leise und ohne Briketts. Für Turbinen allein bleibt er kalt.", "Makes 80 kW of steam from 100 kW of power, quietly and without briquettes. For turbines alone it stays cold."),
     ("Magnetsieb", "Magnetic sieve"),

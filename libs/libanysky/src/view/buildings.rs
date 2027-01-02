@@ -467,6 +467,9 @@ pub fn model(kind: Kind, level: u8, look: u32, how: Detail) -> Shape {
         k if k.digs() || matches!(k, Kind::Weir | Kind::Screw) => super::earthworks::model(s, k),
         Kind::Grabber | Kind::Crusher | Kind::Composter => super::quarry::model(s, kind),
         Kind::TipperShed => super::tipper::shed(s),
+        Kind::BeamPump => super::springs::model(s),
+        Kind::WasteYard | Kind::WastePlant => super::waste::model(s, kind),
+        Kind::Council => super::council::model(s, level),
         Kind::House if level >= 3 => super::works::home(s, level, look),
         _ => super::works::model(s, kind),
     }
@@ -619,6 +622,9 @@ pub fn moving(s: &mut Shape, kind: Kind, level: u8, t: f32, progress: f32, light
         Kind::Puncher | Kind::Reader | Kind::SmallReader => super::cardroom::moving(s, kind, t, light),
         k if k.digs() || matches!(k, Kind::Weir | Kind::Screw) => super::earthworks::moving(s, k, t, light),
         Kind::Grabber | Kind::Crusher | Kind::Composter => super::quarry::moving(s, kind, t, progress),
+        Kind::BeamPump => super::springs::moving(s, t, light),
+        Kind::WasteYard | Kind::WastePlant => super::waste::moving(s, kind, t, progress, light),
+        Kind::Council => super::council::moving(s, level, t),
         _ => super::works::moving(s, kind, level, t, progress, light),
     }
 }
@@ -644,6 +650,9 @@ pub fn vents(kind: Kind, level: u8) -> &'static [(V3, bool)] {
         Kind::Puncher | Kind::Reader | Kind::SmallReader => super::cardroom::vents(kind),
         k if k.digs() => super::earthworks::vents(k),
         Kind::Grabber | Kind::Crusher | Kind::Composter => super::quarry::vents(kind),
+        Kind::BeamPump => super::springs::VENTS,
+        Kind::WasteYard | Kind::WastePlant => super::waste::vents(kind),
+        Kind::Council => super::council::vents(level),
         _ => super::works::vents(kind),
     }
 }

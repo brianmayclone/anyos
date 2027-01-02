@@ -352,7 +352,7 @@ pub fn icons() -> Vec<u8> {
         buildings::moving(&mut s, kind, 1, 0.4, 0.7, 1.0);
         add(&s);
     }
-    for tool in 0..24 {
+    for tool in 0..25 {
         add(&tool_shape(tool));
     }
     page
@@ -470,6 +470,12 @@ fn tool_shape(tool: usize) -> Shape {
             let (from, to) = if tool == 22 { ([-0.45, 0.85, 0.0], [0.38, 0.85, 0.0]) } else { ([0.55, 0.85, 0.0], [-0.28, 0.85, 0.0]) };
             let d = normalize(sub(to, from));
             s.tube(from, to, 0.05, 0.05, 8).tube(to, add(to, scale(d, 0.26)), 0.15, 0.0, 10);
+        }
+        24 => {
+            // A forked rod over a drop of water.
+            s.paint(WOOD).tube([-0.50, 0.85, 0.25], [0.10, 0.62, 0.0], 0.05, 0.05, 8).tube([-0.50, 0.85, -0.25], [0.10, 0.62, 0.0], 0.05, 0.05, 8).tube([0.10, 0.62, 0.0], [0.60, 0.42, 0.0], 0.05, 0.03, 8);
+            s.paint([0.25, 0.65, 0.95, 0.9]).ball([0.45, 0.02, 0.0], [0.22, 0.20, 0.22], 12).tube([0.45, 0.12, 0.0], [0.45, 0.36, 0.0], 0.17, 0.0, 12);
+            s.paint([0.36, 0.27, 0.19, 0.0]).block([0.0, -0.32, 0.0], [1.3, 0.12, 0.8]);
         }
         _ => {
             s.within(turned(2, 0.7), |s| { s.paint(WOOD).block([0.0, -0.5, 0.0], [0.1, 0.95, 0.1]).paint(IRON).block([0.0, 0.4, 0.0], [0.6, 0.22, 0.2]); });

@@ -5,7 +5,7 @@ use super::goods::Good::{self, *};
 use super::research::Topic;
 use super::sites::Site;
 
-pub const COUNT: usize = 75;
+pub const COUNT: usize = 79;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -22,6 +22,9 @@ pub enum Kind {
     Digger, Miller, Dredger, Weir, Screw,
     Printworks, ReadingBox,
     Grabber, Crusher, Composter, TipperShed,
+    BeamPump,
+    WasteYard, WastePlant,
+    Council,
 }
 
 /// What a machine does over and over again.
@@ -142,8 +145,12 @@ pub static KINDS: [Spec; COUNT] = [
     Spec { needs: Some(Topic::Mechanics), ..spec("Lesekasten", "Hier hält der Zeitungsbote. Im Wohnviertel zeigt der Kasten ein offenes Gesuch an.", [1, 1], 2, 40, &[(Steel, 2), (Brass, 1)]) },
     Spec { recipe: makes(4000, &[], &[(Spoil, 1)]), workers: 3, upkeep: 2, edge: true, needs: Some(Topic::Reclaim), ..spec("Brockenfänger", "Sein Greifer angelt treibende Felsbrocken und macht Abraum daraus. Braucht den Inselrand, aber keine Energie.", [2, 2], 14, 120, &[(Steel, 8), (Gear, 2)]) },
     Spec { recipe: makes(8000, &[(Spoil, 2)], &[(Stone, 1)]), steam: 20, workers: 4, upkeep: 4, needs: Some(Topic::Reclaim), ..spec("Steinbrecher", "Bricht Abraum zu Steinen für neues Land.", [3, 2], 26, 260, &[(Steel, 14), (Gear, 4)]) },
-    Spec { recipe: makes(16000, &[(Algae, 2), (Water, 1)], &[(Soil, 1)]), workers: 3, upkeep: 2, needs: Some(Topic::Reclaim), ..spec("Kompostwerk", "Lässt Algen zu Erde reifen. Läuft ohne Energie.", [3, 2], 18, 160, &[(Steel, 8), (Gear, 2)]) },
+    Spec { recipe: makes(16000, &[(Algae, 2), (Water, 1)], &[(Soil, 1)]), workers: 3, upkeep: 2, needs: Some(Topic::Reclaim), ..spec("Kompostwerk", "Lässt Algen zu Erde reifen, ab 8 Bioabfall im Lager diesen. Läuft ohne Energie.", [3, 2], 18, 160, &[(Steel, 8), (Gear, 2)]) },
     Spec { recipe: makes(8000, &[(Stone, 20), (Spoil, 15), (Soil, 10)], &[]), workers: 2, upkeep: 3, needs: Some(Topic::Walking), ..spec("Kipperschuppen", "Umschlagplatz nahe der Baustelle: Karren bringen Stein, Abraum und Erde, der große Muldenkipper lädt sie hier.", [3, 2], 24, 400, &[(Steel, 18), (Gear, 6)]) },
+    Spec { steam: 30, workers: 2, upkeep: 3, needs: Some(Topic::Wells), ..spec("Balancierpumpe", "Hebt Wasser aus einer Ader in ein neues Bachbett. Braucht 30 kW Dampf, sonst versiegt der Bach.", [3, 3], 40, 900, &[(Steel, 20), (Brass, 10), (Gear, 8)]) },
+    Spec { recipe: makes(4000, &[], &[(Organic, 1), (Residue, 1)]), workers: 4, upkeep: 3, needs: Some(Topic::Cleaning), ..spec("Müllhof", "Ein Dampfwagen leert die Tonnen der Häuser bis 40 Straßenfelder weit. Der Hof trennt Bioabfall und Restmüll.", [3, 2], 24, 350, &[(Steel, 12), (Gear, 4)]) },
+    Spec { recipe: makes(8000, &[(Residue, 1)], &[]), workers: 4, crew: 1, upkeep: 4, needs: Some(Topic::WastePower), ..spec("Müllkraftwerk", "Verbrennt Restmüll zu 60 kW Strom. Es läuft auch, wenn niemand den Strom braucht.", [3, 3], 34, 900, &[(Steel, 20), (Brass, 12), (Gear, 6)]) },
+    Spec { workers: 3, upkeep: 2, ..spec("Gemeindebüro", "Schickt einen Straßenkehrer zu den Müllhaufen. Ausgebaut zum Rathaus sind es drei. Eines je Insel, ab 30 Einwohnern.", [2, 2], 18, 150, &[(Steel, 6)]) },
 ];
 
 pub const ALL: [Kind; COUNT] = [
@@ -161,6 +168,9 @@ pub const ALL: [Kind; COUNT] = [
     Kind::Digger, Kind::Miller, Kind::Dredger, Kind::Weir, Kind::Screw,
     Kind::Printworks, Kind::ReadingBox,
     Kind::Grabber, Kind::Crusher, Kind::Composter, Kind::TipperShed,
+    Kind::BeamPump,
+    Kind::WasteYard, Kind::WastePlant,
+    Kind::Council,
 ];
 
 impl Kind {
@@ -174,6 +184,10 @@ impl Kind {
     pub fn fired(self) -> bool {
         matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::Fusion | Kind::TractorYard)
     }
+    /// Starting or stopping changes what a net gets.
+    pub fn feeds(self) -> bool {
+        self.fired() || self == Kind::WastePlant
+    }
     /// Gives current without a recipe.
     pub fn dynamo(self) -> bool {
         matches!(self, Kind::Turbine | Kind::Wind | Kind::Solar | Kind::WaterWheel)
@@ -181,11 +195,11 @@ impl Kind {
     /// Whether pipes or cables connect to it.
     pub fn joins(self, power: bool) -> bool {
         let s = self.spec();
-        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion | Kind::Screw) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::SteamTank | Kind::Computer) }
+        if power { s.power > 0 || self.dynamo() || matches!(self, Kind::Battery | Kind::Fusion | Kind::WastePlant | Kind::Screw) } else { s.steam > 0 || matches!(self, Kind::Boiler | Kind::ElectricBoiler | Kind::SteamTank | Kind::Computer) }
     }
     /// Needs air, wind or ground that there is not in orbit.
     pub fn earthly(self) -> bool {
-        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed) || self.leisure() || self.decoration()
+        matches!(self, Kind::House | Kind::Condenser | Kind::Catcher | Kind::Wind | Kind::Acre | Kind::TractorYard | Kind::DustTrap | Kind::Lifter | Kind::Yard | Kind::Dock | Kind::Paver | Kind::Boiler | Kind::BusYard | Kind::Digger | Kind::Miller | Kind::Dredger | Kind::Grabber | Kind::Crusher | Kind::Composter | Kind::TipperShed | Kind::BeamPump | Kind::WasteYard | Kind::WastePlant | Kind::Council) || self.leisure() || self.decoration()
     }
     /// Width and depth after `turn` quarter turns.
     pub fn size(self, turn: u8) -> [i32; 2] {
@@ -201,6 +215,7 @@ pub fn wants(kind: Kind, good: Good) -> u16 {
     if matches!((kind, good), (Kind::Kitchen, Potato | Bean) | (Kind::Weaver, Flax)) {
         return 2 * ROUNDS;
     }
+    if (kind, good) == (Kind::Composter, Organic) { return 2 * ROUNDS; }
 
     let Some(r) = &kind.spec().recipe else { return 0 };
     r.takes.iter().find(|t| t.0 == good).map_or(0, |t| (t.1 * ROUNDS).max(4))

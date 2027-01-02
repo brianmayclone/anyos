@@ -8,7 +8,7 @@ use core::cmp::Reverse;
 use super::people::NEEDS;
 use super::goods::Good;
 use super::island::{index, inside, place};
-use super::kinds::{holds, wants, Kind};
+use super::kinds::{holds, Kind};
 use super::land::Lie;
 use super::links::{between, Link};
 use super::relay::ISLE;
@@ -155,6 +155,8 @@ impl World {
                 self.at(self.now + 200 * u64::from(c), Event::Cart(n, c));
             }
         }
+        self.find_rounds();
+        self.find_heaps();
     }
 
     pub(super) fn roads(&self, n: u16, clear: bool) -> Vec<(u16, u16, Vec<[i32; 2]>)> {
@@ -533,7 +535,8 @@ impl World {
                 }
             };
             for (i, t) in r.takes.iter().enumerate() {
-                let full = wants(b.kind, t.0);
+                let full = self.asks(*other, t.0);
+                if full == 0 { continue; }
                 let kept = NEEDS.iter().position(|k| k.0 == t.0).map_or(0, |k| self.kept[k]);
                 let gap = full.saturating_sub(b.has[i] + b.coming[i]);
                 let load = i32::from(gap.min(size)).min(self.stock[t.0 as usize] - kept);

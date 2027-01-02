@@ -104,6 +104,7 @@ impl World {
                 // Their speed counts in parts of 60 kW.
                 _ if power && b.kind.dynamo() => (i32::from(b.rate) * 60 + 500) / 1000,
                 Kind::Fusion if power => if b.on && b.work.is_some() { FUSION * i32::from(self.hands[usize::from(s.crew)]) / 1000 } else { 0 },
+                Kind::WastePlant if power => if b.on && b.work.is_some() { super::waste::PLANT * i32::from(self.hands[usize::from(s.crew)]) / 1000 * self.efficiency(n) / 100 } else { 0 },
                 _ => return None,
             };
             Some(Draft { power, kw, share: 1000 })

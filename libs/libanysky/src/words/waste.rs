@@ -1,0 +1,27 @@
+//! Bins, the waste yard and its power plant.
+
+pub static WORDS: [(&str, &str); 23] = [
+    ("Bioabfall", "Organic waste"),
+    ("Der Wagen findet nicht zurück", "The van cannot find its way back"),
+    ("Der Wagen steht im Hof", "The van is in the yard"),
+    ("Ein Dampfwagen leert die Tonnen der Häuser bis 40 Straßenfelder weit. Der Hof trennt Bioabfall und Restmüll.", "A steam van empties the bins of houses up to 40 road tiles away. The yard sorts organic and residual waste."),
+    ("Ein Kraftwerk macht aus Restmüll Strom", "A plant turns residual waste into power"),
+    ("Einwohner im Gebiet: {}", "Inhabitants in the area: {}"),
+    ("Ihr Müll: {} pro Minute", "Their waste: {} per minute"),
+    ("Kein Müllwagen kommt hierher", "No waste van comes here"),
+    ("Keine Häuser an der Straße", "No houses along the road"),
+    ("Liefert {} von {} kW Strom", "Supplies {} of {} kW of power"),
+    ("Müll gibt es ab 30 Einwohnern", "Waste appears from 30 inhabitants"),
+    ("Müllhof", "Waste yard"),
+    ("Müllhöfe leeren die Tonnen. Aus Bioabfall wird Erde", "Waste yards empty the bins. Organic waste becomes soil"),
+    ("Müllkraftwerk", "Waste power plant"),
+    ("Mülltonne: {} % voll", "Bin: {} % full"),
+    ("Müllverbrennung", "Waste incineration"),
+    ("Restmüll", "Residual waste"),
+    ("Stadtreinigung", "City cleaning"),
+    ("Ungetrennt: {} von {}", "Unsorted: {} of {}"),
+    ("Verbrennt Restmüll zu 60 kW Strom. Es läuft auch, wenn niemand den Strom braucht.", "Burns residual waste for 60 kW of power. It runs even when nobody needs the power."),
+    ("Wagen auf Tour: {} von {}", "Van on its round: {} of {}"),
+    ("Wagen auf dem Rückweg: {} von {}", "Van on its way back: {} of {}"),
+    ("Über den Rand gekippt: {}", "Tipped over the edge: {}"),
+];

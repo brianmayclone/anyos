@@ -39,6 +39,7 @@ fn copy(report: Report, people: u32) -> (String, String, Kind) {
             }
             ("Ein Fest im Viertel", line, Kind::Heart)
         }
+        Story::Litter(n) => ("Leserbrief: Wer kehrt hier?", say!("{} Müllhaufen liegen auf unseren Straßen! Ein Gemeindebüro schickt Kehrer, ein Müllhof leert die Tonnen.", n), Kind::Council),
         Story::Output(g, n) => ("Die Schicht in Zahlen", say!("Gestern führte {} die Produktionsliste an. Insgesamt liefen {} Einheiten vom Band.", g.name(), n), Kind::Depot),
     };
     (String::from(words::t(title)), say!("{} · {}", site, text), focus)

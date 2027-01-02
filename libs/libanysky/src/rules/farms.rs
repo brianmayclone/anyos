@@ -78,6 +78,7 @@ impl World {
             k if k.digs() => self.next_dig(k).is_some(),
             // It only keeps what the trucks will carry away.
             Kind::TipperShed => false,
+            Kind::WasteYard => self.sortable(n),
             _ => true,
         }
     }

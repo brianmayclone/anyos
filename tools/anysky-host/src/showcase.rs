@@ -7,6 +7,7 @@ mod features;
 mod ground;
 mod hills;
 mod routes;
+mod springs;
 mod works;
 
 use libanysky::rules::bench::Design;
@@ -399,10 +400,13 @@ fn home(w: &mut World) {
     let b = p.find(w, GearShop, 1).expect("no room for the plan");
     must(w, Command::BuildPlan { plan: 0, x: b.x, y: b.y, turn: b.turn });
     p.put(w, &ORNAMENTS);
+    p.put(w, &[(Council, 1), (WasteYard, 2), (WastePlant, 1), (Composter, 1)]);
+    let office = first(w, Council);
+    must(w, Command::UpgradeCouncil(office));
     p.put(w, &[(Fusion, 1), (TractorYard, 1), (Acre, 1), (Depot, 9), (Lab, 3), (Computer, 3), (SynthHall, 2), (BusYard, 1), (Paver, 1), (RepairShop, 2), (Digger, 1)]);
     p.put(w, &[(Boiler, 6), (ElectricBoiler, 9), (Turbine, 1), (Lifter, 13), (SteamTank, 3), (Battery, 2), (Wind, 2), (Solar, 2)]);
     p.put(w, &[(RadioShop, 1), (Pharmacy, 1), (SuitShop, 1), (HullShop, 1), (FuelShop, 1), (Bakery, 1), (Drones, 2), (Puncher, 1), (Reader, 1), (SmallReader, 1)]);
-    p.put(w, &[(Condenser, 18), (Tank, 15), (Kitchen, 10), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
+    p.put(w, &[(Condenser, 17), (Tank, 14), (Kitchen, 10), (Press, 5), (Sorter, 1), (Foundry, 1), (Weaver, 1), (DustTrap, 2), (GlassWorks, 1), (TubeShop, 1), (CoreShop, 1)]);
     features::farming(w);
     p.put(w, &[(Printworks, 1), (ReadingBox, 2)]);
     features::service(w);
@@ -531,7 +535,7 @@ fn trade(w: &mut World) {
         let recipes: Vec<_> = w.all().filter_map(|(n, _)| w.recipe(n)).collect();
         for good in ALL {
             // Iridium and crystals come from space. Spoil belongs to earthworks.
-            if matches!(good, Iridium | Crystal | Spoil | Stone | Soil) {
+            if matches!(good, Iridium | Crystal | Spoil | Stone | Soil | Organic | Residue) {
                 continue;
             }
             let makes = recipes.iter().any(|r| r.gives.iter().any(|t| t.0 == good));
@@ -597,6 +601,7 @@ pub fn world() -> World {
         };
         Plan { split: 27, row: M }.fill(&mut w, extra);
         hills::raise(&mut w);
+        springs::hide(&mut w);
         works::platform(&mut w);
     }
     w.visit(0);

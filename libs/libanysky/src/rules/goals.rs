@@ -134,9 +134,29 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
             }
         }
     }
+    if b.kind == Kind::WasteYard {
+        if world.waste.vans.get(&n).is_some_and(|v| v.stuck) {
+            return Some(("Der Wagen findet nicht zurück", None));
+        }
+        if world.round_of(n).is_empty() {
+            return Some(("Keine Häuser an der Straße", None));
+        }
+        if b.work.is_none() && !world.sortable(n) {
+            return if world.waste.bins.is_empty() { Some(("Müll gibt es ab 30 Einwohnern", None)) } else { None };
+        }
+    }
+    if b.kind == Kind::Council && !world.council_open() {
+        return Some(("Keine Straße für die Kehrer", None));
+    }
+    if b.kind == Kind::BeamPump && !world.drilled(b) {
+        return Some(("Der Bagger bohrt noch", None));
+    }
+    if b.kind == Kind::Pump && world.granted(n) < 1000 {
+        return Some(("Der Bach gibt zu wenig Wasser", None));
+    }
     if let Some(r) = world.recipe(n) {
         if b.work.is_none() {
-            if let Some((_, t)) = r.takes.iter().enumerate().find(|(i, t)| b.has[*i] < t.1) {
+            if let Some((_, t)) = r.takes.iter().enumerate().find(|(i, t)| b.has[*i] < t.1 && world.asks(n, t.0) > 0) {
                 return Some(("Wartet auf", Some(t.0)));
             }
             if let Some((_, t)) = r.gives.iter().enumerate().find(|(i, t)| b.done[*i] + t.1 > super::kinds::holds(b.kind, t.0)) {

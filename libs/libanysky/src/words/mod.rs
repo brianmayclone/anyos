@@ -11,6 +11,9 @@ mod observatory;
 mod paper;
 mod play;
 mod rules;
+mod council;
+mod waste;
+mod springs;
 
 use alloc::string::{String, ToString};
 use core::fmt::{Display, Write};
@@ -34,7 +37,7 @@ pub fn tongue() -> Tongue {
 }
 
 /// German and English, in the order of the German texts.
-pub static LISTS: [&[(&str, &str)]; 9] = [&rules::WORDS, &play::WORDS, &paper::WORDS, &seasons::WORDS, &crops::WORDS, &maintenance::WORDS, &observatory::WORDS, &drones::WORDS, &digger::WORDS];
+pub static LISTS: [&[(&str, &str)]; 12] = [&rules::WORDS, &play::WORDS, &paper::WORDS, &seasons::WORDS, &crops::WORDS, &maintenance::WORDS, &observatory::WORDS, &drones::WORDS, &digger::WORDS, &council::WORDS, &waste::WORDS, &springs::WORDS];
 
 /// The English words for a German text, if somebody wrote them down.
 pub fn english(text: &str) -> Option<&'static str> {

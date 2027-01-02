@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::goods::{self, Good};
 use super::island::{index, inside, place};
-use super::kinds::{wants, Kind};
+use super::kinds::Kind;
 use super::land::Lie;
 use super::people::NEEDS;
 use super::research::Topic;
@@ -408,7 +408,7 @@ impl World {
     fn gap(&self, n: u16, i: usize) -> u16 {
         let Some(b) = self.building(n).filter(|b| b.on) else { return 0 };
         let Some(t) = self.recipe(n).and_then(|r| r.takes.get(i)) else { return 0 };
-        wants(b.kind, t.0).saturating_sub(b.has[i] + b.coming[i])
+        self.asks(n, t.0).saturating_sub(b.has[i] + b.coming[i])
     }
 
     /// The crane at work.
