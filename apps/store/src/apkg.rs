@@ -358,6 +358,17 @@ fn bundle_info(path: &str) -> Option<String> {
     fs::read_to_string(&conf).ok()
 }
 
+fn bundle_name<'a>(info: &'a str, path: &'a str) -> &'a str {
+    info.lines()
+        .find_map(|line| line.strip_prefix("name="))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let leaf = path.rsplit('/').next().unwrap_or(path);
+            leaf.strip_suffix(".app").unwrap_or(leaf)
+        })
+}
+
 fn shortcut(info: &str) -> Option<(&str, &str)> {
     let field = |key| info.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
     Some((field("id=")?, field("wxe_link=")?))
@@ -382,7 +393,9 @@ impl PackageInfo {
         // Discovery skips unreadable metadata. Do not retain actions from
         // a previous launcher when its identity can no longer be checked.
         let Some(info) = bundle_info(path) else { return Reload };
-        if shortcut(&info) != Some((source.id.as_str(), link)) {
+        if shortcut(&info) != Some((source.id.as_str(), link))
+            || bundle_name(&info, path) != self.name
+        {
             return Reload;
         }
         let Some(version) = libopen::launcher::refreshed_version(&source.id, &info) else { return Unchanged };
@@ -417,19 +430,19 @@ pub fn discover(
         if path.len() > 230 {
             continue;
         }
-        let Some(stem) = file.name.strip_suffix(".app") else {
+        if !file.name.ends_with(".app") {
             if depth < 6 {
                 discover(entries, bundles, installed, &path, depth + 1);
             }
             continue;
-        };
+        }
         let Some(text) = bundle_info(&path) else { continue };
         let prop = |prefix: &str| {
             text.lines()
                 .find_map(|line| line.strip_prefix(prefix))
                 .map(str::trim)
         };
-        let name = prop("name=").filter(|s| !s.is_empty()).unwrap_or(stem);
+        let name = bundle_name(&text, &file.name);
         if let Some(id) = prop("lxe_desktop=").and_then(|s| s.strip_suffix(".desktop")) {
             let mut st = [0; 7];
             // Match on the published desktop ID. Display names can collide

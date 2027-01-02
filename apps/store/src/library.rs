@@ -132,7 +132,19 @@ impl AppState {
             self.show(detail);
         } else if let Some(index) = self.detail {
             match self.packages[index].refresh_shortcut() {
-                apkg::ShortcutChange::Reload => self.reload(),
+                apkg::ShortcutChange::Reload => {
+                    // A rename changes sort order but keeps the same launcher key.
+                    let bundle = self.packages[index].bundle.clone();
+                    self.reload();
+                    if let Some(key) = detail {
+                        self.detail = self.packages.iter().position(|pkg| {
+                            pkg.bundle == bundle && pkg.key() == key
+                        });
+                        if self.detail.is_some() {
+                            self.render();
+                        }
+                    }
+                }
                 apkg::ShortcutChange::Version => self.render(),
                 apkg::ShortcutChange::Unchanged => {}
             }

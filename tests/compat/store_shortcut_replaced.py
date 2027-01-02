@@ -31,6 +31,9 @@ def fixture(work):
         conf = work / leaf
         conf.write_text(f"id=org.wxe.Aaa-Second-lnk\nname=AaaSecond\nexec=Launch\nwxe_link={link}.lnk\n")
         files.append((conf, f"/Applications/Probe.app/{leaf}"))
+    renamed = work / "renamed"
+    renamed.write_text((work / "dashed").read_text().replace("name=AaaSecond", "name=AaaFirst"))
+    files.append((renamed, "/Applications/Probe.app/renamed"))
     oversized = work / "oversized"
     oversized.write_bytes((work / "again").read_bytes().ljust(8193, b" "))
     files.append((oversized, "/Applications/Probe.app/oversized"))
@@ -116,13 +119,20 @@ def exercise(guest, mouse):
     check(page("dashed-detail", (340, 210)).crop(title) == second.crop(title), "missing dashed shortcut")
     print("PASS changed link closed details despite identical launcher ID and title", flush=True)
 
+    replace("renamed")
+    check(page("renamed").crop(title) == first.crop(title), "stale title after rename")
+    renamed_list = page("renamed-list", (278, 94))
+    check(renamed_list.crop(row) == listing.crop(row), "stale row after rename")
+    check(page("renamed-detail", (340, 210)).crop(title) == first.crop(title), "rename lost")
+    print("PASS renamed launcher kept its details and updated the list", flush=True)
+
     replace("oversized")
     returned = page("oversized")
     reselected = page("without-shortcut", (110, 222))
     check(returned.crop(header) == reselected.crop(header), "oversized shortcut still open")
     count = (245, 132, 325, 163)
     check(returned.crop(count) != updated.crop(count), "installed count unchanged")
-    check(returned.crop(row) != updated.crop(row), "unreadable launcher still listed")
+    check(returned.crop(row) != renamed_list.crop(row), "unreadable launcher still listed")
     print("PASS oversized metadata closed the stale detail and removed its row")
 
 
