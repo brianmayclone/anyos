@@ -7,6 +7,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Network
 
 - **The network no longer stops until a restart.** If a program ended just while the kernel handed out received data in its name, nothing but address lookups arrived afterwards: pages did not load, updates stopped and `dhcp` got no answer. This could happen with every network card and driver. Another thread now takes over, and `dmesg` says so.
+- With a MediaTek MT7921 Wi-Fi card and its Windows driver, anyOS no longer stops when the driver asks the computer's firmware for a setting. Checked with a simulated card only, not with a real one. (#1898)
 - For Broadcom Wi-Fi cards, anyOS now takes a Windows driver of a kind that it can run. Before, it took the newest package from Microsoft, which never started. Checked with the packages only, not with a real card. (#1898)
 - Windows drivers for older Wi-Fi cards such as Atheros AR9485 can now run. They scan and join open and WPA2 networks. Checked with a simulated driver only, not with a real card. (#1898)
 
