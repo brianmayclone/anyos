@@ -352,6 +352,7 @@ const CHILD_KNOWN: u8 = 1;
 const CHILD_VISIBLE: u8 = 2;
 const CHILD_DISABLED_NOW: u8 = 4;
 const CHILD_EXACT: u8 = 8;
+const CHILD_COVERED: u8 = 16; // a window around it is hidden
 
 #[repr(C)]
 pub struct SystemColors {
@@ -738,6 +739,21 @@ impl Surface {
         core::mem::offset_of!(Surface, child_rects) + (index % CONTROL_LIMIT) as usize * 8
     }
 
+    /// Place of a child's state for readers without a mapping.
+    pub fn child_state_offset(index: u32) -> usize {
+        core::mem::offset_of!(Surface, children) + (index % CONTROL_LIMIT) as usize
+    }
+
+    /// Whether a child is visible and enabled, or `None` for no child.
+    pub fn unpack_state(value: u8) -> Option<(bool, bool)> {
+        (value & CHILD_KNOWN != 0).then_some((value & CHILD_VISIBLE != 0, value & CHILD_DISABLED_NOW == 0))
+    }
+
+    /// Whether a child and all windows around it inside the same host are visible.
+    pub fn unpack_shown(value: u8) -> bool {
+        value & (CHILD_KNOWN | CHILD_VISIBLE | CHILD_COVERED) == CHILD_KNOWN | CHILD_VISIBLE
+    }
+
     pub fn unpack_rect(value: u64) -> Option<[u32; 4]> {
         (value >> 63 != 0).then_some([
             value as i16 as u32, (value >> 16) as i16 as u32,
@@ -760,6 +776,11 @@ impl Surface {
 
     pub fn publish_enabled(&self, hwnd: u32, enabled: bool) {
         self.change_child(hwnd, if enabled { 0 } else { CHILD_DISABLED_NOW }, CHILD_DISABLED_NOW);
+    }
+
+    /// Whether one of the windows around this child is hidden.
+    pub fn publish_covered(&self, hwnd: u32, covered: bool) {
+        self.change_child(hwnd, if covered { CHILD_COVERED } else { 0 }, CHILD_COVERED);
     }
 
     /// The place of this child only changes by order of the program, so its

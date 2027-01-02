@@ -998,6 +998,8 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     enter();
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
+    // finish_window ends the carrier of a window with a procedure.
+    uintptr_t carrier = b && !b->proc && b->tid == me() ? b->carrier : 0;
     leave();
     if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
     if (h && GetWindowThreadProcessId(h, NULL) == me()) end_inside_control(h);
@@ -1021,6 +1023,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
         release_children(h);
     }
     leave();
+    if (gone && carrier) WxeDestroyWindow(carrier);
     return ok;
 }
 

@@ -555,6 +555,7 @@ pub fn run(args: &str) {
         // window. What the child leaves open shows the containing window.
         if (lent != 0) != loaned {
             loaned = lent != 0;
+            controls.set_loan(loaned);
             if loaned {
                 win.set_color(0);
                 pixels.fill(0);

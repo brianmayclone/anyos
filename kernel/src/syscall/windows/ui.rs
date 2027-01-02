@@ -1266,9 +1266,10 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                                 if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]
                             });
-                            let children = &d.children;
+                            // A control of the desktop can be lent too and is not among `children`.
                             if let Some(w) = d.windows.iter_mut().find(|w| {
-                                w.shm == s.shm && w.lent != 0 && !children.iter().any(|c| c.hwnd as u64 == w.lent)
+                                w.shm == s.shm && w.lent != 0
+                                    && removed.get((w.lent as u32).wrapping_sub(s.control_base) as usize) == Some(&true)
                             }) {
                                 (w.lent, w.embedded) = (0, 0);
                                 surface.embedded.store(0, Ordering::Release);

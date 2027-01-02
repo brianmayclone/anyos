@@ -5,11 +5,15 @@
 DISPATCH_IMPORT uintptr_t WxeGetParent(uintptr_t);
 DISPATCH_IMPORT int WxeReparentChild(uintptr_t, uintptr_t);
 
+// Windows whose parent is kept here. The desktop knows the parent of its own
+// controls, except of one in a carrier, which the program must not see.
+static int own_parent(const Window64 *b) { return b->proc || b->carrier; }
+
 uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
     sync_container(h);
     enter();
     Window64 *b = h ? binding(h) : NULL;
-    int managed = b && b->proc;
+    int managed = b && own_parent(b);
     uintptr_t parent = managed ? b->parent : 0;
     leave();
     PeerInfo peer;
@@ -46,7 +50,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
         if (!peer_info(h, &peer) || (parent && !IsWindow(parent))) return fail(1400);
         return WxePeers(PEER_EMBED, h, parent, 0);
     }
-    if (!b->proc && parent != b->parent) {
+    if (!own_parent(b) && parent != b->parent) {
         leave();
         return fail(50);
     }
@@ -93,7 +97,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     }
     uintptr_t old = b->child_of ? b->child_of :
                     (b->style & 0x40000000 || b->parent == UINTPTR_MAX - 2) ? b->parent : 1;
-    if (b->proc && h >= 0x40000000 && h < 0x7ffe0000 && old != parent) {
+    if (own_parent(b) && h >= 0x40000000 && h < 0x7ffe0000 && old != parent) {
         u32 serial = b->serial;
         uintptr_t carrier = b->carrier;
         leave();
@@ -105,7 +109,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
             return fail(1400);
         }
     }
-    if (b->proc) {
+    if (own_parent(b)) {
         b->parent = parent;
         b->child_of = parent;
         b->drawn = ++highest_layer;
