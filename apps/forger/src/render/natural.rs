@@ -60,7 +60,7 @@ pub fn meadows(land: &str) -> String {
         &alloc::format!(
             "    float moist = texture2D(uVariation, fract(vWorld.xz * 0.016)).r + 0.5 * texture2D(uVariation, fract(vWorld.zx * 0.051)).r;
     float straw = dot(albedo, vec3(0.3, 0.6, 0.1));
-    vec3 herb = mix(mix(albedo, straw * vec3(1.12, 0.98, 0.56), 0.55) * 0.92, albedo * vec3(0.58, 0.72, 0.74), clamp((moist - 0.62) * 3.4 + 0.55, 0.0, 1.0));
+    vec3 herb = mix(mix(albedo, straw * vec3(1.12, 0.98, 0.56), 0.42) * 0.92, albedo * vec3(0.58, 0.72, 0.74), clamp((moist - 0.62) * 3.4 + 0.55, 0.0, 1.0));
     albedo = mix(albedo, herb, green * uField * (1.0 - step(0.5, vSurface.y)));
 {before}"
         ),
