@@ -8,6 +8,7 @@ typedef unsigned short W;
 API void ExitProcess(U);
 API U GetTempPathA(U, char *);
 API U GetTempPathW(U, W *);
+API int MultiByteToWideChar(U, U, const char *, int, W *, int);
 API U GetTempFileNameA(const char *, const char *, U, char *);
 API int RemoveDirectoryW(const W *);
 API int DeleteFileA(const char *);
@@ -17,6 +18,7 @@ CRT int *_errno(void);
 CRT int _wmkdir(const W *);
 CRT int rename(const char *, const char *);
 CRT int _chmod(const char *, int);
+CRT int _wchmod(const W *, int);
 CRT int _open(const char *, int, ...);
 CRT int _close(int);
 CRT int _write(int, const void *, U);
@@ -73,6 +75,11 @@ void mainCRTStartup(void) {
     CHECK(_read(fd, &got, 4) == 4 && got == tag && !_close(fd));
     CHECK(_fstat64i32(-1, &buf.record) == -1 && *_errno() == 9);
     CHECK(!_chmod(dst, 0600) && GetFileAttributesA(dst) == 0x22);
+    CHECK(MultiByteToWideChar(0, 0, dst, -1, wide, 261) > 0);
+    CHECK(!_wchmod(wide, 0400) && GetFileAttributesA(dst) == 0x23);
+    CHECK(!_wchmod(wide, 0600) && GetFileAttributesA(dst) == 0x22);
     CHECK(DeleteFileA(dst));
+    *_errno() = 0;
+    CHECK(_wchmod(wide, 0400) == -1 && *_errno() == 2);
     ExitProcess(0);
 }
