@@ -402,6 +402,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/stock_icons.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/window_misc32.h");
+    println!("cargo:rerun-if-changed=win32/queue_keyboard.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     println!("cargo:rerun-if-changed=win32/power_caps.h");
     println!("cargo:rerun-if-changed=win32/web_document.h");
