@@ -144,7 +144,10 @@ pub fn begin(from: usize, practice: bool) {
     win.on_fullscreen_exit(|_| with(|show| show.over = true));
     win.on_close_request(|_| with(|show| show.over = true));
     win.enter_fullscreen_with_escape();
-    win.set_cursor_visible(speaker.is_some());
+    // Without the pointer, the mouse still has to reach the slide.
+    if speaker.is_none() {
+        win.use_software_cursor();
+    }
     speaker.as_ref().map_or(canvas, |s| s.now).focus();
     a.show = Some(Show {
         win, stage, speaker, canvas, order, at, seen: Seen::Slide(at), drawn: None, ready: BTreeMap::new(),
@@ -355,7 +358,7 @@ impl Show {
         }
         if self.pointer && self.speaker.is_none() && anyos_std::sys::uptime_ms().wrapping_sub(self.moved.2) > IDLE {
             self.pointer = false;
-            self.win.set_cursor_visible(false);
+            self.win.use_software_cursor();
         }
         let size = (self.canvas.get_stride() as usize, self.canvas.get_height() as usize);
         if size.0 == 0 || size.1 == 0 {

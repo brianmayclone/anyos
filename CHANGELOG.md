@@ -13,6 +13,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### anyPresenter
 
 - anyPresenter has transitions between slides and animations for shapes. With a second display the slides are shown there, and the first one has a view for the speaker with the next slide, notes and a clock. (#3215)
+- The mouse works in the show of anyPresenter: a click or the wheel turns the slides, and moving it shows the pointer. Until now only the keys did. (#3215)
 - Long lines in the notes of anyPresenter go on in the next line instead of being cut off. (#3215)
 
 ### Installation and updates
