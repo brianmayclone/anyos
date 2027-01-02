@@ -23,7 +23,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Installation and updates
 
-- A computer whose only graphics card is from NVIDIA or AMD is offered the driver of the maker in System Update. Until now anyOS took such a card for complete because it shows the picture of the firmware, without 3D. The driver comes only with a click on it, never with "Install all" and never by itself. Device Manager says so as well. Cards of Intel follow later. Checked with models of both cards. (#3105)
+- A computer whose only graphics card is from NVIDIA or AMD is offered the driver of the maker in System Update. Until now anyOS took such a card for complete because it shows the picture of the firmware, without 3D. The driver comes only with a click on it, never with "Install all" and never by itself. If it cannot start, the computer restarts with its standard display and does not try it again. Device Manager says so as well. Cards of Intel follow later. Checked with models of both cards. (#3105)
 - System Update and Device Manager find graphics drivers that the maker has packed a second time inside the package, such as NVIDIA's for the Quadro P520. Until now they said that there was no suitable driver. Checked with the package of Microsoft and a model of the card, not on the computer itself yet. (#3105)
 - At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
 

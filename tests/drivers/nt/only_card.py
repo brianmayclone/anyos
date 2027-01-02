@@ -8,8 +8,8 @@ but a click installs it. In a VM.
 Needs the network: the VM loads a package of up to a gigabyte from the Microsoft Update
 Catalog. DIR has sysupdate, driverctl, settings, devicemanager and libanyui.so. The card is a
 model with the numbers of a real one and no chip behind its registers, so its driver cannot
-start work. The picture of the firmware lies in plain memory, and the desktop has to stay
-on it. That says nothing about a driver that fails after it has started a real card.
+start work. anyOS cannot know whether the screen is dark then, so the computer has to
+restart with its standard display and must not try the driver again.
 """
 import argparse
 import json
@@ -29,6 +29,7 @@ from overlay_files import inject_esp_kernel
 from pci_card import Card, Server, config_space
 
 AT = "00:09.0"
+RESTARTS = b"the computer restarts with the standard display"
 MIB = 1 << 20
 # Vendor, device, revision (AMD's packages name it), a word at the start of the registers, memory ranges, the driver
 CARDS = {
@@ -81,15 +82,34 @@ def run(args, work):
                     guest.screenshot(name)
                     guest.key("alt-f4")
                     time.sleep(1)
-                out = guest.command(f"sysupdate windows-install {AT}", 1500, expected_status=0)
-                print("\n".join(re.findall(r"(?:DRIVER|UPDATE) [^\r\n]*", out.decode(errors="replace"))), flush=True)
-                linux_gui.check(b"DRIVER INSTALL " in out, "the updater found no driver")
-                linux_gui.check(driver in log.read_bytes(), "nobody tried to start the driver")
-                print("PASS a click stores it and tries its start", flush=True)
-                time.sleep(8)
+                before = len(log.read_bytes())
+                guest.enter(f"sysupdate windows-install {AT}")
+                end = re.compile(rb"DRIVER (FAILED|DONE|STORED|RESTART|NONE)\b|UPDATE ERROR")
+                for _ in range(1500):
+                    if guest.process.poll() is not None or end.search(log.read_bytes()[before:]):
+                        break
+                    time.sleep(1)
+                # -no-reboot: QEMU ends when the computer restarts. Programs have 8 seconds to close.
+                try:
+                    guest.process.wait(60)
+                except subprocess.TimeoutExpired:
+                    guest.screenshot("no-restart")
+                text = log.read_bytes()[before:]
+                print("\n".join(re.findall(r"(?:DRIVER|UPDATE|NT display:|graphics:) ?[^\r\n]*", text.decode(errors="replace"))[-30:]), flush=True)
+                linux_gui.check(b"DRIVER INSTALL " in text and driver in text, "nobody tried to start the driver")
+                linux_gui.check(b"DRIVER FAILED" in text, "the driver of a card without a chip has not failed")
+                linux_gui.check(guest.process.poll() is not None and RESTARTS in text, "the screen stays as the driver left it")
+                print("PASS a click tries it, and after the failure the computer restarts", flush=True)
+            # A model serves one start.
+            card = Card(config_space(vendor, device, (0x1AF4, 0x1100), revision, bars, kind=0x030000), bars, trace)
+            card.memory[0][:4] = first.to_bytes(4, "little")
+            server = Server(card, work / "again")
+            with linux_gui.boot(boot, disk, online=True, cpus=4) as guest:
                 guest.command("ls /System/bin/driverctl", 60, expected_status=0)
-                guest.screenshot("after")
-                print("PASS the desktop still answers", flush=True)
+                time.sleep(8)
+                guest.screenshot("restarted")
+                linux_gui.check(driver + b": loaded" not in log.read_bytes(), "the driver started again")
+                print("PASS the standard display is back, and the driver stays off", flush=True)
         finally:
             disk.unlink(missing_ok=True)
     linux_gui.check(not server.failure, f"the model failed: {server.failure}")
