@@ -187,7 +187,12 @@ fn action(index: usize) {
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
-            open_bundle(&path.clone());
+            let path = path.clone();
+            if matches!(state.packages[index].refresh_shortcut(), apkg::ShortcutChange::Replaced) {
+                state.reload();
+                return;
+            }
+            open_bundle(&path);
             return;
         }
     }

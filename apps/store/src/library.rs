@@ -105,7 +105,7 @@ fn resolve_launcher(
 
 impl AppState {
     /// Settings can remove a Windows shortcut while the Store is in the background.
-    /// Only rebuild the catalog for a missing bundle, not on every focus change.
+    /// Rebuild only for removed shortcuts or a replacement of the selected launcher.
     pub(super) fn check_windows_shortcuts(&mut self) {
         if self.starting || self.install.is_some() {
             return;
@@ -131,8 +131,10 @@ impl AppState {
             self.reload();
             self.show(detail);
         } else if let Some(index) = self.detail {
-            if self.packages[index].refresh_shortcut_version() {
-                self.render();
+            match self.packages[index].refresh_shortcut() {
+                apkg::ShortcutChange::Replaced => self.reload(),
+                apkg::ShortcutChange::Version => self.render(),
+                apkg::ShortcutChange::Unchanged => {}
             }
         }
     }

@@ -358,21 +358,37 @@ fn bundle_info(path: &str) -> Option<String> {
     fs::read_to_string(&conf).ok()
 }
 
+fn shortcut_id(info: &str) -> Option<&str> {
+    let field = |key| info.lines().find_map(|line| line.strip_prefix(key)).map(str::trim);
+    field("wxe_link=")?;
+    field("id=")
+}
+
+pub enum ShortcutChange {
+    Unchanged,
+    Version,
+    Replaced,
+}
+
 impl PackageInfo {
-    /// Explicit menu sync can update a launcher without replacing the bundle.
-    /// Catalog products continue to use their installation receipts.
-    pub fn refresh_shortcut_version(&mut self) -> bool {
+    /// Menu sync may update the same launcher or reuse its bundle for a
+    /// different app. Catalog products use their installation receipts.
+    pub fn refresh_shortcut(&mut self) -> ShortcutChange {
+        use ShortcutChange::*;
         if self.product.is_some() || !self.present {
-            return false;
+            return Unchanged;
         }
-        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return false };
-        let Some(info) = bundle_info(path) else { return false };
-        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return false };
+        let (Some(id), Some(path)) = (&self.windows, &self.bundle) else { return Unchanged };
+        let Some(info) = bundle_info(path) else { return Unchanged };
+        if shortcut_id(&info) != Some(id.as_str()) {
+            return Replaced;
+        }
+        let Some(version) = libopen::launcher::refreshed_version(id, &info) else { return Unchanged };
         if version == self.version {
-            return false;
+            return Unchanged;
         }
         self.version = version;
-        true
+        Version
     }
 }
 
@@ -431,7 +447,7 @@ pub fn discover(
             crate::mac::installed(entries, id, name, prop("version=").unwrap_or(""), path);
             continue;
         }
-        let windows = prop("wxe_link=").and_then(|_| prop("id=")).map(String::from);
+        let windows = shortcut_id(&text).map(String::from);
         let description = anyos_std::i18n::t(prop("description=").unwrap_or(""));
         let package = crate::native::owner(installed, &path).or_else(|| {
             crate::native::shipped(prop("id="), &path).filter(|id| !installed.iter().any(|p| p.name == *id))
