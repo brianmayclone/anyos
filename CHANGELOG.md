@@ -10,6 +10,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - For Broadcom Wi-Fi cards, anyOS now takes a Windows driver of a kind that it can run. Before, it took the newest package from Microsoft, which never started. Checked with the packages only, not with a real card. (#1898)
 - Windows drivers for older Wi-Fi cards such as Atheros AR9485 can now run. They scan and join open and WPA2 networks. Checked with a simulated driver only, not with a real card. (#1898)
 - A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
+- With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
 
 ### Sign-in
 
