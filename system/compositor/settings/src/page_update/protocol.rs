@@ -222,6 +222,8 @@ pub struct Drivers {
     /// Name of the device in the package that is being installed
     pub installing: Option<String>,
     pub outcome: Option<Outcome>,
+    /// Why there is nothing, in one word
+    pub reason: Option<String>,
     pub error: Option<String>,
 }
 impl Drivers {
@@ -249,11 +251,28 @@ impl Drivers {
             Some("DONE") => self.outcome = Some(Outcome::Installed),
             Some("STORED") => self.outcome = Some(Outcome::Stored),
             Some("RESTART") => self.outcome = Some(Outcome::Restart),
-            Some("NONE") => self.outcome = Some(Outcome::Nothing),
+            Some("NONE") => {
+                self.outcome = Some(Outcome::Nothing);
+                self.reason = line.split(' ').nth(2).map(Into::into);
+            }
             Some("FAILED") => self.outcome = Some(Outcome::Reverted),
             _ => {}
         }
     }
+}
+
+/// What the line of a device says instead of the version when it got no driver.
+/// Short enough for the place beside the state.
+pub fn because(outcome: Outcome, reason: Option<&str>) -> Option<&'static str> {
+    Some(match (outcome, reason?) {
+        (Outcome::Reverted, _) => "Does not run with anyOS yet.",
+        (Outcome::Nothing, "archive") => "The package cannot be opened.",
+        (Outcome::Nothing, "device") => "Only made for other models.",
+        (Outcome::Nothing, "file" | "kind") => "anyOS cannot use it yet.",
+        (Outcome::Nothing, "signature") => "The signature is not trusted.",
+        (Outcome::Nothing, "catalog") => "Microsoft has no package for it.",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -302,6 +321,22 @@ mod tests {
             }
             items.last_mut().unwrap().push_str(core::str::from_utf8(&s.rest()).unwrap());
             assert_eq!(items, ["DRIVER SEARCH\nDRIVER DONE 1\n", "UPDATE ERROR network\n", "UPDATE DONE 0.7.1"]);
+        }
+    }
+    #[test]
+    fn a_device_without_a_driver_says_why() {
+        for (text, wanted) in [
+            ("DRIVER NONE signature\n", Some("The signature is not trusted.")),
+            ("DRIVER NONE device\n", Some("Only made for other models.")),
+            // An updater that gives no reason, or one that is new here
+            ("DRIVER NONE\n", None),
+            ("DRIVER NONE later\n", None),
+            ("DRIVER FAILED\n", Some("Does not run with anyOS yet.")),
+            ("DRIVER DONE 1.2\n", None),
+        ] {
+            let mut d = Drivers::default();
+            d.push(text.as_bytes());
+            assert_eq!(because(d.outcome.unwrap(), d.reason.as_deref().or(Some(""))), wanted, "{text}");
         }
     }
     #[test]

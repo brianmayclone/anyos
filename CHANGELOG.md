@@ -72,6 +72,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - If a graphics card does not come back after a reset, programs draw with another card or the processor. Before, anyOS tried the same card again every second. (#3105)
 - The second graphics card of a notebook has no outputs of its own. Its Windows driver now stays if it refuses to list them. Before, anyOS stopped the card again. Checked with a modelled card. (#3105)
 
+### Devices
+
+- System Update and the search for new devices name every device from the start, for example "Intel Wi-Fi 6 AX201", not only once its driver is loaded. A device that gets no driver says why, and the log has the reason for every package. (#3118)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network

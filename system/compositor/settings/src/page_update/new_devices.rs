@@ -242,6 +242,7 @@ fn changed() {
         match found(item) {
             Some(i) => {
                 item.state = i.state;
+                item.reason = i.reason;
                 item.name = i.name.clone().or_else(|| item.name.take());
             }
             // Without a catalog nobody knows whether there is a driver.

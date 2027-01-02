@@ -306,6 +306,7 @@ fn row(list: &ui::Card, item: &Item, simple: bool) -> (ui::View, ui::View) {
         Kind::Driver(d) => {
             let class = one(kind(d.class));
             let details = match (&d.old, &d.new) {
+                _ if item.reason.is_some() => t(item.reason.unwrap_or("")).into(),
                 _ if simple => item.name.as_ref().map_or(String::new(), |_| class.into()),
                 (Some(old), Some(new)) => format!("{}  ·  {old} → {new}", t("Driver update")),
                 (_, Some(new)) => format!("{}  ·  {new}", t("Driver for a device without one")),

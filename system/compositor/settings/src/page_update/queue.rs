@@ -1,6 +1,6 @@
 //! Runs the updater step by step for the update page and for the question
 //! about new devices. Drivers and releases of anyOS are items of one list.
-use super::protocol::{Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter, system_last};
+use super::protocol::{because, Decoder, Driver, Drivers, Outcome, Plan, Reply, Splitter, system_last};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{authorization, ipc, process};
 use libanyui_client as ui;
@@ -34,6 +34,8 @@ pub struct Item {
     /// Name of the device. A package may have a better one.
     pub name: Option<String>,
     pub state: State,
+    /// Why it got no driver
+    pub reason: Option<&'static str>,
 }
 impl Item {
     pub fn new(kind: Kind) -> Self {
@@ -41,7 +43,7 @@ impl Item {
             Kind::Driver(d) => d.place().and_then(libdevices::shown::name),
             Kind::System(_) => None,
         };
-        Self { kind, name, state: State::Offered }
+        Self { kind, name, state: State::Offered, reason: None }
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -185,6 +187,7 @@ impl Queue {
             }
             Kind::Driver(d) => {
                 item.state = State::Searching;
+                item.reason = None;
                 (d.address.clone(), Reader::Driver(Drivers::default()))
             }
         })
@@ -366,6 +369,7 @@ impl Queue {
                 if let Some(name) = d.installing.take().filter(|n| !n.is_empty()) {
                     self.items[i].name = Some(name);
                 }
+                self.items[i].reason = d.outcome.and_then(|o| because(o, d.reason.as_deref().or(Some(""))));
                 self.items[i].state = match d.outcome {
                     Some(Outcome::Installed) => State::Done,
                     Some(Outcome::Stored) => State::Stored,

@@ -202,6 +202,14 @@ fn tree(root: &str) -> Vec<(String, u32)> {
 
 /// All drivers for a device in a folder, the best one first
 pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candidate> {
+    search_why(root, hw, device).0
+}
+/// The same, and how far the best of the others came: `device` is a package
+/// for other devices only, in `file` the driver itself is missing, and `kind`
+/// is a driver that the kernel cannot run.
+pub fn search_why(root: &str, hw: Hardware, device: &libinf::Hardware) -> (Vec<Candidate>, &'static str) {
+    let steps = ["device", "file", "kind"];
+    let mut step = 0;
     let files = tree(root);
     let mut native = Vec::new();
     let mut windows = Vec::new();
@@ -227,9 +235,11 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= limit)
             .map(|(p, _)| p.clone())
             .collect();
+        step = step.max(1);
         // That of a graphics card may be packed.
         let driver = if setup.display { display::source(&package, &setup.image) } else { locate(&package, &setup.image) };
         let Some(driver) = driver else { continue };
+        step = 2;
         // A driver of a kind that the kernel can run
         let mut old = false;
         if !setup.display {
@@ -256,7 +266,7 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
     // Signed ones first, then those that run, then the closest match, then the newest
     windows.sort_by(|a, b| (a.trust as u8, a.old, &a.fit).cmp(&(b.trust as u8, b.old, &b.fit)).then(date::number(&b.date).cmp(&date::number(&a.date))));
     let native = native.into_iter().map(Candidate::Native);
-    native.chain(windows.into_iter().map(Candidate::Windows)).collect()
+    (native.chain(windows.into_iter().map(Candidate::Windows)).collect(), steps[step])
 }
 /// The first of these devices that an INF file is for
 pub fn fitting(path: &str, devices: &[libinf::Hardware]) -> Option<usize> {

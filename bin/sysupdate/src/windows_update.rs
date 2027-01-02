@@ -150,12 +150,20 @@ fn fitting(all: Vec<catalog::Entry>, d: &Device) -> Result<Vec<catalog::Entry>> 
 
 /// Get the best signed package for a device into a folder, newer than a
 /// version if there is one.
-fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str) -> Result<Option<Package>> {
-    fetch_kind(device, above, to, None)
+fn fetch(device: &Device, above: Option<[u32; 4]>, to: &str, why: &mut &'static str) -> Result<Option<Package>> {
+    *why = "catalog";
+    fetch_kind(device, above, to, None, why)
+}
+/// Why a package is of no use. The last one counts for the user, the log has
+/// them all.
+fn refused(device: &Device, entry: &catalog::Entry, why: &mut &'static str, reason: &'static str) {
+    *why = reason;
+    let [vendor, id] = device.id;
+    anyos_std::log_warn!("driver for {vendor:04X}:{id:04X}, {} {}: {reason}", entry.title, entry.version);
 }
 /// Wi-Fi drivers from before WDI come last, when no package has another one.
 /// `older` is the archive of such a driver to take after all.
-fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<[u8; 32]>) -> Result<Option<Package>> {
+fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<[u8; 32]>, why: &mut &'static str) -> Result<Option<Package>> {
     let mut outdated = None;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     // False if the catalog did not tell where an entry is
@@ -167,6 +175,7 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
         }
         // Without a number only the package itself can tell.
         if above.is_some_and(|old| catalog::numbers(&entry.version).is_some_and(|new| new <= old)) {
+            *why = "older";
             continue;
         }
         let form = catalog::form(&entry.id);
@@ -196,7 +205,10 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
             clear(to);
             return Err("signature");
         }
-        let Some(needed) = package_file::needed(&file) else { continue };
+        let Some(needed) = package_file::needed(&file) else {
+            refused(device, entry, why, "archive");
+            continue;
+        };
         if let Err(full) = room(to, needed) {
             clear(to);
             return Err(full);
@@ -204,13 +216,26 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
         let unpacked = package_file::unpack(&file, to);
         fs::unlink(&file);
         if unpacked.is_none() {
+            refused(device, entry, why, "archive");
             continue;
         }
-        let found = windows::search(to, device.hw, &device.board).into_iter().find_map(|c| match c {
-            Candidate::Windows(p) if p.trust == Trust::Signed && (device.graphics() || !p.display()) => Some(p),
+        let (all, mut reason) = windows::search_why(to, device.hw, &device.board);
+        let found = all.into_iter().find_map(|c| match c {
+            Candidate::Windows(p) if !device.graphics() && p.display() => None,
+            Candidate::Windows(p) if p.trust == Trust::Signed => Some(p),
+            Candidate::Windows(_) => {
+                reason = "signature";
+                None
+            }
             _ => None,
         });
+        if found.is_none() {
+            refused(device, entry, why, reason);
+        }
         let newer = |p: &Package| above.is_none_or(|old| catalog::numbers(p.version()) > Some(old));
+        if found.as_ref().is_some_and(|p| !newer(p)) {
+            *why = "older";
+        }
         if let Some(package) = found.filter(newer) {
             if package.outdated() && older.is_none() {
                 outdated = outdated.or(Some(archive.sha256));
@@ -221,7 +246,7 @@ fn fetch_kind(device: &Device, above: Option<[u32; 4]>, to: &str, older: Option<
     }
     clear(to);
     if outdated.is_some() {
-        return fetch_kind(device, above, to, outdated);
+        return fetch_kind(device, above, to, outdated, why);
     }
     // A driver that could not be looked at must not count as unsuitable.
     if whole { Ok(None) } else { Err("network") }
@@ -243,7 +268,7 @@ pub fn run(address: &str) -> Result<()> {
         (to, lock)
     };
     let _only = only_one(&lock)?;
-    match fetch(&d, None, &to)? {
+    match fetch(&d, None, &to, &mut "")? {
         Some(_) => println!("DRIVER FOLDER {to}"),
         None => println!("DRIVER NONE"),
     }
@@ -384,11 +409,12 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
     // One that did not work has nothing to go back to.
     let trial = d.settled(old.is_some()).then(wifi_trial::connected);
     let first = offer(&d, above)?;
-    let Some(package) = fetch(&d, above, DOWNLOAD)? else {
+    let mut why = "";
+    let Some(package) = fetch(&d, above, DOWNLOAD, &mut why)? else {
         if let Some(version) = first {
             remember(d.id, &version);
         }
-        println!("DRIVER NONE");
+        println!("DRIVER NONE {why}");
         return Ok(());
     };
     println!("DRIVER INSTALL {}", package.device());
@@ -426,7 +452,10 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
             settle(&d, first.as_deref().unwrap_or(&version), trial)?;
             println!("DRIVER RESTART {version}");
         }
-        _ => {
+        code => {
+            let status = sys::windows_driver_status(place(&d)).map(|[_, status]| status);
+            let status = status.unwrap_or_else(|| format!("not started, {code}"));
+            anyos_std::log_error!("driver for {:04X}:{:04X}, version {version} taken back: {status}", d.id[0], d.id[1]);
             windows::undo(d.id).map_err(|_| "storage")?;
             sys::start_windows_driver(place(&d));
             remember(d.id, first.as_deref().unwrap_or(&version));
