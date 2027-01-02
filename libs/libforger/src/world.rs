@@ -628,7 +628,20 @@ impl World {
         }
         // Canopies and stair flights straddle the centre of a city plot.
         // Rebuild both halves after an edit, even across a chunk boundary.
-        if self.lines.cities.iter().any(|city| city.holds(x, z)) || self.lines.ford.as_ref().is_some_and(|f| f.holds(x, z)) {
+        if let Some(city) = self.lines.cities.iter().find(|city| city.holds(x, z)) {
+            // Each roof slope spans the two chunks on the same side of
+            // the ridge. An edit above either eave invalidates both.
+            let field = crate::land::city::FIELD;
+            let (i,k) = ((x-city.corner[0]).div_euclid(field), (z-city.corner[1]).div_euclid(field));
+            if let Some(h) = city.house(i,k).filter(|h| h.storeys <= 2) {
+                if y >= city.lot(i,k) + h.top() {
+                    if let Some(other) = self.chunks.get_mut(&(chunk_coord(x), chunk_coord(z) ^ 1)) {
+                        other.dirty = true;
+                    }
+                }
+            }
+            self.reach(x, z, 3);
+        } else if self.lines.ford.as_ref().is_some_and(|f| f.lives(x, z)) {
             self.reach(x, z, 3);
         }
         let tree = |id| block::is_leaves(id) || id == block::WOOD_LOG;

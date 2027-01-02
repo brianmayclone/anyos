@@ -16,6 +16,12 @@ mod facade;
 mod shop;
 #[path = "mesh/staircase.rs"]
 mod staircase;
+#[path = "mesh/ceiling.rs"]
+mod ceiling;
+#[path = "mesh/city_roofs.rs"]
+mod city_roofs;
+#[path = "mesh/lift_gate.rs"]
+mod lift_gate;
 #[path = "mesh/streetlight.rs"]
 mod streetlight;
 #[path = "mesh/distant.rs"]
@@ -259,9 +265,14 @@ fn build(world: &World, cx: i32, cz: i32, ground: &ground::Ground, far: bool, ba
     let mut cells = cells::Cells::new(world, cx, cz, max_y);
     let mut fronts = Vec::new();
     let stairs = !far && staircase::build(world, cx, cz, rooms, &mut cells, &mut plants.trees);
+    let gates = !far && lift_gate::build(world, cx, cz, rooms, &mut fronts);
+    if !far && rooms {
+        ceiling::build(world, &mut cells, cx, cz, &mut fronts);
+    }
     let rooms = (if cells.windows {
         facade::build(&mut cells, [base_x, base_z], max_y as i32, rooms, far, &mut fronts, &mut glass)
-    } else { None }).or(stairs.then_some(rooms));
+    } else { None }).or((stairs || gates).then_some(rooms));
+    city_roofs::build(world, cx, cz, far, &mut plants.trees);
     streetlight::build(world, &mut cells, [base_x, base_z], max_y as i32, ground, far, &mut fronts);
     if !far {
         shop::build(world, cx, cz, &mut plants.trees);

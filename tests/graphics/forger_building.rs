@@ -315,6 +315,10 @@ fn ride_from_a_grown_city_after_reloading_its_records() {
 }
 
 fn shop_with_stairs() -> (World, Cell, House) {
+    city_plot(4..=6)
+}
+
+fn city_plot(levels: core::ops::RangeInclusive<i32>) -> (World, Cell, House) {
     use crate::land::{
         self,
         city::{FIELD, SIDE},
@@ -327,10 +331,10 @@ fn shop_with_stairs() -> (World, Cell, House) {
         .find_map(|n| {
             let (i, k) = (n % SIDE, n / SIDE);
             c.house(i, k)
-                .filter(|h| (4..=6).contains(&h.storeys))
+                .filter(|h| levels.contains(&h.storeys))
                 .map(|h| (i, k, h))
         })
-        .expect("a mid-rise shop");
+        .expect("a generated building in this height range");
     let [a, b] = c.corner;
     let [x, y, z] = [
         a + i * FIELD + FIELD / 2,
@@ -447,4 +451,73 @@ fn the_street_light_obeys_the_clock_until_the_player_rebuilds_it() {
         return;
     }
     panic!("expected a street light beside a grown shop");
+}
+
+#[test]
+fn the_foyer_has_ceiling_lights_a_desk_and_an_open_lift_gate() {
+    use crate::mesh::{viewed, FLOATS_PER_VERTEX};
+    let (mut world, [x, y, z], h) = shop_with_stairs();
+    let door = z - h.half[1];
+    assert_eq!(world.get_block(x + 2, y + 1, door + 2), block::TABLE);
+    for u in -1..=1 {
+        for v in 0..4 {
+            assert_eq!(world.get_block(x + u, y + 1, door + v), block::AIR);
+        }
+    }
+    let fittings = |w: &World| {
+        let mesh = viewed(w, x >> 4, z >> 4, true);
+        let points = || mesh.vertices.chunks_exact(FLOATS_PER_VERTEX);
+        let glow = points().any(|p| {
+            p[5] == 2.5
+                && (p[1] - y as f32 - 4.832).abs() < 0.01
+                && (p[0] - x as f32 - 5.5).abs() < 0.3
+                && (p[2] - z as f32 - 5.5).abs() < 0.3
+        });
+        let frame = points()
+            .filter(|p| {
+                (p[0] - x as f32 - 0.978).abs() < 0.002
+                    && p[6] == -1.
+                    && p[1] > y as f32 + 1.
+                    && p[1] < y as f32 + 3.
+                    && (p[2] - z as f32 - 3.).abs() < 1.5
+            })
+            .count();
+        (glow, frame)
+    };
+    assert_eq!(fittings(&world), (true, 12));
+    world.set_block(x + 4, y + 4, z + 5, block::STONE);
+    assert_eq!(fittings(&world), (false, 12));
+    world.set_block(x + 4, y + 4, z + 5, block::AIR);
+    world.set_block(x + 5, y + 4, z + 5, block::AIR);
+    assert_eq!(fittings(&world), (false, 12));
+    world.set_block(x + 1, y + 1, z + 2, block::STONE);
+    assert_eq!(fittings(&world), (false, 0));
+}
+
+#[test]
+fn an_edit_removes_one_roof_slope_across_both_chunks() {
+    use crate::mesh::{viewed, FLOATS_PER_VERTEX};
+    for storeys in [1, 2] {
+        let (mut world, [x, base, z], h) = city_plot(storeys..=storeys);
+        let y = base + h.top();
+        let slopes = |w: &World| {
+            [(-1, -1), (-1, 0), (0, -1), (0, 0)].map(|(i, k)| {
+                let m = viewed(w, (x >> 4) + i, (z >> 4) + k, true);
+                m.vertices.chunks_exact(FLOATS_PER_VERTEX).any(|p| {
+                    (0.82..0.94).contains(&p[7])
+                        && p[6].abs() > 0.35
+                        && p[8] == 0.
+                        && p[1] > y as f32 + 2.5
+                        && (p[0] - x as f32).abs() < 4.
+                        && (p[2] - z as f32).abs() < 4.
+                })
+            })
+        };
+        assert_eq!(slopes(&world), [true; 4]);
+        let across = ((x >> 4) - 1, z >> 4);
+        world.chunks.get_mut(&across).unwrap().dirty = false;
+        world.set_block(x - 2, y + 2, z - 4, block::STONE);
+        assert!(world.chunks.get(&across).unwrap().dirty);
+        assert_eq!(slopes(&world), [false, false, true, true]);
+    }
 }

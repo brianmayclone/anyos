@@ -110,22 +110,17 @@ fn shop([u, h, v]: [i32; 3], [w, d]: [i32; 2], tower: bool, seed: u32) -> Option
     if !tower && u == w - 1 && v == -1 {
         return (h <= 2).then(|| facing(block::SHELF, 1, false));
     }
-    // A long reception desk facing the back hall with two seats behind
-    // it and timber bookends. Neither side reaches the lift landing.
+    // Turn the east shop counter towards the entrance to form an L.
+    // The clerk looks west into the central aisle. Keep the opposite
+    // side of the till (depth + 1) accessible from that aisle.
     if tower && d >= 9 {
-        if v == 6 && a <= 2 {
-            return match h {
-                1 => Some(if a == 2 {
-                    block::WOOD_PLANKS
-                } else {
-                    block::TABLE
-                }),
-                2 if a == 2 => Some(colour),
-                _ => None,
-            };
-        }
-        if v == 7 && a == 1 && h == 1 {
-            return Some(facing(block::CHAIR, 0, false));
+        match (u, v + d, h) {
+            (2, 1, 1) => return Some(block::WOOD_PLANKS),
+            (2, 1, 2) => return Some(colour),
+            (2, 2, 1) => return Some(block::TABLE),
+            (3, 2, 1) => return Some(facing(block::CHAIR, 3, false)),
+            (4, 1, 1 | 2) => return Some(facing(block::SHELF, 2, false)),
+            _ => {}
         }
         if v == d - 1 && a == 2 && h <= 2 {
             return Some(facing(block::SHELF, 2, false));
