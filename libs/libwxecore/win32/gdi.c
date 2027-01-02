@@ -1576,14 +1576,18 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     u32 *to = wxe_dc_pixels(dc, &dw, &dh);
     if (!to) return 0;
     u32 size = depth / 8, stride = (columns * size + 3) & ~3u;
-    Rect bounds = dc_bounds(d, dw, dh);
-    for (int j = max_i(0, bounds.top - y); j < min_i(h, bounds.bottom - y); ++j) {
-        int v = (int)((u32)j * sh / h);
+    Rect bounds = overlap(dc_bounds(d, dw, dh), (Rect){x, y, x + w, y + h});
+    for (int j = bounds.top; j < bounds.bottom; ++j) {
+        int v = (int)((u32)(j - y) * sh / h);
         const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
-        u32 *out = to + (j + y) * dw + x;
-        for (int i = max_i(0, bounds.left - x); i < min_i(w, bounds.right - x); ++i) {
-            const u8 *p = line + (sx + (int)((u32)i * sw / w)) * size;
-            out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (!d->lent ? 0xff000000 : size == 4 ? (u32)p[3] << 24 : 0);
+        u32 *out = to + j * dw;
+        unsigned at = 0;
+        int start, end;
+        while (copy_span(d, j, bounds.left, bounds.right, 0, &at, &start, &end)) {
+            for (int i = start; i < end; ++i) {
+                const u8 *p = line + (sx + (int)((u32)(i - x) * sw / w)) * size;
+                out[i] = p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (!d->lent ? 0xff000000 : size == 4 ? (u32)p[3] << 24 : 0);
+            }
         }
     }
     finish_blit(d);

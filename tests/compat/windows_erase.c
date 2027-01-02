@@ -33,6 +33,7 @@ IMPORT int C FillRect(H, const int *, H);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
+IMPORT int C StretchDIBits(H, int, int, int, int, int, int, int, int, const void *, const void *, u32, u32);
 IMPORT int C AlphaBlend(H, int, int, int, int, H, int, int, int, int, u32);
 IMPORT u32 C GetPixel(H, int, int);
 IMPORT H C CreateSolidBrush(u32);
@@ -74,6 +75,15 @@ static H C procedure(H h, u32 m, H w, H l) {
         if (own == 10) CHECK(70, BitBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 0, copy));
         if (own == 11) CHECK(71, StretchBlt(p.dc, 5, 3, 8, 8, p.dc, 5, 1, 8, 4, copy));
         if (own == 12) CHECK(81, AlphaBlend(p.dc, 0, 0, 16, 16, p.dc, 32, 32, 8, 8, 128u << 16));
+        if (own == 13 || own == 14) {
+            int n = own == 13 ? 16 : 8;
+            // Top-down 32-bit BI_RGB. DIB pixels use BGR bytes, unlike COLORREF.
+            const u32 info[10] = {40, (u32)n, (u32)-n, 1 | (32u << 16)};
+            u32 bits[16 * 16];
+            for (int i = 0; i < n * n; ++i)
+                bits[i] = i % n < n / 2 ? 0x00ff0000 : 0x000000ff;
+            CHECK(87, StretchDIBits(p.dc, 0, 0, 16, 16, 0, 0, n, n, bits, info, 0, copy) == n);
+        }
         EndPaint(h, &p);
         return 0;
     }
@@ -269,6 +279,18 @@ void mainCRTStartup(void) {
             CHECK(84, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
         }
         CHECK(86, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+    }
+    // Both direct and scaled DIB transfers must preserve the untouched columns.
+    for (int stretch = 0; stretch <= 1; ++stretch) {
+        own = 13 + stretch;
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        ReleaseDC(top, dc);
+        CHECK(88, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        CHECK(89, pixel(top, 4, 8) == 0x0000ff && pixel(top, 9, 8) == 0xff0000);
+        CHECK(90 + stretch, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+        CHECK(92 + stretch, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
     }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};

@@ -1283,6 +1283,7 @@ EXPORT Handle CreateDIBitmap(Handle dc, const Header *h, unsigned init,
 }
 
 enum { SRCCOPY = 0x00CC0020 };
+#include "gdi_copy.h"
 EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
                          int sx, int sy, int sw, int sh, const void *bits,
                          const Header *h, unsigned usage, unsigned op) {
@@ -1312,17 +1313,26 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       dw <= 0 || dh <= 0)
     return 0;
   if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
+  Surface *slot = d->window ? lock_surface(dc) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
-  if (x1 <= x0 || y1 <= y0)
+  if (x1 <= x0 || y1 <= y0) {
+    if (slot) unlock_surface(slot);
     return 0;
+  }
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && d->painting && slot->paint_count;
+  int next = y0;
   // Sample padded rows directly, without allocating a temporary DC or image.
   int n = h->depth / 8, stride = (h->width * n + 3) & ~3;
   // Packed BGRA already matches the color DC. Preserve the high byte
   // and use the clipped source origin for unscaled presentation.
-  int direct = n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
+  int direct = !partial && n == 4 && dw == sw && dh == sh && !d->selected[BITMAP]->monochrome;
   for (int y = y0; y < y1; y++) {
+    if (partial && y == next)
+      next = paint_row(slot, (Rect){x0, y0, x1, y1}, y, coverage);
     int v = direct ? y - dy : (int)((int64_t)(y - dy) * sh / dh);
     int src_y = sy + (h->height < 0 ? v : sh - 1 - v);
     const uint8_t *line = (const uint8_t *)bits + src_y * stride;
@@ -1332,6 +1342,7 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       continue;
     }
     for (int x = x0; x < x1; x++) {
+      if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
       int u = sx + (int)((int64_t)(x - dx) * sw / dw);
       const uint8_t *p = line + u * n;
       Color sample = p[0] | p[1] << 8 | p[2] << 16 | (n == 4 ? (Color)p[3] << 24 : 0);
@@ -1340,11 +1351,11 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
       out[x] = sample;
     }
   }
+  if (slot) unlock_surface(slot);
   changed(d);
   return sh;
 }
 
-#include "gdi_copy.h"
 static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op);
 EXPORT int BitBlt(Handle d, int x, int y, int w, int h, Handle s, int sx,
                   int sy, unsigned op) {
