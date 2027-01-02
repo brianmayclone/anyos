@@ -564,7 +564,7 @@ fn vendor_deb(id: &str, path: &str, setup: bool) -> Result {
         Some(local_file::DebianFormat::UnsupportedCompression) => {
             return Err("Choose a .deb package that uses gzip or xz compression.");
         }
-        None => return Err("Cannot read this package. Download the .deb file again or choose another one."),
+        None => return Err(crate::reason::UNREADABLE_DEB),
     }
     // Resolve all dependencies in one LXE transaction before the local package.
     const MINECRAFT: &str = concat!(

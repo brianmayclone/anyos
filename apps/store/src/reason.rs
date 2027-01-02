@@ -2,6 +2,8 @@
 //! messages of the tools.
 use alloc::string::String;
 
+pub const UNREADABLE_DEB: &str = "Cannot read this package. Download the .deb file again or choose another one.";
+
 pub const OFFLINE: &str = "Check your internet connection and try again.";
 
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";
@@ -113,6 +115,12 @@ pub fn of(log: &str) -> Option<String> {
     if cause.starts_with("lxe ldconfig: ") && cause.contains(" exited with status ") {
         return Some(INCOMPLETE.into());
     }
+    if matches!(reason,
+        "lxe pkg: this is not a Debian package, or it is damaged"
+        | "lxe pkg: the package has no valid name or version"
+    ) {
+        return Some(UNREADABLE_DEB.into());
+    }
     if reason == "lxe pkg: package name does not match" {
         return Some("This file is for a different package. Choose the file for this app.".into());
     }
@@ -171,6 +179,15 @@ fn reasons_name_the_system_and_not_the_tool() {
     assert_eq!(told("mxe: a.app is not an application installed by MXE"), NOT_OURS);
     assert_eq!(told("[ERROR] AXE: größer, LXE!"), "Android: größer, Linux!");
     assert_eq!(told("[ERROR] file RELAXED: gone"), "file RELAXED: gone");
+}
+
+#[test]
+fn damaged_debian_metadata_keeps_the_file_retry_hint() {
+    for cause in ["this is not a Debian package, or it is damaged", "the package has no valid name or version"] {
+        let log = std::format!("[ERROR] libhttp failed with status 0\n[ERROR] lxe pkg: {cause}\nlxe exited with code 1\n");
+        assert_eq!(of(&log).as_deref(), Some(UNREADABLE_DEB));
+    }
+    assert_eq!(of("[ERROR] lxe pkg: cannot read the file").as_deref(), Some("cannot read the file"));
 }
 
 #[test]
