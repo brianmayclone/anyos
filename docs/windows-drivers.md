@@ -484,7 +484,9 @@ and anyOS goes back to its standard display.
   next start. `driverctl graphics-use off` ends with 3 then.
 - Each change leaves the picture memory and the buffers of the virtio driver
   behind until the next start.
-- The computer does not sleep while such a driver runs.
+- While such a driver runs, the computer uses the lighter sleep: the screen is dark and
+  programs stand still, but the devices keep their power, the card as well. The same holds
+  for a screen that only shows the picture of the firmware.
 - A driver that hangs with interrupts switched off cannot be ended: the timer
   does not reach its thread. Then only switching the computer off helps, and
   the driver does not start again.
