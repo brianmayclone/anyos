@@ -774,6 +774,29 @@
     ]
   },
   {
+    "id": "rtx5090-changes-20270102",
+    "device": "NVIDIA GeForce RTX 5090",
+    "kind": "graphics",
+    "bus": "pci",
+    "hwid": "10DE:2B85",
+    "driver": "gpu.windows-nvidia-pci",
+    "computer": "Desktop PC",
+    "owner": "own",
+    "way": "passthrough",
+    "date": "2027-01-02",
+    "version": "0.7.12302",
+    "commit": "c002cd77c5de52b5fc1c0e1055d487d98f11d39f",
+    "results": {
+      "start": "works"
+    },
+    "notes": "Development build after 0.7.12302 with NVIDIA's unmodified Windows driver 621.47, card given to a virtual machine. The driver was replaced six times in the same running system. It never stopped its card by itself, so anyOS cut it off each time, reset the card and started it again. All seven starts drew right pictures. Each start got the former place of the driver and its 471 large blocks with 81 MiB again. Free memory fell by 214 MiB with the first change, for a reason not known yet, and by less than 64 MiB with the five after it together. About 12 MiB per change, memory in one piece for the card, are not given back. Programs did not draw in this run, and nobody looked at the monitor (#3105).",
+    "evidence": [
+      "docs/windows-drivers.md",
+      "tests/drivers/nt/card.py",
+      "tests/drivers/nt/power_cut.py"
+    ]
+  },
+  {
     "id": "radeon13c0-programs-20270101",
     "device": "AMD Radeon Graphics (Ryzen processor)",
     "kind": "graphics",

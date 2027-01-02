@@ -743,8 +743,10 @@ the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
   memory of the card and not what the monitor shows. `display-head-test` logs which output is in use.
 - The driver does not stop its card in time while a monitor is connected. anyOS then cuts it off and resets the card.
   The next driver then draws right pictures in the same running system, and the card was at rest 4.4 s after the
-  restart of the computer was asked for. This works twice. Each cut leaves the image of the driver in memory, and after
-  the third one anyOS starts this driver only after a restart of the computer. A test with twelve starts did not pass.
+  restart of the computer was asked for. In version 0.7.12302 this works twice, and after the third cut anyOS starts the
+  driver only after a restart of the computer. Since then the next start gets the former place of the image and the large
+  blocks of memory: six changes in one run passed (2027-01-02), each with right pictures. About 12 MiB of memory per
+  change are still lost until the next restart. After a crash of the driver the limit of three stays.
 - In the first run of 30 minutes the processor still drew the desktop, and two programs were ended, because their
   addresses could not be changed. In a later one the card drew all 69104 pictures of the desktop with the glass effect,
   for more than 30 minutes and without a fault, while seventeen programs for Windows, Linux and macOS took turns and
@@ -903,6 +905,9 @@ without a restart of the computer.
 3. Programs lose the memory of the card. Their fences then read as finished, as on
    Windows, so nobody waits for ever. Each further call returns an error.
 4. The system waits for the threads of the driver and resets the card.
+5. If no thread is left in the driver and the card was reset, the place of its image and its
+   large blocks (`cellar.rs`) go to the next start of the same file for the same card. Without
+   a reset, as with a card that cannot do it, they stay, and three such images are the limit.
 
 A stop during the start waits until the driver has drawn its test picture, or has ended.
 One that fails the test stops its card itself and is not cut off meanwhile.
