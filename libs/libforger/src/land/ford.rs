@@ -463,7 +463,8 @@ impl Ford {
             return;
         }
         let (road, walk, square) = match era {
-            1 => (block::GRAVEL, block::DIRT, block::GRAVEL),
+            // Nothing but dust.
+            1 => (block::DIRT, block::GRAVEL, block::DIRT),
             2 => (block::COBBLESTONE, block::GRAVEL, block::COBBLESTONE),
             3 => (block::BASALT, block::CONCRETE, block::COBBLESTONE),
             4 => (block::BASALT, block::LIMESTONE, block::LIMESTONE),
