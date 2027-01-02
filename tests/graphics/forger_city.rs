@@ -74,13 +74,13 @@ fn houses(city: &City) -> Vec<(i32, i32, city::House)> {
 
 #[test]
 fn streets_can_be_walked_and_every_house_has_its_door_at_one() {
-    for (seed, age) in [(44, 2.0), (44, 6.0), (164, 6.0)] {
+    for (seed, age) in [(44, 2.0), (44, 9.0), (164, 6.0)] {
         let mut world = grown(seed, age);
         let city = world.lines.cities.remove(0);
         let all = houses(&city);
         println!("{seed} at {age}: {} houses, up to {} storeys", all.len(), all.iter().map(|h| h.2.storeys).max().unwrap());
         assert!(all.len() >= 8);
-        assert!(all.iter().all(|&(i, k, _)| city.grown[(k * SIDE + i) as usize] != BARRED));
+        assert!(all.iter().all(|&(i, k, _)| city.grown[(k * SIDE + i) as usize] < BARRED));
         world.lines.cities.insert(0, city);
         let (mut steps, mut steep) = (0, 0);
         for &(i, k, h) in all.iter().step_by(all.len() / 12 + 1) {
@@ -120,19 +120,21 @@ fn a_city_never_goes_back_and_gets_higher_in_the_middle() {
     let mut world = grown(44, 1.0);
     let city = &mut world.lines.cities[0];
     let mut before = city.grown.clone();
-    for age in 2..=6 {
+    for age in 2..=9 {
         city.grow(age as f32);
         assert!(before.iter().zip(&city.grown).all(|(a, b)| a <= b));
         before = city.grown.clone();
+        let towers = city.grown.iter().filter(|g| **g == city::LAST).count();
+        println!("{} houses, {towers} towers", houses(city).len());
         println!("age {age}: {:?}", (1..=6).map(|g| before.iter().filter(|v| **v == g).count()).collect::<Vec<_>>());
     }
     if let Ok(file) = std::env::var("FORGER_MAP") {
-        let (c, side) = (world.lines.cities[0].middle, 640);
+        let (c, side) = (world.lines.cities[0].middle, 1200);
         let mut out = format!("P6 {side} {side} 255\n").into_bytes();
         for (x, z) in (0..side * side).map(|n| (c[0] - side / 2 + n % side, c[2] - side / 2 + n / side)) {
             world.generate_chunk(x >> 4, z >> 4);
             let (y, id) = (0..256).rev().map(|y| (y, world.get_block(x, y, z))).find(|c| c.1 != block::AIR).unwrap();
-            let base = match id { block::BASALT => [70, 70, 75], block::CONCRETE => [170, 170, 170], block::WATER => [50, 90, 190], block::BRICK => [170, 80, 60], block::GRASS => [80, 150, 60], block::LAMP_ON => [255, 240, 120], _ => [150, 130, 90] };
+            let base = match id { block::BASALT => [70, 70, 75], block::CONCRETE => [170, 170, 170], block::WATER => [50, 90, 190], block::BRICK => [170, 80, 60], block::GRASS => [80, 150, 60], block::LAMP_ON => [255, 240, 120], block::COBBLESTONE | block::GRAVEL => [110, 105, 100], block::LEAVES => [40, 100, 40], _ => [150, 130, 90] };
             out.extend(base.map(|v: i32| (v * (40 + y) / 140).clamp(0, 255) as u8));
         }
         std::fs::write(file, out).unwrap();

@@ -5,7 +5,8 @@
 
 use alloc::vec::Vec;
 
-use super::{dice, line, wild, Column, Lines};
+use super::line::{self, Bed};
+use super::{dice, unit, wild, Column, Lines};
 use crate::block::{self, Id};
 use crate::world::{Chunk, SEA_LEVEL};
 
@@ -34,8 +35,16 @@ pub const LAST: u8 = 6;
 
 /// Nothing stands on a field.
 pub const EMPTY: u8 = 0;
-/// Nothing ever will: water, a slope, rails or somebody's own.
-pub const BARRED: u8 = 255;
+/// Nothing ever will. Only big streets go over water and rails, and none
+/// through steep hills and what belongs to somebody.
+pub const BARRED: u8 = 252;
+const WET: u8 = 253;
+const RAILS: u8 = 254;
+const OWNED: u8 = 255;
+/// Fields from one big street to the next.
+const BIG: i32 = 5;
+/// One in so many squares of this many fields is a park.
+const GREEN: i32 = 3;
 const NODES: usize = (SIDE + 1) as usize;
 
 pub struct City {
@@ -48,6 +57,20 @@ pub struct City {
     nodes: Vec<f32>,
     /// What has become of every field, row by row.
     pub grown: Vec<u8>,
+    /// Fields from the middle to where the streets end.
+    pub reach: f32,
+}
+
+/// A piece of street.
+#[derive(Clone, Copy)]
+struct Street {
+    y: i32,
+    /// How good it is, like the houses beside it.
+    grown: u8,
+    /// Over water.
+    bridge: bool,
+    /// Over rails on the ground.
+    crossing: bool,
 }
 
 /// What stands on a lot.
@@ -103,60 +126,87 @@ impl City {
             return None;
         }
         let land: Vec<Column> = (0..NODES * NODES).map(|i| natural((i % NODES) as i32, (i / NODES) as i32)).collect();
+        // What each field can be, and how high the rails lie.
+        let mut kinds = alloc::vec![EMPTY; (SIDE * SIDE) as usize];
+        let mut pins: Vec<Option<f32>> = alloc::vec![None; NODES * NODES];
+        for (i, k) in (0..SIDE).flat_map(|k| (0..SIDE).map(move |i| (i, k))) {
+            let (x, z) = (corner[0] + i * FIELD, corner[1] + k * FIELD);
+            let spots = || (0..25).map(move |j| (x + j % 5 * 8, z + j / 5 * 8));
+            let kind = &mut kinds[(k * SIDE + i) as usize];
+            if spots().any(|(x, z)| lines.near(x, z).is_some_and(|s| s.reach(x, z) > 0.0) || lines.volcano(x, z).is_some_and(|v| v.far(x, z) < super::volcano::FOOT as f32)) {
+                *kind = OWNED;
+            } else if let Some(bed) = spots().find_map(|(x, z)| lines.bed(x, z)) {
+                *kind = if bed.open().is_some() { RAILS } else { OWNED };
+                if *kind == RAILS {
+                    (0..4).for_each(|j| pins[(k + j / 2) as usize * NODES + (i + j % 2) as usize] = Some(bed.top() as f32));
+                }
+            }
+        }
         // Streets are smoother than the land, and level enough for trams.
-        let mut nodes: Vec<f32> = land.iter().map(|c| c.height.clamp(SEA_LEVEL + 3, middle[1] + 22) as f32).collect();
+        let mut nodes: Vec<f32> = land.iter().zip(&pins).map(|(c, pin)| pin.unwrap_or(c.height.clamp(SEA_LEVEL + 3, middle[1] + 22) as f32)).collect();
         for _ in 0..4 {
             let old = nodes.clone();
-            for (i, v) in nodes.iter_mut().enumerate() {
+            for (i, v) in nodes.iter_mut().enumerate().filter(|(i, _)| pins[*i].is_none()) {
                 let (x, z) = ((i % NODES) as i32, (i / NODES) as i32);
                 let at = |x: i32, z: i32| old[z.clamp(0, SIDE) as usize * NODES + x.clamp(0, SIDE) as usize];
                 let sum: f32 = (0..9).map(|j| at(x + j % 3 - 1, z + j / 3 - 1)).sum();
                 *v = sum / 9.0;
             }
         }
-        let mut city = Self { middle, corner, seed, nodes, grown: alloc::vec![EMPTY; (SIDE * SIDE) as usize] };
         for (i, k) in (0..SIDE).flat_map(|k| (0..SIDE).map(move |i| (i, k))) {
-            let wet = (0..4).filter(|j| land[(k + j / 2) as usize * NODES + (i + j % 2) as usize].height <= SEA_LEVEL - SHOAL).count();
-            let steep = (0..4).any(|j| {
-                let at = (k + j / 2) as usize * NODES + (i + j % 2) as usize;
-                (land[at].height as f32 - city.nodes[at]).abs() > CUT
-            });
-            let (x, z) = (corner[0] + i * FIELD, corner[1] + k * FIELD);
-            let taken = (0..25).any(|j| {
-                let (x, z) = (x + j % 5 * 8, z + j / 5 * 8);
-                lines.bed(x, z).is_some() || lines.near(x, z).is_some_and(|s| s.reach(x, z) > 0.0) || lines.volcano(x, z).is_some_and(|v| v.far(x, z) < super::volcano::FOOT as f32)
-            });
-            if wet > 1 || steep || taken {
-                city.grown[(k * SIDE + i) as usize] = BARRED;
+            let four = || (0..4).map(move |j| (k + j / 2) as usize * NODES + (i + j % 2) as usize);
+            let kind = &mut kinds[(k * SIDE + i) as usize];
+            if *kind != EMPTY {
+                continue;
+            }
+            if four().any(|at| land[at].height as f32 - nodes[at] > CUT) {
+                *kind = BARRED;
+            } else if four().filter(|at| land[*at].height <= SEA_LEVEL - SHOAL).count() > 1 {
+                *kind = WET;
             }
         }
+        let city = Self { middle, corner, seed, nodes, grown: kinds, reach: 0.0 };
         (city.room() * 10 >= (SIDE * SIDE) as usize * 5).then_some(city)
     }
 
+    /// The field in the middle.
+    fn core(&self) -> [i32; 2] {
+        [0, 1].map(|n| (self.middle[n * 2] - self.corner[n]).div_euclid(FIELD))
+    }
+
     /// How far a field gets in a city of this age. An age of 1 is a hamlet of
-    /// wood, at 6 there are towers in the middle. Outer fields come later.
+    /// wood, at 6 the first towers stand in the middle, and at 9 the city fills
+    /// its area. Outer fields come later and stay lower.
     pub fn due(&self, i: i32, k: i32, age: f32) -> u8 {
-        let middle = [0, 1].map(|n| (self.middle[n * 2] - self.corner[n]) as f32 / FIELD as f32 - 0.5);
-        let (u, v) = (i as f32 - middle[0], k as f32 - middle[1]);
+        let core = self.core();
+        let (u, v) = ((i - core[0]) as f32, (k - core[1]) as f32);
         let n = dice(self.seed, self.corner[0] + i, self.corner[1] + k, 142);
         // Nobody builds the same on both sides of a fence.
-        let far = crate::math::sqrt(u * u + v * v) + super::unit(n) * 2.4 - 1.2;
-        let left = age - far.max(0.0) / (0.6 + age * 0.45);
-        if left <= 0.0 { EMPTY } else { ((left + 0.999) as u8).clamp(1, LAST) }
+        let far = crate::math::sqrt(u * u + v * v) + unit(n) * 2.4 - 1.2;
+        let left = age - far.max(0.0) / (0.6 + age * 0.36);
+        // Few houses ever become a tower, more of them in the middle.
+        let high = LAST as f32 - 1.0 + if unit(super::mix(n)) < (left - 4.6) * 0.17 { 1.0 } else { 0.0 };
+        if left <= 0.0 { EMPTY } else { (left + 0.999).min(high) as u8 }
     }
 
     /// Everything as old as this. Fields never go back.
     pub fn grow(&mut self, age: f32) {
         for at in 0..(SIDE * SIDE) as usize {
-            if self.grown[at] != BARRED {
+            if self.grown[at] < BARRED {
                 self.grown[at] = self.grown[at].max(self.due(at as i32 % SIDE, at as i32 / SIDE, age));
             }
         }
+        self.reach = self.reach.max(age * (0.6 + age * 0.36));
     }
 
     /// Fields something may stand on.
     pub fn room(&self) -> usize {
-        self.grown.iter().filter(|g| **g != BARRED).count()
+        self.grown.iter().filter(|g| **g < BARRED).count()
+    }
+
+    /// Whether something has been built on a field.
+    fn built(&self, i: i32, k: i32) -> bool {
+        (1..BARRED).contains(&self.field(i, k))
     }
 
     fn field(&self, i: i32, k: i32) -> u8 {
@@ -190,28 +240,59 @@ impl City {
         ([x.div_euclid(FIELD), z.div_euclid(FIELD)], [x.rem_euclid(FIELD), z.rem_euclid(FIELD)])
     }
 
-    /// Height of the ground the city needs here. `None` where the land is free.
-    fn wants(&self, x: i32, z: i32) -> Option<i32> {
+    /// The street in a column, if one goes there.
+    fn street(&self, x: i32, z: i32) -> Option<Street> {
         let ([i, k], [a, b]) = self.split(x, z);
-        let built = |i, k| !matches!(self.field(i, k), EMPTY | BARRED);
-        // The street belongs to the fields on both of its sides.
-        let lot = |v: i32| (WALK..FIELD - WALK).contains(&v);
-        if built(i, k) {
-            return Some(if lot(a) && lot(b) { self.lot(i, k) } else { (self.level(x, z) + 0.5) as i32 });
-        }
+        // A street belongs to the fields on both of its sides.
         let beside = |v: i32| if v < WALK { -1 } else if v >= FIELD - WALK { 1 } else { 0 };
         let (p, q) = (beside(a), beside(b));
-        let street = p != 0 && built(i + p, k) || q != 0 && built(i, k + q) || p != 0 && q != 0 && built(i + p, k + q);
-        street.then(|| (self.level(x, z) + 0.5) as i32)
+        if p == 0 && q == 0 {
+            return None;
+        }
+        let here = self.field(i, k);
+        let street = |grown| Street { y: (self.level(x, z) + 0.5) as i32, grown, bridge: here == WET, crossing: here == RAILS };
+        let best = [(0, 0), (p, 0), (0, q), (p, q)].map(|(p, q)| self.field(i + p, k + q)).into_iter().filter(|g| *g < BARRED).max().unwrap_or(EMPTY);
+        // Big streets go on over water and rails, and far out into the land.
+        let core = self.core();
+        let big = |v: i32, p: i32, n: usize| p != 0 && (v + (p + 1) / 2 - core[n]).rem_euclid(BIG) == 0;
+        let (along, across) = (big(i, p, 0), big(k, q, 1));
+        let main = along && i + (p + 1) / 2 == core[0] || across && k + (q + 1) / 2 == core[1];
+        let far = |v: i32, n: usize| ((v - self.corner[n]) as f32 / FIELD as f32 - core[n] as f32).abs();
+        let out = far(x, 0).max(far(z, 1)) / self.reach.max(0.01);
+        let clear = !matches!(here, BARRED | OWNED);
+        if clear && here != EMPTY && best == EMPTY || clear && here > BARRED {
+            // No house anywhere near.
+            return ((along || across) && out < if main { 1.7 } else { 0.8 }).then(|| street(if out < 0.45 { 3 } else if out < 0.85 { 2 } else { 1 }));
+        }
+        if best != EMPTY {
+            return Some(street(best));
+        }
+        // In the open only the lane is left, and it ends bit by bit.
+        let lane = |v: i32| v.min(FIELD - 1 - v) < LANE;
+        let gone = unit(dice(self.seed, x, z, 143)) < (out - 1.25) * 2.2;
+        (clear && main && out < 1.7 && !gone && (along && lane(a) || across && lane(b))).then(|| street(1))
+    }
+
+    /// Height of the ground the city needs here. `None` where the land is free.
+    fn wants(&self, x: i32, z: i32) -> Option<i32> {
+        if let Some(street) = self.street(x, z) {
+            return (!street.bridge).then_some(street.y);
+        }
+        let ([i, k], [a, b]) = self.split(x, z);
+        let lot = |v: i32| (WALK..FIELD - WALK).contains(&v);
+        (self.built(i, k) && lot(a) && lot(b)).then(|| self.lot(i, k))
     }
 
     /// Level the ground below streets and houses, and lead the land to them.
-    pub(super) fn shape(&self, x: i32, z: i32, c: &mut Column) {
-        if !self.holds(x, z) {
+    pub(super) fn shape(&self, x: i32, z: i32, bed: Option<Bed>, c: &mut Column) {
+        // The land right beside rails is theirs.
+        if self.reach == 0.0 || !self.holds(x, z) || bed.is_some_and(|b| b.open().is_none_or(|far| far <= 5)) {
             return;
         }
         if let Some(y) = self.wants(x, z) {
-            (c.height, c.trees) = (y, 0.0);
+            let ([i, k], _) = self.split(x, z);
+            let green = self.street(x, z).is_none() && self.park(i, k);
+            (c.height, c.trees) = (y, if green { 22.0 } else { 0.0 });
             return;
         }
         // The closest street, straight or across a corner.
@@ -226,10 +307,21 @@ impl City {
         }
     }
 
+    /// Whether a field stays green for everybody: two by three of them, here
+    /// and there.
+    pub fn park(&self, i: i32, k: i32) -> bool {
+        let side = GREEN * 3;
+        let (u, v) = (i.div_euclid(side), k.div_euclid(side));
+        let n = dice(self.seed, u, v, 144);
+        let from = [1 + (n % 5) as i32, 1 + (n >> 8) as i32 % 5];
+        let (a, b) = (i.rem_euclid(side) - from[0], k.rem_euclid(side) - from[1]);
+        self.field(i, k) >= 2 && self.field(i, k) < BARRED && (0..2).contains(&a) && (0..3).contains(&b)
+    }
+
     /// What stands on a field. Towers grow in the middle, houses around them.
     pub fn house(&self, i: i32, k: i32) -> Option<House> {
         let grown = self.field(i, k);
-        if matches!(grown, EMPTY | BARRED) {
+        if !self.built(i, k) || self.park(i, k) {
             return None;
         }
         let n = dice(self.seed, self.corner[0] + i, self.corner[1] + k, 140);
@@ -260,56 +352,82 @@ impl City {
     }
 
     /// Put the part of the city in a chunk on its land.
-    pub(super) fn build(&self, x0: i32, z0: i32, chunk: &mut Chunk) {
-        if !self.holds(x0, z0) && !self.holds(x0 + 15, z0 + 15) {
+    pub(super) fn build(&self, x0: i32, z0: i32, land: &dyn Fn(i32, i32) -> (i32, Option<Bed>), chunk: &mut Chunk) {
+        if self.reach == 0.0 || !self.holds(x0, z0) && !self.holds(x0 + 15, z0 + 15) {
             return;
         }
         // The borders of fields are borders of chunks.
         let ([i, k], _) = self.split(x0, z0);
         let (house, lot) = (self.house(i, k), self.lot(i, k));
-        for (lx, lz) in (0..256).map(|n| (n % 16, n / 16)) {
-            let (x, z) = (x0 + lx, z0 + lz);
-            let Some(y) = self.wants(x, z) else { continue };
+        for (x, z) in (0..256).map(|n| (x0 + n % 16, z0 + n / 16)) {
             let (_, [a, b]) = self.split(x, z);
-            let (lx, lz) = (lx as usize, lz as usize);
-            let edge = [a, b].map(|v| v.min(FIELD - 1 - v));
-            if edge[0] >= WALK && edge[1] >= WALK {
-                let Some(house) = house else { continue };
-                let (u, v) = (a - FIELD / 2, b - FIELD / 2);
-                if house.covers(u, v) {
-                    (1..8).for_each(|d| chunk.set(lx, (lot - d) as usize, lz, block::COBBLESTONE));
-                    (0..=house.top() + 4).for_each(|up| {
-                        if let Some(id) = house.cell([u, up, v], self.seed ^ (i * 64 + k) as u32).filter(|_| lot + up < 250) {
-                            chunk.set(lx, (lot + up) as usize, lz, id);
-                        }
-                    });
-                    chunk.wall(lx, lz);
-                }
+            let (lx, lz) = ((x - x0) as usize, (z - z0) as usize);
+            if let Some(street) = self.street(x, z) {
+                self.pave(street, [a, b], land(x, z), chunk, [lx, lz]);
                 continue;
             }
-            // The street is as good as the better of its two sides.
-            let beside = |v: i32| if v < WALK { -1 } else if v >= FIELD - WALK { 1 } else { 0 };
-            let sides = [(0, 0), (beside(a), 0), (0, beside(b)), (beside(a), beside(b))].map(|(p, q)| self.field(i + p, k + q));
-            let grown = sides.into_iter().filter(|g| *g != BARRED).max().unwrap_or(1);
-            let lane = edge[0] < LANE || edge[1] < LANE;
-            let id = match (grown, lane) {
-                (0 | 1, true) => block::GRAVEL,
-                (0 | 1, false) => continue,
-                (2, true) => block::COBBLESTONE,
-                (2, false) => block::GRAVEL,
-                (_, true) => block::BASALT,
-                _ => block::CONCRETE,
-            };
-            chunk.set(lx, y as usize, lz, id);
-            chunk.set(lx, y as usize - 1, lz, block::COBBLESTONE);
-            // Lamps along the walks, where no street comes in.
-            let post = |near: i32, along: i32| near == LANE && (along == 10 || along == 21);
-            if grown >= 3 && (post(edge[0], b) || post(edge[1], a)) {
-                (1..=3).for_each(|up| chunk.set(lx, y as usize + up, lz, block::FENCE));
-                chunk.set(lx, y as usize + 4, lz, block::LAMP_ON);
+            let (Some(house), true) = (house, self.built(i, k)) else { continue };
+            let (u, v) = (a - FIELD / 2, b - FIELD / 2);
+            // No flowers in front of the door.
+            if u.abs() <= 1 && v < 0 {
+                (1..=2).for_each(|up| chunk.set(lx, (lot + up) as usize, lz, block::AIR));
             }
-            chunk.wall(lx, lz);
+            if house.covers(u, v) {
+                (1..8).for_each(|d| chunk.set(lx, (lot - d) as usize, lz, block::COBBLESTONE));
+                (0..=house.top() + 4).for_each(|up| {
+                    if let Some(id) = house.cell([u, up, v], self.seed ^ (i * 64 + k) as u32).filter(|_| lot + up < 250) {
+                        chunk.set(lx, (lot + up) as usize, lz, id);
+                    }
+                });
+                chunk.wall(lx, lz);
+            }
         }
+    }
+
+    fn pave(&self, street: Street, [a, b]: [i32; 2], (height, bed): (i32, Option<Bed>), chunk: &mut Chunk, [lx, lz]: [usize; 2]) {
+        let Street { mut y, grown, bridge, .. } = street;
+        let edge = [a, b].map(|v| v.min(FIELD - 1 - v));
+        let lane = edge[0] < LANE || edge[1] < LANE;
+        if street.crossing {
+            match bed.map(|b| b.open()) {
+                // The rails themselves stay as they are.
+                Some(Some(far)) if far <= 1 => return,
+                Some(Some(_)) | None => y = height,
+                Some(None) => return,
+            }
+        }
+        let id = match (grown, lane) {
+            (1, _) if bridge => block::WOOD_PLANKS,
+            (0 | 1, true) => block::GRAVEL,
+            (0 | 1, false) => return,
+            (2, true) => block::COBBLESTONE,
+            (2, false) => block::GRAVEL,
+            (_, true) => block::BASALT,
+            _ => block::CONCRETE,
+        };
+        chunk.set(lx, y as usize, lz, id);
+        (1..=2).for_each(|up| chunk.set(lx, y as usize + up, lz, block::AIR));
+        let rim = edge[0].min(edge[1]) == WALK - 1;
+        if bridge && height < y {
+            // A deck on piers, with a rail on both sides.
+            chunk.set(lx, y as usize - 1, lz, if grown < 3 { block::WOOD_LOG } else { block::CONCRETE });
+            if rim {
+                chunk.set(lx, y as usize + 1, lz, block::FENCE);
+                if a % 8 == 4 || b % 8 == 4 {
+                    (height.max(1)..y - 1).for_each(|y| chunk.set(lx, y as usize, lz, block::COBBLESTONE));
+                }
+            }
+            chunk.span(lx, lz);
+            return;
+        }
+        (1..4).for_each(|d| chunk.set(lx, (y - d).max(1) as usize, lz, block::COBBLESTONE));
+        // Lamps along the walks, where no street comes in.
+        let post = |near: i32, along: i32| near == LANE && (along == 10 || along == 21);
+        if grown >= 3 && !street.crossing && (post(edge[0], b) || post(edge[1], a)) {
+            (1..=3).for_each(|up| chunk.set(lx, y as usize + up, lz, block::FENCE));
+            chunk.set(lx, y as usize + 4, lz, block::LAMP_ON);
+        }
+        chunk.wall(lx, lz);
     }
 }
 

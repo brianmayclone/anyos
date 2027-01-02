@@ -362,6 +362,11 @@ impl Bed {
         self.y
     }
 
+    /// Whether it lies on open ground, and how many blocks beside it this is.
+    pub(super) fn open(&self) -> Option<i32> {
+        (self.way == Way::Ground).then_some(self.beside.abs())
+    }
+
     /// Cut into the ground or fill it up.
     pub(super) fn shape(&self, c: &mut Column) {
         let far = self.beside.abs();

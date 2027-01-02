@@ -8,7 +8,7 @@ use crate::state::GameState;
 use crate::weather::Kind;
 
 /// Seconds for each light.
-const LASTS: u32 = 10;
+const LASTS: u32 = 9;
 
 pub fn skyline(s: &mut GameState, age: f32) -> Demo {
     let mut all = city::find(&s.sim.world.lines);
@@ -26,8 +26,8 @@ fn look(s: &mut GameState, view: u32) {
     // A crossing two fields from the middle, and a place outside.
     let cross = [0, 1].map(|n| city.corner[n] + ([mx, mz][n] - city.corner[n]).div_euclid(FIELD) * FIELD);
     let (at, aim) = match view {
-        0 => ([mx as f32 - 330.0, my as f32 + 62.0, mz as f32 - 210.0], [mx as f32, my as f32 + 34.0, mz as f32]),
-        _ => ([cross[0] as f32 + 0.5, 0.0, (cross[1] - 5 * FIELD) as f32 + 6.5], [cross[0] as f32 + 1.5, 0.0, cross[1] as f32]),
+        0 => ([mx as f32 - 420.0, my as f32 + 90.0, mz as f32 - 300.0], [mx as f32, my as f32 + 30.0, mz as f32]),
+        _ => ([cross[0] as f32 + 0.5, 0.0, (cross[1] - 7 * FIELD) as f32 + 6.5], [cross[0] as f32 + 1.5, 0.0, cross[1] as f32]),
     };
     let (x, z) = (at[0] as i32, at[2] as i32);
     s.sim.world.ensure_chunks_around(x, z, 3);
