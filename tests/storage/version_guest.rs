@@ -157,6 +157,59 @@ fn full() {
     println!("VG3203 FULL_OK");
 }
 
+/// Programs that have the file open or mapped while its content goes elsewhere
+fn open_files() {
+    const SIZE: usize = 3 * MIB + 512;
+    assert_eq!(fs::mkdir(ROOT), 0);
+    // A mapping writes back through a file that is opened for each msync. All
+    // of it is one edit, and the version is what was there before.
+    versions::configure(&versions::Settings { enabled: true, merge_seconds: 60, largest_file: 1 << 30 }).unwrap();
+    let mapped = format!("{ROOT}/mapped.txt");
+    let old = content(60, 1, SIZE);
+    write(&mapped, &old);
+    // Linux programs of the system itself do not see /Users.
+    assert!(fs::chmod_unix(ROOT, 0o777) == 0 && fs::chmod_unix(&mapped, 0o666) == 0);
+    fs::sync();
+    let task = process::spawn("/System/bin/lxe", &format!("lxe run --user /opt/linux_map_changes {mapped} 5"));
+    assert_ne!(task, u32::MAX);
+    assert_eq!(process::waitpid(task), 0, "the program with the mapping");
+    let mut new = old.clone();
+    new[4096] = 5;
+    new[SIZE - 1] = 5;
+    assert!(same(&mut File::open(&mapped).unwrap(), &new), "the changes are not in the file");
+    let history = versions::list(&mapped).unwrap();
+    assert_eq!(history.len(), 1, "versions of one edit by mapping");
+    assert!(same(&mut versions::open(&mapped, history[0].id).unwrap(), &old), "the version has changes");
+    println!("VG3203 MAPPED_OK");
+
+    // A file of an update stays the same one for who has it open, however
+    // often the step is repeated, and the new one at its place is another.
+    let system = format!("{ROOT}/system.txt");
+    let (first, second) = (content(61, 1, SIZE), content(61, 2, 8192));
+    write(&system, &first);
+    let mut reader = File::open(&system).unwrap();
+    let mut writer = File::open_with(&system, fs::O_WRITE).unwrap();
+    for _ in 0..3 {
+        versions::keep(&system, 9, 1).unwrap();
+    }
+    assert!(File::open(&system).is_err());
+    write(&system, &second);
+    assert!(versions::keep(&system, 9, 1).is_err(), "another file took the place of the kept one");
+    let change = [0xa5u8; 512];
+    writer.write_all(&change).unwrap();
+    writer.finish().unwrap();
+    let mut changed = first;
+    changed[..512].copy_from_slice(&change);
+    assert!(same(&mut reader, &changed), "the open file is another one");
+    assert!(same(&mut File::open(&system).unwrap(), &second), "a write went to the new file");
+    versions::put_back(&system, 9, 1).unwrap();
+    assert!(versions::put_back(&system, 9, 1).is_err());
+    assert!(same(&mut File::open(&system).unwrap(), &changed));
+    drop(reader);
+    versions::drop_group("/", 9).unwrap();
+    println!("VG3203 OPEN_OK");
+}
+
 /// Files of each kind in one turn of `speed`
 const FILES: usize = 128;
 
@@ -230,8 +283,11 @@ fn main() {
         Some(("speed", rounds)) => speed(rounds.parse().unwrap()),
         Some(("load", seconds)) => load(seconds.parse().unwrap()),
         _ => {
-            assert_eq!(mode, "full");
-            full();
+            match mode.as_str() {
+                "open" => open_files(),
+                "full" => full(),
+                other => panic!("no such check: {other}"),
+            }
         }
     }
 }
