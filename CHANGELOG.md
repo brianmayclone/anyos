@@ -27,6 +27,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - A Windows driver of a network or Wi-Fi card that hangs as it starts no longer stops the whole computer at its start. (#1898)
 - With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
+- Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
 
 ## 0.7.12302 (2027-01-02)
 

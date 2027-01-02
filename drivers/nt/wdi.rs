@@ -33,6 +33,7 @@ const RADIO: u16 = 11;
 const EXEMPTIONS: u16 = 28;
 const ADD_KEYS: u16 = 29;
 const DELETE_KEYS: u16 = 30;
+const LIST: u16 = 47;
 const FILTER: u16 = 36;
 const RADIO_DONE: u16 = 22;
 const DISASSOCIATED: u16 = 51;
@@ -426,6 +427,13 @@ unsafe fn sweep(h: &'static Host, id: u64) -> Result<(), u32> {
             } else {
                 collect(h, id, &message);
             }
+        }
+    }
+    if h.state().cx.wdi.heard.is_empty() && cx::command(h, LIST, false, &[]).is_ok() {
+        // MediaTek's drivers keep what they hear until somebody asks for it.
+        context::wait(Some(500), || h.state().cx.indications.iter().any(|(k, _)| *k == NETWORKS));
+        for (_, message) in take(h, &[NETWORKS]) {
+            collect(h, id, &message);
         }
     }
     let known = h.state().cx.wdi.heard.len();
