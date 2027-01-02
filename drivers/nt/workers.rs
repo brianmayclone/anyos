@@ -6,6 +6,7 @@
 //!
 //! An item may wait for a later one. If none comes to an end for a while, one more
 //! thread joins.
+mod active;
 use super::{context::Domain, delay, kernel};
 use crate::{sync::spinlock::Spinlock, task::scheduler};
 use super::system::work::{Item, Waiting};
@@ -25,19 +26,42 @@ struct State {
     /// How many came to an end
     ended: u32,
     watched: bool,
+    active: active::Active,
 }
-pub(super) struct Queue(Spinlock<State>);
+pub(super) struct Queue {
+    state: Spinlock<State>,
+    tracing: bool,
+}
 
 impl Queue {
-    pub(super) const fn new() -> Self {
-        Self(Spinlock::new(State { waiting: Waiting::new(), threads: 0, ended: 0, watched: false }))
+    pub(super) fn new() -> Self {
+        // Another driver may change the global trace level before this one stops.
+        let state = State { waiting: Waiting::new(), active: active::Active::new(), ..State::default() };
+        Self { state: Spinlock::new(state), tracing: super::trace::on() }
     }
+    /// A snapshot under one lock. Never print while holding the queue.
+    pub(super) fn trace_stop(&self, step: usize) {
+        if !self.tracing {
+            return;
+        }
+        let (queued, ended, (active, oldest, age)) = self.change(|s| {
+            (s.waiting.len(), s.ended, s.active.sample(delay::now()))
+        });
+        crate::serial_println!(
+            "NT stop work: step={} queued={} active={} ended={} oldest_tid={} age_ms={}",
+            step, queued, active, ended, oldest, age / 10_000
+        );
+    }
+
     /// Nobody is left to run them. How many there were
     pub(super) fn forget(&self) -> usize {
-        self.change(|s| core::mem::take(&mut s.waiting)).len()
+        let (waiting, _active) = self.change(|s| {
+            (core::mem::take(&mut s.waiting), core::mem::take(&mut s.active))
+        });
+        waiting.len()
     }
     fn change<T>(&self, what: impl FnOnce(&mut State) -> T) -> T {
-        what(&mut self.0.lock())
+        what(&mut self.state.lock())
     }
 }
 
@@ -76,8 +100,12 @@ fn add(domain: &'static Domain) {
 unsafe extern "win64" fn worker(domain: *const Domain, _: u64) {
     let domain = &*domain;
     loop {
+        let trace = domain.work.tracing.then(scheduler::current_tid);
         let next = domain.work.change(|s| {
             let next = s.waiting.pop();
+            if let Some(tid) = trace.filter(|_| next.is_some()) {
+                s.active.begin(tid, delay::now());
+            }
             s.threads -= u32::from(next.is_none());
             next
         });
@@ -87,7 +115,12 @@ unsafe extern "win64" fn worker(domain: *const Domain, _: u64) {
         super::trace::work("begins", argument);
         item.run();
         super::trace::work("ends", argument);
-        domain.work.change(|s| s.ended = s.ended.wrapping_add(1));
+        domain.work.change(|s| {
+            if let Some(tid) = trace {
+                s.active.end(tid);
+            }
+            s.ended = s.ended.wrapping_add(1);
+        });
         // The others of this device have their turn in between.
         domain.exit();
         domain.enter();

@@ -6939,6 +6939,8 @@
       "tests/drivers/nt/system_cancel.rs",
       "drivers/nt/executive/work.rs",
       "tests/drivers/nt/wddm_work_item.rs",
+      "drivers/nt/workers/active.rs",
+      "tests/drivers/nt/stop_work.rs",
       "drivers/nt/executive/processors.rs",
       "tests/drivers/nt/wddm_processors.rs",
       "tests/drivers/nt/wddm_registry.rs",

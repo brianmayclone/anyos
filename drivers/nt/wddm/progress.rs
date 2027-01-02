@@ -24,6 +24,7 @@ static RUNS: AtomicBool = AtomicBool::new(false);
 static ROUND: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn begins(domain: &'static Domain, stops: bool) {
+    if stops { domain.work.trace_stop(0); }
     STOPS.store(stops, Release);
     *WATCHED.lock() = Some(domain);
     PLACES.lock().clear();
@@ -51,6 +52,9 @@ extern "C" fn watch() {
             domain.ran(),
         );
         n += 1;
+        if STOPS.load(Acquire) && matches!(n, 1 | CIRCLE | 10 | 20) {
+            domain.work.trace_stop(n);
+        }
         // A stop takes less than a second. What the driver does over and over after that
         // names what it waits for, if its calls are followed.
         if STOPS.load(Acquire) && n == CIRCLE {
