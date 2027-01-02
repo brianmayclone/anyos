@@ -105,6 +105,10 @@ fn strip_log_prefix(message: &str) -> String {
 }
 
 fn classify_log_level(action: &str) -> &'static str {
+    // A URL is transfer metadata. Its path may contain diagnostic words.
+    if action.starts_with("download: url ") {
+        return "OK";
+    }
     if contains_word(action, "panic") || contains_word(action, "corrupt") {
         return "FATAL";
     }
