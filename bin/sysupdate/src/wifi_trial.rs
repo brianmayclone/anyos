@@ -34,6 +34,8 @@ fn sight(former: Option<u64>) -> Sight {
 fn end() -> End {
     use net::WifiRefusal::*;
     match net::wifi_refusal() {
+        // Answers that the driver loses look like a wrong password.
+        Some(Password | Handshake | Unsupported) if net::wifi_saved() => End::Driver,
         Some(Password | Handshake | Unsupported) => End::Network,
         Some(Association | Interrupted) => End::Driver,
         _ => End::Other,
