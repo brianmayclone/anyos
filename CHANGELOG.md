@@ -2,6 +2,20 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
+## Next version
+
+### Network
+
+- With MediaTek's Windows driver for the MT7921 and MT7922, Wi-Fi connects to WPA2 networks. Before, the driver dropped every packet of anyOS, so each login ended with a timeout. Checked with modelled cards only, not with a real card. (#1898)
+
+### Devices
+
+- A device whose driver did not run stays in System Update with the reason when the page is opened again. Before, the page said that everything is up to date. (#3118)
+
+### Android
+
+- Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
+
 ## 0.7.12626 (2027-01-02)
 
 Focus: Stabilize.
@@ -71,7 +85,6 @@ Focus: Stabilize.
 - With a Windows driver, Wi-Fi connects to networks that offer WPA2 and WPA3 together or protected management frames. Before, Intel's driver turned on this protection by itself and anyOS ended the connection, although the network was found. Checked with a simulated Intel 9260 only, not with a real card. (#1898)
 - With Windows drivers such as those of MediaTek, which refuse settings while the radio is still being switched on, the first message of a WPA2 login is no longer lost. Checked with a simulated driver only, not with a real card. (#1898)
 - Windows drivers that keep the networks they find until they are asked, such as those of MediaTek, now have them in the list of networks. Checked with a modelled card only. (#1898)
-- With MediaTek's Windows driver for the MT7921 and MT7922, Wi-Fi connects to WPA2 networks. Before, the driver dropped every packet of anyOS, so each login ended with a timeout. Checked with modelled cards only, not with a real card. (#1898)
 
 ### Graphics
 
@@ -79,12 +92,7 @@ Focus: Stabilize.
 
 ### Devices
 
-- A device whose driver did not run stays in System Update with the reason when the page is opened again. Before, the page said that everything is up to date. (#3118)
 - System Update and the search for new devices name every device from the start, for example "Intel Wi-Fi 6 AX201", not only once its driver is loaded. A device that gets no driver says why, and the log has the reason for every package. (#3118)
-
-### Android
-
-- Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
 
 ## 0.7.12302 (2027-01-02)
 
