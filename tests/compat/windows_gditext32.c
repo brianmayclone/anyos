@@ -5,6 +5,7 @@ typedef uintptr_t H;
 typedef struct { int l, t, r, b; } Rect;
 typedef struct { int a; unsigned b; int c; } ABC;
 typedef struct { float a, b, c; } ABCFloat;
+typedef struct { int height, ascent, descent, internal, rest[11]; } TextMetricW;
 int _fltused = 1;
 #define API __declspec(dllimport) __stdcall
 API __declspec(noreturn) void ExitProcess(unsigned);
@@ -26,6 +27,11 @@ API int GetCharABCWidthsW(H, unsigned, unsigned, ABC *);
 API int GetCharABCWidthsFloatA(H, unsigned, unsigned, ABCFloat *);
 API int GetCharABCWidthsFloatW(H, unsigned, unsigned, ABCFloat *);
 API int GetCharWidthI(H, unsigned, unsigned, const uint16_t *, int *);
+API H CreateFontW(int, int, int, int, int, unsigned, unsigned, unsigned, unsigned,
+                  unsigned, unsigned, unsigned, unsigned, const uint16_t *);
+API H SelectObject(H, H);
+API int GetTextMetricsW(H, TextMetricW *);
+API int DeleteObject(H);
 
 static H __stdcall window_proc(H hwnd, unsigned msg, H w, H l) {
     (void)hwnd;
@@ -69,6 +75,19 @@ static void check_widths(H dc) {
         w->b || w->a + w->c != space[0]) ExitProcess(32);
 }
 
+static void check_inter(H dc, int height, int ascent, int descent, int internal) {
+    H font = CreateFontW(height, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 0, 0, L"Inter");
+    if (!font) ExitProcess(33);
+    H old = SelectObject(dc, font);
+    if (!old || old == UINT32_MAX) ExitProcess(34);
+    TextMetricW m;
+    int ok = GetTextMetricsW(dc, &m);
+    if (SelectObject(dc, old) != font || !DeleteObject(font)) ExitProcess(35);
+    if (!ok) ExitProcess(36);
+    if (m.height != ascent + descent || m.ascent != ascent || m.descent != descent ||
+        m.internal != internal) ExitProcess(height < 0 ? 37 : 38);
+}
+
 void mainCRTStartup(void) {
     static const char name[] = "GdiText32";
     static const H cls[12] = {sizeof cls, 0, (H)window_proc, [10] = (H)name};
@@ -97,6 +116,8 @@ void mainCRTStartup(void) {
     reference[75] = 0;
     if (!compare(dc, counted, sizeof counted, reference, 0xc20)) ExitProcess(18);
     check_widths(dc);
+    check_inter(dc, -16, 16, 4, 4);
+    check_inter(dc, 16, 13, 3, 3);
     if (!GdiFlush() || !ReleaseDC(h, dc)) ExitProcess(19);
     if (TextOutA(dc, 0, 0, label, 7) || DrawTextA(dc, label, -1, &r, 0x420)) ExitProcess(20);
     if (!DestroyWindow(h)) ExitProcess(21);

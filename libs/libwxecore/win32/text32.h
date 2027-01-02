@@ -37,7 +37,7 @@ static u32 glyph_outline(u32 dc, u32 ch, u32 flags, GlyphMetrics *metrics_out, u
         r.mask = (uintptr_t)(mask + top * side);
         if (!request_text(surface, &text, 1, &r)) goto done;
     }
-    int left = (side - (int)r.measured) / 2, base = r.extent * 4 / 5;
+    int left = (side - (int)r.measured) / 2, base = (r.flags & TEXT_FIXED) ? r.extent * 4 / 5 : tm.ascent;
     int x0 = side, y0 = side, x1 = 0, y1 = 0;
     for (int y = 0; y < side; ++y)
         for (int x = 0; x < side; ++x) {

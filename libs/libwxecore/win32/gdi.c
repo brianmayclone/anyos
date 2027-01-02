@@ -1102,6 +1102,7 @@ typedef struct {
 } TextMetrics;
 _Static_assert(sizeof(TextMetrics) == 60, "TEXTMETRICW layout");
 #include "../fixed_font.h"
+#include "../inter_metrics.h"
 static int fixed_object(u32 font) {
     const LogicalFont *f = font_object(font);
     return f && (font == STOCK + 10 || font == STOCK + 11 || font == STOCK + 16 || fixed_font(f->face, f->attr.pitch));
@@ -1119,13 +1120,9 @@ static int metrics(u32 dc, TextMetrics *m) {
         SetLastError(50);
         return 0;
     }
-    int h = a.height < 0 ? -a.height : a.height ? a.height : 16;
-    int w = a.width ? a.width : (h + 1) / 2;
-    int descent = (h * 3 + 8) / 16;
-    *m = (TextMetrics){.height = h,
-                       .ascent = h - descent,
-                       .descent = descent,
-                       .average = w,
+    int em = inter_em(a.height);
+    int w = a.width ? a.width : (em + 1) / 2;
+    *m = (TextMetrics){.average = w,
                        .maximum = w,
                        .weight = a.weight ? a.weight : 400,
                        .aspect_x = 1,
@@ -1145,6 +1142,11 @@ static int metrics(u32 dc, TextMetrics *m) {
         m->internal = m->height - x.size; // text is drawn in the size of the characters
         m->average = m->maximum = x.width;
         m->family = 0x36; // FF_MODERN, and no TMPF_FIXED_PITCH, which means the opposite
+    } else {
+        m->ascent = font_units(1984, em);
+        m->descent = font_units(494, em);
+        m->height = m->ascent + m->descent;
+        m->internal = m->height - em;
     }
     return 1;
 }
