@@ -151,8 +151,10 @@ pub fn text(title: &str, text: &str, tab: usize, options: &PrintOptions) -> Opti
     let glyph = |c: char| FONTS.iter().find_map(|font| outline(*font, c));
     // A letter that no font has shows as an empty place.
     let blank = Glyph { advance: outline(FONTS[0], ' ').map_or(0.6, |g| g.advance), path: Vec::new(), picture: None };
-    // Joiners and the selectors of emoji show nothing.
-    let hidden = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
+    // What libfont skips on the screen: controls for order, joining and
+    // hyphenation, the frame of a key and the selectors of emoji.
+    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2069}' | '\u{20e3}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}');
     layout::text_pages(title, text, TEXT_SIZE, tab, &sheet(options), |c, asked| {
         if hidden(c) { Glyph::default() } else if c.is_control() { blank.clone() } else { emoji(c, asked).or_else(|| glyph(c)).or_else(|| glyph('\u{fffd}')).unwrap_or_else(|| blank.clone()) }
     })

@@ -24,7 +24,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### PDF and printing
 
-- Signs such as ❤️ and ☀️ are in color in PDF files and on paper from Notepad and other programs that print plain text. Before, they were black. (#3094)
+- Signs such as ❤️ and ☀️ are in color in PDF files and on paper from Notepad and other programs that print plain text. Before, they were black. Emoji of keys such as 1️⃣ no longer print a question mark behind the digit. (#3094)
 
 ### Network
 
