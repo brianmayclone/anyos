@@ -12,6 +12,10 @@ typedef void (*Handler)(const W *, const W *, const W *, U, uintptr_t);
 I __declspec(noreturn) void __stdcall ExitProcess(U);
 I int __stdcall DeleteFileA(const char *);
 I int *_errno(void);
+I extern const int _sys_nerr;
+I extern const char *const _sys_errlist[];
+I const int *__sys_nerr(void);
+I const char *const *__sys_errlist(void);
 I Handler _set_invalid_parameter_handler(Handler);
 I int __stdio_common_vsprintf_p(uint64_t, char *, U, const char *, void *, va_list);
 I int __stdio_common_vswprintf_p(uint64_t, W *, U, const W *, void *, va_list);
@@ -129,6 +133,12 @@ static void streams(void) {
 }
 
 void mainCRTStartup(void) {
+    // MSVCRT imports the error table as data, UCRT exposes it through functions.
+    CHECK(_sys_nerr == 81 && *__sys_nerr() == _sys_nerr);
+    const char *const *messages = __sys_errlist();
+    CHECK(messages && _sys_errlist[2][0] == 'N' && _sys_errlist[80][0] == 'R');
+    for (int i = 0; i < _sys_nerr; ++i)
+        CHECK(_sys_errlist[i] && _sys_errlist[i][0] && messages[i] == _sys_errlist[i]);
     Handler old = _set_invalid_parameter_handler(rejected);
     // On x86 the argument after a double or long long skips two stack words.
     CHECK(same(numbered("%4$s:%2$lld:%1$d:%3$d:%2$lld", 7, 1LL << 40, -3, "ok"),
