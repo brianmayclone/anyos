@@ -23,16 +23,20 @@ pub fn skyline(s: &mut GameState, age: f32) -> Demo {
 fn look(s: &mut GameState, view: u32) {
     let Some(city) = s.sim.world.lines.cities.first() else { return };
     let [mx, my, mz] = city.middle;
-    // A crossing two fields from the middle, and a place outside.
-    let cross = [0, 1].map(|n| city.corner[n] + ([mx, mz][n] - city.corner[n]).div_euclid(FIELD) * FIELD);
+    // The street with the highest houses on both of its sides.
+    let high = |i: i32, k: i32| city.house(i, k).map_or(0, |h| h.storeys.min(16) + 4);
+    let lined = |&(i, k): &(i32, i32)| (0..7).map(|n| high(i - 1, k + n).min(high(i, k + n))).sum::<i32>();
+    let all = (1..city::SIDE).flat_map(|i| (0..city::SIDE - 7).map(move |k| (i, k)));
+    let (i, k) = all.max_by_key(lined).unwrap_or((32, 32));
+    let cross = [city.corner[0] + i * FIELD, city.corner[1] + k * FIELD];
     let (at, aim) = match view {
-        0 => ([mx as f32 - 420.0, my as f32 + 90.0, mz as f32 - 300.0], [mx as f32, my as f32 + 30.0, mz as f32]),
-        _ => ([cross[0] as f32 + 0.5, 0.0, (cross[1] - 7 * FIELD) as f32 + 6.5], [cross[0] as f32 + 1.5, 0.0, cross[1] as f32]),
+        0 => ([mx as f32 - 470.0, my as f32 + 62.0, mz as f32 - 330.0], [mx as f32, my as f32 + 10.0, mz as f32]),
+        _ => ([cross[0] as f32 + 0.5, 0.0, cross[1] as f32 + 6.5], [cross[0] as f32 + 0.5, 0.0, cross[1] as f32 + 200.0]),
     };
     let (x, z) = (at[0] as i32, at[2] as i32);
     s.sim.world.ensure_chunks_around(x, z, 3);
     let ground = s.sim.world.height(x, z) as f32;
-    let y = if view == 0 { at[1].max(ground + 12.0) } else { ground + 1.2 };
+    let y = if view == 0 { at[1].max(ground + 45.0) } else { ground + 1.2 };
     s.player.move_to(at[0], y, at[2]);
     let way = [aim[0] - at[0], aim[2] - at[2]];
     let far = sqrt(way[0] * way[0] + way[1] * way[1]);

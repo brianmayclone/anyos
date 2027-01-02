@@ -126,6 +126,12 @@ impl City {
             return None;
         }
         let land: Vec<Column> = (0..NODES * NODES).map(|i| natural((i % NODES) as i32, (i / NODES) as i32)).collect();
+        // Nobody builds a city below a volcano.
+        let inside = |v: i32, n: usize| (corner[n]..corner[n] + WIDE).contains(&v);
+        let mut spots = (0..=8).flat_map(|i| (0..=8).map(move |k| [i, k]));
+        if spots.any(|[i, k]| lines.volcano(corner[0] + i * WIDE / 8, corner[1] + k * WIDE / 8).is_some_and(|v| inside(v.pos[0], 0) && inside(v.pos[2], 1))) {
+            return None;
+        }
         // What each field can be, and how high the rails lie.
         let mut kinds = alloc::vec![EMPTY; (SIDE * SIDE) as usize];
         let mut pins: Vec<Option<f32>> = alloc::vec![None; NODES * NODES];
@@ -183,7 +189,7 @@ impl City {
         let n = dice(self.seed, self.corner[0] + i, self.corner[1] + k, 142);
         // Nobody builds the same on both sides of a fence.
         let far = crate::math::sqrt(u * u + v * v) + unit(n) * 2.4 - 1.2;
-        let left = age - far.max(0.0) / (0.6 + age * 0.36);
+        let left = age - far.max(0.0) / (1.1 + age * 0.31);
         // Few houses ever become a tower, more of them in the middle.
         let high = LAST as f32 - 1.0 + if unit(super::mix(n)) < (left - 4.6) * 0.17 { 1.0 } else { 0.0 };
         if left <= 0.0 { EMPTY } else { (left + 0.999).min(high) as u8 }
@@ -196,7 +202,7 @@ impl City {
                 self.grown[at] = self.grown[at].max(self.due(at as i32 % SIDE, at as i32 / SIDE, age));
             }
         }
-        self.reach = self.reach.max(age * (0.6 + age * 0.36));
+        self.reach = self.reach.max(age * (1.1 + age * 0.31));
     }
 
     /// Fields something may stand on.
@@ -426,8 +432,8 @@ impl City {
         if grown >= 3 && !street.crossing && (post(edge[0], b) || post(edge[1], a)) {
             (1..=3).for_each(|up| chunk.set(lx, y as usize + up, lz, block::FENCE));
             chunk.set(lx, y as usize + 4, lz, block::LAMP_ON);
+            chunk.wall(lx, lz);
         }
-        chunk.wall(lx, lz);
     }
 }
 
