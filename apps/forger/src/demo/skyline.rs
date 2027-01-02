@@ -14,7 +14,7 @@ pub fn skyline(s: &mut GameState, age: f32) -> Demo {
     let mut all = city::find(&s.sim.world.lines);
     anyos_std::println!("forger: {} cities", all.len());
     all.iter_mut().for_each(|c| c.grow(age));
-    s.sim.world.lines.cities = all;
+    s.sim.world.lines.cities = all.into_iter().map(alloc::sync::Arc::new).collect();
     s.player.set_flying(true);
     look(s, 0);
     Demo::of(Scene::steps(act))

@@ -29,8 +29,9 @@ fn new(seed: u32) -> World {
 
 fn grown(seed: u32, age: f32) -> World {
     let mut world = new(seed);
-    world.lines.cities = city::find(&world.lines);
-    world.lines.cities.iter_mut().for_each(|c| c.grow(age));
+    let mut all = city::find(&world.lines);
+    all.iter_mut().for_each(|c| c.grow(age));
+    world.lines.cities = all.into_iter().map(Into::into).collect();
     world
 }
 
@@ -57,7 +58,7 @@ fn a_few_areas_lie_far_apart_and_far_from_the_lake() {
 #[test]
 fn an_empty_area_leaves_the_land_as_it_was() {
     let mut with = new(44);
-    with.lines.cities = city::find(&with.lines);
+    with.lines.cities = city::find(&with.lines).into_iter().map(Into::into).collect();
     let mut without = new(44);
     let [x, _, z] = with.lines.cities[0].middle;
     for (cx, cz) in (-3..=3).flat_map(|i| (-3..=3).map(move |k| ((x >> 4) + i, (z >> 4) + k))) {
@@ -118,7 +119,7 @@ fn chunks_do_not_depend_on_their_order() {
 #[test]
 fn a_city_never_goes_back_and_gets_higher_in_the_middle() {
     let mut world = grown(44, 1.0);
-    let city = &mut world.lines.cities[0];
+    let city = std::sync::Arc::make_mut(&mut world.lines.cities[0]);
     let mut before = city.grown.clone();
     for age in 2..=9 {
         city.grow(age as f32);
@@ -139,4 +140,83 @@ fn a_city_never_goes_back_and_gets_higher_in_the_middle() {
         }
         std::fs::write(file, out).unwrap();
     }
+}
+
+/// A world where time passes, with somebody far away unless told otherwise.
+fn wait(world: &mut World, lit: bool, people: &[[f32; 3]], seconds: i32) {
+    let sites: Vec<_> = world.lines.cities.iter().map(|c| c.middle).collect();
+    world.towns = sites.into_iter().map(|m| (m, lit as u8 as f32)).collect();
+    (0..seconds).for_each(|_| world.build_cities(people, 1.0));
+}
+
+fn founded(seed: u32) -> World {
+    let mut world = new(seed);
+    world.found_cities(&Vec::new());
+    world
+}
+
+#[test]
+fn a_hamlet_waits_for_electricity_and_then_becomes_a_city() {
+    let mut world = founded(44);
+    wait(&mut world, false, &[], 9000);
+    let dark = world.lines.cities[0].clone();
+    println!("dark: age {} houses {}", dark.age, dark.houses());
+    assert!(dark.houses() > 4 && dark.grown.iter().all(|g| *g < 4 || *g >= BARRED));
+    wait(&mut world, true, &[], 4000);
+    let lit = world.lines.cities[0].clone();
+    println!("lit: age {} houses {} wants {:?} kW", lit.age, lit.houses(), world.cities.get(&lit.middle));
+    assert!(lit.houses() > dark.houses() * 3 && lit.grown.iter().any(|g| (4..BARRED).contains(g)));
+    assert!(world.cities[&lit.middle] > 100.0);
+}
+
+#[test]
+fn what_is_kept_and_sent_makes_the_same_city() {
+    let (mut host, mut guest) = (founded(44), founded(44));
+    let [x, _, z] = host.lines.cities[0].middle;
+    for w in [&mut host, &mut guest] {
+        w.ensure_chunks_around(x + 64, z + 64, 5);
+    }
+    wait(&mut host, true, &[], 3000);
+    guest.hear_of_city(&std::mem::take(&mut host.sites.news));
+    (0..400).for_each(|_| guest.build_cities_as_guest(&[]));
+    (0..400).for_each(|_| host.build_cities_as_guest(&[]));
+    assert!(host.cities_settled() && guest.cities_settled());
+    let mut later = new(44);
+    later.found_cities(&host.city_rows());
+    later.ensure_chunks_around(x + 64, z + 64, 5);
+    for (a, b) in host.lines.cities.iter().zip(&guest.lines.cities).chain(host.lines.cities.iter().zip(&later.lines.cities)) {
+        assert_eq!(a.grown, b.grown);
+        assert_eq!(a.reach(), b.reach());
+    }
+    for other in [&guest, &later] {
+        for (dx, dz) in (-64..64).flat_map(|a| (-64..64).map(move |b| (x + 64 + a, z + 64 + b))) {
+            let y = (0..250).find(|y| host.get_block(dx, *y, dz) != other.get_block(dx, *y, dz));
+            assert_eq!(y, None, "at {dx} {dz}");
+        }
+    }
+    // Nonsense from the wire changes nothing.
+    let before = guest.city_rows();
+    guest.hear_of_city(&vec![[99, 1 << 12, 3], [0, 4095 | 9 << 12, 3], [0, 1 << 12, 77], [-99, 5, 5], [0, -1, 2]]);
+    assert_eq!(guest.city_rows(), before);
+}
+
+#[test]
+fn what_people_have_built_stays_and_nobody_is_walled_in() {
+    let mut world = founded(44);
+    let (corner, field) = {
+        let c = &world.lines.cities[0];
+        (c.corner, c.wanting(6.0).next().unwrap().0)
+    };
+    let (x, z) = (corner[0] + field[0] * FIELD + 16, corner[1] + field[1] * FIELD + 16);
+    world.ensure_chunks_around(x, z, 3);
+    let y = world.height(x, z) + 1;
+    world.set_block(x, y, z, block::WOOD_PLANKS);
+    let other = world.lines.cities[0].wanting(6.0).map(|f| f.0).find(|f| (f[0] - field[0]).abs() > 5).unwrap();
+    let me = [(corner[0] + other[0] * FIELD + 16) as f32, 70.0, (corner[1] + other[1] * FIELD + 16) as f32];
+    wait(&mut world, true, &[me], 6500);
+    let city = &world.lines.cities[0];
+    let stage = |f: [i32; 2]| city.grown[(f[1] * SIDE + f[0]) as usize];
+    assert!(city.houses() > 100);
+    assert_eq!((stage(field), stage(other)), (0, 0));
+    assert_eq!(world.get_block(x, y, z), block::WOOD_PLANKS);
 }

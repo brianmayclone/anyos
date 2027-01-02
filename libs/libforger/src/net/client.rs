@@ -69,6 +69,7 @@ pub struct Client {
     /// Chunks that stay as they are, until the world begins.
     kept: Rows,
     trodden: Rows,
+    cities: Rows,
     beat: f32,
     /// Places to glide to: cubes by key, creatures by number.
     cubes: BTreeMap<u32, V3>,
@@ -96,6 +97,7 @@ impl Client {
             out: ToServer::Hello { name: String::from(name) }.encode(),
             kept: Rows::new(),
             trodden: Rows::new(),
+            cities: Rows::new(),
             frames: Frames::default(),
             beat: 0.0,
             cubes: BTreeMap::new(),
@@ -126,7 +128,7 @@ impl Client {
                 Ok(Some(frame)) => ToGuest::decode(&frame),
                 Err(()) => None,
             };
-            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Kept(_) | ToGuest::Trodden(_) | ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
+            let Some(message) = message.filter(|m| self.begun || matches!(m, ToGuest::Kept(_) | ToGuest::Trodden(_) | ToGuest::Cities(_) | ToGuest::Welcome { .. } | ToGuest::Refused(_))) else {
                 news.push(News::Lost(String::from("The server sent data this game does not understand.")));
                 return news;
             };
@@ -140,6 +142,10 @@ impl Client {
                 let mut world = World::with_land(seed, land);
                 let [kept, trodden] = [&mut self.kept, &mut self.trodden].map(|rows| Kept::of(&core::mem::take(rows)));
                 world.settle(lake, kept, trodden);
+                let cities = core::mem::take(&mut self.cities);
+                if !cities.is_empty() {
+                    world.found_cities(&cities);
+                }
                 *sim = Sim::new(world);
                 self.id = id;
                 self.begun = true;
@@ -148,6 +154,9 @@ impl Client {
             ToGuest::Kept(rows) if !self.begun && self.kept.len() < 1 << 20 => self.kept.extend(rows),
             ToGuest::Trodden(rows) if !self.begun && self.trodden.len() < 1 << 20 => self.trodden.extend(rows),
             ToGuest::Kept(_) | ToGuest::Trodden(_) => {}
+            ToGuest::Cities(rows) if self.begun => sim.world.hear_of_city(&rows),
+            ToGuest::Cities(rows) if self.cities.len() < 1 << 20 => self.cities.extend(rows),
+            ToGuest::Cities(_) => {}
             ToGuest::Refused(why) => news.push(News::Lost(why)),
             ToGuest::Edits(list) => {
                 for ([x, y, z], id) in list {
@@ -340,6 +349,7 @@ impl Client {
     }
 
     pub fn step(&mut self, sim: &mut Sim, pos: V3, yaw: f32, pitch: f32, dt: f32) {
+        sim.world.build_cities_as_guest(&[pos]);
         let k = (dt * 16.0).min(1.0);
         let glide = |at: &mut V3, goal: V3| {
             let way = sub(goal, *at);

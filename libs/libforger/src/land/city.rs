@@ -47,6 +47,12 @@ const BIG: i32 = 5;
 const GREEN: i32 = 3;
 const NODES: usize = (SIDE + 1) as usize;
 
+/// What has become of cities, to be kept and sent: the number of the city,
+/// the first field and how many follow, and how far they are. With the number
+/// inverted it is the age of the city in thousandths.
+pub type Rows = Vec<[i32; 3]>;
+
+#[derive(Clone)]
 pub struct City {
     /// The stop it belongs to.
     pub middle: [i32; 3],
@@ -57,8 +63,8 @@ pub struct City {
     nodes: Vec<f32>,
     /// What has become of every field, row by row.
     pub grown: Vec<u8>,
-    /// Fields from the middle to where the streets end.
-    pub reach: f32,
+    /// How old it is, see `due`. It has no streets before it begins.
+    pub age: f32,
 }
 
 /// A piece of street.
@@ -171,7 +177,7 @@ impl City {
                 *kind = WET;
             }
         }
-        let city = Self { middle, corner, seed, nodes, grown: kinds, reach: 0.0 };
+        let city = Self { middle, corner, seed, nodes, grown: kinds, age: 0.0 };
         (city.room() * 10 >= (SIDE * SIDE) as usize * 5).then_some(city)
     }
 
@@ -202,7 +208,86 @@ impl City {
                 self.grown[at] = self.grown[at].max(self.due(at as i32 % SIDE, at as i32 / SIDE, age));
             }
         }
-        self.reach = self.reach.max(age * (1.1 + age * 0.31));
+        self.age_to(age);
+    }
+
+    pub fn age_to(&mut self, age: f32) {
+        self.age = self.age.max(age);
+    }
+
+    /// Fields from the middle to where houses end. Full steps, so that roads
+    /// are not made anew all the time.
+    pub fn reach(&self) -> f32 {
+        (self.age * (1.1 + self.age * 0.31)) as i32 as f32
+    }
+
+    /// How many fields have something on them.
+    pub fn houses(&self) -> usize {
+        self.grown.iter().filter(|g| (1..BARRED).contains(*g)).count()
+    }
+
+    /// Fields that are behind for a city of this age, and how far they are.
+    /// Those furthest behind come first.
+    pub fn wanting(&self, age: f32) -> impl Iterator<Item = ([i32; 2], u8)> {
+        let all = (0..SIDE * SIDE).map(|n| ([n % SIDE, n / SIDE], self.grown[n as usize])).filter(|f| f.1 < LAST);
+        let mut all: Vec<_> = all.filter_map(|(f, old)| (self.due(f[0], f[1], age)).checked_sub(old + 1).map(|d| (LAST - d, dice(self.seed, f[0], f[1], 145), f, old))).collect();
+        all.sort_unstable();
+        all.into_iter().map(|(_, _, f, old)| (f, old))
+    }
+
+    /// Everything about it that does not follow from the land.
+    pub fn rows(&self, n: i32) -> Rows {
+        let mut all = alloc::vec![[!n, (self.age * 1000.0) as i32, 0]];
+        let mut at = 0;
+        while at < self.grown.len() {
+            let here = self.grown[at];
+            let run = self.grown[at..].iter().take_while(|g| **g == here).count();
+            if (1..BARRED).contains(&here) {
+                all.push([n, at as i32 | (run as i32) << 12, here as i32]);
+            }
+            at += run;
+        }
+        all
+    }
+
+    /// Take over a row, and tell which fields are different now. `None` if
+    /// there is no sense in it.
+    pub fn take(&mut self, [n, what, stage]: [i32; 3]) -> Option<Vec<[i32; 2]>> {
+        if n < 0 {
+            self.age_to((what as f32 / 1000.0).clamp(0.0, 20.0));
+            return Some(Vec::new());
+        }
+        let (at, run) = ((what & 0xFFF) as usize, (what >> 12).clamp(0, SIDE * SIDE) as usize);
+        let stage = u8::try_from(stage).ok().filter(|s| (1..=LAST).contains(s))?;
+        let fields = self.grown.get_mut(at..at + run)?;
+        let mut fresh = Vec::new();
+        for (i, g) in fields.iter_mut().enumerate().filter(|(_, g)| **g < stage) {
+            *g = stage;
+            fresh.push([(at + i) as i32 % SIDE, (at + i) as i32 / SIDE]);
+        }
+        Some(fresh)
+    }
+
+    /// Whether a chunk could have a part of a big street.
+    pub fn beside_road(&self, x: i32, z: i32) -> bool {
+        let core = self.core();
+        let near = |v: i32, n: usize| {
+            let v = (v + 8 - self.corner[n] - core[n] * FIELD).rem_euclid(BIG * FIELD);
+            v.min(BIG * FIELD - v) < 40
+        };
+        self.holds(x, z) && (near(x, 0) || near(z, 1))
+    }
+
+    /// A number for what it is like in a square of the land.
+    pub fn mark(&self, [x, z]: [i32; 2], side: i32) -> u32 {
+        let [i, k] = [x - self.corner[0], z - self.corner[1]].map(|v| (v - FIELD).div_euclid(FIELD));
+        let fields = side / FIELD + 2;
+        let inside = |v: i32| v <= SIDE && v + fields >= -1;
+        if self.age == 0.0 || !inside(i) || !inside(k) {
+            return 0;
+        }
+        let all = (i..=i + fields).flat_map(|i| (k..=k + fields).map(move |k| (i, k)));
+        all.fold(self.reach() as u32 + 1, |sum, (i, k)| (sum ^ self.field(i, k) as u32).wrapping_mul(0x9E37_79B1).rotate_left(7))
     }
 
     /// Fields something may stand on.
@@ -264,7 +349,7 @@ impl City {
         let (along, across) = (big(i, p, 0), big(k, q, 1));
         let main = along && i + (p + 1) / 2 == core[0] || across && k + (q + 1) / 2 == core[1];
         let far = |v: i32, n: usize| ((v - self.corner[n]) as f32 / FIELD as f32 - core[n] as f32).abs();
-        let out = far(x, 0).max(far(z, 1)) / self.reach.max(0.01);
+        let out = far(x, 0).max(far(z, 1)) / self.reach().max(0.01);
         let clear = !matches!(here, BARRED | OWNED);
         if clear && here != EMPTY && best == EMPTY || clear && here > BARRED {
             // No house anywhere near.
@@ -299,7 +384,7 @@ impl City {
     /// Level the ground below streets and houses, and lead the land to them.
     pub(super) fn shape(&self, x: i32, z: i32, bed: Option<Bed>, c: &mut Column) {
         // The land right beside rails is theirs.
-        if self.reach == 0.0 || !self.holds(x, z) || bed.is_some_and(|b| b.open().is_none_or(|far| far <= 5)) {
+        if self.age == 0.0 || !self.holds(x, z) || bed.is_some_and(|b| b.open().is_none_or(|far| far <= 5)) {
             return;
         }
         if let Some(y) = self.wants(x, z) {
@@ -366,7 +451,7 @@ impl City {
 
     /// Put the part of the city in a chunk on its land.
     pub(super) fn build(&self, x0: i32, z0: i32, land: &dyn Fn(i32, i32) -> (i32, Option<Bed>), chunk: &mut Chunk) {
-        if self.reach == 0.0 || !self.holds(x0, z0) && !self.holds(x0 + 15, z0 + 15) {
+        if self.age == 0.0 || !self.holds(x0, z0) && !self.holds(x0 + 15, z0 + 15) {
             return;
         }
         // The borders of fields are borders of chunks.
@@ -440,6 +525,8 @@ impl City {
         if grown >= 3 && !street.crossing && (post(edge[0], b) || post(edge[1], a)) {
             (1..=3).for_each(|up| chunk.set(lx, y as usize + up, lz, block::FENCE));
             chunk.set(lx, y as usize + 4, lz, block::LAMP_ON);
+            // The street goes on below the post.
+            chunk.span(lx, lz);
         }
     }
 }

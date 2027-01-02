@@ -62,6 +62,8 @@ pub struct WorldSnapshot {
     pub kept: Option<crate::land::kept::Rows>,
     /// The same for places without new flowers.
     pub trodden: Option<crate::land::kept::Rows>,
+    /// What has become of its cities, `None` in worlds without any.
+    pub cities: Option<crate::land::city::Rows>,
     pub player: PlayerSnapshot,
     pub inventory_counts: [u16; block::KINDS],
     pub inventory_hotbar: [block::Id; HOTBAR_SLOTS],
@@ -152,6 +154,7 @@ pub fn fresh_world(seed: u32, land: u8, survival: bool) -> WorldSnapshot {
         lake: None,
         kept: Some(Vec::new()),
         trodden: Some(Vec::new()),
+        cities: (land >= crate::land::cove::SINCE).then(Vec::new),
         favours: BTreeMap::new(),
         markets: Default::default(),
         charts: Vec::new(),

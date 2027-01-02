@@ -10,6 +10,8 @@ use alloc::collections::BTreeMap;
 
 #[path = "world/chunks.rs"]
 pub mod chunks;
+#[path = "world/cities.rs"]
+pub mod cities;
 #[path = "world/cover.rs"]
 pub mod cover;
 #[path = "world/dam.rs"]
@@ -355,6 +357,8 @@ pub struct World {
     pub towns: BTreeMap<[i32; 3], f32>,
     /// Villages that have become towns, and the kilowatts they want on top.
     pub cities: BTreeMap<[i32; 3], f32>,
+    /// Where cities are being built.
+    pub sites: cities::Sites,
     /// Fields, wheat and saplings.
     pub plants: alloc::collections::BTreeSet<[i32; 3]>,
     /// Concrete that has not set yet.
@@ -444,6 +448,7 @@ impl World {
             power: Default::default(),
             towns: Default::default(),
             cities: Default::default(),
+            sites: Default::default(),
             hearths: Default::default(),
             plants: Default::default(),
             casts: Default::default(),

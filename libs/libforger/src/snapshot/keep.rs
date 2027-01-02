@@ -35,6 +35,9 @@ impl WorldSnapshot {
             self.trodden = Some(rows);
             world.settle(self.lake, kept, trodden);
         }
+        if let Some(rows) = self.cities.as_ref().filter(|_| !self.summary.id.is_empty()) {
+            world.found_cities(rows);
+        }
         world.modifications = core::mem::take(&mut self.modifications);
         world
     }
@@ -67,6 +70,7 @@ impl WorldSnapshot {
         self.lake = sim.world.lake();
         self.kept = Some(sim.world.lines.kept.rows());
         self.trodden = Some(sim.world.lines.trodden.rows());
+        self.cities = (!sim.world.lines.cities.is_empty()).then(|| sim.world.city_rows());
         self.modifications = sim.moored();
         self.rain = sim.world.rain.stored.clone();
         self.trains = sim.rails.trains.clone();

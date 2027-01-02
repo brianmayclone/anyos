@@ -406,7 +406,7 @@ pub struct Lines {
     pub trodden: Kept,
     wayside: OnceCell<Wayside>,
     /// Towns that grow. None in worlds that have not asked for them.
-    pub cities: Vec<super::city::City>,
+    pub cities: Vec<Arc<super::city::City>>,
 }
 
 impl Lines {
