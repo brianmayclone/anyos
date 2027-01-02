@@ -74,9 +74,14 @@ pub fn wait_for_somebody() {
 
 /// For whoever has just switched a driver on, once `display::activate` has failed and the
 /// record says so. If the screen may be dark now, only a restart brings the standard display.
+/// A package loads for minutes, so whoever clicked may be away with work left open.
 pub fn after_failure() {
     if lost() {
-        restart();
+        wait_for_somebody();
+        // Another driver can have started meanwhile.
+        if lost() {
+            restart();
+        }
     }
 }
 
