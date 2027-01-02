@@ -220,3 +220,22 @@ fn what_people_have_built_stays_and_nobody_is_walled_in() {
     assert_eq!((stage(field), stage(other)), (0, 0));
     assert_eq!(world.get_block(x, y, z), block::WOOD_PLANKS);
 }
+
+#[test]
+fn lifts_of_towers_are_known_while_their_land_is_loaded() {
+    let mut world = grown(44, 8.0);
+    let (x, lot, z, house) = {
+        let c = &world.lines.cities[0];
+        let (i, k, h) = houses(c).into_iter().max_by_key(|h| h.2.storeys).unwrap();
+        (c.corner[0] + i * FIELD + 16, c.lot(i, k), c.corner[1] + k * FIELD + 16, h)
+    };
+    world.stream_around(&[(x, z, 3)], 999, |_, _| ());
+    for [u, up, v] in house.lifts() {
+        let all = (0..4).map(|i| [x + u + i % 2, lot + up, z + v + i / 2]);
+        all.for_each(|c| assert!(world.machines.contains(&c) && world.get_block(c[0], c[1], c[2]) == block::LIFT, "{c:?}"));
+    }
+    assert!(!house.lifts().is_empty() && !house.beds().is_empty());
+    world.stream_around(&[(x + 4000, z, 1)], 999, |_, _| ());
+    world.stream_around(&[(x + 4000, z, 2)], 999, |_, _| ());
+    assert!(!world.machines.iter().any(|c| (c[0] - x).abs() < 100));
+}

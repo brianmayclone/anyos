@@ -865,6 +865,7 @@ impl World {
             chunk.survey();
         }
         self.apply_changes(cx, cz);
+        self.know_lifts(cx, cz);
         if let Some(at) = self.chunks.get(&(cx, cz)).and_then(|c| c.nest) {
             if block::combs(self.get_block(at[0], at[1], at[2])).is_some() {
                 self.hives.insert(at);
@@ -1135,6 +1136,7 @@ impl World {
         });
         for (x, z) in expired {
             self.rain.unload((x, z));
+            self.forget_lifts(x, z);
             evict(x, z);
             self.dirty_borders(x, z);
         }

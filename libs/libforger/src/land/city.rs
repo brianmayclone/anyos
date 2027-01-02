@@ -28,8 +28,6 @@ const SKIRT: i32 = 14;
 /// Water not deeper than this gets filled up, and hills are cut this deep.
 const SHOAL: i32 = 6;
 const CUT: f32 = 26.0;
-/// Blocks from one storey to the next.
-pub const STOREY: i32 = 5;
 /// How far a city can grow.
 pub const LAST: u8 = 6;
 
@@ -79,19 +77,7 @@ struct Street {
     crossing: bool,
 }
 
-/// What stands on a lot.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct House {
-    /// Half of its sides.
-    pub half: [i32; 2],
-    pub storeys: i32,
-    pub wall: Id,
-    pub glass: Id,
-    /// Storeys from which on it gets slimmer, and by how much.
-    pub step: [i32; 2],
-    /// Columns from one pillar to the next.
-    pub bay: i32,
-}
+pub use super::building::House;
 
 /// The areas of a world, the one closest to the first stop first.
 pub fn find(lines: &Lines) -> Vec<City> {
@@ -472,7 +458,7 @@ impl City {
             }
             if house.covers(u, v) {
                 (1..8).for_each(|d| chunk.set(lx, (lot - d) as usize, lz, block::COBBLESTONE));
-                (0..=house.top() + 4).for_each(|up| {
+                (0..=house.top() + 5).for_each(|up| {
                     if let Some(id) = house.cell([u, up, v], self.seed ^ (i * 64 + k) as u32).filter(|_| lot + up < 250) {
                         chunk.set(lx, (lot + up) as usize, lz, id);
                     }
@@ -528,58 +514,5 @@ impl City {
             // The street goes on below the post.
             chunk.span(lx, lz);
         }
-    }
-}
-
-impl House {
-    fn covers(&self, u: i32, v: i32) -> bool {
-        u.abs() <= self.half[0] && v.abs() <= self.half[1]
-    }
-
-    /// Blocks from the ground to the roof.
-    pub fn top(&self) -> i32 {
-        self.storeys * STOREY
-    }
-
-    /// A block of it, from the middle of its ground. `None` leaves the place as
-    /// it is.
-    pub fn cell(&self, [u, up, v]: [i32; 3], seed: u32) -> Option<Id> {
-        let storey = up / STOREY;
-        let slim = |storey: i32| if storey >= self.step[0] { self.step[1] } else { 0 };
-        let [w, d] = self.half.map(|h| h - slim(storey));
-        let out = (w - u.abs()).min(d - v.abs());
-        let floor = up % STOREY == 0;
-        // A roof lies over the wider part below as well.
-        let below = self.half.map(|h| h - slim((storey - 1).max(0)));
-        let roof = floor && u.abs() <= below[0] && v.abs() <= below[1];
-        if up > self.top() {
-            // A low wall around the roof, and a house for the lift.
-            let hut = self.storeys >= 5 && u.abs() <= 2 && v.abs() <= 2;
-            return (out == 0 && up == self.top() + 1 || hut).then_some(self.wall);
-        }
-        if roof {
-            return Some(if self.wall == block::WOOD_PLANKS || self.storeys < 4 && up > 0 && up < self.top() { block::WOOD_PLANKS } else { self.wall });
-        }
-        if out < 0 {
-            return None;
-        }
-        if out > 0 {
-            // Somebody is still awake behind some of the windows.
-            let lit = up % STOREY == STOREY - 1 && u.rem_euclid(6) == 3 && v.rem_euclid(6) == 3;
-            let awake = dice(seed, storey * 64 + u, v, 141) % 100 < 45;
-            return Some(if lit && awake { block::LAMP_ON } else { block::AIR });
-        }
-        // Windows stand in columns, between pillars that go up to the roof.
-        let along = if w - u.abs() == 0 { v } else { u };
-        let end = if w - u.abs() == 0 { d } else { w };
-        let door = up < 4 && v == -d && u.abs() <= 1;
-        let pillar = along.abs() == end || (along + 60).rem_euclid(self.bay + 1) == 0;
-        Some(match () {
-            _ if door && up <= 2 => block::AIR,
-            _ if pillar => self.wall,
-            // Shops have glass down to the ground, other rooms a low wall.
-            _ if up % STOREY == 1 && !(storey == 0 && self.storeys >= 3) && self.storeys < 8 => self.wall,
-            _ => self.glass,
-        })
     }
 }

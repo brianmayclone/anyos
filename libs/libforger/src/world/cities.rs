@@ -6,6 +6,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::World;
+use crate::block;
 use crate::land::city::{self, Rows, FIELD, SIDE};
 
 /// Ages a city gains in a second with and without electricity, and where it
@@ -138,8 +139,31 @@ impl World {
         self.sites.stale.remove(&key);
         if self.chunks.contains_key(&key) {
             self.rain.unload(key);
+            self.forget_lifts(key.0, key.1);
             self.chunks.retain(|k, _| *k != key);
             self.generate_chunk(key.0, key.1);
+        }
+    }
+
+    /// Lifts that came with a house run like those somebody has put up.
+    pub(super) fn know_lifts(&mut self, cx: i32, cz: i32) {
+        let (x0, z0) = (cx * 16, cz * 16);
+        if !self.lines.cities.iter().any(|c| c.holds(x0, z0)) {
+            return;
+        }
+        let Some(chunk) = self.chunks.get(&(cx, cz)) else { return };
+        let all = (0..chunk.max_y.min(super::CHUNK_Y - 1) as i32 + 1).flat_map(|y| (0..256).map(move |i| [i % 16, y, i / 16]));
+        let lifts = all.filter(|c| chunk.get(c[0] as usize, c[1] as usize, c[2] as usize) == block::LIFT);
+        self.machines.extend(lifts.map(|[x, y, z]| [x0 + x, y, z0 + z]));
+    }
+
+    /// Lifts people have put up themselves go on without their land.
+    pub(super) fn forget_lifts(&mut self, cx: i32, cz: i32) {
+        let (x0, z0) = (cx * 16, cz * 16);
+        if self.lines.cities.iter().any(|c| c.holds(x0, z0)) {
+            let here = |c: &[i32; 3]| c[0] >> 4 == cx && c[2] >> 4 == cz;
+            let own = &self.modifications;
+            self.machines.retain(|c| !here(c) || own.contains_key(&(c[0], c[1], c[2])));
         }
     }
 
