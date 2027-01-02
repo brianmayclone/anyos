@@ -848,6 +848,7 @@ impl Controls {
                 COMBO => {
                     let list = ui::ComboBox::new();
                     list.set_editable((a >> 16) & 3 != 3); // CBS_DROPDOWNLIST
+                    list.set_pass_enter(true); // The dialog handles Enter while the list is closed.
                     list.on_selection_changed(move |_| {
                         surface.push(WM_COMMAND, (1 << 16) | (b & 0xffff), hwnd); // CBN_SELCHANGE
                     });

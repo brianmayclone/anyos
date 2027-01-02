@@ -406,6 +406,16 @@ pub extern "C" fn anyui_combobox_set_editable(id: ControlId, editable: u32) {
     }
 }
 
+/// Let the dialog handle Enter and Escape on a closed, noneditable list.
+#[no_mangle]
+pub extern "C" fn anyui_combobox_set_pass_enter(id: ControlId, enabled: u32) -> u32 {
+    let Some(cb) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_combobox) else {
+        return 0;
+    };
+    cb.pass_enter = enabled != 0;
+    1
+}
+
 #[no_mangle]
 pub extern "C" fn anyui_combobox_get_editable(id: ControlId) -> u32 {
     let st = state();
