@@ -560,6 +560,9 @@ fn key(key: &ui::KeyEvent) {
     if a.finishing || a.waits_for_deal || a.game.table().won() {
         return;
     }
+    if letter != 'h' {
+        a.view.end_hint();
+    }
     let cursor = a.view.cursor;
     match key.keycode {
         ui::KEY_LEFT | ui::KEY_RIGHT => move_cursor(if key.keycode == ui::KEY_LEFT { -1 } else { 1 }),
