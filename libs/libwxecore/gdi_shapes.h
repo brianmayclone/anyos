@@ -211,6 +211,18 @@ EXPORT int GetCurrentPositionEx(Handle id, Point *out) {
   *out = d->pos;
   return 1;
 }
+static void invert_part(Image *im, Rect box, const Surface *slot) {
+  // Use the same union as DSTINVERT so overlapping damage is inverted once.
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && slot->paint_count;
+  int next = box.top;
+  for (int y = box.top; box.left < box.right && y < box.bottom; ++y) {
+    if (partial && y == next) next = paint_row(slot, box, y, coverage);
+    Color *line = row(im, y);
+    for (int x = box.left; x < box.right; ++x)
+      if (!partial || (coverage[x / 64] & ((uint64_t)1 << (x & 63)))) line[x] ^= 0xffffff;
+  }
+}
 EXPORT int InvertRect(Handle id, const Rect *r) {
   Context *d = context(id);
   RECORD(d, r ? wxe_meta_blit(m, id, 0, (const int[]){r->left, r->top, r->right - r->left, r->bottom - r->top}, 0, (const int[]){0, 0, 0, 0}, 0x550009) : 0);
@@ -221,16 +233,10 @@ EXPORT int InvertRect(Handle id, const Rect *r) {
   Surface *slot = d->window ? lock_surface(id) : NULL;
   if (d->window && !slot) return 0;
   box = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  // Use the same union as DSTINVERT so overlapping damage is inverted once.
-  uint64_t coverage[MAX_EDGE / 64];
-  int partial = slot && d->painting && slot->paint_count;
-  int next = box.top;
-  for (int y = box.top; box.left < box.right && y < box.bottom; ++y) {
-    if (partial && y == next) next = paint_row(slot, box, y, coverage);
-    Color *line = row(im, y);
-    for (int x = box.left; x < box.right; ++x)
-      if (!partial || (coverage[x / 64] & ((uint64_t)1 << (x & 63)))) line[x] ^= 0xffffff;
-  }
+  ClipWalk walk = {0};
+  int clipped = 1;
+  while (clip_next(&d->hole, &box, &clipped, &walk))
+    invert_part(im, box, d->painting ? slot : NULL);
   if (slot) unlock_surface(slot);
   changed(d);
   return 1;
@@ -246,7 +252,7 @@ EXPORT int DrawFocusRect(Handle id, const Rect *r) {
   Surface *slot = d->window ? lock_surface(id) : NULL;
   if (d->window && !slot) return 0;
   Rect clip = restrict_bounds(box, dc_bounds(d, image_bounds(im)));
-  raster_focus(im, box, clip, slot ? slot->paint_parts : NULL,
+  focus_clipped(im, box, clip, &d->hole, slot ? slot->paint_parts : NULL,
                slot && d->painting ? slot->paint_count : 0);
   if (slot) unlock_surface(slot);
   changed(d);

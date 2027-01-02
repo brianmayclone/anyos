@@ -1298,7 +1298,7 @@ int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
     if (!pixels) return 0;
     Image im = {pixels, w, h, 0};
     Rect clip = overlap(box, dc_bounds(d, w, h));
-    raster_focus(&im, box, clip, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
+    focus_clipped(&im, box, clip, &d->hole, paint_parts[d - contexts], d->painting ? d->paint_count : 0);
     wxe_dc_dirty(dc);
     return 1;
 }

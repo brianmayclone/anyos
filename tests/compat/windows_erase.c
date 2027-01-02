@@ -589,6 +589,28 @@ void mainCRTStartup(void) {
         }
         ReleaseDC(top, dc);
     }
+    // Both XOR operations must respect the same cut and undo themselves.
+    for (int invert = 0; invert <= 1; ++invert) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        for (int undo = 0; undo <= 1; ++undo) {
+            CHECK(203, SaveDC(dc) && IntersectClipRect(dc, 2, 3, 12, 14) == 2);
+            CHECK(204, ExcludeClipRect(dc, 6, 4, 8, 10) == 3);
+            CHECK(205, invert ? InvertRect(dc, partial) : DrawFocusRect(dc, partial));
+            CHECK(206, RestoreDC(dc, -1));
+            for (int y = 5; y < 10; ++y)
+                CHECK(201 + invert, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+            for (int y = 5; y < 13; ++y) {
+                for (int x = 3; x < 11; ++x) {
+                    if (y < 10 && (x == 6 || x == 7)) continue;
+                    int edge = y == 5 || y == 12 || x == 3 || x == 10;
+                    int flip = !undo && (invert || (edge && !((x + y) & 1)));
+                    CHECK(207 + 2 * invert + undo, GetPixel(dc, x, y) == (flip ? 0xff00ffu : 0x00ff00u));
+                }
+            }
+        }
+        ReleaseDC(top, dc);
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

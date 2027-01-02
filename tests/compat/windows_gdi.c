@@ -289,6 +289,15 @@ static void test_shapes(void) {
   Rect part = {2, 2, 6, 6};
   assert(InvertRect(dc, &part) && painted(dc, 0xffffff) == 16 && InvertRect(dc, &part) && painted(dc, 0) == 256);
   assert(DrawFocusRect(dc, &part) && painted(dc, 0xffffff) == 6 && DrawFocusRect(dc, &part) && painted(dc, 0) == 256);
+  // Exclude the first two columns of the top two rows.
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(InvertRect(dc, &part) && RestoreDC(dc, -1));
+  assert(painted(dc, 0xffffff) == 12 && GetPixel(dc, 2, 2) == 0);
+  CLEAR();
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(DrawFocusRect(dc, &part) && RestoreDC(dc, -1));
+  assert(painted(dc, 0xffffff) == 5 && GetPixel(dc, 2, 2) == 0);
+  CLEAR();
   frame_colors = 1;
   assert(DrawEdge(dc, &part, 5, 0x200f) && part.left == 4 && part.right == 4);
   assert(DrawFrameControl(dc, &(Rect){0, 0, 16, 16}, 4, 0x400) && !DrawFrameControl(dc, &(Rect){0}, 9, 0));

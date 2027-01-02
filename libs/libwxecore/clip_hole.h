@@ -66,3 +66,12 @@ static void stroke_clipped(Image *im, Rect clip, const ClipHole *hole, Point a, 
         raster_stroke_parts(im, clip, a, b, style, width, color, rop, parts, count);
     }
 }
+
+// Keep the focus outline on the original edges when splitting the clip.
+static void focus_clipped(Image *im, Rect box, Rect clip, const ClipHole *hole,
+                          const Rect *parts, unsigned count) {
+    ClipWalk walk = {0};
+    int clipped = 1;
+    while (clip_next(hole, &clip, &clipped, &walk))
+        raster_focus(im, box, clip, parts, count);
+}
