@@ -58,6 +58,15 @@ static H C procedure(H h, u32 m, H w, H l) {
     }
     return DefWindowProcW(h, m, w, l);
 }
+#ifdef _M_IX86
+IMPORT H C SetWindowLongW(H, int, H);
+IMPORT H C CallWindowProcW(H, H, u32, H, H);
+static H previous;
+static H C subclass(H h, u32 m, H w, H l) {
+    if (m == 0x136 && w && l == h) return blue;
+    return CallWindowProcW(previous, h, m, w, l);
+}
+#endif
 static H C dialog(H h, u32 m, H w, H l) {
     if (m == 0x136 && w && l == h) return ++dialog_asked, green;
     return 0;
@@ -116,12 +125,23 @@ void mainCRTStartup(void) {
     ReleaseDC(top, dc);
     CHECK(17, pixel(top, 50, 50) == 0x00ff00);
 #endif
+    // A modeless dialog with its own surface asks for its background brush.
+    static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
+    own = 0;
+    H sheet = CreateDialogIndirectParamW(instance, popup, 0, dialog, 0);
+    CHECK(18, sheet);
+    repaint(sheet, 0, 1);
+    CHECK(19, dialog_asked);
+    CHECK(20, pixel(sheet, 5, 5) == 0x00ff00);
 #ifdef _M_IX86
-    // The desktop still draws the background of 32-bit dialogs itself.
-    (void)dialog, (void)dialog_asked, (void)CreateDialogIndirectParamW;
-    DestroyWindow(top);
-    ExitProcess(0);
+    previous = SetWindowLongW(sheet, -4, (H)subclass);
+    CHECK(21, previous);
+    repaint(sheet, 0, 1);
+    CHECK(22, pixel(sheet, 5, 5) == 0xff0000);
 #endif
+    DestroyWindow(sheet);
+    dialog_asked = 0;
+#ifndef _M_IX86
     // An empty dialog as a child asks for its brush.
     static const u16 template[] = {0, 0x5000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
@@ -130,6 +150,7 @@ void mainCRTStartup(void) {
     UpdateWindow(child);
     CHECK(13, dialog_asked);
     CHECK(14, pixel(child, 5, 5) == 0x00ff00);
+#endif
     DestroyWindow(top);
     ExitProcess(0);
 }
