@@ -43,6 +43,7 @@ IMPORT u32 C SetPixel(H, int, int, u32);
 IMPORT int C SetPixelV(H, int, int, u32);
 IMPORT H C CreateSolidBrush(u32);
 IMPORT H C CreatePen(int, int, u32);
+IMPORT int C Rectangle(H, int, int, int, int);
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
 IMPORT int C MoveToEx(H, int, int, int *);
@@ -128,6 +129,12 @@ static H C procedure(H h, u32 m, H w, H l) {
         }
         if (own == 19) CHECK(123, DrawFocusRect(p.dc, partial));
         if (own == 20) CHECK(128, InvertRect(p.dc, partial));
+        if (own == 21) {
+            H pen = CreatePen(0, 1, 0xff0000);
+            CHECK(133, pen && SaveDC(p.dc) && SelectObject(p.dc, pen) && SelectObject(p.dc, red));
+            CHECK(134, Rectangle(p.dc, 3, 5, 11, 13));
+            CHECK(135, RestoreDC(p.dc, -1) && DeleteObject(pen));
+        }
         EndPaint(h, &p);
         return 0;
     }
@@ -411,6 +418,23 @@ void mainCRTStartup(void) {
         u32 expected = restore ? 0x00ff00 : 0xff00ff;
         CHECK(130 + restore, pixel(top, 4, 8) == expected && pixel(top, 9, 8) == expected);
     }
+    // Clip the blue outline and red fill without outlining the gap itself.
+    own = 21;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    CHECK(136, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    dc = GetDC(top);
+    for (int y = 5; y < 13; ++y)
+        CHECK(132, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+    for (int y = 5; y < 13; ++y) {
+        CHECK(137, GetPixel(dc, 3, y) == 0xff0000 && GetPixel(dc, 10, y) == 0xff0000);
+        u32 expected = y == 5 || y == 12 ? 0xff0000 : 0x0000ff;
+        CHECK(138, GetPixel(dc, 4, y) == expected && GetPixel(dc, 9, y) == expected);
+        CHECK(139, GetPixel(dc, 5, y) == expected && GetPixel(dc, 8, y) == expected);
+    }
+    ReleaseDC(top, dc);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

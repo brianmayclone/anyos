@@ -195,11 +195,11 @@ static void check_borders(void) {
           fill(&a, x, y, x+9, y+6, 0x112233);
           for (int i = 0; i < 4; ++i)
             raster_stroke(&a, image_bounds(&a), p[i], p[(i+1)%4], 0, width, 0x88aa33, 13);
-          raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+          raster_rectangle(&b, image_bounds(&b), x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13, NULL, 0);
           assert(!memcmp(reference, actual, sizeof reference));
           memset(actual, 0, sizeof actual);
           Rect inner = {2, 1, 10, 7};
-          raster_rectangle(&b, inner, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13);
+          raster_rectangle(&b, inner, x, y, x+9, y+6, 1, 0x112233, 0, width, 0x88aa33, 13, NULL, 0);
           for (int j = 0; j < 9; ++j)
             for (int i = 0; i < 13; ++i)
               assert(row(&b, j)[i] == (i >= 2 && i < 10 && j >= 1 && j < 7 ? row(&a, j)[i] : 0));
@@ -406,7 +406,22 @@ static void test_focus_overlap(void) {
   assert(!pixels[0] && !pixels[9] && !pixels[18] && !pixels[22]);
 }
 
+static void test_rectangle_union(void) {
+  Color pixels[40] = {0};
+  Image im = {pixels, 10, 4, 0};
+  Rect parts[] = {{0, 0, 4, 4}, {2, 0, 5, 4}, {7, 0, 10, 4}};
+  for (int pass = 0; pass < 2; ++pass) {
+    raster_rectangle(&im, image_bounds(&im), 0, 0, 10, 4, 0, 0, 0, 1, 0xffffff, 7, parts, 3);
+    for (int y = 0; y < 4; ++y)
+      for (int x = 0; x < 10; ++x) {
+        int edge = !x || x == 9 || !y || y == 3;
+        assert(row(&im, y)[x] == (!pass && edge && (x < 5 || x >= 7) ? 0xffffffu : 0));
+      }
+  }
+}
+
 int main(void) {
+  test_rectangle_union();
   test_focus_overlap();
   test_wide_line_clip();
   test_paint_row();

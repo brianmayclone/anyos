@@ -1708,11 +1708,16 @@ static int rectangle_part(Handle id, int l, int t, int r, int b) {
     return 0;
   Object *brush = d->selected[BRUSH];
   Object *pen = d->selected[PEN];
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(im));
+  unsigned n = slot && d->painting ? slot->paint_count : 0;
   if (brush->style != 5)
-    brush_fill(d, im, brush, clip, l, t, r, b);
+    for (unsigned i = 0; i < (n ? n : 1); ++i)
+      brush_fill(d, im, brush, n ? restrict_bounds(clip, slot->paint_parts[i]) : clip, l, t, r, b);
   raster_rectangle(im, clip, l, t, r, b, 0, 0, pen->style,
-                   pen->width, dc_color(d, pen), d->rop);
+                   pen->width, dc_color(d, pen), d->rop, slot ? slot->paint_parts : NULL, n);
+  if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }

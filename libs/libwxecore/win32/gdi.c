@@ -1234,19 +1234,24 @@ static int rectangle_part(u32 dc, int l, int t, int r, int b) {
     int inset = p->style == 6 ? width : 0;
     Rect interior = {l + inset, t + inset, r - inset, b - inset};
     Rect clip = dc_bounds(d, w, h);
-    if (!brush_rect(d, &im, overlap(interior, clip), d->brush, PATCOPY)) return 0;
-    if (p->style == 6) {
+    unsigned n = d->painting ? d->paint_count : 0;
+    const Rect *parts = paint_parts[d - contexts];
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+        Rect part = n ? overlap(clip, parts[i]) : clip;
+        if (!brush_rect(d, &im, overlap(interior, part), d->brush, PATCOPY)) return 0;
+        collect_rect(d, overlap((Rect){l, t, r, b}, part));
+        if (p->style != 6) continue;
         // PS_INSIDEFRAME keeps even a wide stroke inside the given bounds.
-        fill_clipped(&im, clip, l, t, r, min_i(t + width, b), outline);
-        fill_clipped(&im, clip, l, max_i(b - width, t), r, b, outline);
-        fill_clipped(&im, clip, l, t + width, min_i(l + width, r), b - width, outline);
-        fill_clipped(&im, clip, max_i(r - width, l), t + width, r, b - width, outline);
-    } else if (p->style != 5) {
-        if (p->style && d->opaque == 2)
-            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13);
-        raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop);
+        fill_clipped(&im, part, l, t, r, min_i(t + width, b), outline);
+        fill_clipped(&im, part, l, max_i(b - width, t), r, b, outline);
+        fill_clipped(&im, part, l, t + width, min_i(l + width, r), b - width, outline);
+        fill_clipped(&im, part, max_i(r - width, l), t + width, r, b - width, outline);
     }
-    collect_rect(d, overlap((Rect){l, t, r, b}, clip));
+    if (p->style != 6 && p->style != 5) {
+        if (p->style && d->opaque == 2)
+            raster_rectangle(&im, clip, l, t, r, b, 0, 0, 0, 1, opaque_color(d, d->background), 13, parts, n);
+        raster_rectangle(&im, clip, l, t, r, b, 0, 0, p->style, width, outline, d->rop, parts, n);
+    }
     wxe_dc_dirty(dc);
     return 1;
 }

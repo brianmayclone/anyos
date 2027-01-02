@@ -143,22 +143,31 @@ static void raster_stroke(Image *im, Rect clip, Point a, Point b, int style, int
 }
 
 static void raster_rectangle(Image *im, Rect clip, int l, int t, int r, int b, int paint,
-                             Color interior, int style, int width, Color outline, int rop) {
-  if (paint)
-    fill_clipped(im, clip, l, t, r, b, interior);
-  if (style == 5)
-    return;
-  // A solid axis-aligned border is four clipped spans. Avoid repeatedly
-  // touching width squared pixels for every step of a thick line.
-  if (!style && rop == 13 && r - l > 1 && b - t > 1) {
-    int lo = width / 2, hi = width - lo - 1;
-    fill_clipped(im, clip, l - lo, t - lo, r + hi, t + hi + 1, outline);
-    fill_clipped(im, clip, l - lo, b - 1 - lo, r + hi, b + hi, outline);
-    fill_clipped(im, clip, l - lo, t + hi + 1, l + hi + 1, b - 1 - lo, outline);
-    fill_clipped(im, clip, r - 1 - lo, t + hi + 1, r + hi, b - 1 - lo, outline);
-    return;
+                             Color interior, int style, int width, Color outline, int rop,
+                             const Rect *parts, unsigned count) {
+  // Solid copies are idempotent. Split their clip, keeping the original
+  // corners. Other pen operations need the union to avoid repeated XOR.
+  int solid = !style && rop == 13 && r - l > 1 && b - t > 1;
+  if (paint || solid) {
+    for (unsigned i = 0; i < (count ? count : 1); ++i) {
+      Rect part = clip;
+      if (count) {
+        part.left = max_i(clip.left, parts[i].left);
+        part.top = max_i(clip.top, parts[i].top);
+        part.right = min_i(clip.right, parts[i].right);
+        part.bottom = min_i(clip.bottom, parts[i].bottom);
+      }
+      if (paint) fill_clipped(im, part, l, t, r, b, interior);
+      if (!solid) continue;
+      int lo = width / 2, hi = width - lo - 1;
+      fill_clipped(im, part, l - lo, t - lo, r + hi, t + hi + 1, outline);
+      fill_clipped(im, part, l - lo, b - 1 - lo, r + hi, b + hi, outline);
+      fill_clipped(im, part, l - lo, t + hi + 1, l + hi + 1, b - 1 - lo, outline);
+      fill_clipped(im, part, r - 1 - lo, t + hi + 1, r + hi, b - 1 - lo, outline);
+    }
   }
+  if (solid || style == 5) return;
   Point corners[] = {{l, t}, {r - 1, t}, {r - 1, b - 1}, {l, b - 1}};
   for (int i = 0; i < 4; i++)
-    raster_stroke(im, clip, corners[i], corners[(i + 1) % 4], style, width, outline, rop);
+    raster_stroke_parts(im, clip, corners[i], corners[(i + 1) % 4], style, width, outline, rop, parts, count);
 }
