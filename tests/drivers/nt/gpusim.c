@@ -871,6 +871,8 @@ static u32 visit(u8 *data) {
 	// A function of the kernel reads there, and nobody has looked at the address before.
 	if (what == 5) { AT(u64, data, 24) = strlen((const char *)at); return OK; }
 	if (what == 4) *(volatile u32 *)0 = 1;
+	// The driver itself reads there and has not looked at the address either.
+	if (what == 6) { data[24] = *at; return OK; }
 	if (what == 2) ProbeForWrite((void *)at, bytes, 1); else ProbeForRead((void *)at, bytes, 1);
 	// Four seconds, in which the program changes its mind. By the clock: a fixed number of
 	// pauses took up to ten on a busy computer, and then the watch ends the driver.

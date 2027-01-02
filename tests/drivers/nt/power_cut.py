@@ -604,7 +604,7 @@ def pointer(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         guest.command("wxe setup", 120, expected_status=0)
-        for bits, letters in ((64, "tuyckxoenwf"), (32, "tuke")):
+        for bits, letters in ((64, "tuyabckxoenwf"), (32, "tuabke")):
             for letter in letters:
                 starts += 1
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
@@ -628,7 +628,7 @@ def guarded(machine):
         for _ in range(2):
             guest.enter("wxe run /system/bin/pointer64.exe z &")
         time.sleep(3)
-        for bits, letters in ((64, "tuyckxoenwfffnn"), (32, "tuke")):
+        for bits, letters in ((64, "tuyabckxoenwfffnn"), (32, "tuabke")):
             for letter in letters:
                 visitor(machine, guest, bits, "! " + letter, 81)
                 visitor(machine, guest, bits, "g", 80)

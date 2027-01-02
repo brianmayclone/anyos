@@ -24,7 +24,7 @@ __declspec(dllimport) void *__stdcall CreateThread(void *, P, U (__stdcall *)(vo
 
 #define WIDE (sizeof(void *) == 8)
 #define AT(type, wide, narrow) (*(type *)(d + (WIDE ? (wide) : (narrow))))
-enum { READ = 1, WRITE = 2, SLOW = 3, CRASH = 4, TEXT = 5, BYTES = 16, PAGE = 4096, MAGIC = 0x5649454a };
+enum { READ = 1, WRITE = 2, SLOW = 3, CRASH = 4, TEXT = 5, BLIND = 6, BYTES = 16, PAGE = 4096, MAGIC = 0x5649454a };
 static U8 _Alignas(8) d[128];
 static struct { U magic, what; U64 at, bytes; U8 data[BYTES]; } ask;
 static const U8 fixed[PAGE] = "only to be read";
@@ -167,6 +167,9 @@ void mainCRTStartup(void) {
     case 'u': status = call(TEXT, 0, 0); break;
     // One that no processor can have
     case 'y': status = call(TEXT, 0x12345678ull << 32, 0); break;
+    // In the half of the system, where nothing is: for that function, and for the driver itself
+    case 'a': status = call(TEXT, 0xffff900000000000ull, 0); break;
+    case 'b': status = call(BLIND, 0xffff900000000000ull, 0); break;
     case 'c': status = call(CRASH, 0, 0); break;
     default: ExitProcess(91);
     }
