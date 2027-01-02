@@ -25,6 +25,11 @@ def fixture(work):
             f"wxe_link=ProgramData/Microsoft/Windows/Start Menu/Programs/{name}.lnk\n"
         )
         files.append((conf, f"/Applications/Probe.app/{leaf}"))
+    # WXE normalizes both the space and the hyphen to a hyphen in the ID.
+    for leaf, link in (("spaced", "Aaa Second"), ("dashed", "Aaa-Second")):
+        conf = work / leaf
+        conf.write_text(f"id=org.wxe.Aaa-Second-lnk\nname=AaaSecond\nexec=Launch\nwxe_link={link}.lnk\n")
+        files.append((conf, f"/Applications/Probe.app/{leaf}"))
     oversized = work / "oversized"
     oversized.write_bytes((work / "again").read_bytes().ljust(8193, b" "))
     files.append((oversized, "/Applications/Probe.app/oversized"))
@@ -91,6 +96,16 @@ def exercise(guest, mouse):
     selected = page("selected", (340, 210))
     check(selected.crop(title) == second.crop(title), "updated launcher title missing")
     print("PASS title click refreshed the stale row before opening details", flush=True)
+
+    replace("spaced")
+    spaced = page("spaced")
+    spaced_detail = page("spaced-detail", (340, 210))
+    check(spaced_detail.crop(title) == second.crop(title), "missing spaced shortcut")
+    replace("dashed")
+    dashed = page("dashed")
+    check(dashed.crop(header) == spaced.crop(header), "changed link with same ID still open")
+    check(page("dashed-detail", (340, 210)).crop(title) == second.crop(title), "missing dashed shortcut")
+    print("PASS changed link closed details despite identical launcher ID and title", flush=True)
 
     replace("oversized")
     returned = page("oversized")

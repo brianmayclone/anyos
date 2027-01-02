@@ -9,8 +9,8 @@ use crate::{
 
 impl PackageInfo {
     pub(super) fn source_id(&self) -> (Platform, &str) {
-        if let Some(id) = &self.windows {
-            (Platform::Windows, id)
+        if let Some(source) = &self.windows {
+            (Platform::Windows, &source.id)
         } else if let Some(app) = &self.android {
             (Platform::Android, &app.id)
         } else if let Some(mac) = &self.mac {
@@ -58,8 +58,8 @@ impl PackageInfo {
     }
 
     pub(super) fn key(&self) -> PackageKey {
-        if let Some(id) = &self.windows {
-            return PackageKey::Windows(id.clone());
+        if let Some(source) = &self.windows {
+            return PackageKey::Windows(source.clone());
         }
         if let Some(app) = &self.android {
             return PackageKey::Android(app.id.clone());
