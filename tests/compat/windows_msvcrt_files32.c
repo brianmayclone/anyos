@@ -14,6 +14,7 @@ API int _wfindnext(int, FoundW *);
 API int _findclose(int);
 typedef struct { U drive; W ino, mode; short links, uid, gid, pad; U rdev, unused; U64 size; int accessed, modified, created, end; } Stat;
 API int _stati64(const char *, Stat *);
+API int _wstati64(const W *, Stat *);
 typedef struct { int seconds; W milliseconds; short zone, summer; } Moment;
 API void _ftime(Moment *);
 API int time(int *);
@@ -49,8 +50,16 @@ void mainCRTStartup(void) {
     Stat s;
     CHECK(7, sizeof s == 48 && !_stati64("C:\\Windows\\System32\\kernel32.dll", &s) && s.size > 1000 && s.size >> 32 == 0);
     CHECK(8, (s.mode & 0xf000) == 0x8000 && s.modified > 0);
+    const U64 file_size = s.size;
     CHECK(9, !_stati64("C:\\Windows", &s) && (s.mode & 0xf000) == 0x4000 && !s.size);
     CHECK(10, _stati64("C:\\none.txt", &s) == -1 && *_errno() == 2);
+
+    s.size = ~(U64)0;
+    CHECK(17, !_wstati64(L"C:\\Windows\\System32\\kernel32.dll", &s) && s.size == file_size);
+    CHECK(18, (s.mode & 0xf000) == 0x8000 && s.modified > 0);
+    CHECK(19, !_wstati64(L"C:\\Windows", &s) && (s.mode & 0xf000) == 0x4000 && !s.size);
+    *_errno() = 0;
+    CHECK(20, _wstati64(L"C:\\none.txt", &s) == -1 && *_errno() == 2);
 
     Moment now;
     _ftime(&now);

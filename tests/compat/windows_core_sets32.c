@@ -10,6 +10,10 @@ typedef uintptr_t H;
 API __declspec(noreturn) void ExitProcess(U);
 API H LoadLibraryExA(const char *, H, U);
 API void *GetProcAddress(H, const char *);
+API U GetLastError(void);
+API H GetModuleHandleA(const char *);
+API U GetModuleFileNameA(H, char *, U);
+API int FreeLibrary(H);
 
 static H load(const char *contract) {
     return LoadLibraryExA(contract, 0, 0x800);
@@ -42,6 +46,21 @@ void mainCRTStartup(void) {
     volatile U current = 17;
     U other = 18;
     CHECK(42, wait(&current, &other, sizeof current, 0));
+
+    // The synchronization contract exposes KernelBase address waits.
+    static const char *const waits[] = {"WaitOnAddress", "WakeByAddressSingle", "WakeByAddressAll"};
+    H kernel = load("kernel32"), base = load("kernelbase.dll");
+    CHECK(43, kernel && base && kernel != base && GetProcAddress(kernel, "GetProcAddress") && GetProcAddress(base, "GetProcAddress"));
+    for (U i = 0; i < 3; ++i) {
+        CHECK(44, !GetProcAddress(kernel, waits[i]) && GetLastError() == 127);
+        CHECK(45, GetProcAddress(base, waits[i]) && GetProcAddress(base, waits[i]) == GetProcAddress(synch, waits[i]));
+    }
+    char path[64];
+    static const char expected[] = "C:\\Windows\\SysWOW64\\KernelBase.dll";
+    CHECK(46, GetModuleFileNameA(base, path, sizeof path) == sizeof expected - 1);
+    for (U i = 0; i < sizeof expected; ++i) CHECK(46, path[i] == expected[i]);
+    CHECK(47, GetModuleHandleA("KernelBase.dll") == base && GetModuleHandleA("kernel32.dll") == kernel);
+    CHECK(48, FreeLibrary(base) && FreeLibrary(synch));
 
     H locale = load("api-ms-win-core-localization-l1-2-1");
     CHECK(50, locale);
