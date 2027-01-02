@@ -88,6 +88,18 @@ pub fn name(p: &PciDeviceInfo) -> String {
     }
 }
 
+/// The same for a list that has the number elsewhere
+pub fn spoken(p: &PciDeviceInfo) -> String {
+    if product(p).is_some() || names::maker(p.vendor).is_some() {
+        return name(p);
+    }
+    let (english, german) = names::role(p.class);
+    let role = t(english, german);
+    // Alone it begins a line.
+    let first = role.chars().next().map_or(0, char::len_utf8);
+    format!("{}{}", role[..first].to_uppercase(), &role[first..])
+}
+
 pub fn class(p: &PciDeviceInfo) -> Class {
     match (p.vendor, p.product) {
         (0x8086, 0x02ef) => Class::System,

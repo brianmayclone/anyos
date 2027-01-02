@@ -49,6 +49,21 @@ fn a_thinkpad_p15s_names_its_devices() {
     assert!(!binding(&device(0x8086, 0x1911, [8, 0x80, 0], 2)).problem());
 }
 
+/// System Update has a line for it before any package tells a name.
+#[test]
+fn a_device_without_a_driver_has_a_name_at_once() {
+    for (d, wanted) in [
+        (sys::PciDeviceInfo { subsystem: Some([0x8086, 0x0070]), ..device(0x8086, 0x02f0, [2, 0x80, 0], 2) }, "Intel Wi-Fi 6 AX201"),
+        (device(0x10ec, 0xb852, [2, 0x80, 0], 2), "Realtek Wi-Fi 6 RTL8852BE"),
+        (device(0x10ec, 0x1234, [2, 0x80, 0], 2), "Realtek wireless network adapter"),
+        (device(0x10de, 1, [3, 0, 0], 2), "NVIDIA graphics card"),
+        // The number stands in the line below.
+        (device(0xfff0, 0x1234, [2, 0x80, 0], 2), "Wireless network adapter"),
+    ] {
+        assert_eq!(products::spoken(&d), wanted);
+    }
+}
+
 #[test]
 fn a_radio_report_belongs_to_one_place() {
     // Three modules with the same PCI ID, reported in another order

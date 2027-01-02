@@ -169,6 +169,11 @@ impl Driver {
             new,
         })
     }
+    /// The address as numbers
+    pub fn place(&self) -> Option<[u8; 3]> {
+        let number = |at: core::ops::Range<usize>| u8::from_str_radix(self.address.get(at)?, 16).ok();
+        Some([number(0..2)?, number(3..5)?, number(6..7)?])
+    }
 }
 /// How the installation of a driver ended
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -264,6 +269,9 @@ mod tests {
         assert_eq!(d.offers.len(), 2);
         assert_eq!((d.offers[0].class, &d.offers[0].old), ([2, 0x80, 0], &None));
         assert_eq!(d.offers[1].old.as_deref(), Some("12.1.2.3"));
+        assert_eq!(d.offers[1].place(), Some([1, 0, 0]));
+        let usb = Driver::parse("DRIVER ITEM ff:1a.0 missing 8087:0032 E00101 - 1").unwrap();
+        assert_eq!(usb.place(), Some([0xff, 0x1a, 0]));
         for bad in [
             "DRIVER ITEM 00:05.0;x missing 10EC:8922 028000 - 1",
             "DRIVER ITEM 00:05 0 missing 10EC:8922 028000 - 1",

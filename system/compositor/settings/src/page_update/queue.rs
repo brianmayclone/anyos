@@ -31,13 +31,17 @@ pub enum State {
 }
 pub struct Item {
     pub kind: Kind,
-    /// Name of the device, once a package tells it
+    /// Name of the device. A package may have a better one.
     pub name: Option<String>,
     pub state: State,
 }
 impl Item {
     pub fn new(kind: Kind) -> Self {
-        Self { kind, name: None, state: State::Offered }
+        let name = match &kind {
+            Kind::Driver(d) => d.place().and_then(libdevices::shown::name),
+            Kind::System(_) => None,
+        };
+        Self { kind, name, state: State::Offered }
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -305,7 +309,9 @@ impl Queue {
                 if d.installing.is_some() && self.items[i].state == State::Searching =>
             {
                 self.items[i].state = State::Installing;
-                self.items[i].name = d.installing.clone().filter(|n| !n.is_empty());
+                if let Some(name) = d.installing.clone().filter(|n| !n.is_empty()) {
+                    self.items[i].name = Some(name);
+                }
                 true
             }
             _ => false,
