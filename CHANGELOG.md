@@ -16,6 +16,18 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
 
+## Next version
+
+### Forger
+
+- New free worlds have up to three places where a hamlet can grow into a big city. With electricity it gets houses of brick, offices and towers of up to 30 storeys with stairs, lifts and furnished rooms. Streets have trees and lamps, cross rivers and railways, and run out into the land. What you have built stays as it is. (#2303)
+- Every free world has a small town at the ford of a river, not far from the start. Its square with the hall and the bell tower stays where it is, while the houses go from a time of pioneers through five ages to one yet to come. Families live there and stay in their houses. Older worlds get it where nobody has changed anything. (#2303)
+- Large spiders turn and go straight into a gap of one block. Before, head and abdomen stuck in the walls beside it. (#2303)
+- Drops of rain no longer stand on panes inside a house, only on those the rain can reach. (#2303)
+- With a strong card for 3D, cliffs have dark stains of water, threads run down there in the rain, and bare soil turns to slick mud. Belongs to "Deep colours". (#2303)
+- The page "Effects" of the settings has two columns, fits into small windows and says again what each effect does. (#2303)
+- People and animals stay dry below a roof. Whoever swims or comes in from the rain has wet hair and clothes, which dry slowly. (#2303)
+
 ## 0.7.12626 (2027-01-02)
 
 Focus: Stabilize.
@@ -46,19 +58,12 @@ Focus: Stabilize.
 
 ### Forger
 
-- New free worlds have up to three places where a hamlet can grow into a big city. With electricity it gets houses of brick, offices and towers of up to 30 storeys with stairs, lifts and furnished rooms. Streets have trees and lamps, cross rivers and railways, and run out into the land. What you have built stays as it is. (#2303)
-- Every free world has a small town at the ford of a river, not far from the start. Its square with the hall and the bell tower stays where it is, while the houses go from a time of pioneers through five ages to one yet to come. Families live there and stay in their houses. Older worlds get it where nobody has changed anything. (#2303)
 - Water fades at natural banks above and below sea level. Distant shores keep their shallow edges, and ripples meet across large and small water surfaces. (#3080)
 - The edge of lakes and rivers follows the real shape of the ground, also when the level sinks in a dry summer. Water gets clear towards the sand, and foam runs along the shore in one line instead of starting anew at every block. (#2303)
 - Blocks and banks as high as the water are no longer covered with white squares of foam. Only a narrow line of it runs around them. (#2303)
 - Water no longer disappears after a while when creatures are in view. It was only missing in the picture, worlds are not damaged. (#2303)
 - With a strong card for 3D, nature has more depth: hills stand behind one another and get bluer with the distance, crowns of trees are darker inside, water is clear close by and a mirror further away, and meadows have dry and moist places with a green of their own. The page "Effects" of the settings turns this off. Compared with the old pictures on a processor only, not on a graphics card yet. (#2303)
 - With a strong card for 3D, clouds tower in the sky, bright on the side of the sun and grey below, and glow in the evening. The page "Effects" of the settings turns them off together with their shadows. (#2303)
-- Large spiders turn and go straight into a gap of one block. Before, head and abdomen stuck in the walls beside it. (#2303)
-- Drops of rain no longer stand on panes inside a house, only on those the rain can reach. (#2303)
-- With a strong card for 3D, cliffs have dark stains of water, threads run down there in the rain, and bare soil turns to slick mud. Belongs to "Deep colours". (#2303)
-- The page "Effects" of the settings has two columns, fits into small windows and says again what each effect does. (#2303)
-- People and animals stay dry below a roof. Whoever swims or comes in from the rain has wet hair and clothes, which dry slowly. (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
 
 ### Linux programs
