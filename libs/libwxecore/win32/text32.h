@@ -296,6 +296,8 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     if (!pixels) return UINT32_MAX;
     Rect box = dc_bounds(d, w, h);
     if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
+    if (d->painting && d->paint_count &&
+        !point_in_parts(paint_parts[d - contexts], d->paint_count, x, y)) return UINT32_MAX;
     pixels[y * w + x] = opaque_color(d, color);
     wxe_dc_dirty(dc);
     return color & 0xffffff;

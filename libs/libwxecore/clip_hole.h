@@ -6,6 +6,15 @@
 typedef struct { Rect cut; int set; } ClipHole;
 typedef struct { Rect clip; int clipped, at; } ClipWalk;
 
+// Region rectangles are in device coordinates with exclusive right and bottom edges.
+static int point_in_parts(const Rect *parts, unsigned count, int x, int y) {
+    for (unsigned i = 0; i < count; ++i) {
+        const Rect *r = &parts[i];
+        if (r->left <= x && x < r->right && r->top <= y && y < r->bottom) return 1;
+    }
+    return 0;
+}
+
 // Goes through the parts above, below, left and right of the hole. While it
 // returns true, CLIP is the current part. At the end CLIP is as before.
 static int clip_next(const ClipHole *hole, Rect *clip, int *clipped, ClipWalk *walk) {

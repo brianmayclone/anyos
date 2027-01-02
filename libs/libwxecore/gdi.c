@@ -1607,24 +1607,29 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   changed(d);
   return 1;
 }
-static Color *pixel(Context *d, int x, int y) {
+static Color *pixel(Context *d, int x, int y, const Surface *slot) {
   Image *im = image(d);
   if (!im || !map_xy(d, &x, &y, 0))
+    return NULL;
+  if (slot && d->painting && slot->paint_count &&
+      !point_in_parts(slot->paint_parts, slot->paint_count, x, y))
     return NULL;
   Rect clip = dc_bounds(d, image_bounds(im));
   return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom ? row(im, y) + x : NULL;
 }
 EXPORT Color GetPixel(Handle id, int x, int y) {
-  Color *p = pixel(context(id), x, y);
+  Color *p = pixel(context(id), x, y, NULL);
   return p ? swap_rb(*p) : UINT32_MAX;
 }
 EXPORT Color SetPixel(Handle id, int x, int y, Color color) {
   Context *d = context(id);
   RECORD(d, wxe_meta_shape(m, id, 15, (const int[]){x, y, (int)color}, 3, (const int[]){x, y, x + 1, y + 1}) ? color & 0xffffff : UINT32_MAX);
-  Color *p = pixel(d, x, y);
-  if (!p)
-    return UINT32_MAX;
-  *p = swap_rb(color);
+  Surface *slot = d && d->window ? lock_surface(id) : NULL;
+  if (d && d->window && !slot) return UINT32_MAX;
+  Color *p = pixel(d, x, y, slot);
+  if (p) *p = swap_rb(color);
+  if (slot) unlock_surface(slot);
+  if (!p) return UINT32_MAX;
   changed(d);
   return color & 0xffffff;
 }
@@ -2461,12 +2466,7 @@ EXPORT int PtInRegion(Handle id, int x, int y) {
   Rect *r = region(id);
   if (!r) return 0;
   Object *o = object(id);
-  for (unsigned i = 0; i < (o->parts ? o->part_count : 1); ++i) {
-    if (o->parts) r = &o->parts[i];
-    if (r->left <= x && x < r->right && r->top <= y && y < r->bottom)
-      return 1;
-  }
-  return 0;
+  return point_in_parts(o->parts ? o->parts : r, o->parts ? o->part_count : 1, x, y);
 }
 EXPORT int RectInRegion(Handle id, const Rect *test) {
   Rect *r = region(id);

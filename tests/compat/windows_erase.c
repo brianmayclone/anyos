@@ -36,6 +36,8 @@ IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
 IMPORT int C StretchDIBits(H, int, int, int, int, int, int, int, int, const void *, const void *, u32, u32);
 IMPORT int C AlphaBlend(H, int, int, int, int, H, int, int, int, int, u32);
 IMPORT u32 C GetPixel(H, int, int);
+IMPORT u32 C SetPixel(H, int, int, u32);
+IMPORT int C SetPixelV(H, int, int, u32);
 IMPORT H C CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
 
@@ -97,6 +99,13 @@ static H C procedure(H h, u32 m, H w, H l) {
                 bits[row][21] = bits[row][22] = bits[row][23] = 0xee;
             }
             CHECK(94, StretchDIBits(p.dc, 0, 0, 14, 16, 0, 0, 7, 8, bits, info, 0, copy) == 8);
+        }
+        if (own == 16) {
+            CHECK(100, SetPixel(p.dc, 5, 8, 0x123456) == 0x123456 &&
+                       SetPixel(p.dc, 8, 8, 0xabcdef) == 0xabcdef);
+            CHECK(101, SetPixelV(p.dc, 5, 9, 0xabcdef) && SetPixelV(p.dc, 8, 9, 0x123456));
+            SetPixel(p.dc, 6, 8, 0x123456);
+            SetPixelV(p.dc, 7, 9, 0xabcdef);
         }
         EndPaint(h, &p);
         return 0;
@@ -317,6 +326,17 @@ void mainCRTStartup(void) {
     CHECK(97, pixel(top, 4, 12) == 0x422110 && pixel(top, 9, 12) == 0x442110);
     CHECK(98, pixel(top, 6, 5) == 0x00ff00 && pixel(top, 7, 12) == 0x00ff00);
     CHECK(99, pixel(top, 4, 4) == 0x00ff00 && pixel(top, 9, 13) == 0x00ff00);
+    // Both pixel APIs may draw at the edges but must leave the gap untouched.
+    own = 16;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    CHECK(102, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(103, pixel(top, 5, 8) == 0x123456 && pixel(top, 8, 8) == 0xabcdef);
+    CHECK(104, pixel(top, 5, 9) == 0xabcdef && pixel(top, 8, 9) == 0x123456);
+    CHECK(105, pixel(top, 6, 8) == 0x00ff00);
+    CHECK(106, pixel(top, 7, 9) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
