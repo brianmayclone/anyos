@@ -776,6 +776,9 @@ int main(void) {
   assert(FillRect(a, &(Rect){0, 0, 3, 2}, red));
   assert(GetPixel(a, 0, 0) == UINT32_MAX && SetPixel(a, 2, 1, 7) == UINT32_MAX);
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 255);
+  assert(ExcludeClipRect(a, 1, 0, 2, 1) == 3);
+  assert(GetPixel(a, 1, 0) == UINT32_MAX && SetPixel(a, 1, 0, 0) == UINT32_MAX);
+  assert(!SetPixelV(a, 1, 0, 0) && SelectClipRgn(a, 0) == 2 && GetPixel(a, 1, 0) == 255);
   assert(SetPixel(a, 2, 0, 128) == 128 && SelectClipRgn(a, out_mask) == 2);
   assert(BitBlt(a, 0, 0, 2, 1, a, 1, 0, SRCCOPY));
   assert(SelectClipRgn(a, 0) == 2 && !GetPixel(a, 0, 0) && GetPixel(a, 1, 0) == 128);

@@ -6,6 +6,12 @@
 typedef struct { Rect cut; int set; } ClipHole;
 typedef struct { Rect clip; int clipped, at; } ClipWalk;
 
+// Both the intersected bounds and the saved exclusion are in device pixels.
+static int clip_contains(Rect bounds, const ClipHole *hole, int x, int y) {
+    return point_in_parts(&bounds, 1, x, y) &&
+           (!hole->set || !point_in_parts(&hole->cut, 1, x, y));
+}
+
 // Goes through the parts above, below, left and right of the hole. While it
 // returns true, CLIP is the current part. At the end CLIP is as before.
 static int clip_next(const ClipHole *hole, Rect *clip, int *clipped, ClipWalk *walk) {

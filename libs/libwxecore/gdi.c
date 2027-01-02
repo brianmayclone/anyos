@@ -1622,7 +1622,7 @@ static Color *pixel(Context *d, int x, int y, const Surface *slot) {
       !point_in_parts(slot->paint_parts, slot->paint_count, x, y))
     return NULL;
   Rect clip = dc_bounds(d, image_bounds(im));
-  return x >= clip.left && x < clip.right && y >= clip.top && y < clip.bottom ? row(im, y) + x : NULL;
+  return clip_contains(clip, &d->hole, x, y) ? row(im, y) + x : NULL;
 }
 EXPORT Color GetPixel(Handle id, int x, int y) {
   Color *p = pixel(context(id), x, y, NULL);

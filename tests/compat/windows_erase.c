@@ -48,9 +48,9 @@ IMPORT int C Polygon(H, const int (*)[2], int);
 IMPORT int C Polyline(H, const int (*)[2], int);
 #ifndef _WIN64
 IMPORT int C ExtFloodFill(H, int, int, u32, u32);
+#endif
 IMPORT int C IntersectClipRect(H, int, int, int, int);
 IMPORT int C ExcludeClipRect(H, int, int, int, int);
-#endif
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
 IMPORT int C MoveToEx(H, int, int, int *);
@@ -515,6 +515,24 @@ void mainCRTStartup(void) {
         ReleaseDC(top, dc);
     }
 #endif
+    // Excluded pixels are inaccessible until RestoreDC. Right and bottom are exclusive.
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    CHECK(169, SaveDC(dc) && IntersectClipRect(dc, 3, 5, 11, 13) == 2);
+    CHECK(170, ExcludeClipRect(dc, 6, 6, 8, 12) == 3);
+    u32 hidden = GetPixel(dc, 6, 6);
+    u32 outside_clip = GetPixel(dc, 2, 8);
+    u32 blocked = SetPixel(dc, 6, 6, 0x123456);
+    int blocked_v = SetPixelV(dc, 7, 11, 0xabcdef);
+    u32 right_color = SetPixel(dc, 8, 8, 0xabcdef);
+    int bottom_ok = SetPixelV(dc, 7, 12, 0x123456);
+    CHECK(171, RestoreDC(dc, -1));
+    CHECK(168, GetPixel(dc, 6, 6) == 0x00ff00 && GetPixel(dc, 7, 11) == 0x00ff00);
+    CHECK(172, hidden == UINT32_MAX && outside_clip == UINT32_MAX);
+    CHECK(173, blocked == UINT32_MAX && !blocked_v);
+    CHECK(174, right_color == 0xabcdef && bottom_ok);
+    CHECK(175, GetPixel(dc, 8, 8) == 0xabcdef && GetPixel(dc, 7, 12) == 0x123456);
+    ReleaseDC(top, dc);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

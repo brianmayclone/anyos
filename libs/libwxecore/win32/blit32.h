@@ -167,7 +167,7 @@ u32 WIN(GetPixel, 12) GetPixel(u32 dc, int x, int y) {
     if (!d || !device_point(d, &x, &y)) return UINT32_MAX;
     int w, h;
     u32 *pixels = wxe_dc_pixels(dc, &w, &h);
-    if (!pixels || (u32)x >= (u32)w || (u32)y >= (u32)h) return UINT32_MAX;
+    if (!pixels || !clip_contains(dc_bounds(d, w, h), &d->hole, x, y)) return UINT32_MAX;
     return swap_rb(pixels[y * w + x]);
 }
 

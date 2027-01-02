@@ -294,8 +294,7 @@ u32 WIN(SetPixel, 16) SetPixel(u32 dc, int x, int y, u32 color) {
     int w, h;
     u32 *pixels = d && device_point(d, &x, &y) ? wxe_dc_pixels(dc, &w, &h) : NULL;
     if (!pixels) return UINT32_MAX;
-    Rect box = dc_bounds(d, w, h);
-    if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return UINT32_MAX;
+    if (!clip_contains(dc_bounds(d, w, h), &d->hole, x, y)) return UINT32_MAX;
     if (d->painting && d->paint_count &&
         !point_in_parts(paint_parts[d - contexts], d->paint_count, x, y)) return UINT32_MAX;
     pixels[y * w + x] = opaque_color(d, color);

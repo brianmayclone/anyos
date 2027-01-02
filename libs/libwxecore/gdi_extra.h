@@ -11,8 +11,7 @@ EXPORT int InvertRgn(Handle id, Handle rgn) {
   for (unsigned i = 0; i < n; ++i) InvertRect(id, parts + i);
   return 1;
 }
-// Clips are rectangles. An exclusion is exact while it cuts a full side.
-// A hole in the middle would need a complex clip, so it keeps the old one.
+// A full-side exclusion shrinks the clip. Store one interior cut separately.
 EXPORT int ExcludeClipRect(Handle id, int left, int top, int right, int bottom) {
   Context *dc = context(id);
   Rect clip;
