@@ -30,6 +30,7 @@ IMPORT int C DestroyWindow(H);
 IMPORT int C SaveDC(H);
 IMPORT int C RestoreDC(H, int);
 IMPORT int C FillRect(H, const int *, H);
+IMPORT int C FrameRect(H, const int *, H);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
@@ -107,6 +108,7 @@ static H C procedure(H h, u32 m, H w, H l) {
             SetPixel(p.dc, 6, 8, 0x123456);
             SetPixelV(p.dc, 7, 9, 0xabcdef);
         }
+        if (own == 17) CHECK(107, FrameRect(p.dc, partial, blue));
         EndPaint(h, &p);
         return 0;
     }
@@ -337,6 +339,19 @@ void mainCRTStartup(void) {
     CHECK(104, pixel(top, 5, 9) == 0xabcdef && pixel(top, 8, 9) == 0x123456);
     CHECK(105, pixel(top, 6, 8) == 0x00ff00);
     CHECK(106, pixel(top, 7, 9) == 0x00ff00);
+    // Clip one frame, without creating new vertical edges along the gap.
+    own = 17;
+    dc = GetDC(top);
+    FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+    ReleaseDC(top, dc);
+    CHECK(108, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+    UpdateWindow(top);
+    CHECK(109, pixel(top, 3, 8) == 0xff0000 && pixel(top, 10, 8) == 0xff0000);
+    for (int y = 5; y <= 12; y += 7) {
+        CHECK(110, pixel(top, 4, y) == 0xff0000 && pixel(top, 9, y) == 0xff0000);
+        CHECK(111, pixel(top, 6, y) == 0x00ff00 && pixel(top, 7, y) == 0x00ff00);
+    }
+    CHECK(112, pixel(top, 5, 8) == 0x00ff00 && pixel(top, 8, 8) == 0x00ff00);
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

@@ -1544,6 +1544,24 @@ int wxe_draw_icon(Handle id, int x, int y, int width, int height, Handle brush,
   return 1;
 }
 
+// Brush copies are idempotent even where update rectangles overlap.
+// The caller maps coordinates before splitting a frame into device-pixel edges.
+static int fill_device_rects(Context *d, Image *im, Object *brush, const Rect *rects, unsigned count) {
+  Surface *slot = d->window ? lock_surface(d->id) : NULL;
+  if (d->window && !slot) return 0;
+  Rect clip = dc_bounds(d, image_bounds(im));
+  unsigned n = slot && d->painting ? slot->paint_count : 0;
+  for (unsigned i = 0; i < (n ? n : 1); ++i) {
+    Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
+    for (unsigned j = 0; j < count; ++j) {
+      const Rect *r = &rects[j];
+      brush_fill(d, im, brush, part, r->left, r->top, r->right, r->bottom);
+    }
+  }
+  if (slot) unlock_surface(slot);
+  changed(d);
+  return 1;
+}
 static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   RECORD(d, r && object(brush) ? wxe_meta_fill(m, id, (const int *)r, brush) : 0);
@@ -1554,19 +1572,7 @@ static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   Rect mapped = *r;
   if (!map_bounds(d, &mapped, 0))
     return 0;
-  r = &mapped;
-  if (b->style != 5) {
-    Surface *slot = d->window ? lock_surface(id) : NULL;
-    if (d->window && !slot) return 0;
-    Rect clip = dc_bounds(d, image_bounds(im));
-    // FillRect copies brush pixels, so overlapping updates give the same result.
-    unsigned n = slot && d->painting ? slot->paint_count : 0;
-    for (unsigned i = 0; i < (n ? n : 1); ++i) {
-      Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
-      brush_fill(d, im, b, part, r->left, r->top, r->right, r->bottom);
-    }
-    if (slot) unlock_surface(slot);
-  }
+  if (b->style != 5) return fill_device_rects(d, im, b, &mapped, 1);
   changed(d);
   return 1;
 }
@@ -1577,13 +1583,19 @@ EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= fillrect_part(id, r, brush);
   return ok;
 }
+static void frame_edges(const Rect *r, Rect edges[4]) {
+  edges[0] = (Rect){r->left, r->top, r->right, r->top + 1};
+  edges[1] = (Rect){r->left, r->bottom - 1, r->right, r->bottom};
+  edges[2] = (Rect){r->left, r->top, r->left + 1, r->bottom};
+  edges[3] = (Rect){r->right - 1, r->top, r->right, r->bottom};
+}
 EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
+  Rect edges[4];
 #ifndef WXE_HOST_TEST
   if (d && d->recorder) {
     if (!r || !object(brush)) return 0;
-    const Rect edges[] = {{r->left, r->top, r->right, r->top + 1}, {r->left, r->bottom - 1, r->right, r->bottom},
-                          {r->left, r->top, r->left + 1, r->bottom}, {r->right - 1, r->top, r->right, r->bottom}};
+    frame_edges(r, edges);
     for (int i = 0; i < 4; ++i) if (!wxe_meta_fill(d->recorder, id, (const int *)&edges[i], brush)) return 0;
     return 1;
   }
@@ -1599,13 +1611,8 @@ EXPORT int FrameRect(Handle id, const Rect *r, Handle brush) {
   r = &mapped;
   if (b->style == 5)
     return 1;
-  Rect clip = dc_bounds(d, image_bounds(im));
-  brush_fill(d, im, b, clip, r->left, r->top, r->right, r->top + 1);
-  brush_fill(d, im, b, clip, r->left, r->bottom - 1, r->right, r->bottom);
-  brush_fill(d, im, b, clip, r->left, r->top, r->left + 1, r->bottom);
-  brush_fill(d, im, b, clip, r->right - 1, r->top, r->right, r->bottom);
-  changed(d);
-  return 1;
+  frame_edges(r, edges);
+  return fill_device_rects(d, im, b, edges, 4);
 }
 static Color *pixel(Context *d, int x, int y, const Surface *slot) {
   Image *im = image(d);
