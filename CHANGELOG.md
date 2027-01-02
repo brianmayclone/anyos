@@ -9,6 +9,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - Notebooks of the IdeaPad family: the key for the microphone is no longer taken for the key for favourites, and the key for the radio is recognized. Checked with a model of the firmware only. (#3074)
 - Finder shows the destination when it asks for approval to copy into shared folders. A single item is named when its path fits. Approval lasts through the transfer, and Finder distinguishes an unanswered question from a cancellation. (#2813, #3199)
 - A program in full screen no longer hides the windows on other displays. (#3215)
+- The Display page shows the real size and scale again after a change that was taken back because a display changed meanwhile. (#3182)
+- Device Manager no longer scrolls sideways at 200 % on a small screen, and numbers displays that have no name of their own. (#2261)
 
 ### anyPresenter
 
@@ -19,8 +21,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 ### Installation and updates
 
 - At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
-- The Display page shows the real size and scale again after a change that was taken back because a display changed meanwhile. (#3182)
-- Device Manager no longer scrolls sideways at 200 % on a small screen, and numbers displays that have no name of their own. (#2261)
 
 ### Forger
 
