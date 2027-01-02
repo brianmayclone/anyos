@@ -1934,11 +1934,7 @@ static int fixed_object(const Object *o) {
   return (o == &objects[OEM_FIXED] || o == &objects[ANSI_FIXED] || o == &objects[SYSTEM_FIXED] ||
           fixed_font(o->face, o->pitch)) && wxe_has_fixed_face();
 }
-// A negative LOGFONT height specifies the em. A positive height is the
-// full cell, with 16 pixels as the default. Inter has no line gap.
-static int inter_em(int height) {
-  return height < 0 ? -height : ((height ? height : 16) * 2048 + 1239) / 2478;
-}
+#include "inter_metrics.h"
 int wxe_font_height(Handle id) {
   if (!id) return 13;
   Object *o = object(id);
@@ -1959,9 +1955,6 @@ static void fixed_text_metrics(TextMetrics *m, int height) {
   m->internal = m->height - f.size;
   m->average = m->maximum = f.width;
   m->family = 0x36; // FF_MODERN without TMPF_FIXED_PITCH, which means variable
-}
-static int font_units(int units, int em) {
-  return (units * em + (units < 0 ? -1024 : 1024)) / 2048;
 }
 EXPORT int GetTextMetricsW(Handle id, TextMetrics *m) {
   Context *d = context(id);
