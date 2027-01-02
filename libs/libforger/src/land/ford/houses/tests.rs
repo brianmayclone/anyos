@@ -184,6 +184,8 @@ fn both_hall_stairs_lead_from_the_market_to_the_council_table() {
 fn the_bell_ladder_reaches_each_landing_and_the_open_bell_deck() {
     let tower = Role::Belfry;
     for (era, deck) in [(1, 8), (2, 12), (3, 16), (4, 20), (5, 20)] {
+        let cap = cell(tower, era, [4, deck + 10, 4], 164).unwrap();
+        assert!(block::is_solid(cap) && !block::is_glass(cap));
         for v in 0..=6 {
             walk(tower, era, [4, 1, v]);
         }

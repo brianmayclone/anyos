@@ -241,7 +241,7 @@ pub(super) fn belfry(era: u8, [u, y, v]: [i32; 3], seed: u32) -> Option<Id> {
         let &radius = [4, 3, 2, 1, 1, 0].get((h - 6) as usize)?;
         return (r <= radius && a + b <= radius + radius / 2).then_some(if h == 11 && era >= 3 {
             block::LAMP_ON
-        } else if h == 10 && short == 0 {
+        } else if h == 10 && r == 1 && era > 1 {
             pane(era, seed)
         } else {
             COPPER
