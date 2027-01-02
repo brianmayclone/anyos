@@ -4,6 +4,67 @@ use alloc::string::String;
 
 pub const UNREADABLE_DEB: &str = "Cannot read this package. Download the .deb file again or choose another one.";
 
+/// Keep completed steps in Details, but only diagnose the current step.
+pub struct InstallLog {
+    pub text: String,
+    completed: usize,
+}
+
+impl InstallLog {
+    pub const fn new() -> Self {
+        Self { text: String::new(), completed: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.completed = 0;
+    }
+
+    pub fn command_succeeded(&mut self) {
+        self.completed = self.text.len();
+    }
+
+    pub fn trim(&mut self, limit: usize) {
+        if self.text.len() > limit {
+            let mut cut = self.text.len() - limit / 2;
+            while !self.text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.text.drain(..cut);
+            self.completed = self.completed.saturating_sub(cut);
+        }
+    }
+
+    pub fn failure_reason(&self) -> Option<String> {
+        of(&self.text[self.completed..])
+    }
+}
+
+#[test]
+fn successful_command_keeps_details_without_masking_the_next_failure() {
+    let mut log = InstallLog::new();
+    let network = "[ERROR] download: failed after 4 attempts: libhttp failed with status 0 error 2\n";
+    log.text.push_str(network);
+    assert_eq!(log.failure_reason().as_deref(), Some(OFFLINE));
+    log.command_succeeded();
+    assert_eq!(log.text, network);
+    assert_eq!(log.failure_reason(), None);
+    log.text.push_str("[ERROR] Authorization service is busy.\n");
+    let busy = Some("Authorization service is busy.");
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.trim(100);
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.command_succeeded();
+    log.text.push_str(&"ä".repeat(80));
+    log.text.push_str("\n[ERROR] Authorization service is busy.\n");
+    log.trim(102);
+    assert_eq!(log.failure_reason().as_deref(), busy);
+    log.command_succeeded();
+    log.clear();
+    log.text.push_str(network);
+    assert_eq!(log.failure_reason().as_deref(), Some(OFFLINE));
+}
+
 pub const OFFLINE: &str = "Check your internet connection and try again.";
 
 pub const NOT_APPROVED: &str = "Administrator approval was not granted. Choose Get to try again.";

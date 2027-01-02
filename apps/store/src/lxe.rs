@@ -1,7 +1,7 @@
 //! Store install transactions and LXE setup. The worker never accesses anyUI.
 //! Windows setup and removal are owned by libmsstore, including confirmation.
 use crate::catalog::{self, Entry, Gate};
-use crate::reason::NOT_APPROVED;
+use crate::reason::{InstallLog, NOT_APPROVED};
 use crate::{
     apkg,
     progress::{self, Phase},
@@ -124,13 +124,13 @@ fn take<T>(slot: &AtomicPtr<T>) -> Option<Box<T>> {
 }
 
 /// Install log shared between the worker thread and the UI thread.
-struct Log(UnsafeCell<String>, AtomicBool);
+struct Log(UnsafeCell<InstallLog>, AtomicBool);
 unsafe impl Sync for Log {}
-static LOG: Log = Log(UnsafeCell::new(String::new()), AtomicBool::new(false));
+static LOG: Log = Log(UnsafeCell::new(InstallLog::new()), AtomicBool::new(false));
 static LOG_VERSION: AtomicU32 = AtomicU32::new(0);
 const LOG_MAX: usize = 64 * 1024;
 
-fn with_log<R>(f: impl FnOnce(&mut String) -> R) -> R {
+fn with_log<R>(f: impl FnOnce(&mut InstallLog) -> R) -> R {
     while LOG
         .1
         .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -161,16 +161,10 @@ fn log(text: &str) {
                     }
                 }
                 '\r' => {}
-                c => log.push(c),
+                c => log.text.push(c),
             }
         }
-        if log.len() > LOG_MAX {
-            let mut cut = log.len() - LOG_MAX / 2;
-            while !log.is_char_boundary(cut) {
-                cut += 1;
-            }
-            log.drain(..cut);
-        }
+        log.trim(LOG_MAX);
     });
     LOG_VERSION.fetch_add(1, Ordering::Release);
 }
@@ -182,12 +176,12 @@ fn log_line(text: &str) {
 
 /// Copy of the current log and a version number that changes with every write.
 pub fn log_snapshot() -> (u32, String) {
-    (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.clone()))
+    (LOG_VERSION.load(Ordering::Acquire), with_log(|l| l.text.clone()))
 }
 
 /// Keep the reason visible when the details window is closed.
 pub fn failure_reason() -> Option<String> {
-    with_log(|log| crate::reason::of(log))
+    with_log(|log| log.failure_reason())
 }
 
 pub fn log_version() -> u32 {
@@ -468,6 +462,7 @@ fn run_subsystem(command: &str, tool: &Subsystem) -> Result {
         log_line(&format!("{} exited with code {code}", tool.name));
         return Err(tool.failed);
     }
+    with_log(InstallLog::command_succeeded);
     Ok(())
 }
 
