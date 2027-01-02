@@ -5,8 +5,8 @@
 // OK on the first item exits 42, Escape exits 2 and a missing command times out with 90.
 #include <stdint.h>
 typedef uint16_t W;
-typedef intptr_t (*DialogProc)(void *, uint32_t, uintptr_t, intptr_t);
-#define API __declspec(dllimport)
+typedef intptr_t (__stdcall *DialogProc)(void *, uint32_t, uintptr_t, intptr_t);
+#define API __declspec(dllimport) __stdcall
 API void *GetModuleHandleW(const W *);
 API intptr_t DialogBoxIndirectParamW(void *, const void *, void *, DialogProc, intptr_t);
 API int EndDialog(void *, intptr_t);
@@ -19,7 +19,7 @@ API void OutputDebugStringA(const char *);
 API void ExitProcess(uint32_t);
 enum { OK = 1, CANCEL = 2, LIST = 7, CB_ADDSTRING = 0x143, CB_GETCURSEL = 0x147, CB_SETCURSEL = 0x14e };
 
-static intptr_t proc(void *h, uint32_t msg, uintptr_t w, intptr_t l) {
+static intptr_t __stdcall proc(void *h, uint32_t msg, uintptr_t w, intptr_t l) {
     (void)l;
     if (msg == 0x110) { // WM_INITDIALOG
         void *box = GetDlgItem(h, LIST);

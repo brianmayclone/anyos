@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# build-pe-combo-enter.sh OUT64
+# build-pe-combo-enter.sh [OUT32] OUT64
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-printf '%s\n' 'LIBRARY KERNEL32.dll' EXPORTS GetModuleHandleW ExitProcess OutputDebugStringA >"$tmp/kernel.def"
-printf '%s\n' 'LIBRARY USER32.dll' EXPORTS DialogBoxIndirectParamW EndDialog GetDlgItem SetFocus GetFocus \
-    SendMessageW SetTimer >"$tmp/user.def"
-for dll in kernel user; do llvm-dlltool -m i386:x86-64 -d "$tmp/$dll.def" -l "$tmp/$dll.lib"; done
-clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector -Wall -Wextra -Werror \
-    -c "$(dirname "$0")/windows_combo_enter.c" -o "$tmp/test.obj"
-lld-link /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$1" "$tmp/test.obj" "$tmp/kernel.lib" "$tmp/user.lib"
+build() {
+    local target=$1 machine=$2 out=$3 dll names
+    while read -r dll names; do
+        if [[ $target == x86_64 ]]; then
+            names=$(sed -E 's/@[0-9]+//g' <<<"$names")
+        fi
+        printf '%s\n' "LIBRARY $dll.dll" EXPORTS $names >"$tmp/$dll.def"
+        llvm-dlltool -m "$machine" -k -d "$tmp/$dll.def" -l "$tmp/$dll.lib"
+    done <<'IMPORTS'
+kernel32 GetModuleHandleW@4 ExitProcess@4 OutputDebugStringA@4
+user32 DialogBoxIndirectParamW@20 EndDialog@8 GetDlgItem@8 SetFocus@4 GetFocus@0 SendMessageW@16 SetTimer@16
+IMPORTS
+    clang --target="$target-pc-windows-msvc" -Os -ffreestanding -fno-builtin -fno-stack-protector \
+        -Wall -Wextra -Werror -c "$(dirname "$0")/windows_combo_enter.c" -o "$tmp/test.obj"
+    lld-link /nodefaultlib /entry:mainCRTStartup /subsystem:console /timestamp:0 /out:"$out" \
+        "$tmp/test.obj" "$tmp/kernel32.lib" "$tmp/user32.lib"
+}
+if [[ $# == 2 ]]; then
+    build i686 i386 "$1"
+    shift
+fi
+build x86_64 i386:x86-64 "$1"
