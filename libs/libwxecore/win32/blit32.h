@@ -192,6 +192,26 @@ static int finish_blit(Context *d) {
 static u32 copied_bits(const Context *to, const Context *from) {
     return to->lent && !from->lent ? 0xffffff : UINT32_MAX;
 }
+// BeginPaint stores non-overlapping bands from left to right. Walk each
+// destination row in copy order so a self-blit never reads a previous write.
+static int copy_span(const Context *d, int y, int left, int right, int reverse,
+                     unsigned *at, int *start, int *end) {
+    unsigned n = d->painting ? d->paint_count : 0;
+    if (!n) {
+        *start = left;
+        *end = right;
+        return (*at)++ == 0 && left < right;
+    }
+    while (*at < n) {
+        unsigned i = (*at)++;
+        Rect part = paint_parts[d - contexts][reverse ? n - 1 - i : i];
+        if (y < part.top || y >= part.bottom) continue;
+        *start = max_i(left, part.left);
+        *end = min_i(right, part.right);
+        if (*start < *end) return 1;
+    }
+    return 0;
+}
 int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy, u32 op) {
     if (op != 0xcc0020 && op != 0x8800c6 && op != 0xee0086 && op != 0x660046) {
         SetLastError(50);
@@ -267,23 +287,27 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     int reverse = to == from && y > sy;
     for (int i = 0; i < b - t; ++i) {
         int row_index = reverse ? b - 1 - i : t + i;
-        u32 *out = to + (y + row_index) * dw + (x + l);
-        const u32 *in = from + (sy + row_index) * sw + (sx + l);
-        if (sm == dm && op == 0xcc0020 && kept == UINT32_MAX) {
-            __builtin_memmove(out, in, (r - l) * sizeof(*out));
-            continue;
-        }
-        for (int j = 0; j < r - l; ++j) {
-            int k = to == from && x > sx ? r - l - j - 1 : j;
-            u32 v = in[k];
-            if (sm && !dm)
-                v = 0xff000000 | swap_rb((v & 0xffffff) ? d->background : d->text);
-            if (!sm && dm)
-                v = swap_rb(v) == source->background ? 0xffffffff : 0xff000000;
-            if (op == 0x8800c6) v &= out[k]; // SRCAND
-            if (op == 0xee0086) v |= out[k]; // SRCPAINT
-            if (op == 0x660046) v ^= out[k]; // SRCINVERT
-            out[k] = d->lent ? v & 0xffffff : v | 0xff000000;
+        unsigned at = 0;
+        int start, end, backward = to == from && x > sx;
+        while (copy_span(d, y + row_index, x + l, x + r, backward, &at, &start, &end)) {
+            u32 *out = to + (y + row_index) * dw + start;
+            const u32 *in = from + (sy + row_index) * sw + (sx + (start - x));
+            if (sm == dm && op == 0xcc0020 && kept == UINT32_MAX) {
+                __builtin_memmove(out, in, (end - start) * sizeof(*out));
+                continue;
+            }
+            for (int j = 0; j < end - start; ++j) {
+                int k = backward ? end - start - j - 1 : j;
+                u32 v = in[k];
+                if (sm && !dm)
+                    v = 0xff000000 | swap_rb((v & 0xffffff) ? d->background : d->text);
+                if (!sm && dm)
+                    v = swap_rb(v) == source->background ? 0xffffffff : 0xff000000;
+                if (op == 0x8800c6) v &= out[k]; // SRCAND
+                if (op == 0xee0086) v |= out[k]; // SRCPAINT
+                if (op == 0x660046) v ^= out[k]; // SRCINVERT
+                out[k] = d->lent ? v & 0xffffff : v | 0xff000000;
+            }
         }
     }
     if (foreign) leave_dc();
