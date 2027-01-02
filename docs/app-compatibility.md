@@ -420,6 +420,71 @@ run on physical hardware.
 
 ## Windows apps
 
+**[Startup series #3280](https://github.com/brianmayclone/anyos/issues/3280)** · A single offline
+8 GiB VM ran 15 setup attempts and 25 staged applications as root on base
+`5647ae911d` with kernel, WXE, WXEUI and libanyui from `cd54b36423`.
+21 applications showed their UI including VS Code. Git, jq, SQLite, HandBrakeCLI
+and Blender started in the terminal and exited successfully.
+OBS Studio, qBittorrent, KeePassXC, Audacity 4 and Krita stopped at
+[AUTHZ.dll](https://github.com/brianmayclone/anyos/issues/3282).
+Inkscape stopped at [dbgeng.dll](https://github.com/brianmayclone/anyos/issues/3283).
+Eight checks were inconclusive due to setup, path, runtime, network, graphics
+or initialization conditions. PowerShell was outside this sample.
+
+On 2 January 2027 we repeated those 14 checks offline as a desktop user
+on a fresh installation of **0.7.12302**. The kernel, WXE, WXEUI and
+libanyui matched the release. All six loader failures above reproduced.
+For qBittorrent we launched the files extracted from the installer after
+setup stopped at “Run as”. VLC, GIMP and SumatraPDF showed their main
+windows. Some GIMP plug-ins failed to load. Steam required an online
+update, Godot required OpenGL 3.3, Battlefield 2 failed to create a
+Direct3D device and KeePass requested .NET Framework 4.8. These four
+checks do not establish a regression. ClassiCube 1.4.0 showed repeated
+font fallback prompts with default settings. With `gui-fontname=Inter`
+in `options.txt` and the full package in a writable folder, the launcher
+reached the resource download prompt. We stopped there without downloading
+resources or starting a game.
+
+A separate offline check on 0.7.12302 launched PowerShell 7.6.11 x64
+from its verified archive. It exited with `0x80131623` before printing
+the version because `wldp.dll` lacked `WldpGetLockdownPolicy`
+([#3279](https://github.com/brianmayclone/anyos/issues/3279)).
+The startup plan now includes this check alongside the original 40 programs.
+A second offline run on the same release reproduced the PowerShell failure.
+In that guest the VS Code 1.151.1 x64 installer exited with code 0, but
+`Code.exe` stopped at startup with breakpoint exception `0x80000003`
+([#3278](https://github.com/brianmayclone/anyos/issues/3278)).
+
+On **0.7.12623** (`36aab1fd14`), all eight priority programs started in
+one offline guest installed from the release candidate ISO. VS Code,
+OBS Studio, Audacity, Krita, Inkscape and portable KeePassXC showed their
+main or welcome windows. The extracted qBittorrent executable reached its
+legal notice. PowerShell printed `7.6.11` and exited with code 0.
+
+The [KeePassXC MSI](https://github.com/brianmayclone/anyos/issues/3286)
+failed at `AppSearch` with status 50 and installer exit code 1603.
+The portable start came after OBS installed the Visual C++ runtime.
+Each installer with a custom destination used its own top-level directory
+to avoid [a shared folder ownership issue](https://github.com/brianmayclone/anyos/issues/3285).
+Across all 41 programs, 30 reached a main window or first-run dialog and
+six printed their versions and exited successfully (PowerShell, Git, jq,
+SQLite, HandBrakeCLI and Blender in background mode). GIMP opened despite
+plug-in load errors. The separate qBittorrent installer stopped at “Run as”.
+
+Five starts remained unconfirmed. Godot needed OpenGL 3.3, Battlefield 2
+could not create a Direct3D device, Steam required an online update and
+KeePass needed .NET Framework 4.8. Minetest could not write its log beside
+the executable in the read-only test folder. These checks cover startup only.
+
+On **0.7.12626** (`f63936a50b`), a fresh offline ISO installation repeated
+the eight priority checks and the five unconfirmed starts. All eight
+priority programs started again, including portable KeePassXC after OBS
+setup and the extracted qBittorrent executable. Minetest 5.5.1 wrote
+`debug.txt` and reached the main menu from a writable Downloads folder.
+No world was loaded. The four other blockers and the two installer
+limitations above persisted. Across both candidates, 37 of 41 programs
+reached startup. The second candidate was tested with 13 of the 41.
+
 On a light desktop at 100%, 150% and 200%, Notepad++ 8.9.9.1 portable
 x64 displayed both “Find All” labels in full after Ctrl+F. Each label
 wrapped onto two lines and retained its underlined keyboard cue. In the

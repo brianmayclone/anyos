@@ -15,6 +15,8 @@ mod installer;
 mod target;
 #[path = "../bin/neofetch/src/main.rs"]
 mod neofetch;
+#[path = "../libs/stdlib/src/pci_roles.rs"]
+mod pci_roles;
 #[path = "../libs/stdlib/src/sys.rs"]
 mod sys;
 #[path = "../bin/sysinfo/src/main.rs"]

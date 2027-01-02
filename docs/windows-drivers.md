@@ -766,7 +766,7 @@ The code in `drivers/nt/wddm` starts display-only drivers and drivers with 3D.
 | The same, Windows programs | The same card | Vulkan, OpenGL and Direct3D 11 draw a scene with every point right, about 320, 210 and 360 pictures per second |
 | The same, Linux programs | The same card | `vkcube` and `glxgears` draw, about 580 and 150 pictures per second |
 | The same, Mac programs | The same card | Metal draws and computes, see [MXE](mxe/README.md#metal) |
-| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly. The release 0.7.12302 did the same with 11 programs |
+| `amdkmdag.sys` 32.0.21042.62, without a monitor | Physical AMD Radeon Graphics of a Ryzen processor (1002:13c0) given to a VM | Starts, 13 programs for Windows, Linux and macOS draw twice each with every compared point right, stops cleanly. The release 0.7.12302 did the same with 11 programs, version 0.7.12626 with 12 |
 | `nvlddmkm.sys` 621.47, with a monitor | The RTX 5090 | A test picture in 1280x800 was seen on the monitor. **The desktop in 1920x1080 was seen on the monitor**, with Windows programs for Vulkan, OpenGL, Direct3D 11 and Direct3D 12 in turn on it, as long as the picture of the firmware was not on the card. With that picture on the card, as in every real computer, **the monitor stays black** so far |
 
 These runs are from 2027-01-01 and 2027-01-02, with the physical card handed to a virtual machine. Only
@@ -790,6 +790,9 @@ the last row had a monitor at the card. Still open on the RTX 5090 (10de:2b85):
   of anyOS stood still at its start, because one submission held 2101 copies into textures. Our Vulkan driver now
   submits after 128 of them, and Forger draws 60 pictures per second in 1280x720.
 - The test program for Direct3D 12 found no device in the earlier runs. In the run with the visible desktop it drew.
+- Linux programs with OpenGL stand still after about 4000 pictures. Mesa 22.3.6 of Debian leaves a semaphore behind for
+  each picture, and anyOS gives a program 4096. OpenGL of macOS programs, with a newer Mesa, drew 5130 pictures and
+  `vkcube` with Vulkan about 16000 without this.
 - In three earlier runs the card drew wrong points, hung or did not answer at the start.
 
 On the physical graphics unit of AMD (1002:13c0) the driver refused to start in the first run. In
@@ -817,13 +820,19 @@ compared point was right. Forger, `vkcube` and `glxgears` compare no points:
 | Forger for anyOS | 39 and 41 | 112 ms |
 | Forger for Windows | 21 and 20 | 148 ms |
 
+On the same day 0.7.12626 ran once with twelve programs, again with every compared point right. Windows programs and Forger
+were about as fast as before (Forger for Windows 16 and 21), but `vkcube` only drew 140 and `glxgears` 88 pictures per second. The reason is not known.
+Version 0.7.12623 was slower in most programs while other work ran on the computer. The card shares the memory with the
+processor, so its speed can only be compared on a computer that does nothing else.
+
 Still open on this card:
 
 - No monitor was connected. The desktop on such a card, a card that hangs and the return to the standard
   display were only tested with a model of it.
 - Forger for Windows is slow. In the first of these two runs most of its time was spent in the program itself, the cause is not known yet.
 - After the second round 250 MB less memory was free than after the first. The file cache had grown by 246 MB.
-  In the run of the release it was 216 MiB less, and the reason was not looked into.
+  In the run of the release it was 216 MiB less. At a model of the card the free memory hardly changed after the first of
+  three rounds, and 356 MiB came back after five minutes of rest, so files that the system keeps explain it there.
 - No run was longer than 18 minutes, and no other card of AMD has been tried.
 
 Intel's driver has run on a model only.

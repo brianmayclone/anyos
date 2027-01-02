@@ -2,7 +2,9 @@
 
 Downloads and checksums are on the [releases page](https://github.com/brianmayclone/anyos/releases).
 
-## Next version
+## 0.7.12626 (2027-01-02)
+
+Focus: Stabilize.
 
 ### Desktop
 
@@ -26,6 +28,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - A computer whose only graphics card is from NVIDIA or AMD is offered the driver of the maker in System Update, if Microsoft has one for it. That is so for most cards up to GeForce RTX 40 and Radeon RX 7000. For newer ones that were bought alone, Device Manager takes the package out of a folder. Until now anyOS took such a card for complete because it shows the picture of the firmware, without 3D. The driver comes only with a click on it, never with "Install all" and never by itself. If it cannot start, the computer restarts with its standard display and does not try it again. Device Manager says so as well. Cards of Intel follow later. Checked with models of both cards. (#3105)
 - System Update and Device Manager find graphics drivers that the maker has packed a second time inside the package, such as NVIDIA's for the Quadro P520. Until now they said that there was no suitable driver. Checked with the package of Microsoft and a model of the card, not on the computer itself yet. (#3105)
 - At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
+- System Update no longer offers drivers for Intel's arithmetic unit for speech (GMM and GNA) and for the host part of the Thunderbolt chip JHL6240. They could not start, and anyOS has no work for them. (#2034)
 
 ### Forger
 
