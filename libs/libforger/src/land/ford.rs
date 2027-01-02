@@ -42,6 +42,8 @@ const WATER: i32 = 430;
 /// The sides of the valley it has cut, and everything different from the land.
 const VALLEY: f32 = 46.0;
 const REACH: i32 = WATER + VALLEY as i32;
+/// Middle of the streets on both sides of the square.
+pub const SIDE: i32 = 56;
 /// The road on the other side goes on as far as this.
 const ROAD: i32 = 76;
 /// The streets stand this high.
@@ -91,40 +93,51 @@ const fn plot(role: Role, u: i32, v: i32, turn: u8, since: u8) -> Plot {
     Plot { role, at: [u, v], turn, since }
 }
 
-/// The square opens from the ford to the hall, with shops on both sides.
-pub const PLOTS: [Plot; 32] = [
-    plot(Role::Hall, 0, 110, 0, 1),
-    plot(Role::Belfry, -30, 86, 0, 1),
-    plot(Role::Inn, -34, 41, 1, 1),
-    plot(Role::Smith, -43, 59, 1, 1),
-    plot(Role::Show, -60, 80, 1, 1),
-    plot(Role::Store, 33, 40, 3, 1),
-    plot(Role::Store, 43, 57, 3, 1),
-    plot(Role::Store, 57, 77, 3, 2),
+/// The square opens from the ford to the hall, with shops wall to wall on both
+/// sides and houses along the streets around them.
+pub const PLOTS: [Plot; 42] = [
+    plot(Role::Hall, 0, 111, 0, 1),
+    plot(Role::Belfry, -20, 84, 0, 1),
+    plot(Role::Inn, -24, 40, 1, 1),
+    plot(Role::Smith, -29, 57, 1, 1),
+    plot(Role::Show, -41, 76, 1, 1),
+    plot(Role::Home, -43, 94, 1, 1),
+    plot(Role::Store, 22, 38, 3, 1),
+    plot(Role::Store, 27, 52, 3, 1),
+    plot(Role::Store, 33, 66, 3, 1),
+    plot(Role::Store, 38, 80, 3, 2),
+    plot(Role::Home, 43, 94, 3, 1),
     plot(Role::Station, 0, 140, 2, 2),
-    plot(Role::Home, 30, 118, 2, 1),
-    plot(Role::Home, -30, 118, 2, 1),
-    plot(Role::Home, 48, 118, 2, 2),
-    plot(Role::Home, -48, 118, 2, 2),
-    plot(Role::Home, 32, 140, 0, 1),
-    plot(Role::Home, -32, 140, 0, 2),
-    plot(Role::Home, 50, 140, 0, 2),
-    plot(Role::Home, -50, 140, 0, 1),
-    plot(Role::Home, 68, 140, 0, 3),
-    plot(Role::Home, -68, 140, 0, 3),
-    plot(Role::Home, 86, 140, 0, 3),
-    plot(Role::Home, -86, 140, 0, 3),
-    plot(Role::Home, 85, 61, 3, 1),
-    plot(Role::Home, -85, 61, 1, 1),
-    plot(Role::Home, 85, 79, 3, 2),
-    plot(Role::Home, -85, 79, 1, 2),
-    plot(Role::Home, 85, 97, 3, 3),
-    plot(Role::Home, -85, 97, 1, 3),
-    plot(Role::Home, 86, 39, 0, 2),
-    plot(Role::Home, -86, 39, 0, 1),
-    plot(Role::Home, 104, 39, 0, 2),
-    plot(Role::Home, -104, 39, 0, 3),
-    plot(Role::Inn, 124, 40, 0, 3),
+    plot(Role::Home, 27, 118, 2, 1),
+    plot(Role::Home, -27, 118, 2, 1),
+    plot(Role::Home, 41, 118, 2, 2),
+    plot(Role::Home, -41, 118, 2, 2),
+    plot(Role::Home, 21, 140, 0, 1),
+    plot(Role::Home, -21, 140, 0, 1),
+    plot(Role::Home, 35, 140, 0, 1),
+    plot(Role::Home, -35, 140, 0, 1),
+    plot(Role::Home, 49, 140, 0, 2),
+    plot(Role::Home, -49, 140, 0, 2),
+    plot(Role::Home, 66, 140, 0, 3),
+    plot(Role::Home, -66, 140, 0, 3),
+    plot(Role::Home, 80, 140, 0, 3),
+    plot(Role::Home, -80, 140, 0, 3),
+    plot(Role::Store, 68, 38, 0, 1),
+    plot(Role::Store, -68, 38, 0, 2),
+    plot(Role::Home, 82, 38, 0, 2),
+    plot(Role::Home, -82, 38, 0, 1),
+    plot(Role::Home, 68, 53, 3, 1),
+    plot(Role::Home, -68, 53, 1, 1),
+    plot(Role::Home, 68, 67, 3, 2),
+    plot(Role::Home, -68, 67, 1, 2),
+    plot(Role::Home, 68, 81, 3, 1),
+    plot(Role::Home, -68, 81, 1, 1),
+    plot(Role::Home, 68, 95, 3, 2),
+    plot(Role::Home, -68, 95, 1, 2),
+    plot(Role::Home, 68, 109, 3, 3),
+    plot(Role::Home, -68, 109, 1, 3),
+    plot(Role::Inn, 98, 39, 0, 3),
+    plot(Role::Home, -96, 38, 0, 3),
 ];
 
 #[derive(Clone, Debug)]
@@ -473,11 +486,12 @@ impl Ford {
         };
         let inside = v >= BANK && u.abs() <= ALONG;
         let along = [27, 129].into_iter().filter(|_| inside).filter_map(|at| wide((v - at).abs())).min_by_key(|id| *id != road);
-        let across = if (27..=129).contains(&v) { wide((u.abs() - 74).abs()) } else { None };
+        let across = if (27..=129).contains(&v) { wide((u.abs() - SIDE).abs()) } else { None };
         let way = if v < 0 && v > -ROAD || (BANK..27).contains(&v) { wide(u.abs()) } else { None };
-        let open = (32..=97).contains(&v) && u.abs() <= 14 + (v - 31) * 6 / 10 + 2;
+        let edge = 9 + (v - 31) * 2 / 5;
+        let open = (32..=98).contains(&v) && u.abs() <= edge + 8 && !(v > 88 && u.abs() > edge + 1);
         let ground = along.or(across).or(way).or(open.then_some(square));
-        let Some(ground) = ground else { return };
+        let Some(ground) = ground else { return self.garden([u, v], height, chunk, [lx, lz]) };
         put(0, ground);
         (1..=2).for_each(|up| put(up, block::AIR));
         (1..3).for_each(|d| put(-d, block::COBBLESTONE));
@@ -490,6 +504,29 @@ impl Ford {
                 chunk.span(lx, lz);
             }
             return;
+        }
+        // A footway before the shops, of planks at first.
+        if u.abs() > edge && v < 88 {
+            put(0, [block::WOOD_PLANKS, block::BRICK, block::CONCRETE, block::LIMESTONE, block::CONCRETE][era as usize - 1]);
+            return;
+        }
+        if era == 1 {
+            // Water for the horses, and a wagon that has come a long way.
+            if (-13..=-9).contains(&u) && v == 44 {
+                put(if u.abs() == 11 { 0 } else { 1 }, if u.abs() == 11 { block::WATER } else { block::WOOD_LOG });
+                return;
+            }
+            if (8..=12).contains(&u) && (60..=62).contains(&v) {
+                let (end, mid) = (u == 8 || u == 12, v == 61);
+                put(1, if end || !mid { block::WOOD_PLANKS } else { block::HAY });
+                if !mid && !end {
+                    (2..=2).for_each(|up| put(up, block::WOOL));
+                } else if mid && !end {
+                    put(3, block::WOOL);
+                }
+                chunk.wall(lx, lz);
+                return;
+            }
         }
         // The well in the middle never moves.
         let far = u.abs().max((v - 66).abs());
@@ -512,7 +549,7 @@ impl Ford {
             return;
         }
         // Stalls of the market, with cloth over them.
-        for [a, b] in [[22, 74], [-24, 72], [28, 88]] {
+        for [a, b] in [[14, 71], [-20, 70], [17, 88]] {
             let (du, dv) = (u - a, v - b);
             if (0..5).contains(&du) && (0..3).contains(&dv) {
                 let corner = (du == 0 || du == 4) && dv != 1;
@@ -527,7 +564,7 @@ impl Ford {
             }
         }
         // Old trees, higher in every age, and rows of younger ones.
-        for (n, [a, b]) in [[12, 53], [-13, 76], [15, 84], [-17, 47], [19, 47], [-22, 58], [25, 59], [33, 74], [41, 88]].into_iter().enumerate() {
+        for (n, [a, b]) in [[10, 53], [-12, 75], [11, 80], [-11, 40], [11, 40], [-16, 53], [-17, 63], [26, 79], [30, 91], [-30, 92]].into_iter().enumerate() {
             if n > 2 && era < 2 {
                 break;
             }
@@ -544,10 +581,75 @@ impl Ford {
                 }
             }
         }
-        if era >= 2 && [[19, 64], [-20, 65], [20, 93], [-18, 93], [12, 40], [-12, 40]].contains(&[u, v]) {
+        if era >= 2 && [[13, 47], [-13, 47], [17, 60], [-17, 58], [24, 84], [-26, 79], [14, 95], [-14, 95]].contains(&[u, v]) {
             (1..=3).for_each(|up| put(up, block::FENCE));
             put(4, if era == 2 { block::LANTERN } else { block::LAMP_ON });
             chunk.span(lx, lz);
+        }
+    }
+
+    /// Yards and gardens in the gaps between the houses.
+    fn garden(&self, [u, v]: [i32; 2], height: i32, chunk: &mut Chunk, [lx, lz]: [usize; 2]) {
+        const BED: i32 = 9;
+        if !(32..=150).contains(&v) || u.abs() > 104 || height != LEVEL {
+            return;
+        }
+        let era = self.era();
+        let mut put = |up: i32, id: Id| chunk.set(lx, (height + up) as usize, lz, id);
+        // Nobody plants right before a door or a wall.
+        let free = PLOTS.iter().all(|p| {
+            let half = turned(p.role.size().map(|s| s / 2 + 1), p.turn).map(i32::abs);
+            (u - p.at[0]).abs() > half[0] || (v - p.at[1]).abs() > half[1]
+        });
+        if !free {
+            return;
+        }
+        let ([i, k], [a, b]) = ([u.div_euclid(BED), v.div_euclid(BED)], [u.rem_euclid(BED), v.rem_euclid(BED)]);
+        let n = dice(self.seed, i, k, 153);
+        put(0, block::GRASS);
+        (1..=2).for_each(|up| put(up, block::AIR));
+        // A hedge or a fence on two sides, with a gap to walk through.
+        if a == 0 || b == 0 {
+            if a + b != 4 && a + b != 5 {
+                put(1, if era < 3 || n & 64 == 0 { block::FENCE } else { block::LEAVES });
+            }
+            return;
+        }
+        let middle = [(a - 4).abs(), (b - 4).abs()];
+        match n % 6 {
+            // Beans and corn, later flowers.
+            0 | 1 if a >= 2 && b >= 2 && a % 3 != 1 => {
+                if era < 3 {
+                    put(0, block::WET_FIELD);
+                    put(1, block::wheat_cell(3 + (n >> 8) as u8 % 4));
+                } else {
+                    put(1, block::FLOWERS + ((n >> 8) as i32 + b) as Id % 7);
+                }
+            }
+            // A tree for apples.
+            2 | 3 => {
+                let wide = middle[0] + middle[1];
+                if wide == 0 {
+                    (1..=3).for_each(|up| put(up, block::WOOD_LOG));
+                }
+                for up in 3..=5 {
+                    if wide <= [2, 2, 1][up as usize - 3] && (wide > 0 || up > 3) {
+                        put(up, block::LEAVES);
+                    }
+                }
+            }
+            // Somebody works out here.
+            4 => match [a, b] {
+                [2 | 3, 2] | [2, 3] => (1..=2).for_each(|up| put(up, if era < 3 { block::WOOD_LOG } else { block::BRICK })),
+                [6, 6] => put(1, block::WORKBENCH),
+                [6, 3] | [7, 3] => put(1, block::HAY),
+                _ => put(0, if (a + b) % 3 == 0 { block::GRASS } else { block::GRAVEL }),
+            },
+            _ => {
+                if (n >> (a + b)) & 3 == 0 {
+                    put(1, block::FLOWERS + (n >> 12) as Id % 7);
+                }
+            }
         }
     }
 }
