@@ -135,6 +135,8 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     assert_eq!(deep.matches("uDeep").count(), 5);
     let layers = natural::layers(&deep);
     assert!(layers.contains("uniform vec3 uBlue;") && layers.contains("color = mix(color, uBlue"));
+    let sky = natural::towering(&forger::FS_SKY.replace(rich::SKY_END, rich::SKY_LINEAR));
+    assert!(sky.contains("uniform float uPuffs;") && sky.contains("solid * edge"));
     let crowns = natural::crowns(&sheer);
     assert!(crowns.contains("uniform float uCrown;") && crowns.contains("max(1.0 - inside, 0.2) +"));
 }

@@ -58,6 +58,7 @@ impl Renderer {
         } else {
             String::from(FS_SKY)
         };
+        let sky_source = if rich && mighty { super::natural::towering(&sky_source) } else { sky_source };
         let sky_program = compile_program(VS_SKY, &sky_source);
         let shadow_program = compile_program(if rich { gpu_shaders::VS_SHADOW } else { VS_SHADOW }, FS_SHADOW);
 

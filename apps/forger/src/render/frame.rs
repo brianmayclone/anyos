@@ -269,6 +269,10 @@ impl Renderer {
             gl::uniform2f(loc("uFall"), fall[2][0], fall[2][1]);
             let [shown, time] = super::veil::light(self.veil, now);
             gl::uniform2f(loc("uCurtain"), shown, time);
+            if let Some(own) = self.splendour {
+                let puffs = if own.fine() { self.natural(super::splendour::CLOUDS, eye) } else { 0.0 };
+                gl::uniform1f(loc("uPuffs"), puffs);
+            }
             gl::uniform1f(self.u_tan_half_fov, tan_half_fov);
             gl::uniform1f(self.u_aspect, aspect);
             let pos = self.a_sky_pos as u32;

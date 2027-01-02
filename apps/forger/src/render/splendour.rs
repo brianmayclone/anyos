@@ -20,7 +20,7 @@ pub const CLEAR: u32 = 512;
 /// What the settings show: a bit, its name and what it does.
 pub const ALL: [(u32, &str, &str); 10] = [
     (SHAFTS, "Sunbeams", "Light falls through leaves, windows and dust"),
-    (CLOUDS, "Shadows of clouds", "They wander over the land below the clouds"),
+    (CLOUDS, "Clouds with depth", "They tower in the sky and cast shadows on the land"),
     (CONTACT, "Fine shadows", "Dark right below things, soft further away"),
     (HEAT, "Hot air", "Trembles over sand in the sun"),
     (BLOWN, "Carried by the wind", "Leaves, sand, embers and dust in the light"),
@@ -66,6 +66,11 @@ impl Splendour {
     pub fn has(&self, what: u32) -> bool {
         // The others cost next to nothing.
         self.wished & what != 0 && (self.step < 2 || what & (CLOUDS | HEAT | SHEER | DEEP | FLOOR | LAYERS | CLEAR) != 0)
+    }
+
+    /// Whether the card still gets what costs much.
+    pub fn fine(&self) -> bool {
+        self.step < 2
     }
 
     /// Looks along a ray, half as many where it is tight.
