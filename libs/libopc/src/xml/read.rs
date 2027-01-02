@@ -329,6 +329,12 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Namespace bound to a prefix in the current element, including local
+    /// declarations. Used for prefix lists in markup compatibility attributes.
+    pub fn namespace(&self, prefix: &str) -> Option<&str> {
+        self.spaces.iter().rev().find(|s| s.prefix == prefix).map(|s| s.uri.as_ref())
+    }
+
     fn key(&self, raw: &'a str, element: bool) -> Result<Key<'a>, Error> {
         let (prefix, name) = raw.split_once(':').unwrap_or(("", raw));
         if prefix == "xml" {

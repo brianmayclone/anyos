@@ -16,7 +16,7 @@ writing. Give the user a way to cancel or save a separate copy. The writer
 rebuilds the package. Imported decks carry a conservative warning about
 formatting and embedded objects, except files that come out byte for byte the same
 when they are written again, such as our own. A rebuilt file omits macros,
-text-run links, animations, custom extensions and unsupported objects such as
+text-run links, unsupported animations, custom extensions and unsupported objects such as
 tables and charts. Unsupported fields keep their visible text. Arc commands
 and custom geometry formulas can cause an entire subpath to be omitted.
 Picture bullets, marker sizes, custom numbering, complex effects, paragraph formatting and
@@ -39,11 +39,20 @@ The writer checks that the reader accepts the new bytes before returning them.
 - Outer shadows and explicit shadow suppression, dash patterns, end markers,
   line and cubic paths, slide numbers and date fields round-trip. Quadratic
   paths convert to cubic curves. Gradient strokes use the first stop.
+- Slide transitions include fade through black or directly, push, wipe,
+  cover, pull and outward zoom. Click and timed advance are independent.
+  The exact duration in milliseconds accompanies a legacy speed class.
+  Without an exact duration, fast, medium and slow map to 500, 1000 and
+  2000 milliseconds respectively.
+- Entrance and exit effects include appear/disappear, fade, fly, wipe and
+  zoom. Builds retain order, start mode, delay and duration. Targets follow
+  renumbered shapes. Unsupported effects and triggers produce warnings.
 - Embedded PNG, JPEG, GIF, BMP, EMF and WMF data pass through without rendering.
   The output only includes referenced media. An unsupported image format in
   use fails the export.
 - Limits include 32 MiB per part, 256 MiB for the package and unpacked contents
-  separately, 20,000 parts, 10,000 slides and 10,000 shapes per sheet.
+  separately, 20,000 parts, 10,000 slides and 10,000 shapes per sheet. Each slide can
+  have up to 10,000 builds.
 
 ## Host checks
 

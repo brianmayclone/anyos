@@ -23,6 +23,10 @@ pub struct Contents {
     pub shapes: Vec<Rc<Shape>>,
     pub ground: Option<Fill>,
     pub hidden: bool,
+    pub change: Option<libslides::Transition>,
+    pub lost_change: bool,
+    pub builds: Vec<libslides::Build>,
+    pub lost_builds: bool,
     pub with_master: bool,
     pub name: String,
     pub kind: LayoutKind,
@@ -53,6 +57,23 @@ pub fn parse(
     let initial = count;
     let mut found = false;
     r.children::<Error>(|r, t| {
+        if t.key() == ("p", "timing") {
+            if kind != "sld" || !content.builds.is_empty() {
+                content.lost_builds = true;
+            } else {
+                content.lost_builds |= crate::timing::read(r, &mut content.builds)?;
+            }
+            return Ok(());
+        }
+        let change = match t.key() {
+            ("p", "transition") => Some(crate::transition::read(r, &t, &mut content.lost_change)?),
+            ("mc", "AlternateContent") => crate::transition::alternate(r, &mut content.lost_change)?,
+            _ => None,
+        };
+        if let Some(change) = change {
+            content.lost_change |= kind != "sld" || content.change.replace(change).is_some();
+            return Ok(());
+        }
         if t.key() == ("p", "txStyles") {
             return r.children::<Error>(|r, t| {
                 if let Some(i) =
