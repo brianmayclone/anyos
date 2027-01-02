@@ -62,6 +62,9 @@ pub enum Window {
     Drones(u16),
     Digger(u16),
     Council(u16),
+    /// The departments of the town office, and its projects.
+    Town(u16),
+    Projects(u16),
     Research,
     Trade,
     Report,
@@ -146,6 +149,9 @@ pub enum Act {
     /// A train for the chosen station.
     Train(bool),
     SellTrain,
+    /// One kind of project of the town office, and another place for it.
+    Project(u8),
+    Aim(usize),
     /// Turn pages in the window.
     Page(i8),
     StockPage(usize),

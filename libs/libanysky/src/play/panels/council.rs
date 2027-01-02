@@ -1,8 +1,8 @@
-//! The town office: what lies in the streets, who sweeps where, and the
+//! The town office and its streets: what lies in the streets, who sweeps where, and the
 //! quarter that goes first.
 
 use super::*;
-use crate::rules::council::{sweepers, title, HALL, HEAPS, QUARTER};
+use crate::rules::council::{sweepers, HALL, HEAPS, QUARTER};
 use crate::rules::island::{place, Ground, SIDE};
 use crate::rules::waste::TOWN;
 
@@ -16,7 +16,8 @@ impl Draw<'_> {
         let w = &self.s.world;
         let Some(b) = w.building(n).filter(|b| b.kind == Kind::Council) else { return };
         let k = self.k;
-        let a = self.window(676.0, 340.0, title(b.level), "Straßenreinigung");
+        let level = b.level;
+        let Some(a) = self.office(n, 340.0) else { return };
         self.streets(Area::new(a.x, a.y, 340.0 * k, 340.0 * k));
         let (x, wide) = (a.x + 358.0 * k, 318.0 * k);
         let line = self.high(Font::Text) + 6.0 * k;
@@ -24,7 +25,7 @@ impl Draw<'_> {
         let busy = w.council.sweeps.iter().flatten().count();
         let full = w.waste.bins.keys().filter(|h| w.bin_fill(**h) >= 1000).count();
         let rows = [
-            (Some(SWEEPER), say!("Kehrer unterwegs: {} von {}", busy, sweepers(b.level))),
+            (Some(SWEEPER), say!("Kehrer unterwegs: {} von {}", busy, sweepers(level))),
             (Some(RED), say!("Müllhaufen: {} von {}", w.council.heaps.len(), HEAPS)),
             (Some(FULL), say!("Volle Tonnen: {}", full)),
             (None, say!("Haufen weggekehrt: {}", w.council.swept)),
@@ -43,12 +44,12 @@ impl Draw<'_> {
             None => { self.p.block(self.l, Font::Small, [x, y], wide, PALE, "Ein Klick auf die Karte: Dort wird 5 Minuten lang zuerst gekehrt."); }
         }
         let y = a.y + 232.0 * k;
-        if b.level > 1 {
+        if level > 1 {
             self.text(Font::Text, x, y, GREEN, "Voll ausgebaut");
             return;
         }
         self.text(Font::Text, x, y, GOLD, "Ausbau zum Rathaus");
-        self.text(Font::Text, x, y + line, INK, "Drei Kehrer statt einem");
+        self.text(Font::Text, x, y + line, INK, "Drei Kehrer statt einem, zwei Vorhaben je Saison");
         self.cost(x, y + 2.0 * line, HALL.0, HALL.1, true);
         self.deed(Area::new(x, a.y + 308.0 * k, 222.0 * k, 28.0 * k), Act::Do(Command::UpgradeCouncil(n)), w.can_upgrade_council(n), "Rathaus bauen");
     }

@@ -46,6 +46,11 @@ Der Bau bleibt auch nach Ablauf des Wunsches verfügbar. Ein Büro pro Insel bra
 Straßenanschluss, Personal und Platz. Der Ausbau zum Rathaus kostet Stahl und Messing
 und erlaubt zwei verschiedene Vorhaben gleichzeitig. Weitere Büros vervielfachen die Wirkung nicht.
 
+**Lokal spielbar mit Spielstandformat 26.** Sobald 30 Menschen auf einer Insel wohnen, wünschen
+sie sich ein Gemeindebüro. Ein Klick darauf zeigt die Ämter, unter **Vorhaben** wählt man für die
+nächste Jahreszeit aus: Wärmestube (nur im Herbst), zweite Schulschicht, mobiler Spielplatz, mobile
+Sprechstunde und zusätzliche Nachtstreife. Das Rathaus betreut zwei verschiedene zugleich.
+
 | Dienst | Daueraufgabe | Befristetes Vorhaben für eine Jahreszeit |
 | --- | --- | --- |
 | Einwohnermeldeamt | Zeigt Kinder, Schulbedarf und freie Plätze je Viertel | Schulamt organisiert eine zweite Schicht mit vier zusätzlichen Plätzen an einer Schule |

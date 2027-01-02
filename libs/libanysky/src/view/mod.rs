@@ -67,6 +67,7 @@ pub mod tractor;
 pub mod traffic;
 mod waste;
 mod council;
+mod services;
 pub mod vehicles;
 pub mod voyage;
 pub mod meters;

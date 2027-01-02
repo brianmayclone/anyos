@@ -125,7 +125,7 @@ impl World {
     pub fn school_capacity(&self, school: u16) -> u16 {
         self.building(school)
             .filter(|b| b.kind == Kind::School)
-            .map_or(0, |b| if b.education.shift { 16 } else { 12 })
+            .map_or(0, |b| if b.education.shift { 16 } else { 12 + self.extra_seats(school) })
     }
 
     pub fn class_size(&self, school: u16) -> u16 {

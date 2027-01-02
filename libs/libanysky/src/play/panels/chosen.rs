@@ -35,7 +35,7 @@ impl Draw<'_> {
             Kind::Playground | Kind::Kindergarten => Some((Window::Education, "Familien & Bildung")),
             Kind::Drones => Some((Window::Drones(n), "Drohnen ausbauen")),
             Kind::Digger => Some((Window::Digger(n), "Bauunternehmen")),
-            Kind::Council => Some((Window::Council(n), "Straßenreinigung")),
+            Kind::Council => Some((Window::Town(n), council::title(b.level))),
             Kind::Observatory => Some((Window::Observatory(n), "Sternwarte")),
             Kind::Acre | Kind::TractorYard | Kind::Pharmacy | Kind::Kitchen | Kind::Weaver => Some((Window::Crops(n), "Anbau & Rezepte")),
             Kind::RepairShop => Some((Window::Maintenance(n), "Wartung")),

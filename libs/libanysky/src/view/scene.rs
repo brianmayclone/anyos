@@ -517,6 +517,7 @@ impl Painter {
         springs::dowser(world, &by, &mut s, &mut below, signs);
         self.vans.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         self.sweepers.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
+        super::services::draw(world, &by, &mut s, [&mut smoke, &mut below], &mut lamps, face, night, signs || self.simple, steam);
         self.fleet.step(world, dt);
         self.fleet.draw(world, &by, &mut s, [&mut smoke, &mut below], face, t, signs || self.simple, steam);
         links::moving(&mut s, world, t, |at| by.dot(at, 1.5));

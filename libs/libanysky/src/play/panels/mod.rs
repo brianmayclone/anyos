@@ -32,6 +32,8 @@ mod bar;
 mod crops;
 mod drones;
 mod council;
+mod projects;
+mod town;
 mod digger;
 mod maintenance;
 mod observatory;
@@ -93,6 +95,8 @@ pub fn draw(s: &Session, l: &Letters, p: &mut Plates, spots: &mut Spots) {
         Some(Window::Drones(n)) => d.drones(n),
         Some(Window::Digger(n)) => d.digger(n),
         Some(Window::Council(n)) => d.council(n),
+        Some(Window::Town(n)) => d.town(n),
+        Some(Window::Projects(n)) => d.projects(n),
         Some(Window::Maintenance(n)) => d.maintenance(n),
         Some(Window::Observatory(n)) => d.observatory(n),
         Some(Window::Paper) => d.paper(),

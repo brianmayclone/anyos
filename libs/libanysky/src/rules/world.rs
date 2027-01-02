@@ -162,6 +162,10 @@ pub enum Note {
     Dowsed(super::springs::Pull),
     /// From now on there is waste: a town from before the bins was opened.
     Litter,
+    /// Enough people live there, and they would like a town office.
+    Office(Site),
+    /// A project of the town office has begun, or there was not enough to pay for it.
+    Service(Site, u8, bool),
 }
 
 pub struct World {
@@ -174,6 +178,7 @@ pub struct World {
     pub springs: super::springs::Springs,
     pub waste: super::waste::Waste,
     pub council: super::council::Council,
+    pub projects: super::projects::Projects,
     /// Milliseconds since the island was settled.
     pub now: u64,
     pub crowns: i64,
@@ -253,7 +258,7 @@ impl World {
     fn on(seed: u32, fields: Vec<Field>, land: Vec<u8>, plain: bool) -> World {
         let mut w = World {
             season_origin: 0, farming: Default::default(), maintenance: Default::default(),
-            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(),
+            observatory: Default::default(), paper: Default::default(), springs: Default::default(), waste: Default::default(), council: Default::default(), projects: Default::default(),
             seed, now: 0, crowns: 1500, stock: [0; goods::COUNT], fields, land, digs: Vec::new(), links: Vec::new(), plain, buildings: Vec::new(), known: 0,
             studying: None, orders: [Order::default(); goods::COUNT], made: [0; goods::COUNT], earned: 0,
             trains: Vec::new(), lines: Vec::new(), parts: Vec::new(), calendar: Calendar::default(), notes: Vec::new(), nets: Vec::new(), hands: [250; 4], kept: [0; NEED], storm: 0, changed: 0, looks: 0, anywhere: false,
@@ -416,6 +421,8 @@ impl World {
                 self.now = boundary;
                 self.everywhere(|w| {
                     w.education_season();
+                    w.projects_season();
+                    w.assign_classes();
                     w.count_hands();
                     w.share_energy();
                     w.farm_minute();
@@ -495,6 +502,7 @@ impl World {
         }
         self.crowns = (self.crowns - upkeep).max(0);
         self.hope();
+        self.ask_for_office();
         self.farm_minute();
         self.maintenance_minute();
         if self.here == 0 { self.paper_minute(); }

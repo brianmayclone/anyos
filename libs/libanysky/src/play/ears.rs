@@ -106,7 +106,8 @@ impl Session {
             Note::Settled(_) | Note::Launched(_) | Note::Dug => Effect::Horn,
             Note::Wish(_) | Note::Project(_) | Note::Plea(..) => Effect::Wish,
             Note::Dowsed(pull) => if pull == crate::rules::springs::Pull::Still { Effect::Click } else { Effect::Wish },
-            Note::Litter => Effect::Wish,
+            Note::Litter | Note::Office(_) => Effect::Wish,
+            Note::Service(_, _, begun) => if begun { Effect::Coin } else { Effect::Refuse },
             Note::Calm => return,
             Note::Broke => Effect::Refuse,
         });

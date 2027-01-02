@@ -51,6 +51,7 @@ pub mod time;
 pub mod trade;
 pub mod waste;
 pub mod council;
+pub mod projects;
 pub mod water;
 pub mod weather;
 pub mod world;

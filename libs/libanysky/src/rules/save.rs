@@ -33,11 +33,15 @@ use super::world::{Building, Work, World};
 
 mod council;
 mod haul;
+mod projects;
 mod springs;
 mod waste;
 
 const MAGIC: &[u8; 6] = b"anySky";
-pub const VERSION: u16 = 24;
+pub const VERSION: u16 = 26;
+/// What the town does for its people: projects, the sick and the watch.
+/// Version 25 only changed `maintenance`.
+const SERVICES: u16 = 26;
 /// Families, schools and apprenticeships.
 const FAMILIES: u16 = 24;
 /// Heaps, sweepers and the town office.
@@ -100,6 +104,7 @@ const NINETEENTH: [usize; 5] = [32, 9, 75, 47, 9];
 const TWENTIETH: [usize; 5] = [32, 9, 76, 49, 9];
 const TWENTY_FIRST: [usize; 5] = [34, 9, 78, 51, 9];
 const TWENTY_THIRD: [usize; 5] = [34, 9, 79, 51, 9];
+const TWENTY_FOURTH: [usize; 5] = [34, 9, 82, 51, 9];
 /// A hundred years. No honest world is older.
 const LATEST: u64 = 3_155_760_000_000;
 const MOST: i64 = 1_000_000_000_000;
@@ -373,6 +378,7 @@ fn write_isle(o: &mut Out, w: &World) {
     springs::write(o, &w.springs);
     waste::write(o, &w.waste);
     council::write(o, &w.council);
+    projects::write(o, &w.projects);
 }
 
 fn write_bundles(o: &mut Out, w: &World) {
@@ -575,7 +581,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
         return None;
     }
     let old = version <= SINGLE;
-    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else if version < COUNCIL { TWENTY_FIRST } else if version < FAMILIES { TWENTY_THIRD } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
+    let mut i = In(&rest[2..], if old { OLD } else if version == PLAIN { THIRD } else if version == DULL { FOURTH } else if version <= PRE_SEASONS { NINTH } else if version < VOLTAGES { TENTH } else if version < DRONE_MODELS { TWELFTH } else if version <= LEVEL { THIRTEENTH } else if version < STEAM_ROAD_RESEARCH { FOURTEENTH } else if version < DELIVERY { FIFTEENTH } else if version < RECLAIM { SIXTEENTH } else if version < TRUCKS { SEVENTEENTH } else if version < SHEDS { EIGHTEENTH } else if version < SPRINGS { NINETEENTH } else if version < WASTE { TWENTIETH } else if version < COUNCIL { TWENTY_FIRST } else if version < FAMILIES { TWENTY_THIRD } else if version < SERVICES { TWENTY_FOURTH } else { [goods::COUNT, NEED, super::kinds::COUNT, research::COUNT, sites::COUNT] });
     let mut w = World::new(i.upto(u64::from(u32::MAX))? as u32);
     w.now = i.upto(LATEST)?;
     (w.crowns, w.earned) = (i.upto(MOST as u64)? as i64, i.upto(MOST as u64)? as i64);
@@ -644,6 +650,9 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             w.springs = if version >= SPRINGS { springs::read(&mut i, &w)? } else { Default::default() };
             w.waste = if version >= WASTE { waste::read(&mut i, &w)? } else { Default::default() };
             w.council = if version >= COUNCIL { council::read(&mut i, &w)? } else { Default::default() };
+            w.projects = if version >= SERVICES { projects::read(&mut i, &w)? } else { Default::default() };
+            // A school may have more places for one season.
+            if !w.education_valid() { return None; }
         }
         let here = i.upto(u64::from(count) - 1)? as u8;
         w.enter(here);
@@ -1010,7 +1019,7 @@ fn read_buildings(i: &mut In, w: &mut World, version: u16) -> Option<()> {
             }
         }
     }
-    w.education_valid().then_some(())
+    Some(())
 }
 
 fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<()> {
