@@ -85,8 +85,25 @@ fn only_equal_version_itanium_amd64_pairs_can_share_a_path() {
         assert!(choose(a, b, &["1.2", "2.0"]).is_none());
         assert!(choose(a, b, &["", ""]).is_none());
     }
-    assert!(choose(0x8664, 0x8664, &["1", "1"]).is_none());
     assert!(choose(0x14c, 0x8664, &["1", "1"]).is_none());
+}
+
+#[test]
+fn components_can_bring_the_same_file_to_one_folder() {
+    let choose = |rows: &[(&str, &[u8], &str)]| {
+        let mut files: Vec<_> = rows.iter().map(|(name, data, _)| (String::from(*name), data.to_vec())).collect();
+        let versions: Vec<_> = rows.iter().map(|row| row.2).collect();
+        super::select_architecture(&mut files, &versions)?;
+        Some(files.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+    };
+    let (a, b) = (("App/Log.dll", &b"one"[..], "7.2"), ("App/Main.exe", &b"two"[..], "1.0"));
+    assert_eq!(choose(&[a, b, a, a]), Some(vec!["App/Log.dll".into(), "App/Main.exe".into()]));
+    assert_eq!(choose(&[a, ("APP/log.dll", b"one", "7.2")]), Some(vec!["App/Log.dll".into()]));
+    assert_eq!(choose(&[("App/a.txt", b"x", ""), ("App/a.txt", b"x", "")]), Some(vec!["App/a.txt".into()]));
+    // Which of two different files wins is not decided here.
+    for other in [("App/Log.dll", &b"new"[..], "7.2"), ("App/Log.dll", b"longer", "7.2"), ("App/Log.dll", b"one", "7.3")] {
+        assert_eq!(choose(&[a, other]), None);
+    }
 }
 
 #[test]

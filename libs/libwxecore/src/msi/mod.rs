@@ -769,8 +769,9 @@ impl Content for Vec<u8> {
     fn digest(&self) -> Option<[u8; 16]> { Some(anyos_std::crypto::md5(self)) }
 }
 
-// Some packages ship both Itanium and AMD64 builds at the same target.
-// Resolve only this exact pair, after checking both original payloads.
+/// Leaves one file for each target. Two components may bring the same file when
+/// they share a folder, and the first one is installed. Some packages also ship
+/// both Itanium and AMD64 builds there. Different files are refused.
 fn select_architecture<T: Content>(files: &mut Vec<(String, T)>, versions: &[&str]) -> Option<()> {
     let mut seen = BTreeMap::new();
     let mut discard = Vec::new();
@@ -779,6 +780,14 @@ fn select_architecture<T: Content>(files: &mut Vec<(String, T)>, versions: &[&st
         let j = (*entry)?;
         if i == j { continue; }
         let version = *versions.get(i)?;
+        let first = &files[j].1;
+        if version == *versions.get(j)? && data.len() == first.len() {
+            let digest = data.digest();
+            if digest.is_some() && digest == first.digest() {
+                discard.push(i);
+                continue;
+            }
+        }
         if version.is_empty() || version != *versions.get(j)? || name != &files[j].0 {
             return None;
         }

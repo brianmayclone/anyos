@@ -23,7 +23,8 @@ static void ui_note(const char *text, const Unit *name) {
     OutputDebugStringA(line);
 }
 
-// NAME=value or NAME="value with ""quotes""", separated by blanks.
+// NAME=value or NAME="value with ""quotes""", separated by blanks. Names are
+// read as uppercase, see options.rs.
 static unsigned ui_properties(unsigned session, const Unit *text) {
     if (!text)
         return 0;
@@ -40,7 +41,7 @@ static unsigned ui_properties(unsigned session, const Unit *text) {
         if (!*text)
             break;
         unsigned n = 0;
-        while (*text && *text != '=' && *text != ' ') copy[n++] = *text++;
+        while (*text && *text != '=' && *text != ' ') copy[n++] = upper(*text++);
         copy[n] = 0;
         if (!n || *text++ != '=') {
             status = 1639;

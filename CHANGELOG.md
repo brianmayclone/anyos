@@ -48,6 +48,8 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)
 - PowerShell 7 starts again, also in the terminal of Visual Studio Code. It stopped because a function was missing in `wldp.dll`. (#3279)
 - Visual Studio Code starts again. It stopped at once because memory that it gave back through `VirtualAlloc2` was refused. This concerns every program that is built on Chromium in the same way. (#3278)
+- Windows Installer packages whose components bring the same file to one folder can be installed. Packages for a single user often do this, as they use one folder for everything (#3054).
+- Setups that write the name of a setting for an MSI package in small letters no longer stop with error 1639. (#2815)
 - When a program excludes an area from drawing with `ExcludeClipRect`, focus outlines, frames, fills and bitmap copies now leave that area untouched. (#3263, #3264, #3265)
 
 ### Network
