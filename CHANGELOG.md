@@ -16,8 +16,6 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 - Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
 
-## Next version
-
 ### Forger
 
 - New free worlds have up to three places where a hamlet can grow into a big city. With electricity it gets houses of brick, offices and towers of up to 30 storeys with stairs, lifts and furnished rooms. Streets have trees and lamps, cross rivers and railways, and run out into the land. What you have built stays as it is. (#2303)
