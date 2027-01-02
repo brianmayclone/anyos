@@ -380,7 +380,10 @@ class Guest:
         # field. On a busy guest that takes seconds. Wait for the first frame
         # and tolerate interleaved kernel output on the shared serial port.
         # The desktop misses the key while it sets up its very first session.
-        field = rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b"
+        # Runner clamps the screen width minus 40 to 240..580 pixels.
+        # The display can change after login (e.g. 320x200 on the GPU model).
+        size = rb"\bsize=(?:2[4-9]\d|[34]\d\d|5[0-7]\d|580)x64\b"
+        field = rb"first_present tid=[\s\S]{0,256}?" + size
         for attempt in range(attempts):
             self.key("alt-r")
             try:
@@ -398,7 +401,7 @@ class Guest:
         for attempt in range(3):
             # A window of the first session that opens later takes the keyboard,
             # and the field closes. This happens while the disk is slow.
-            shown = re.findall(rb"create_window tid=(\d+) win=\d+ size=580x64", self.log.read_bytes())
+            shown = re.findall(rb"create_window tid=(\d+) win=\d+ " + size, self.log.read_bytes())
             if attempt and shown and rb"lxe exit: tid=" + shown[-1] + rb" " in self.log.read_bytes():
                 self.key("alt-r")
                 time.sleep(3)
