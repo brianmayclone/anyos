@@ -45,6 +45,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Windows programs
 
+- OBS Studio, qBittorrent, KeePassXC, Audacity 4, Krita and Inkscape start again. Programs were ended at their start if they name a library of Windows that anyOS does not have, even if they never use it. (#3282, #3283)
 - The Open dialog now accepts long file type labels, including the list of media formats in VLC. (#3226)
 - PowerShell 7 starts again, also in the terminal of Visual Studio Code. It stopped because a function was missing in `wldp.dll`. (#3279)
 - Visual Studio Code starts again. It stopped at once because memory that it gave back through `VirtualAlloc2` was refused. This concerns every program that is built on Chromium in the same way. (#3278)

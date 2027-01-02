@@ -56,11 +56,12 @@ def main():
         with boot(args, disk, fresh=True, online=False) as guest:
             guest.command("wxe setup", expected_status=0)
             for bits in (32, 64):
-                for case in ("direct", "chain"):
+                for case in ("direct", "chain", "system"):
                     for variant in ("control", "missing"):
                         path = f"/check/{bits}/{variant}/{case}.exe"
                         error = f"/err{bits}{variant}"
                         redirect = case == "chain"
+                        fails = variant == "missing" and case != "system"
                         log = guest.command("wxe run " + path + (" 2> " + error if redirect else ""))
                         if redirect:
                             expected[error] = DIAGNOSTIC if variant == "missing" else b""
@@ -71,8 +72,8 @@ def main():
                         if redirect and variant == "missing":
                             check(echoes <= 1, f"{path}: duplicate diagnostic")
                         else:
-                            check(echoes == int(variant == "missing"), f"{path}: stderr diagnostic")
-                        results.append((log, path, bits, variant == "missing"))
+                            check(echoes == int(fails), f"{path}: stderr diagnostic")
+                        results.append((log, path, bits, fails))
             guest.command("sync", expected_status=0)
         actual = read(disk, list(expected))
         check(actual == expected, f"wrong or missing redirected diagnostics: {actual!r}")
