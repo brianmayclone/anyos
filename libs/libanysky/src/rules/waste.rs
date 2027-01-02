@@ -212,7 +212,7 @@ impl World {
     /// The people of a house have thrown away what was left of half a minute.
     pub(super) fn discard(&mut self, house: u16) {
         let Some((people, level)) = self.building(house).map(|b| (u32::from(b.people), b.level)) else { return };
-        if people == 0 || self.living() < TOWN { return; }
+        if people == 0 || !self.is_town() { return; }
         let more = people * EACH;
         let there = self.waste.bins.entry(house).or_insert(0);
         let fits = more.min(bin(level).saturating_sub(*there));
@@ -299,6 +299,12 @@ impl World {
             *n -= ROUND.min(*n);
             self.waste.sorted += u64::from(ROUND);
         }
+    }
+
+    /// So many sorted pieces found no room.
+    pub(super) fn tip_over(&mut self, pieces: u16) {
+        self.waste.over += 1000 * u64::from(pieces);
+        self.waste.sorted = self.waste.sorted.saturating_sub(1000 * u64::from(pieces));
     }
 
     /// A house or a yard is taken away, and its waste goes over the edge.

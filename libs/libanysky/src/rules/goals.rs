@@ -159,7 +159,7 @@ pub fn trouble(world: &World, n: u16) -> Option<(&'static str, Option<Good>)> {
             if let Some((_, t)) = r.takes.iter().enumerate().find(|(i, t)| b.has[*i] < t.1 && world.asks(n, t.0) > 0) {
                 return Some(("Wartet auf", Some(t.0)));
             }
-            if let Some((_, t)) = r.gives.iter().enumerate().find(|(i, t)| b.done[*i] + t.1 > super::kinds::holds(b.kind, t.0)) {
+            if let Some((_, t)) = r.gives.iter().enumerate().filter(|_| b.clogged(&r)).find(|(i, t)| b.done[*i] + t.1 > super::kinds::holds(b.kind, t.0)) {
                 // Either nobody needs it or the carts are too few.
                 let full = world.stock[t.0 as usize] >= world.room();
                 return Some(if full { ("Lager voll mit", Some(t.0)) } else { ("Abholung stockt: mehr Lager bauen", None) });

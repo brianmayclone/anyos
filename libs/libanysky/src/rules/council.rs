@@ -84,12 +84,21 @@ impl World {
     pub fn living(&self) -> u32 {
         self.all().filter(|(_, b)| b.kind == Kind::House).map(|(_, b)| u32::from(b.people)).sum()
     }
+    /// Whether enough people live here for bins. Asked for every house, so it
+    /// stops counting as soon as there are enough.
+    pub(super) fn is_town(&self) -> bool {
+        let mut people = 0;
+        self.all().any(|(_, b)| {
+            people += if b.kind == Kind::House { u32::from(b.people) } else { 0 };
+            people >= TOWN
+        })
+    }
     /// Whether an office may be founded here at all.
     pub(super) fn council_needs(&self) -> Result<(), Refused> {
         if self.council_here().is_some() {
             return Err(Refused::Second);
         }
-        if self.living() < TOWN && !self.anywhere { Err(Refused::Few) } else { Ok(()) }
+        if !self.is_town() && !self.anywhere { Err(Refused::Few) } else { Ok(()) }
     }
 
     pub fn can_upgrade_council(&self, n: u16) -> Result<(), Refused> {

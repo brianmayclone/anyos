@@ -497,7 +497,8 @@ impl World {
             }
         }
         if cart.load.is_none() {
-            let most = (0..r.gives.len()).filter(|&i| b.done[i] > 0).max_by_key(|&i| (b.done[i], 9 - i));
+            // What the depot has no room for stays, so that it does not keep the cart from the rest.
+            let most = (0..r.gives.len()).filter(|&i| b.done[i] > 0 && stock[r.gives[i].0 as usize] < room).max_by_key(|&i| (b.done[i], 9 - i));
             if let Some(i) = most {
                 let good = r.gives[i].0;
                 let take = i32::from(b.done[i].min(size)).min(room - stock[good as usize]).max(0) as u16;

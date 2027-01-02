@@ -184,6 +184,26 @@ fn a_heap_that_is_too_high_goes_over_the_edge_and_never_stops_the_van() {
 }
 
 #[test]
+fn the_plant_gets_its_waste_even_if_nobody_wants_compost() {
+    let mut w = town(26, 3);
+    let yard = build(&mut w, Kind::WasteYard, 4, 29);
+    let plant = build(&mut w, Kind::WastePlant, 8, 21);
+    w.run(Command::Cable { x: 11, y: 21 }).unwrap();
+    // The depot is full of organic waste.
+    w.stock[Good::Organic as usize] = 100_000;
+    run(&mut w, 30);
+    let over = w.waste.over;
+    let mut power = 0;
+    for _ in 0..10 * 60 {
+        w.advance(1000);
+        power += w.net_of(plant, true).unwrap().supply;
+    }
+    balance(&w);
+    assert!(w.waste.over > over && w.building(yard).unwrap().done[0] >= 7);
+    assert!(power / 600 > 45, "{} kW", power / 600);
+}
+
+#[test]
 fn nothing_is_doubled_when_yards_houses_and_roads_go_in_the_middle_of_a_tour() {
     for step in 0..24 {
         let mut w = town(20, 3);

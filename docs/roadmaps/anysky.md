@@ -923,7 +923,7 @@ Gemessen am 2026-12-29:
 - Seit Version 6 bleiben Baupläne und ihre Maschinen im Spielstand erhalten. Version 7 aktualisiert beim Laden von Version 6 den Dekobonus für die größere Reichweite. Version 8 enthält die Lochkarten, Version 9 laufende Umbauten von Häusern, Version 10 Jahreszeiten, Fruchtfolge, Wartung, Sternwarte und Zeitung, Version 11 Dampfstraßen und Masten, Version 12 drei Spannungsebenen, Version 13 Ausbaustufen der Drohnen, Version 14 Höhen, Erdarbeiten und Verbindungen. `tests/saves.rs` prüft die Versionen 1 bis 10, `tests/uphill.rs` die Versionen 12 und 13.
 - Leitungen im Gelände: Ein Hügel zwischen zwei Masten unterbricht die Freileitung, ein Mast auf der Kuppe führt sie darüber. Auf Wänden und unter Viadukten stehen keine Masten. Karren umfahren gesperrte Dampfstraßen auch über Viadukte und Schrägaufzüge, und eine Sperre unter einem Viadukt hält oben niemanden auf.
 - Hügel, Baumaschinen und Wasserbau: [anysky-gelaende.md](anysky-gelaende.md).
-- Neues Land, Bauunternehmen, Quellen, Müllabfuhr und Gemeindebüro (34 Waren, 79 Gebäude, 51 Forschungen, Spielstand-Version 23): [anysky-landgewinnung.md](anysky-landgewinnung.md).
+- Neues Land, Bauunternehmen, Quellen, Müllabfuhr und Gemeindebüro (34 Waren, 79 Gebäude und 51 Forschungen bis Spielstand-Version 23): [anysky-landgewinnung.md](anysky-landgewinnung.md).
 - Tüftelbank im Makerspace mit benannten Bauplänen für eigene Maschinen. In anyOS unter QEMU wurde „Kupferfink“
   entworfen, gespeichert, neu geladen und als „Messingfink“ gebaut. Der Werkbankdialog wurde im Software-Renderer
   und über VirGL2 auf einer RTX 2060 geprüft.

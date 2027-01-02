@@ -130,7 +130,7 @@ Waren **Bioabfall** und **Restmüll**, beide mit Preis 0 und damit nicht handelb
    Die Wegsuche aus `haul.rs` wird dafür gemeinsam nutzbar gemacht, aber nur auf Straßen.
 4. **Trennen:** Der Müllhof bekommt ein Rezept ohne Zutaten: alle 4 s 1 Bioabfall und 1 Restmüll. `wanted` lässt es nur laufen, wenn 2 Einheiten
    in `raw` liegen, und der Start bucht sie ab. Karren, Bänder, Bahn und Wartung funktionieren dadurch ohne Sonderfall.
-5. **Nie blockieren:** Was über 40 Einheiten hinausgeht, kippt der Hof über den Rand.
+5. **Nie blockieren:** Was über 40 Einheiten hinausgeht, kippt der Hof über den Rand. Ebenso eine sortierte Ware, für die das Lager voll ist.
 6. **Kompostwerk:** zweites Rezept in `alternatives` (`crops.rs`) mit 2 Bioabfall und 1 Wasser für 2 Erde. Es wechselt ab 8 Bioabfall im Lager dorthin
    und bei 0 zurück. Ohne diesen Abstand stünde es ständig im Umbau, denn jeder Wechsel wartet, bis es leer ist.
    `wants` und `holds` führen Ersatzrezepte einzeln auf und müssen Bioabfall kennen.
@@ -219,6 +219,9 @@ Schritt 1 und 2 werden zusammen ausgeliefert, damit es nie einen Abzug ohne Abhi
 | Tempo | Vorführwelt ohne 3D-Karte vorher und nachher. Ziel: höchstens 5 % mehr Zeit je Bild |
 | Bilder | `cargo +stable run --release -- --shots ORDNER SCRIPT` aus `tools/anysky-host` |
 | anyOS | Abbild bauen, in QEMU starten, alten Stand laden |
+
+Gemessen am 2. Januar 2027 auf dem Linux-Host, derselbe Spielstand mit altem und neuem Programm: ein Bild dauert rund 4 % länger (18,8 zu 19,6 ms und
+15,0 zu 15,5 ms, jeweils das Minimum aus drei Läufen auf einem belasteten Rechner).
 
 ## Entschieden: Tonnen ohne Müllhof
 

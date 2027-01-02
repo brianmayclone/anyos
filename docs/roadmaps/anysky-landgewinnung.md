@@ -247,6 +247,7 @@ Hier entsteht ihre erste Fassung, nur mit dem Bauhof. Das Kehren ist Daueraufgab
 
 - Der Müllwagen beginnt bei der vollsten Tonne und nimmt dann jeweils die nächste, höchstens 40 Felder vom Hof. Er fährt nur auf Straßen.
 - Abriss, getrennte Straßen und Laden mitten in der Tour verdoppeln oder verlieren keinen Müll.
+- Hat das Lager nur noch für eine der beiden Abfallsorten Platz, sortiert der Hof weiter und kippt die andere über den Rand. Das Müllkraftwerk bekommt seinen Brennstoff also auch ohne Kompostwerk.
 - Das Kompostwerk wechselt ab 8 Bioabfall im Lager von Algen zu Abfall und bei 0 zurück.
 - Der Straßenkehrer erreicht nur Haufen am selben Straßennetz wie das Gemeindebüro. Je Insel gibt es ein Büro.
 - **Ohne Müllhof** quellen die Tonnen dauerhaft über. Die Kehrer halten dann die Straßen sauber, die 4 Punkte Abzug bleiben.
@@ -298,7 +299,7 @@ Nicht Teil der Schritte unten, nach erwartetem Nutzen sortiert:
 | `rules/council.rs` (neu) | Haufen, Gemeindebüro, Rathaus, Aufträge der Straßenkehrer |
 | `rules/mood.rs` | Zuschlag und Abzug für Müll. Der Abzug zählt nach der Obergrenze von 100, sonst verschwindet er hinter Dekoration |
 | `goods.rs`, `kinds.rs`, `research.rs` | 4 Waren (Stein, Erde, Bioabfall, Restmüll), 7 Gebäude, 8 Themen, jeweils am Ende der Listen |
-| `rules/save.rs` | Versionen 17 bis 22 mit eigenen Blöcken unter `rules/save/`: gebaute Felder, Stufen, Ladungen, abgesuchte Flächen, Quellen, Tonnen, Haufen. Das Byte je Feld ist voll. |
+| `rules/save.rs` | Versionen 17 bis 23 mit eigenen Blöcken unter `rules/save/`: gebaute Felder, Stufen, Ladungen, abgesuchte Flächen, Quellen, Tonnen, Haufen. Das Byte je Feld ist voll. |
 | `view/` | Modelle für Bagger II bis IV, Lastwagen, Müllwagen, Kehrkarren, Rutengänger, Pumpe und sechs weitere Gebäude. Müllhaufen, volle Tonnen, gemauerte Inselkante, trockenes Bachbett |
 | Klang, Texte | Jedes Gebäude braucht einen Klang in `play/ears.rs` und englische Texte in `words/` |
 

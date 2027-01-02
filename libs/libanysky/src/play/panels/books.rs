@@ -58,15 +58,17 @@ impl Draw<'_> {
         let k = self.k;
         let Some(r) = &self.s.report else { return };
         let list: Vec<(Good, u64)> = goods::ALL.into_iter().map(|g| (g, r.made[g as usize])).filter(|t| t.1 > 0).collect();
-        let rows = list.len().div_ceil(2) as f32;
-        let a = self.window(490.0, 96.0 + rows * 26.0, "Während du weg warst", "");
+        // A large world makes everything there is: that needs a third column.
+        let across = if list.len() > 24 { 3 } else { 2 };
+        let rows = list.len().div_ceil(across) as f32;
+        let a = self.window(30.0 + across as f32 * 230.0, 96.0 + rows * 26.0, "Während du weg warst", "");
         self.text(Font::Text, a.x, a.y, INK, &say!("Die Fabrik lief {} ohne dich.", clock(r.away)));
         self.text(Font::Text, a.x, a.y + 24.0 * k, GOLD, &say!("Eingenommen: {} Kronen", number(r.earned)));
         for (i, (good, n)) in list.iter().enumerate() {
-            let (x, y) = (a.x + (i % 2) as f32 * 215.0 * k, a.y + 56.0 * k + (i / 2) as f32 * 26.0 * k);
+            let (x, y) = (a.x + (i % across) as f32 * 230.0 * k, a.y + 56.0 * k + (i / across) as f32 * 26.0 * k);
             self.p.icon(good_icon(*good), Area::new(x, y, 22.0 * k, 22.0 * k), 1.0);
             self.text(Font::Text, x + 30.0 * k, y + 2.0 * k, INK, good.name());
-            self.text(Font::Text, x + 140.0 * k, y + 2.0 * k, GREEN, &say!("+{}", number(*n as i64)));
+            self.text(Font::Text, x + 156.0 * k, y + 2.0 * k, GREEN, &say!("+{}", number(*n as i64)));
         }
         self.button(Area::new(a.x + a.w / 2.0 - 60.0 * k, a.y + a.h - 28.0 * k, 120.0 * k, 28.0 * k), Act::Close, true, "Weiter");
     }

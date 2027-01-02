@@ -11,7 +11,7 @@ use libanysky::rules::goods::{self, Good};
 use libanysky::rules::island::{index, inside, place, Ground, Top, CABLE, PIECE, PIPE, SIDE};
 use libanysky::rules::kinds::{self, Kind};
 use libanysky::rules::land::Lie;
-use libanysky::rules::mood::comforts;
+use libanysky::rules::mood::{apart, comforts};
 use libanysky::rules::people::beds;
 use libanysky::rules::research::Topic;
 use libanysky::rules::ships::Class;
@@ -507,8 +507,14 @@ impl Bot {
         }
         // Bins that stay full make people unhappy: one yard is not enough for them.
         if self.w.knows(Topic::Cleaning) && self.w.crowns > 1600 && self.full_bins() * 5 > self.w.count(Kind::House)
-            && self.w.count(Kind::WasteYard) as u32 * 100 < self.w.living() && self.build(Kind::WasteYard) {
-            return true;
+            && self.w.count(Kind::WasteYard) as u32 * 100 < self.w.living() {
+            // The window of a house says when no van gets there: then the yard goes beside it.
+            self.near = self.w.all().find(|(n, b)| b.kind == Kind::House && self.w.way_to_depot(*n).is_some() && !self.w.collected(*n)).map(|(_, b)| [b.x, b.y]);
+            let done = self.build(Kind::WasteYard);
+            self.near = None;
+            if done {
+                return true;
+            }
         }
         if self.unthrottle() {
             return true;
@@ -631,7 +637,7 @@ impl Bot {
 
     /// The best house of this level gets the places its people miss.
     fn cheer(&mut self, level: u8) -> bool {
-        let best = self.w.all().filter(|(n, b)| b.kind == Kind::House && b.level == level && self.w.noise(*n).is_none() && !self.narrow.contains(&[b.x, b.y])).max_by_key(|(_, b)| (b.people, b.mood)).map(|b| b.0);
+        let best = self.w.all().filter(|(n, b)| b.kind == Kind::House && b.level == level && !self.narrow.contains(&[b.x, b.y])).max_by_key(|(n, b)| (self.w.noise(*n).is_none(), b.people, b.mood)).map(|b| b.0);
         let Some(n) = best else { return false };
         for c in comforts(level) {
             let Some(kind) = c.place.filter(|k| k.spec().needs.is_none_or(|t| self.w.knows(t))) else { continue };
@@ -654,6 +660,20 @@ impl Bot {
             }
             self.near = None;
             return done;
+        }
+        // It has all it can get and is not happy enough yet: something nice to look at.
+        let b = self.w.building(n).unwrap();
+        if b.mood < 75 && self.w.decoration_bonus(n) < 16 {
+            let at = [b.x, b.y];
+            for kind in kinds::ALL.into_iter().filter(|k| k.decoration() && k.spec().needs.is_none_or(|t| self.w.knows(t))).collect::<Vec<_>>() {
+                let seen = self.w.all().any(|(_, d)| d.kind == kind && apart(self.w.building(n).unwrap(), d) <= kind.reach());
+                if !seen {
+                    self.near = Some(at);
+                    let done = self.build(kind);
+                    self.near = None;
+                    return done;
+                }
+            }
         }
         false
     }
@@ -875,6 +895,10 @@ impl Bot {
                 let moods: Vec<u32> = w.all().filter(|(_, b)| b.kind == Kind::House).map(|(_, b)| u32::from(b.mood)).collect();
                 self.log.push(format!("       ## mood {}, {} of {} bins full, {} without a van, {} yards, {} heaps, office {:?}", moods.iter().sum::<u32>() / moods.len().max(1) as u32, self.full_bins(), moods.len(),
                     w.all().filter(|(n, b)| b.kind == Kind::House && !w.collected(*n)).count(), w.count(Kind::WasteYard), w.council.heaps.len(), w.council_here().map(|c| c.1.level)));
+                for (n, b) in w.all().filter(|(_, b)| b.kind == Kind::House && b.level > 1) {
+                    self.log.push(format!("       #{} at {:?}: {} people, mood {}, lacks {:?}, noise {:?}, tidy {:?}, {} for decoration, {:?}", b.level, [b.x, b.y], b.people, b.mood,
+                        w.lacks(n), w.noise(n).map(|m| w.building(m).unwrap().kind), w.tidiness(n), w.decoration_bonus(n), w.can_upgrade(n)));
+                }
                 for k in 1..w.isles.len() as u8 {
                     let s: Vec<String> = goods::ALL.into_iter().map(|g| (g, w.stock_of(k)[g as usize])).filter(|t| t.1 > 0).map(|t| format!("{:?} {}", t.0, t.1)).collect();
                     self.log.push(format!("       >> {:?}: {}", w.site_of(k), s.join(" ")));
