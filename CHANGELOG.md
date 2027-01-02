@@ -79,6 +79,7 @@ Focus: Stabilize.
 
 ### Devices
 
+- A device whose driver did not run stays in System Update with the reason when the page is opened again. Before, the page said that everything is up to date. (#3118)
 - System Update and the search for new devices name every device from the start, for example "Intel Wi-Fi 6 AX201", not only once its driver is loaded. A device that gets no driver says why, and the log has the reason for every package. (#3118)
 
 ### Android

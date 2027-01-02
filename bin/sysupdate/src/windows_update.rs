@@ -4,7 +4,7 @@
 use super::{
     display, sight,
     model, package_file,
-    only_one,
+    only_one, tried,
     windows::{self, clear, Candidate, Package, Trust, DOWNLOAD},
     wifi_trial, wireless,
     Result,
@@ -284,38 +284,23 @@ pub fn run(address: &str) -> Result<()> {
     Ok(())
 }
 
-/// Versions that did not lead to a running driver, so that nobody is offered
-/// them again. A new anyOS may be able to run them.
+/// Versions that did not lead to a running driver
 const TRIED: &str = "/System/Drivers/nt.tried";
-/// In place of the version of anyOS: a Wi-Fi driver that joined no network is
-/// not offered by a later anyOS either.
-const LASTING: &str = "*";
-fn mark(anyos: &str, id: [u16; 2], version: &str) -> String {
-    let version = if version.is_empty() { "-" } else { version };
-    format!("{anyos} {:04X}:{:04X} {version}", id[0], id[1])
+fn tried(id: [u16; 2], version: &str) -> Option<String> {
+    let list = fs::read_to_string(TRIED).ok()?;
+    tried::reason(&list, super::CURRENT, id, version).map(String::from)
 }
-fn tried(id: [u16; 2], version: &str) -> bool {
-    let marks = [super::CURRENT, LASTING].map(|anyos| mark(anyos, id, version));
-    fs::read_to_string(TRIED).is_ok_and(|text| text.lines().any(|line| marks.iter().any(|m| m == line)))
-}
-fn remember(id: [u16; 2], version: &str) {
-    note(super::CURRENT, id, version);
+fn remember(id: [u16; 2], version: &str, reason: &str) {
+    note(false, id, version, reason);
 }
 pub fn remember_for_good(id: [u16; 2], version: &str) {
-    note(LASTING, id, version);
+    note(true, id, version, tried::STOPPED);
 }
-fn note(anyos: &str, id: [u16; 2], version: &str) {
-    if tried(id, version) {
-        return;
+fn note(lasting: bool, id: [u16; 2], version: &str, reason: &str) {
+    if tried(id, version).is_none() {
+        let list = fs::read_to_string(TRIED).unwrap_or_default();
+        let _ = fs::write_bytes(TRIED, tried::add(&list, super::CURRENT, lasting, id, version, reason).as_bytes());
     }
-    let text = fs::read_to_string(TRIED).unwrap_or_default();
-    // Marks of an earlier anyOS no longer count.
-    let ours = format!("{} ", super::CURRENT);
-    let mut kept: String =
-        text.lines().filter(|l| l.starts_with(&ours) || l.starts_with("* ")).flat_map(|l| [l, "\n"]).collect();
-    kept.push_str(&mark(anyos, id, version));
-    kept.push('\n');
-    let _ = fs::write_bytes(TRIED, kept.as_bytes());
 }
 /// What the catalog offers first: the version, or nothing if it is not newer
 fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
@@ -327,7 +312,8 @@ fn offer(d: &Device, above: Option<[u32; 4]>) -> Result<Option<String>> {
 
 /// Devices without a driver and newer versions of installed packages. One line
 /// each: `DRIVER ITEM address missing|update|choice id class old new`. A device with
-/// `choice` works, and `install-all` refuses it. The search after
+/// `choice` works, and `install-all` refuses it. A device whose driver did not
+/// work out is no offer: `DRIVER PAST address id class version reason`. The search after
 /// login wants only what the system may install by itself.
 pub fn list(automatic: bool) -> Result<()> {
     let mut done: Vec<[u16; 2]> = Vec::new();
@@ -345,10 +331,19 @@ pub fn list(automatic: bool) -> Result<()> {
         }
         done.push(d.id);
         let Some(new) = offer(&d, old.as_deref().and_then(catalog::numbers))? else { continue };
-        if tried(d.id, &new) {
+        let model::Hardware::Pci { class, .. } = d.hw else { continue };
+        if let Some(reason) = tried(d.id, &new) {
+            // With its former driver the device works.
+            if !automatic && old.is_none() {
+                println!(
+                    "DRIVER PAST {} {:04X}:{:04X} {:02X}{:02X}{:02X} {} {}",
+                    d.address, d.id[0], d.id[1], class[0], class[1], class[2],
+                    if new.is_empty() { "-" } else { &new },
+                    if reason.is_empty() { "-" } else { &reason },
+                );
+            }
             continue;
         }
-        let model::Hardware::Pci { class, .. } = d.hw else { continue };
         println!(
             "DRIVER ITEM {} {} {:04X}:{:04X} {:02X}{:02X}{:02X} {} {}",
             d.address,
@@ -427,7 +422,7 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
     let mut why = "";
     let Some(package) = fetch(&d, above, DOWNLOAD, &mut why)? else {
         if let Some(version) = first {
-            remember(d.id, &version);
+            remember(d.id, &version, why);
         }
         println!("DRIVER NONE {why}");
         return Ok(());
@@ -447,7 +442,7 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
         match display::activate(d.at, &d.board) {
             display::Live::Failed => {
                 windows::undo(d.id).map_err(|_| "storage")?;
-                remember(d.id, first.as_deref().unwrap_or(&version));
+                remember(d.id, first.as_deref().unwrap_or(&version), tried::STOPPED);
                 println!("DRIVER FAILED");
                 sight::after_failure();
                 return Ok(());
@@ -474,7 +469,7 @@ pub fn install(address: &str, chosen: bool) -> Result<()> {
             anyos_std::log_error!("driver for {:04X}:{:04X}, version {version} taken back: {status}", d.id[0], d.id[1]);
             windows::undo(d.id).map_err(|_| "storage")?;
             sys::start_windows_driver(place(&d));
-            remember(d.id, first.as_deref().unwrap_or(&version));
+            remember(d.id, first.as_deref().unwrap_or(&version), tried::STOPPED);
             println!("DRIVER FAILED");
         }
     }

@@ -72,6 +72,15 @@ def run(args, work):
                 log = (args.output / "verify.log").read_bytes()
                 linux_gui.check(b"nvlddmkm" in log, "nobody tried to start the driver")
                 print("PASS its start was tried", flush=True)
+                if b"DRIVER FAILED" in out:
+                    # Nobody is offered it again, and the page still tells why.
+                    out = guest.command("updnew windows-list", 300, expected_status=0)
+                    linux_gui.check(re.search(rb"DRIVER PAST 00:09\.0 10DE:1D34 030200 \S+ stopped", out),
+                                    f"the failed driver is not in the list: {out[-600:]!r}")
+                    linux_gui.check(b"DRIVER ITEM 00:09.0" not in out, "the failed driver is offered again")
+                    linux_gui.check(b"DRIVER PAST" not in guest.command("updnew windows-list new", 300, expected_status=0),
+                                    "the search after login shows it")
+                    print("PASS the device stays in the list with the reason", flush=True)
                 guest.command("ls /System/Drivers/nt", 20)
                 guest.command("ls /System/Drivers/download", 20, expected_status=2)
                 print("PASS nothing of the download is left", flush=True)

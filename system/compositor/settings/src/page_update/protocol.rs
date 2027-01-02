@@ -144,12 +144,6 @@ impl Driver {
     pub fn parse(line: &str) -> Option<Self> {
         let mut f = line.strip_prefix("DRIVER ITEM ")?.split_ascii_whitespace();
         let address = f.next()?;
-        // It goes back to the updater as an argument.
-        let shape = address.bytes().enumerate().all(|(i, b)| match i {
-            2 => b == b':',
-            5 => b == b'.',
-            _ => b.is_ascii_hexdigit(),
-        });
         let (missing, choice) = match f.next()? {
             "missing" => (true, false),
             "choice" => (true, true),
@@ -163,7 +157,7 @@ impl Driver {
             v => version(v).map(Some),
         };
         let (old, new) = (number()?, number()?);
-        let good = address.len() == 7 && shape && id.len() == 9 && missing == old.is_none();
+        let good = is_address(address) && id.len() == 9 && missing == old.is_none();
         (good && f.next().is_none()).then(|| Self {
             address: address.into(),
             id: id.into(),
@@ -173,11 +167,38 @@ impl Driver {
             choice,
         })
     }
+    /// A device whose driver did not work out, and why:
+    /// `DRIVER PAST address id class version reason`
+    pub fn past(line: &str) -> Option<(Self, Outcome, String)> {
+        let f: alloc::vec::Vec<_> = line.strip_prefix("DRIVER PAST ")?.split_ascii_whitespace().collect();
+        let [address, id, class, new, reason] = f[..] else { return None };
+        let class = u32::from_str_radix(class, 16).ok()?.to_be_bytes();
+        let new = if new == "-" { None } else { Some(version(new)?) };
+        let outcome = if reason == "stopped" { Outcome::Reverted } else { Outcome::Nothing };
+        let driver = Self {
+            address: address.into(),
+            id: id.into(),
+            class: [class[1], class[2], class[3]],
+            old: None,
+            new,
+            choice: false,
+        };
+        (is_address(address) && id.len() == 9).then(|| (driver, outcome, reason.into()))
+    }
     /// The address as numbers
     pub fn place(&self) -> Option<[u8; 3]> {
         let number = |at: core::ops::Range<usize>| u8::from_str_radix(self.address.get(at)?, 16).ok();
         Some([number(0..2)?, number(3..5)?, number(6..7)?])
     }
+}
+/// It goes back to the updater as an argument.
+fn is_address(text: &str) -> bool {
+    text.len() == 7
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            2 => b == b':',
+            5 => b == b'.',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 /// How the installation of a driver ended
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -222,6 +243,8 @@ impl Splitter {
 pub struct Drivers {
     line: String,
     pub offers: alloc::vec::Vec<Driver>,
+    /// Devices whose driver did not work out before, with the reason
+    pub past: alloc::vec::Vec<(Driver, Outcome, String)>,
     pub complete: bool,
     /// Name of the device in the package that is being installed
     pub installing: Option<String>,
@@ -247,6 +270,7 @@ impl Drivers {
             self.error = Some(code.into());
         }
         self.offers.extend(Driver::parse(line));
+        self.past.extend(Driver::past(line));
         match line.split(' ').take(2).last().filter(|_| line.starts_with("DRIVER ")) {
             Some("END") => self.complete = true,
             Some("INSTALL") => {

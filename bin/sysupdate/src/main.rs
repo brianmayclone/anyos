@@ -18,6 +18,7 @@ mod driver_folder;
 mod driver_index;
 mod driver_update;
 mod package_file;
+mod tried;
 mod wifi_trial;
 mod windows_update;
 mod transaction;

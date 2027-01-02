@@ -96,6 +96,15 @@ pub struct Queue {
     changed: fn(),
 }
 
+fn ended(outcome: Outcome) -> State {
+    match outcome {
+        Outcome::Installed => State::Done,
+        Outcome::Stored => State::Stored,
+        Outcome::Restart => State::Restart,
+        Outcome::Nothing => State::Nothing,
+        Outcome::Reverted => State::Reverted,
+    }
+}
 static mut QUEUE: Option<Queue> = None;
 pub fn queue() -> Option<&'static mut Queue> {
     unsafe { (*core::ptr::addr_of_mut!(QUEUE)).as_mut() }
@@ -378,11 +387,7 @@ impl Queue {
                 }
                 self.items[i].reason = d.outcome.and_then(|o| because(o, d.reason.as_deref().or(Some(""))));
                 self.items[i].state = match d.outcome {
-                    Some(Outcome::Installed) => State::Done,
-                    Some(Outcome::Stored) => State::Stored,
-                    Some(Outcome::Restart) => State::Restart,
-                    Some(Outcome::Nothing) => State::Nothing,
-                    Some(Outcome::Reverted) => State::Reverted,
+                    Some(outcome) => ended(outcome),
                     None => return self.fail(task, d.error.unwrap_or("install".into())),
                 };
             }
@@ -394,6 +399,12 @@ impl Queue {
                     self.error = Some("protocol".into());
                 }
                 self.items.extend(d.offers.into_iter().map(|d| Item::new(Kind::Driver(d))));
+                for (driver, outcome, reason) in d.past {
+                    let mut item = Item::new(Kind::Driver(driver));
+                    item.reason = because(outcome, Some(&reason));
+                    item.state = ended(outcome);
+                    self.items.push(item);
+                }
             }
         }
     }
