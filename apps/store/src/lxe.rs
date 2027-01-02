@@ -591,8 +591,10 @@ const UNAVAILABLE: &str = "The Linux environment is not available. Try again.";
 // Direct imports request a write lease in this process, so they receive
 // the authorization error itself instead of the LXE command's exit code.
 fn write_request_error(error: String) -> &'static str {
+    use anyos_std::authorization;
     match error.as_str() {
-        anyos_std::authorization::NOT_APPROVED => NOT_APPROVED,
+        authorization::NOT_APPROVED => NOT_APPROVED,
+        authorization::SERVICE_BUSY => authorization::SERVICE_BUSY,
         _ => UNAVAILABLE,
     }
 }
