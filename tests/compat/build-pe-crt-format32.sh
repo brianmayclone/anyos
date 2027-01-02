@@ -5,9 +5,9 @@ set -euo pipefail
 out=${1:?expected a PE32 output path}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 >"$work/k.def"
+printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 DeleteFileA@4 GetModuleHandleA@4 GetProcAddress@8 >"$work/k.def"
 llvm-dlltool -m i386 -k -d "$work/k.def" -l "$work/k.lib"
-printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS swprintf vswprintf '_sys_errlist DATA' '_sys_nerr DATA' >"$work/msvcrt.def"
+printf '%s\n' 'LIBRARY msvcrt.dll' EXPORTS swprintf vswprintf _filbuf _flsbuf '_sys_errlist DATA' '_sys_nerr DATA' >"$work/msvcrt.def"
 llvm-dlltool -m i386 -d "$work/msvcrt.def" -l "$work/msvcrt.lib"
 imports() {
     local set=$1

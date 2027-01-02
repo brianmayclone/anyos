@@ -4,7 +4,7 @@
 #include "dispatcher.h"
 #define CRT __declspec(dllexport)
 typedef uint8_t u8;
-typedef struct Stream { char *next; int left; } Stream; // the start of FILE in stdio.c
+typedef struct Stream Stream;
 DISPATCH_IMPORT int *_errno(void);
 DISPATCH_IMPORT void *malloc(size_t);
 DISPATCH_IMPORT void *calloc(size_t, size_t);
@@ -32,8 +32,6 @@ int CreatePipe(uintptr_t *, uintptr_t *, const void *, u32);
 int CreateProcessW(const u16 *, u16 *, void *, void *, int, u32, void *, const u16 *, void *, void *);
 int GetExitCodeProcess(uintptr_t, u32 *);
 int SetHandleInformation(uintptr_t, u32, u32);
-int fgetc(Stream *);
-int fputc(int, Stream *);
 int fclose(Stream *);
 Stream *_fdopen(int, const char *);
 Stream *_wfreopen(const u16 *, const u16 *, Stream *);
@@ -55,18 +53,6 @@ static u16 *widened(const char *text) {
     return out;
 }
 
-// ---- Streams. The macros getc and putc of old headers count characters in
-// FILE and come here when none are left. Streams keep none, so always.
-CRT int _filbuf(Stream *s) {
-    if (!s) return failed(22);
-    s->left = 0;
-    return fgetc(s);
-}
-CRT int _flsbuf(int c, Stream *s) {
-    if (!s) return failed(22);
-    s->left = 0;
-    return fputc((unsigned char)c, s);
-}
 CRT Stream *freopen(const char *path, const char *mode, Stream *s) {
     u16 *name = widened(path), *how = name ? widened(mode) : NULL;
     Stream *result = how ? _wfreopen(name, how, s) : NULL;

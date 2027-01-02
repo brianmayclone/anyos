@@ -11,6 +11,8 @@ typedef void (*Handler)(const W *, const W *, const W *, U, uintptr_t);
 #define INVALID(call) do { *_errno() = 0; CHECK((call) == -1 && *_errno() == 22); } while (0)
 I __declspec(noreturn) void __stdcall ExitProcess(U);
 I int __stdcall DeleteFileA(const char *);
+I U __stdcall GetModuleHandleA(const char *);
+I void *__stdcall GetProcAddress(U, const char *);
 I int *_errno(void);
 I extern const int _sys_nerr;
 I extern const char *const _sys_errlist[];
@@ -27,6 +29,9 @@ I int fclose(Stream *);
 // Legacy msvcrt.dll takes no buffer size and expects UTF-16 for %s.
 I int swprintf(W *, const W *, ...);
 I int vswprintf(W *, const W *, va_list);
+typedef struct { char *next; int left; } File;
+I int _filbuf(File *);
+I int _flsbuf(int, File *);
 int _fltused = 1;
 
 static unsigned rejections;
@@ -111,7 +116,7 @@ static int wide(Stream *s, const W *fmt, ...) {
 }
 
 static void streams(void) {
-    static const char name[] = "crt-format32.tmp";
+    static const char name[] = "C:\\Users\\Public\\crt-format32.tmp";
     static const unsigned char expected[] = {'A', ':', '4', '2', '\n', 0xa9, 3, ':', 0, '7', 0, '\n', 0};
     unsigned char bytes[sizeof expected + 1];
     Stream *s = fopen(name, "wbx");
@@ -130,6 +135,30 @@ static void streams(void) {
     CHECK(s && fread(bytes, 1, sizeof bytes, s) == sizeof expected);
     CHECK(!fclose(s) && DeleteFileA(name));
     for (U i = 0; i < sizeof expected; ++i) CHECK(bytes[i] == expected[i]);
+}
+
+// Legacy getc and putc decrement the count before calling the slow path.
+static int take(File *f) { return --f->left >= 0 ? (unsigned char)*f->next++ : _filbuf(f); }
+static int put(int c, File *f) { return --f->left >= 0 ? (unsigned char)(*f->next++ = (char)c) : _flsbuf(c, f); }
+
+static void legacy_buffers(void) {
+    // Keep MSVCRT FILE objects separate from the UCRT streams above.
+    U crt = GetModuleHandleA("msvcrt.dll");
+    CHECK(crt);
+    File *(*open_file)(const char *, const char *) = GetProcAddress(crt, "fopen");
+    int (*close_file)(File *) = GetProcAddress(crt, "fclose");
+    CHECK(open_file && close_file);
+    static const char name[] = "C:\\Users\\Public\\crt-buffer32.tmp";
+    static const char bytes[] = "\200A\n\000\377";
+    File *f = open_file(name, "wbx");
+    CHECK(f);
+    for (U i = 0; i < sizeof bytes - 1; ++i) CHECK(put(bytes[i], f) == (unsigned char)bytes[i] && f->left == 0);
+    CHECK(!close_file(f));
+    f = open_file(name, "rb");
+    CHECK(f);
+    for (U i = 0; i < sizeof bytes - 1; ++i) CHECK(take(f) == (unsigned char)bytes[i] && f->left == 0);
+    CHECK(take(f) == -1 && f->left == 0 && take(f) == -1 && f->left == 0);
+    CHECK(!close_file(f) && DeleteFileA(name));
 }
 
 void mainCRTStartup(void) {
@@ -153,6 +182,7 @@ void mainCRTStartup(void) {
     INVALID(numbered("%1$d %1$lld", 5LL));
     wide_positions();
     legacy_wide();
+    legacy_buffers();
     rejections = 0;
     streams();
     CHECK(rejections == 4);
