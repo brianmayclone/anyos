@@ -6,6 +6,7 @@
 mod access;
 mod asked;
 mod callbacks;
+mod cellar;
 mod cng;
 mod border;
 mod context;

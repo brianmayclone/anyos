@@ -9,6 +9,7 @@
 use super::{
     context::{self, Domain},
     executive, image::Image, interrupt, memory,
+    cellar::{Cellar, LARGE},
     places::{Card, Hash, Places, Refused, Rest},
 };
 use crate::{
@@ -119,14 +120,13 @@ pub(super) fn ended(domain: &'static Domain, p: &PciDevice, reset: bool) {
         return;
     }
     let (unloaded, broken) = (mark.unloaded.load(Ordering::Acquire), || mark.broken.load(Ordering::Acquire));
-    let orderly = unloaded && !broken();
     // From then on no new one starts either.
-    let empty = orderly && context::within(PATIENCE_MS, || context::close(domain));
+    let empty = context::within(PATIENCE_MS, || context::close(domain));
     // The card may know addresses in the image. It reaches no memory any more, and will
     // not after the next start: it was reset, or its driver had stopped it.
     let silent = pci::bus_master(p, false) && (reset || mark.stopped.load(Ordering::Acquire));
     let rest = Rest {
-        unloaded, broken: broken(), threads: if empty { 0 } else { context::threads(domain) }, quiet: silent,
+        unloaded, broken: broken(), threads: if empty { 0 } else { context::threads(domain).max(1) }, quiet: silent, reset,
     };
     crate::serial_println!("NT driver: image at {:#x}: {:?}", at, rest);
     let Some(bytes) = BOOK.lock().end(at, &rest) else {
@@ -135,16 +135,46 @@ pub(super) fn ended(domain: &'static Domain, p: &PciDevice, reset: bool) {
     };
     // All of this is for threads of the domain, and there are none.
     let (calls, timers, work) = (domain.forget_calls(), domain.forget_timers(), domain.work.forget());
-    let locks = executive::forget_range(at, bytes as u64);
+    let mut locks = executive::forget_range(at, bytes as u64);
+    let blocks = CELLAR.lock().ended(at);
+    for (block, size) in &blocks {
+        locks += executive::forget_range(*block as u64, *size as u64);
+    }
     super::objects::deferred::end(domain);
     let events = executive::events::end(domain);
     let vectors = interrupt::end(p, &domain.line);
     memory::hide(at, bytes);
     BOOK.lock().free(at);
     crate::serial_println!(
-        "NT driver: its image is out of use, left over: {} calls, {} timers, {} work items, {} locks, {} events, {} interrupts",
-        calls, timers, work, locks, events, vectors
+        "NT driver: its image is out of use, left over: {} calls, {} timers, {} work items, {} locks, {} events, {} interrupts, {} blocks with {} KiB",
+        calls, timers, work, locks, events, vectors, blocks.len(), blocks.iter().map(|b| b.1).sum::<usize>() >> 10
     );
+}
+
+static CELLAR: Spinlock<Cellar> = Spinlock::new(Cellar::new());
+/// Pool memory for the driver of the present thread, see `cellar`
+pub(super) fn allocate(bytes: usize) -> *mut u8 {
+    let at = (bytes >= LARGE).then(context::domain).flatten().map_or(0, |d| d.mark.at.load(Ordering::Acquire));
+    if at == 0 {
+        return memory::allocate(bytes);
+    }
+    let former = CELLAR.lock().take(at, bytes);
+    if let Some(block) = former {
+        // SAFETY: a block of this size that nobody else has
+        unsafe { core::ptr::write_bytes(block as *mut u8, 0, bytes) };
+        return block as *mut u8;
+    }
+    let block = memory::allocate(bytes);
+    if !block.is_null() {
+        CELLAR.lock().given(at, block as usize, bytes);
+    }
+    block
+}
+/// Whether this block can go back to the heap. Asked for every one, as there are several
+/// ways to free what came from the pool, such as `RtlFreeUnicodeString`.
+pub(super) fn can_go(block: *mut u8) -> bool {
+    // Only large ones start at a page.
+    block as usize % LARGE != 0 || CELLAR.lock().freed(block as usize)
 }
 
 /// The name of the service whose image lies there, for drivers of graphics cards

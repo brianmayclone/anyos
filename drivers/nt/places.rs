@@ -50,11 +50,15 @@ pub struct Rest {
     pub threads: u32,
     /// The card cannot reach memory any more, now and after the next start.
     pub quiet: bool,
+    /// It was reset, so it knows no address any more.
+    pub reset: bool,
 }
 impl Rest {
     /// Nothing can run in the image any more.
     pub fn nothing(&self) -> bool {
-        self.unloaded && !self.broken && self.threads == 0 && self.quiet
+        // A driver that was cut off has unloaded nothing. Without a thread and with its card
+        // reset, its code is not reached any more either.
+        self.threads == 0 && self.quiet && (self.reset || self.unloaded && !self.broken)
     }
 }
 

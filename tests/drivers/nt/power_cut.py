@@ -1042,35 +1042,31 @@ def held(machine):
 
 
 def worn(machine):
-    """A driver as large as that of a vendor is cut off three times. Its images stay in the
-    memory, so the fourth start is refused before the card is touched. The desktop goes on,
-    and after a restart of the computer the driver works again."""
+    """A driver as large as that of a vendor is cut off six times. Each start after that gets
+    its former place and works, the desktop goes on, and no memory is lost for good."""
     folder = "/System/Drivers/nt/1af4-1050"
     refused = b"this driver did not end properly several times, restart the computer"
     with machine.start(fresh=True) as guest:
         install(guest, "s")
         guest.command(f"cp /System/gfx/gpusim_large.sys {folder}/gpusim.sys", 90, expected_status=0)
-        for turn in (1, 2, 3):
+        for turn in range(1, 7):
             guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
             machine.until(DRAWS, 60, turn)
             guest.command("live_start stop /System/gfx/order-large", 90, expected_status=0)
             linux_gui.check(machine.count(CUT_OFF) == turn and not machine.count(refused), f"turn {turn}: not cut off")
-        guest.command("live_start /System/gfx/order-large-live", 90)
-        machine.until(refused, 60)
-        linux_gui.check(machine.count(LOADED) == 3 and machine.count(DRAWS) == 3, "the fourth start went further")
+            linux_gui.check(machine.count(b"its image is out of use") == turn, f"turn {turn}: its memory stays")
+        guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
+        machine.until(DRAWS, 60, 7)
+        linux_gui.check(machine.count(b"a new place for its image") == 1, "another start took new memory")
+        linux_gui.check(machine.count(b"the former place for its image") == 6, "not the former place")
         seen = []
         for name in ("before", "after"):
-            guest.screenshot(f"refused-{name}")
-            seen.append(machine.log.with_name(f"{machine.log.stem}-refused-{name}.png").read_bytes())
+            guest.screenshot(f"worn-{name}")
+            seen.append(machine.log.with_name(f"{machine.log.stem}-worn-{name}.png").read_bytes())
             guest.command("ls /System/bin", 90, expected_status=0)
         linux_gui.check(seen[0] != seen[1], "the picture stands still")
         guest.command("sync", 90)
-    print("PASS worn: cut off three times, the fourth start is refused and the desktop goes on", flush=True)
-    with machine.start() as guest:
-        guest.command("live_start /System/gfx/order-large-live", 90, expected_status=0)
-        machine.until(DRAWS, 60)
-        linux_gui.check(not machine.count(refused), "refused after the restart as well")
-    print("PASS worn: after a restart the driver works again", flush=True)
+    print("PASS worn: cut off six times, each time the driver starts again in its former place", flush=True)
 
 
 def only_card(machine):

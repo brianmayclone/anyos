@@ -732,10 +732,10 @@ unsafe extern "win64" fn strcmp(a: *const u8, b: *const u8) -> i32 {
 
 // ---- memory -----------------------------------------------------------------------
 extern "win64" fn pool(_kind: u32, bytes: usize, _tag: u32) -> *mut u8 {
-    super::memory::allocate(bytes)
+    super::images::allocate(bytes)
 }
 extern "win64" fn pool2(_flags: u64, bytes: usize, _tag: u32) -> *mut u8 {
-    super::memory::allocate(bytes)
+    super::images::allocate(bytes)
 }
 unsafe extern "win64" fn pool_free(p: *mut u8, _tag: u32) {
     super::memory::free(p);
