@@ -142,8 +142,7 @@ impl Draw<'_> {
     }
 
     fn narrow(&self) -> bool {
-        let filter_width = if self.s.signal { self.l.width(Font::Text, "Grün ausblenden") + 21.0 * self.k } else { 0.0 };
-        self.width() < 1500.0 * self.k + filter_width
+        self.width() < 1500.0 * self.k + self.slide_width()
     }
 
     fn high(&self, font: Font) -> f32 {

@@ -1,7 +1,7 @@
 //! The window with all buildings, their switches and what they do.
 
 use super::*;
-use crate::play::plants::{filter_name, FILTERS, ROWS, TROUBLE};
+use crate::play::plants::{filter_name, FILTERS, OFF, ROWS, TROUBLE};
 
 /// Where the columns begin.
 const BUSY: f32 = 232.0;
@@ -24,26 +24,30 @@ impl Draw<'_> {
         let first = self.s.first_row(list.len());
         let troubled = self.s.listed(TROUBLE).len();
         let note = if troubled > 0 { say!("Gebäude mit Störung: {}", troubled) } else { String::new() };
-        let a = self.window(WIDE, 446.0, "Gebäude", &note);
+        let a = self.window(WIDE, 452.0, "Gebäude", &note);
 
-        let mut x = a.x;
+        // The states above, the groups of the tools below: one line is too short for both.
+        let (mut x, mut y) = (a.x, a.y - 2.0 * k);
         for filter in 0..FILTERS {
+            if filter == OFF + 1 {
+                (x, y) = (a.x, y + 28.0 * k);
+            }
             let name = filter_name(filter);
             let wide = self.l.width(Font::Text, name) + 15.0 * k;
-            self.button(Area::new(x, a.y - 2.0 * k, wide, 25.0 * k), Act::Filter(filter), self.s.filter == filter, name);
+            self.button(Area::new(x, y, wide, 25.0 * k), Act::Filter(filter), self.s.filter == filter, name);
             x += wide + 3.0 * k;
         }
         for (at, name) in [(28.0, "Gebäude"), (BUSY, "Auslastung"), (GOODS, "Je Minute"), (ENERGY, "Energie"), (COST, "Betrieb")] {
-            self.text(Font::Small, a.x + at * k, a.y + 29.0 * k, PALE, name);
+            self.text(Font::Small, a.x + at * k, a.y + 56.0 * k, PALE, name);
         }
 
-        let high = 45.0 * k;
+        let high = 43.0 * k;
         for (i, n) in list.iter().skip(first).take(ROWS).enumerate() {
-            self.plant(Area::new(a.x, a.y + 47.0 * k + i as f32 * high, WIDE.min(a.w / k) * k, high - 3.0 * k), *n);
+            self.plant(Area::new(a.x, a.y + 74.0 * k + i as f32 * high, WIDE.min(a.w / k) * k, high - 3.0 * k), *n);
         }
         if list.is_empty() {
             let text = if self.s.filter == TROUBLE { "Alles läuft." } else { "Hier steht nichts." };
-            self.text(Font::Text, a.x + 28.0 * k, a.y + 56.0 * k, PALE, text);
+            self.text(Font::Text, a.x + 28.0 * k, a.y + 83.0 * k, PALE, text);
         }
 
         let y = a.y + a.h - 27.0 * k;

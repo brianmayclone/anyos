@@ -4,16 +4,15 @@ use super::*;
 use crate::view::meters::{self, Meter};
 
 /// From the right to the left.
-const SWITCHES: [(&str, Act); 15] = [
-    ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View), ("Grün ausblenden", Act::HideGreen),
+const SWITCHES: [(&str, Act); 14] = [
+    ("Menü", Act::Open(Window::Menu)), ("?", Act::Open(Window::Help)), ("Signal", Act::View),
     ("Logbuch", Act::Open(Window::Log)), ("LOTSE", Act::Open(Window::Lotse)),
     ("Karte", Act::Open(Window::Isles)), ("Handel", Act::Open(Window::Trade)), ("Gebäude", Act::Open(Window::Plants)), ("Bewohner", Act::Open(Window::Homes)), ("Forschung", Act::Open(Window::Research)),
     ("×4", Act::Speed(4)), ("×2", Act::Speed(2)), ("×1", Act::Speed(1)), ("II", Act::Speed(0)),
 ];
 
-fn switches(signal: bool) -> impl Iterator<Item = (&'static str, Act)> {
-    SWITCHES.into_iter().filter(move |(_, act)| signal || *act != Act::HideGreen)
-}
+/// How much wider the button of the signal view is with the slide in it.
+const SLIDE: f32 = 38.0;
 
 impl Draw<'_> {
     pub(super) fn top(&mut self) {
@@ -85,23 +84,58 @@ impl Draw<'_> {
         let by = if narrow { h + 3.0 * k } else { 8.0 * k };
         let mut x = self.width() - 10.0 * k;
         let bh = 28.0 * k;
-        // In the smallest windows make room for the filter by trimming the margins.
-        let trim = (self.switches() + 5.0 * k - self.width()).max(0.0) / switches(self.s.signal).count() as f32;
-        for (text, act) in switches(self.s.signal) {
-            let w = self.l.width(Font::Text, text) + 16.0 * k - trim;
+        // In the smallest windows make room for the slide by trimming the margins.
+        let trim = (self.switches() + 5.0 * k - self.width()).max(0.0) / SWITCHES.len() as f32;
+        for (text, act) in SWITCHES {
+            let slide = if act == Act::View { self.slide_width() } else { 0.0 };
+            let w = self.l.width(Font::Text, text) + 16.0 * k - trim + slide;
             x -= w;
             let on = match act {
                 Act::Open(w) => self.s.window == Some(w) || (w == Window::Isles && matches!(self.s.window, Some(Window::Ships | Window::Space))) || (w == Window::Lotse && self.s.window == Some(Window::Rules)),
                 Act::View => self.s.signal,
-                Act::HideGreen => self.s.hide_green,
                 Act::Speed(n) => self.s.speed == n,
                 _ => false,
             };
-            self.button(Area::new(x, by, w, bh), act, on, text);
+            let a = Area::new(x, by, w, bh);
+            if slide > 0.0 {
+                self.p.button(a, self.hot(a), on);
+                self.centered(Font::Text, Area { w: w - slide, ..a }, [0.10, 0.06, 0.03, 1.0], text);
+                self.spots.push((a, act));
+                self.slide(Area::new(x + w - slide, by, slide, bh));
+            } else {
+                self.button(a, act, on, text);
+            }
             x -= 5.0 * k;
         }
         self.weather();
         self.almanac();
+    }
+
+    /// The little slide in the button of the signal view: hides what is well.
+    fn slide(&mut self, a: Area) {
+        let k = self.k;
+        let on = self.s.hide_green;
+        let (left, right, y) = (a.x + 9.0 * k, a.x + 23.0 * k, a.y + a.h / 2.0);
+        // A groove with round ends, lit when it is on, and the knob in it.
+        for (r, c) in [(8.0 * k, [0.10, 0.06, 0.03, 1.0]), (6.5 * k, if on { [0.16, 0.50, 0.24, 1.0] } else { [0.30, 0.23, 0.16, 1.0] })] {
+            self.p.fill(Area::new(left, y - r, right - left, 2.0 * r), c);
+            self.p.dot([left, y], r, c);
+            self.p.dot([right, y], r, c);
+        }
+        let x = if on { right } else { left };
+        self.p.dot([x, y], 6.0 * k, [0.10, 0.06, 0.03, 1.0]);
+        self.p.dot([x, y], 5.0 * k, if self.hot(a) { [1.0, 0.97, 0.88, 1.0] } else { INK });
+        // Above the button, so that a click here does not leave the view.
+        self.spots.push((a, Act::HideGreen));
+        if self.hot(a) {
+            let text = say!("{}: {}", "Grün ausblenden", if on { "An" } else { "Aus" });
+            let wide = self.l.width(Font::Text, &text) + 28.0 * k;
+            self.late = Some((a.x.min(self.width() - wide), self.head() + 4.0 * k, text));
+        }
+    }
+    /// The slide is only there while the signal view is.
+    pub(super) fn slide_width(&self) -> f32 {
+        if self.s.signal { SLIDE * self.k } else { 0.0 }
     }
 
     /// Weather and storm warning below the bar.
@@ -131,7 +165,7 @@ impl Draw<'_> {
 
     /// How wide all switches at the right are.
     pub(super) fn switches(&self) -> f32 {
-        switches(self.s.signal).map(|s| self.l.width(Font::Text, s.0) + 21.0 * self.k).sum::<f32>() + 10.0 * self.k
+        SWITCHES.iter().map(|s| self.l.width(Font::Text, s.0) + 21.0 * self.k).sum::<f32>() + 10.0 * self.k + self.slide_width()
     }
     /// How high the bar above is. In narrow windows the switches get a row of their own.
     pub(super) fn head(&self) -> f32 {

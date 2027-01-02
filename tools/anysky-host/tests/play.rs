@@ -147,9 +147,9 @@ fn hiding_green_keeps_the_warnings_and_survives_tab() {
         assert!(button(&t, Act::HideGreen).is_none());
         tab(&mut t, 0.25);
         let signal = button(&t, Act::View).unwrap();
-        let filter = button(&t, Act::HideGreen).unwrap();
-        assert!(filter.x + filter.w <= signal.x && filter.y == signal.y);
-        assert_eq!(filter.y > 46.0, size[0] <= 1500.0);
+        let slide = button(&t, Act::HideGreen).unwrap();
+        assert!(slide.x > signal.x && slide.x + slide.w <= signal.x + signal.w + 0.01 && slide.y == signal.y);
+        assert_eq!(slide.y > 46.0, size[0] <= 1500.0);
         all_inside(&t, size, "signal view");
         let before = t.gl.tints.clone();
         let green = |[r, g, _, _]: &[f32; 4]| *g > 0.9 && *r < 0.5;
@@ -157,10 +157,12 @@ fn hiding_green_keeps_the_warnings_and_survives_tab() {
         let warnings: Vec<_> = before.iter().filter(|c| c[0] > 1.0).collect();
         assert_eq!(warnings.len(), 2);
         t.press(Act::HideGreen);
+        // The slide lies in the button, but does not leave the view.
+        assert!(t.s.signal && t.s.hide_green);
         assert!(!t.gl.tints.iter().any(green));
         assert!(warnings.iter().all(|c| t.gl.tints.contains(c)));
         assert!(t.s.chosen.is_none());
-        // The button disappears immediately, but the signal view is still fading out.
+        // The slide disappears immediately, but the signal view is still fading out.
         tab(&mut t, 0.02);
         assert!(button(&t, Act::HideGreen).is_none());
         assert!(!t.gl.tints.iter().any(green));
@@ -1058,6 +1060,33 @@ fn all_buildings_in_one_list() {
     let n = shown(&t)[0];
     t.press(Act::GoTo(n));
     assert_eq!((t.s.chosen, t.s.window), (Some(n), None));
+}
+
+#[test]
+fn the_filters_of_the_building_list_stay_in_their_window() {
+    use libanysky::play::plants::FILTERS;
+    use libanysky::words::Tongue;
+    for size in [[800.0, 600.0], [1920.0, 1080.0], [2560.0, 1440.0]] {
+        for tongue in [Tongue::German, Tongue::English] {
+            let mut t = full(size);
+            t.s.tongue = tongue;
+            t.s.act(Act::Open(Window::Plants));
+            t.frame();
+            let filters: Vec<_> = t.s.spots.iter().filter(|s| matches!(s.1, Act::Filter(_))).map(|s| s.0).collect();
+            assert_eq!(filters.len(), FILTERS);
+            let first = filters[0];
+            // The window is the last plate below the filters.
+            let at = t.s.spots.iter().position(|s| matches!(s.1, Act::Filter(_))).unwrap();
+            let window = t.s.spots[..at].iter().rev().find(|s| s.1 == Act::Nothing).unwrap().0;
+            let right = window.x + window.w - (first.x - window.x);
+            let row = t.s.spots.iter().find(|s| matches!(s.1, Act::GoTo(_))).unwrap().0;
+            for a in filters {
+                assert!(a.x + a.w <= right + 1.0, "{a:?} leaves {window:?} in {size:?}, {tongue:?}");
+                assert!(a.y + a.h <= row.y, "{a:?} covers the rows in {size:?}");
+            }
+            all_inside(&t, size, "the list of buildings");
+        }
+    }
 }
 
 #[test]
