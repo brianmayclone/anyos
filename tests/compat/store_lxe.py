@@ -42,19 +42,26 @@ def check_no_store_alert(log, store_tid):
           "unexpected Store window after declining approval")
 
 
-def cancel_removal(guest, click, store_tid):
-    """Decline removal on the installed XZoom page before testing Open."""
+def cancel_removal(guest, click, store_tid, *, expire=False):
+    """Decline removal or leave the request unanswered until it expires."""
     start = guest.log.stat().st_size
     click(760, 443)
     launch = rb"spawn: '/System/bin/lxe' -> T(\d+) "
-    tid = re.search(launch, guest.wait(launch, 15))[1]
+    spawned = rb"\[(\d+)\] " + launch
+    begin, tid = re.search(spawned, guest.wait(spawned, 15)).groups()
     time.sleep(3)
-    guest.screenshot("remove-request")
-    guest.key("esc")
-    guest.wait(rb"\[ERROR\]\s+Administrator approval", 15)
-    guest.wait(rb"lxe exit: tid=" + tid + rb" parent=\d+ code=77 ", 10)
+    guest.screenshot("remove-pending" if expire else "remove-request")
+    if not expire:
+        guest.key("esc")
+    guest.wait(rb"\[ERROR\]\s+Administrator approval", 140 if expire else 15)
+    exited = rb"\[(\d+)\] lxe exit: tid=" + tid + rb" parent=\d+ code=77 "
+    end = re.search(exited, guest.wait(exited, 10))[1]
+    if expire:
+        elapsed = int(end) - int(begin)
+        check(elapsed >= 90000, f"approval stopped early after {elapsed} guest ms")
+        print(f"PASS unanswered Linux removal expired after {elapsed} guest ms", flush=True)
     time.sleep(2)
-    guest.screenshot("remove-denied")
+    guest.screenshot("remove-expired" if expire else "remove-denied")
     log = guest.log.read_bytes()[start:]
     check(re.findall(launch, log) == [tid], "unexpected LXE launch while removing")
     check_no_store_alert(log, store_tid)
