@@ -313,9 +313,9 @@ def two(args, run):
 
 
 def beside(args, address):
-    """Slides on a second display, the view for the speaker on the first. Keys only."""
+    """Slides on a second display, the view for the speaker on the first, with keys and a click."""
     card = "virtio-vga,id=video,max_outputs=2,xres=1024,yres=768"
-    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, _):
+    with desktop(args, vga="none", extra_devices=[card], display=f"dbus,addr={address}", login=False) as (guest, mouse):
         switch_on(address)
         guest.login(False)
 
@@ -342,6 +342,11 @@ def beside(args, address):
         shot("next", 2)
         guest.key("b")
         shot("black")
+        guest.key("b")
+        guest.key("left")
+        shot("before-click", 2)
+        mouse.drag(180, 270)
+        shot("clicked", 2)
         guest.key("esc")
         shot("back", 2)
 
