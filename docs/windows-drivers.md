@@ -263,8 +263,9 @@ network there is no way to get another driver, so "it runs" is not enough.
 - A minute after the first attempt without success, the former package returns
   and starts without a restart, if the card can be reset. A message says so,
   and the version is marked in `nt.tried` for later versions of anyOS as well.
-- A wrong password does not count, unless the former driver was connected to
-  the same network just before the change.
+- A wrong password does not count. A saved one that has worked before, or the
+  network that the former driver was connected to, does: answers that a driver
+  loses look the same as a wrong password.
 - Nothing is decided where no known network is in reach. The trial goes on
   after a restart.
 - A package for exactly this card that an earlier anyOS installed beside one
