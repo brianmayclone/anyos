@@ -573,7 +573,7 @@ def pointer(machine):
     with machine.start(fresh=True) as guest:
         install(guest, "g")
         guest.command("wxe setup", 120, expected_status=0)
-        for bits, letters in ((64, "ckxoenwf"), (32, "ke")):
+        for bits, letters in ((64, "tuyckxoenwf"), (32, "tuke")):
             for letter in letters:
                 starts += 1
                 guest.command("live_start /System/gfx/order-live", 90, expected_status=0)
