@@ -53,6 +53,8 @@ pub mod waste;
 pub mod council;
 pub mod annals;
 pub mod projects;
+pub mod health;
+pub mod rides;
 pub mod water;
 pub mod weather;
 pub mod world;

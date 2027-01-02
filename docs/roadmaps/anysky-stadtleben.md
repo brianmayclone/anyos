@@ -112,6 +112,17 @@ reist der Lernstand mit und die Platzvergabe beginnt vor Ort neu.
 
 ## Gesundheit und Rettungsdienst
 
+**Lokal spielbar mit Spielstandformat 26.** Unter **Feierabend** stehen Arztpraxis,
+Rettungswache und Inselspital. Ein Haus mit blauem Kreuz ist krank. Ein Klick auf ein
+Fahrzeug zeigt Ziel, Aufgabe und Ankunft, das **Gesundheitsamt** im Rathaus die Plätze,
+die Fälle und die eiserne Reserve an Medizin.
+
+Sobald Mechaniker auf einer Insel wohnen, wird krank, wem drei Minuten lang Wasser oder
+Nahrung fehlen, im Winter auch Briketts. Ein Badehaus in der Nähe verdoppelt diese Zeit. Ein
+Arzt geht zu Häusern in der Umgebung zu Fuß, andere holt der Dampfkrankenwagen in ein freies
+Bett, das vom Losfahren an reserviert ist. Eine Behandlung dauert zwei Minuten, im Spital mit
+Medizin eine. Ohne Hilfe wird jeder nach sechs Minuten von selbst gesund, niemand stirbt.
+
 **Ein Winterabend in der unteren Gasse.** Drei Häuser melden Erkrankungen, die Praxis
 hat zwei Plätze. Ein Luftschiff bringt erst morgen Medizin. Die Gemeinde kann eine
 mobile Sprechstunde bezahlen. Dann fehlt der Platz für die zusätzliche Nachtstreife

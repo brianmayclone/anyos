@@ -248,6 +248,7 @@ impl World {
         self.waste_remove(n, &b);
         self.council_remove(n, b.kind);
         self.projects_remove(n, b.kind);
+        self.health_remove(n);
         self.buildings[n as usize] = None;
         // Its place may be used again, so its old events must go.
         let here = self.here;

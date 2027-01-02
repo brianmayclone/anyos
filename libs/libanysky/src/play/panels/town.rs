@@ -28,7 +28,7 @@ impl Draw<'_> {
     pub(super) fn town(&mut self, n: u16) {
         let Some(a) = self.office(n, 358.0) else { return };
         let k = self.k;
-        let desks = [self.registry(), self.supply(), self.yard_desk(), self.treasury(n)];
+        let desks = [self.registry(), self.supply(), self.yard_desk(), self.health_desk(), self.treasury(n)];
         for (i, d) in desks.into_iter().enumerate() {
             let y = a.y + i as f32 * 59.0 * k;
             self.p.fill(Area::new(a.x, y, a.w, 54.0 * k), [0.17, 0.12, 0.08, 0.88]);
@@ -80,6 +80,19 @@ impl Draw<'_> {
             text: if w.annals.closed == 0 { String::from("Die erste Abrechnung kommt mit der nächsten Saison") } else { say!("Letzte Saison: {} Kronen", format!("{:+}", last)) },
             more: say!("Öffentliche Gebäude kosten {} Kronen pro Minute", costs),
             act: Some((Act::Open(Window::Purse(n)), "Abrechnung")),
+        }
+    }
+
+    /// The sick, how long they wait, and the beds.
+    fn health_desk(&self) -> Desk {
+        let w = &self.s.world;
+        let (cases, [_, kept, free]) = (w.health.cases.len(), self.beds(None));
+        let wait = w.longest_wait();
+        Desk {
+            name: "Gesundheitsamt", icon: Kind::Practice, color: if wait.is_some() { RED } else if cases > 0 { GOLD } else { GREEN },
+            text: match wait { Some(ms) => say!("{} Häuser krank, Wartezeit {}", cases, clock(ms)), None if cases > 0 => say!("{} Häuser krank, alle versorgt", cases), None => String::from("Niemand ist krank") },
+            more: say!("Behandlungsplätze: {} frei, {} für Kranke unterwegs reserviert", free, kept),
+            act: Some((Act::Open(Window::Health), "Gesundheit")),
         }
     }
 

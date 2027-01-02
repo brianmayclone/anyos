@@ -15,7 +15,7 @@ impl Draw<'_> {
         let Some(a) = self.office(n, 358.0) else { return };
         let k = self.k;
         let w = &self.s.world;
-        let line = 23.0 * k;
+        let line = (268.0 / (w.public_costs().count() + 2) as f32).min(23.0) * k;
         // What stands there for everybody, whether it is used or not.
         let wide = 290.0 * k;
         self.text(Font::Text, a.x, a.y, GOLD, "Laufende Kosten pro Minute");

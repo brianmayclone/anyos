@@ -68,6 +68,8 @@ pub struct Session {
     pub filter: usize,
     pub(super) row_at: usize,
     pub chosen: Option<u16>,
+    /// A car of the town that was clicked at.
+    pub car: Option<super::cars::Car>,
     /// Houses that go without this are marked.
     pub sought: Option<Lack>,
     pub speed: u32,
@@ -195,7 +197,7 @@ impl Session {
         let mut cam = Camera::new();
         cam.size = size;
         Session {
-            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, rise: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, sought: None,
+            bare: false, world, cam, painter: Painter::new(gl, Letters::new(pen, scale)), tool: None, turn: 0, rise: 0, group: Some(1), window: None, naming_paper: false, filter: 0, row_at: 0, chosen: None, car: None, sought: None,
             speed: 1, signal: false, hide_green: false, fade: 1.0, mouse: [0.0; 2], held: Vec::new(), keys: Vec::new(), pulled: None, turned: 0.0,
             toasts: VecDeque::new(), spots: Vec::new(), report: None, voyage: None, scale, rest: 0.0, fps: 0.0,
             title: false, shelf, settings, game: None, name: String::from("Werkstatt"), unsaved: 0.0, quit: false, weak: false, parcel: None, waits: false, spelled: 0, tongue: Tongue::German,
@@ -560,10 +562,6 @@ impl Session {
         }
     }
 
-    fn choose(&mut self) {
-        self.chosen = self.below().and_then(|[x, y]| self.world.field(x, y).building.checked_sub(1));
-    }
-
     pub(super) fn run(&mut self, command: Command) -> bool {
         match self.world.run(command) {
             Ok(()) => {
@@ -658,6 +656,7 @@ impl Session {
                 }
                 Note::Litter => self.toast(String::from("Ab jetzt füllen sich Mülltonnen: Müllhof und Gemeindebüro halten die Insel sauber"), GOLD),
                 Note::Office(site) => self.toast(say!("{}: Die Bürger wünschen sich ein Gemeindebüro", site.place().name), GOLD),
+                Note::Sick(site) => self.toast(say!("{}: Menschen sind krank", site.place().name), RED),
                 Note::Annual(site) => self.toast(say!("{}: Der Jahresbericht der Gemeinde ist da", site.place().name), GOLD),
                 Note::Service(site, what, begun) => {
                     let name = NAMES[usize::from(what) % NAMES.len()];
@@ -738,6 +737,7 @@ impl Session {
             t.2 -= dt;
         }
         self.toasts.retain(|t| t.2 > 0.0);
+        self.forget_car();
         if self.chosen.is_some_and(|n| self.world.building(n).is_none()) {
             self.chosen = None;
         }

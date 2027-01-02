@@ -61,7 +61,7 @@ pub struct Annals {
 }
 
 /// Buildings a town has for everybody, in the order of the books.
-pub const PUBLIC: [Kind; 5] = [Kind::Council, Kind::School, Kind::Kindergarten, Kind::Playground, Kind::WasteYard];
+pub const PUBLIC: [Kind; 8] = [Kind::Council, Kind::School, Kind::Kindergarten, Kind::Playground, Kind::WasteYard, Kind::Practice, Kind::Ambulance, Kind::Hospital];
 
 impl World {
     pub(super) fn book(&mut self, line: Line, n: i64) {

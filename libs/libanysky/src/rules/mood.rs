@@ -186,11 +186,12 @@ impl World {
         let quarter = self.quarter_of(house);
         let feast = if self.feasts(house) { FEAST } else { 0 };
         let tidy = self.tidiness(house);
+        let sick = if self.health.cases.contains_key(&house) { super::health::GLOOM } else { 0 };
         let decoration = u32::from(self.decoration_bonus(house) + self.building(house).map_or(0, |b| self.view(b)));
         let Some(b) = self.building_mut(house) else { return false };
         let (goods, places) = (needs(b.level).len() as u32, comforts(b.level).len() as u32);
         let got = (b.content & ((1 << goods) - 1)).count_ones();
-        let mood = ((60 * got / goods + 40 * quarter.count_ones() / places + feast + decoration + u32::from(tidy.0)).min(100) as u8).saturating_sub(tidy.1);
+        let mood = ((60 * got / goods + 40 * quarter.count_ones() / places + feast + decoration + u32::from(tidy.0)).min(100) as u8).saturating_sub(tidy.1 + sick);
         let other = b.people > 0 && zeal(mood) != zeal(b.mood);
         (b.quarter, b.mood) = (quarter, mood);
         other

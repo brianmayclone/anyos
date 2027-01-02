@@ -45,6 +45,7 @@
 //!   shot name          writes name.png             time
 
 mod courier;
+mod civic;
 mod demo;
 mod gl;
 mod pen;
@@ -150,6 +151,17 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             "sky" => stage.settle(demo::sky()),
             "evening" => stage.settle(demo::evening()),
             "life" => stage.settle(demo::life()),
+            "civic" => stage.settle(civic::town()),
+            "car" => stage.session.car = libanysky::play::cars::Car::all(&stage.session.world).get(num(1) as usize).copied(),
+            // Look at one of the cars on the road: number, turn, tilt, distance.
+            "carview" => {
+                let w = &stage.session.world;
+                let at = libanysky::play::cars::Car::all(w).get(num(1) as usize).and_then(|c| c.at(w)).expect("no such car");
+                let c = &mut stage.session.cam;
+                c.goal = (at, num(2), num(3), num(4));
+                (c.at, c.turn, c.tilt, c.far) = c.goal;
+            }
+            "sick" => civic::sicken(&mut stage.session.world, num(1) as usize),
             "farm" => stage.settle(demo::farm()),
             // Until this part of the day in thousandths, night begins at 500.
             "hour" => {
@@ -333,6 +345,7 @@ fn run_script(stage: &mut Stage, folder: &Path, text: &str) {
             }
             "open" => stage.session.act(Act::Open(match word(1) {
                 "Seasons" => Window::Seasons,
+                "Health" => Window::Health,
                 "Education" => Window::Education,
                 "Classes" => Window::Classes,
                 "Drones" => Window::Drones(stage.session.chosen.expect("choose a drone tower first")),

@@ -70,6 +70,8 @@ pub enum Command {
     Plan(Project),
     /// Do not do this kind of project after all.
     DropPlan(u8),
+    /// So much medicine hospitals leave for the houses.
+    KeepMedicine(u16),
     Study(Topic),
     Trade { good: Good, order: trade::Order },
     Rail { x: i32, y: i32 },
@@ -290,6 +292,7 @@ impl World {
             Command::Sweep { x, y } => self.prefer(x, y)?,
             Command::Plan(project) => self.plan_project(project)?,
             Command::DropPlan(what) => self.drop_project(what)?,
+            Command::KeepMedicine(n) => self.keep_medicine(n)?,
             Command::Upgrade { building } => self.upgrade(building)?,
             Command::Study(topic) => self.start_research(topic)?,
             Command::Found(site) => self.found_isle(site)?,

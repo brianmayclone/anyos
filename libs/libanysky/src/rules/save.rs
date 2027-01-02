@@ -34,6 +34,7 @@ use super::world::{Building, Work, World};
 mod council;
 mod haul;
 mod annals;
+mod health;
 mod projects;
 mod springs;
 mod waste;
@@ -381,6 +382,7 @@ fn write_isle(o: &mut Out, w: &World) {
     council::write(o, &w.council);
     projects::write(o, &w.projects);
     annals::write(o, &w.annals);
+    health::write(o, &w.health);
 }
 
 fn write_bundles(o: &mut Out, w: &World) {
@@ -567,6 +569,8 @@ pub fn write(w: &mut World) -> Vec<u8> {
             Event::Dowsed => (17, 0, 0),
             Event::Van(n) => (18, n, 0),
             Event::Swept(n) => (19, u16::from(n), 0),
+            Event::Care(n) => (20, n, 0),
+            Event::Rescue(n) => (21, n, 0),
         };
         [kind, u64::from(a), u64::from(b)].iter().for_each(|v| o.num(*v));
     }
@@ -654,6 +658,7 @@ pub fn read(bytes: &[u8]) -> Option<World> {
             w.council = if version >= COUNCIL { council::read(&mut i, &w)? } else { Default::default() };
             w.projects = if version >= SERVICES { projects::read(&mut i, &w)? } else { Default::default() };
             w.annals = if version >= SERVICES { annals::read(&mut i)? } else { Default::default() };
+            w.health = if version >= SERVICES { health::read(&mut i, &w)? } else { Default::default() };
             // A school may have more places for one season.
             if !w.education_valid() { return None; }
         }
@@ -1031,12 +1036,13 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
     let mut trucks = haul::scheduled(w)?;
     let mut vans = waste::scheduled(w);
     let mut sweeps = council::scheduled(w);
+    let (mut cases, mut cars) = health::scheduled(w);
     let mut walks = BTreeMap::new();
     w.everywhere(|w| { walks.extend(w.springs.walk.map(|d| (w.here, d.until))); });
     for _ in 0..i.upto(1_000_000)? {
         let at = i.num().filter(|t| (w.now..=LATEST).contains(t))?;
         let isle = if old { 0 } else { i.upto(isles as u64 - 1)? as u8 };
-        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else if version < TRUCKS { 14 } else if version < SHEDS { 15 } else if version < SPRINGS { 16 } else if version < WASTE { 17 } else if version < COUNCIL { 18 } else { 19 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
+        let (kind, a, b) = (i.upto(if old { 8 } else if version < DELIVERY { 13 } else if version < TRUCKS { 14 } else if version < SHEDS { 15 } else if version < SPRINGS { 16 } else if version < WASTE { 17 } else if version < COUNCIL { 18 } else if version < SERVICES { 19 } else { 21 })?, i.small(65535)?, i.upto(u64::from(u32::MAX))? as u32);
         let small = u8::try_from(a).unwrap_or(u8::MAX);
         w.calendar.push(at, isle, match kind {
             0 => Event::Done(a, b),
@@ -1058,6 +1064,8 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
             17 => { if walks.remove(&isle)? != at { return None; } Event::Dowsed }
             18 => { if vans.remove(&(isle, a))? != at { return None; } Event::Van(a) }
             19 => { if sweeps.remove(&(isle, small))? != at { return None; } Event::Swept(small) }
+            20 => { if cases.remove(&(isle, a))? != at { return None; } Event::Care(a) }
+            21 => { if cars.remove(&(isle, a))? != at { return None; } Event::Rescue(a) }
             _ => {
                 let slot = u8::try_from(b).ok()?;
                 if trucks.remove(&(isle, a, slot))? != at { return None; }
@@ -1066,7 +1074,7 @@ fn read_calendar(i: &mut In, w: &mut World, old: bool, version: u16) -> Option<(
         });
     }
     let once = |list: &[i32; sites::COUNT]| list.iter().enumerate().all(|(k, n)| *n == i32::from(k < isles));
-    (trucks.is_empty() && walks.is_empty() && vans.is_empty() && sweeps.is_empty() && once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
+    (trucks.is_empty() && walks.is_empty() && vans.is_empty() && sweeps.is_empty() && cases.is_empty() && cars.is_empty() && once(&ticks) && once(&minutes) && thoughts == i32::from(!old)).then_some(())
 }
 
 fn read_trains(i: &mut In, w: &mut World, none: bool) -> Option<()> {
