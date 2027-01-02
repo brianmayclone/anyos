@@ -40,13 +40,16 @@ static H window;
 
 static U __stdcall ask(void *unused) {
     (void)unused;
-    static W file[260], types[2100] = L"Sources";
+    static W file[260], types[3000] = L"Sources";
     static OpenName n;
     n.size = sizeof(void *) == 8 ? 152 : 88;
     n.owner = window, n.file = file, n.capacity = 260, n.title = L"With an owner";
     CHECK(!GetOpenFileNameW(&n) && !CommDlgExtendedError() && n.owner == window);
     CHECK(IsWindowEnabled(window));
-    U at = 8;
+    // Qt includes all media extensions in the visible label as well.
+    U at = 7;
+    while (at < 872) types[at++] = 'a';
+    types[at++] = 0;
     for (U i = 0; i < 400; ++i) {
         const W ending[] = {'*', '.', (W)('a' + i / 26), (W)('a' + i % 26), ';'};
         for (U k = 0; k < 5; ++k) types[at++] = ending[k];
