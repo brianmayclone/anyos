@@ -34,6 +34,7 @@ const EXEMPTIONS: u16 = 28;
 const ADD_KEYS: u16 = 29;
 const DELETE_KEYS: u16 = 30;
 const FILTER: u16 = 36;
+const RADIO_DONE: u16 = 22;
 const DISASSOCIATED: u16 = 51;
 const SCAN_DONE: u16 = 60;
 const NETWORKS: u16 = 62;
@@ -385,7 +386,14 @@ unsafe fn setup(h: &'static Host) {
     // drops the first message of the handshake.
     let mut entry = EAPOL.to_vec();
     entry.extend(words(&[2, 1]));
-    if let Err(code) = cx::command(h, EXEMPTIONS, false, &Body::default().add(0x48, &entry).0) {
+    let body = Body::default().add(0x48, &entry).0;
+    let mut answer = cx::command(h, EXEMPTIONS, false, &body);
+    if answer.is_err() {
+        // MediaTek's drivers refuse every setting until the radio is on.
+        context::wait(Some(3000), || h.state().cx.indications.iter().any(|(k, _)| *k == RADIO_DONE));
+        answer = cx::command(h, EXEMPTIONS, false, &body);
+    }
+    if let Err(code) = answer {
         crate::serial_println!("NT driver: Wi-Fi exemption for the handshake refused ({:#x})", code);
     }
 }
