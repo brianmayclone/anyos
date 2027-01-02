@@ -16,6 +16,15 @@ typedef struct {
   int w, h, bottom_up;
 } Image;
 
+// Region rectangles are in device coordinates with exclusive right and bottom edges.
+static int point_in_parts(const Rect *parts, unsigned count, int x, int y) {
+    for (unsigned i = 0; i < count; ++i) {
+        const Rect *r = &parts[i];
+        if (r->left <= x && x < r->right && r->top <= y && y < r->bottom) return 1;
+    }
+    return 0;
+}
+
 static Color swap_rb(Color v) {
   return ((v & 255) << 16) | (v & 0xFF00) | ((v >> 16) & 255);
 }
