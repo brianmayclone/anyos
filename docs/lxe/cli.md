@@ -384,9 +384,18 @@ stored name. `/var/lib/lxe/case-names` in the Linux root lists the
 directories that contain such names. The prebuilt image treats directories
 the same way, for example `Sys` and `sys` of Perl.
 
-Files that a Linux program creates itself are not separated: writing
-`readme` still opens an existing `README`. The separate streaming path for
-large data-only archives does not separate names either.
+A file that a Linux or Android program makes itself also gets a place of its
+own, if making it would otherwise fail because of a name in other letters.
+This covers symbolic and hard links and `open` with `O_CREAT | O_EXCL`, as used
+by `tar`, `dpkg` and the setup of Termux. The folder then carries a mark on the
+volume, which moves with it. Folders in which others may make files too, such as
+`/tmp`, get none: there the second name still fails. The mark stays when the
+owner opens the folder to others later. They could then make the stored name of
+a file, and Linux programs would open theirs instead. Use a new folder to share.
+
+A plain `open` is not separated: writing `readme` still opens an existing
+`README`, and `mkdir Sub` finds an existing `sub`. The separate streaming path
+for large data-only archives does not separate names either.
 
 To check the long icon links in Bookworm, run
 

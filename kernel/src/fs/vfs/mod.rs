@@ -75,6 +75,7 @@ pub(crate) use mounts::folds_case;
 mod types;
 pub(crate) mod tmpfs;
 pub(crate) mod dos;
+pub(crate) mod case_pairs;
 pub(crate) mod windows_shared;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod linux_home;

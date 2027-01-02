@@ -80,6 +80,10 @@ Focus: Stabilize.
 
 - System Update and the search for new devices name every device from the start, for example "Intel Wi-Fi 6 AX201", not only once its driver is loaded. A device that gets no driver says why, and the log has the reason for every package. (#3118)
 
+### Android
+
+- Linux and Android programs can make files whose names differ only in capital and small letters, also in the same folder. The setup of Termux stopped there and now completes. (#2218)
+
 ## 0.7.12302 (2027-01-02)
 
 ### Network

@@ -3,13 +3,15 @@
 //! but one are stored with a suffix, "xt_mark.h.~00~", which Linux programs
 //! never see. Its digits are the upper-case letters of the name.
 //!
-//! LIST names the few directories that have some, so that all others cost no
-//! lookup. The package tool and scripts/lxe-base.py write it.
-use crate::sync::spinlock::Spinlock;
+//! Only few directories have some, all others cost no lookup. LIST names those
+//! of packages. The package tool and scripts/lxe-base.py write it. Directories
+//! in which a program made such a name itself carry a mark (`case_pairs`).
+use crate::{fs::vfs, sync::spinlock::Spinlock};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
 const LIST: &str = "/var/lib/lxe/case-names";
+const NAME_MAX: usize = 255;
 
 pub(super) struct Directories(Vec<String>);
 
@@ -26,7 +28,7 @@ pub(super) fn of(rootfs: &str) -> Option<Arc<Directories>> {
         return known.clone();
     }
     let changes = CHANGES.load(Ordering::Acquire);
-    let list = crate::fs::vfs::read_file_to_vec(&alloc::format!("{rootfs}{LIST}")).ok()
+    let list = vfs::read_file_to_vec(&alloc::format!("{rootfs}{LIST}")).ok()
         .and_then(|data| String::from_utf8(data).ok())
         .map(|text| text.lines().filter(|l| !l.is_empty()).map(String::from).collect::<Vec<_>>())
         .filter(|dirs| !dirs.is_empty())
@@ -59,18 +61,86 @@ impl Directories {
         })
     }
 
-    /// Append the last component of a path, by its stored name if it has one.
-    pub(super) fn push(&self, rootfs: &str, candidate: &mut String, component: &str) {
-        if self.contains(rootfs, candidate) {
-            let plain = candidate.len();
-            candidate.push_str(&stored(component));
-            if crate::fs::vfs::lstat(candidate).is_ok() {
-                return;
-            }
-            candidate.truncate(plain);
+}
+
+/// Append the last component of a path, by its stored name if it has one.
+/// `marked` says whether the directory carries the mark.
+pub(super) fn push(
+    list: Option<&Directories>, rootfs: &str, candidate: &mut String, component: &str, marked: bool,
+) {
+    if marked || list.is_some_and(|list| list.contains(rootfs, candidate)) {
+        let plain = candidate.len();
+        candidate.push_str(&stored(component));
+        if vfs::lstat(candidate).is_ok() {
+            return;
         }
-        candidate.push_str(component);
+        candidate.truncate(plain);
     }
+    candidate.push_str(component);
+}
+
+/// Whether the directory has such names.
+pub(super) fn inside(rootfs: &str, dir: &str) -> bool {
+    of(rootfs).is_some_and(|list| list.contains(rootfs, dir)) || marked(dir)
+}
+
+pub(super) fn marked(dir: &str) -> bool {
+    vfs::lstat(dir).is_ok_and(|st| st.case_pairs())
+}
+
+/// Follow ancestors in the Linux namespace before selecting a mount for
+/// a directory-entry operation. Never follow the final entry itself.
+pub(super) fn namespace_entry(path: String) -> Result<String, i32> {
+    if super::mounts::current().is_some() || super::user_folders::in_home(&path) {
+        return super::linux_resolve_translated_path(&path, false, true);
+    }
+    let root = super::current_linux_rootfs();
+    let Some((parent, name)) = path.rsplit_once('/') else { return Ok(path) };
+    if !super::linux_path_under_rootfs(&root, parent) {
+        return Ok(path);
+    }
+    let mut entry = super::linux_resolve_translated_path(parent, true, false)?;
+    let marked = marked(&entry);
+    entry.push('/');
+    push(of(&root).as_deref(), &root, &mut entry, name, marked);
+    Ok(entry)
+}
+
+/// A program makes `path`, and the volume says that it exists. If that is only
+/// a name in other letters, this is the place for a file of its own.
+pub(super) fn own_place(path: &str) -> Option<String> {
+    let rootfs = super::current_linux_rootfs();
+    let (dir, name) = path.rsplit_once('/')?;
+    if rootfs.is_empty() || dir == rootfs || !super::linux_path_under_rootfs(&rootfs, dir)
+        || shown(name) != name || !vfs::folds_case(dir)
+    {
+        return None;
+    }
+    let names = vfs::read_dir(dir).ok()?;
+    let mut other = false;
+    for entry in &names {
+        if entry.name == name {
+            return None;
+        }
+        other |= entry.name.eq_ignore_ascii_case(name);
+    }
+    let own = stored(name);
+    if !other || own.len() > NAME_MAX || names.iter().any(|entry| entry.name.eq_ignore_ascii_case(&own)) {
+        return None;
+    }
+    if crate::task::confinement::change(&super::linux_strip_rootfs(dir)).is_err() || super::mounts::readonly(dir) {
+        return None;
+    }
+    // First the mark: without it the file would show its stored name.
+    vfs::case_pairs::mark(dir).ok()?;
+    Some(alloc::format!("{dir}/{own}"))
+}
+
+/// The same for a file that gets a new name. Only if it had a place of its own
+/// before: package managers unpack both files beside their final names.
+pub(super) fn own_place_after(old: &str, new: &str) -> Option<String> {
+    let name = old.rsplit_once('/')?.1;
+    if shown(name) == name || old.eq_ignore_ascii_case(new) { None } else { own_place(new) }
 }
 
 fn stored(name: &str) -> String {

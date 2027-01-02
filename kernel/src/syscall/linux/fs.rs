@@ -1,4 +1,5 @@
 mod slave;
+use super::case_names::namespace_entry;
 use super::*;
 use crate::fs::{permissions::posix, vfs::tmpfs};
 
@@ -263,7 +264,7 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
     if (file_flags.create || file_flags.truncate) && crate::task::scheduler::current_fd_table_full() {
         return linux_err(EMFILE);
     }
-    let resolved_path = match linux_resolve_translated_path(path, !nofollow, file_flags.create) {
+    let mut resolved_path = match linux_resolve_translated_path(path, !nofollow, file_flags.create) {
         Ok(path) => path,
         Err(errno) => {
             if let Some(node) = (errno == ENOENT && !nofollow).then(|| link_into_proc(path)).flatten() {
@@ -303,7 +304,10 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
         && (crate::fs::vfs::stat(&resolved_path).is_ok()
             || crate::fs::vfs::lstat(&resolved_path).is_ok())
     {
-        return exists_already(&resolved_path);
+        match case_names::own_place(&resolved_path) {
+            Some(own) => resolved_path = own,
+            None => return exists_already(&resolved_path),
+        }
     }
 
     if socket::unix::metadata(&resolved_path).is_some() {
@@ -1068,24 +1072,6 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
     linux_renameat_impl(LINUX_AT_FDCWD, old_ptr, LINUX_AT_FDCWD, new_ptr, 0)
 }
 
-/// Follow ancestors in the Linux namespace before selecting a mount for
-/// a directory-entry operation. Never follow the final entry itself.
-fn namespace_entry(path: String) -> Result<String, i32> {
-    if mounts::current().is_some() || user_folders::in_home(&path) {
-        return linux_resolve_translated_path(&path, false, true);
-    }
-    let root = current_linux_rootfs();
-    let Some(cases) = case_names::of(&root) else { return Ok(path) };
-    let Some((parent, name)) = path.rsplit_once('/') else { return Ok(path) };
-    if !linux_path_under_rootfs(&root, parent) {
-        return Ok(path);
-    }
-    let mut entry = linux_resolve_translated_path(parent, true, false)?;
-    entry.push('/');
-    cases.push(&root, &mut entry, name);
-    Ok(entry)
-}
-
 pub(super) fn linux_renameat(old_dirfd: i32, old_ptr: u64, new_dirfd: i32, new_ptr: u64) -> u64 {
     linux_renameat_impl(old_dirfd, old_ptr, new_dirfd, new_ptr, 0)
 }
@@ -1129,10 +1115,13 @@ fn linux_renameat_impl(
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    let new_path = match linux_translate_at_path(new_dirfd, new_ptr).and_then(namespace_entry) {
+    let mut new_path = match linux_translate_at_path(new_dirfd, new_ptr).and_then(namespace_entry) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
+    if let Some(own) = case_names::own_place_after(&old_path, &new_path) {
+        new_path = own;
+    }
     if let Err(error) = confined_change(&[&old_path, &new_path]) { return error; }
     if mounts::crosses_mount(&old_path, &new_path) || tmpfs::different_volumes(&old_path, &new_path) { return linux_err(18); } // EXDEV
     if mounts::busy(&old_path) || mounts::busy(&new_path) {
@@ -1227,7 +1216,7 @@ fn link_file(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
-    let new_resolved = match linux_resolve_translated_path(new_path, false, true) {
+    let mut new_resolved = match linux_resolve_translated_path(new_path, false, true) {
         Ok(path) => path,
         Err(errno) => return linux_err(errno),
     };
@@ -1244,7 +1233,10 @@ fn link_file(old_path: &str, new_path: &str, nofollow: bool) -> u64 {
         };
     }
     if crate::fs::vfs::stat(&new_resolved).is_ok() || crate::fs::vfs::lstat(&new_resolved).is_ok() {
-        return exists_already(&new_resolved);
+        match case_names::own_place(&new_resolved) {
+            Some(own) => new_resolved = own,
+            None => return exists_already(&new_resolved),
+        }
     }
 
     let st = match if nofollow {
@@ -1378,14 +1370,20 @@ fn linux_symlink_translated(target_ptr: u64, link_path: &str) -> u64 {
     if fifo::metadata(link_path).is_some() || socket::unix::metadata(link_path).is_some() {
         return linux_err(EEXIST);
     }
-    let _names = NameChange::begin(&[link_path]);
+    let names = NameChange::begin(&[link_path]);
     match crate::fs::vfs::create_symlink(link_path, target) {
         Ok(()) => {
             linux_resolve_cache_invalidate_path(link_path);
             inotify::notify(link_path, inotify::CREATE);
             0
         }
-        Err(crate::fs::vfs::FsError::AlreadyExists) => exists_already(link_path),
+        Err(crate::fs::vfs::FsError::AlreadyExists) => {
+            drop(names);
+            match case_names::own_place(link_path) {
+                Some(own) => linux_symlink_translated(target_ptr, &own),
+                None => exists_already(link_path),
+            }
+        }
         Err(e) => linux_fs_err(e),
     }
 }
@@ -2332,7 +2330,7 @@ fn directory_listing(
     }
     let entries = crate::fs::vfs::read_dir(&path)?;
     let root = current_linux_rootfs();
-    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
+    let cases = case_names::inside(&root, &path);
     let pipes = fifo::children(&path);
     let sockets = socket::unix::children(&path);
     // Keep the names from the filesystem instead of copying each into a second allocation.

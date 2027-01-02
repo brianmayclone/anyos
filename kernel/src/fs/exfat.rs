@@ -9,6 +9,7 @@ pub(crate) mod give_test;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
 pub(crate) mod adopt_test;
 mod cache;
+pub(crate) mod case_pairs;
 mod dir_part;
 mod dir_size;
 #[cfg(all(feature = "kunit", target_arch = "x86_64"))]
@@ -2256,7 +2257,7 @@ impl ExFatFs {
                         };
                         let inode = encode_inode(found.first_cluster, found.contiguous);
                         return Ok(ResolvedEntry {
-                            dos_attrs: found.attributes as u8 & DOS_MASK,
+                            dos_attrs: case_pairs::marks(found.attributes),
                             inode,
                             file_type: ft,
                             size: found.data_length,
@@ -2311,7 +2312,7 @@ impl ExFatFs {
                     found.gid,
                     found.mode,
                     found.times,
-                    found.attributes as u8 & DOS_MASK,
+                    case_pairs::marks(found.attributes),
                 ))
             }
             None => Err(FsError::NotFound),

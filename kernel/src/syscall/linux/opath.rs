@@ -214,11 +214,7 @@ pub(super) fn child_directory(fd: u32, name: &str, flags: u64) -> Result<u32, i3
         return Err(ENOSYS);
     }
     let mut path = linux_join_path(&base, "");
-    if let Some(cases) = case_names::of(&root) {
-        cases.push(&root, &mut path, name);
-    } else {
-        path.push_str(name);
-    }
+    case_names::push(case_names::of(&root).as_deref(), &root, &mut path, name, case_names::marked(&base));
     // The disk spelling alone cannot represent a redirected Linux folder.
     let visible = linux_strip_rootfs(&path);
     if linux_translate_absolute_path(&visible) != path || !tmpfs::native_path(&path) {

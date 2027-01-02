@@ -376,15 +376,13 @@ fn linux_resolve_translated_path_inner(
     }
 
     let cases = case_names::of(rootfs);
+    let mut marked = false;
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
         if !candidate.ends_with('/') {
             candidate.push('/');
         }
-        match &cases {
-            Some(cases) => cases.push(rootfs, &mut candidate, component),
-            None => candidate.push_str(component),
-        }
+        case_names::push(cases.as_deref(), rootfs, &mut candidate, component, marked);
         // They begin at `/Users` or `/home/lxe-UID/Downloads`.
         *personal |= matches!(idx, 0 | 2) && user_folders::shared(&candidate);
         if cacheable && linux_negative_path_cache_contains(generation, rootfs, &candidate) {
@@ -421,7 +419,7 @@ fn linux_resolve_translated_path_inner(
                     personal,
                 );
             }
-            Ok(_) => {}
+            Ok(st) => marked = st.case_pairs(),
             Err(crate::fs::vfs::FsError::NotFound)
                 if fifo::metadata(&candidate).is_some() || socket::unix::metadata(&candidate).is_some() => {
                 return if is_last { Ok(candidate) } else { Err(ENOTDIR) };
