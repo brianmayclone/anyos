@@ -997,7 +997,7 @@ fn finish_prefetch_job(job: &PrefetchJob, status: u32) -> bool {
         return false;
     }
     if file_size(&job.temp) == 0 {
-        println!("lxe apt: empty download for {}", job.info.package);
+        anyos_std::eprintln!("[ERROR]\tapt: empty download for {}", job.info.package);
         return false;
     }
     // Only checked bytes get into the cache, and only this process writes there.
@@ -1008,13 +1008,13 @@ fn finish_prefetch_job(job: &PrefetchJob, status: u32) -> bool {
     let _ = fs::unlink(&part);
     if fs::write_bytes(&part, &data).is_err() || !replace_with_temp_file(&part, &job.dest) {
         let _ = fs::unlink(&part);
-        println!("lxe apt: cannot move downloaded package into cache: {}", job.dest);
+        anyos_std::eprintln!("[ERROR]\tapt: cannot move downloaded package into cache: {}", job.dest);
         return false;
     }
     let _ = fs::unlink(&job.temp);
     let ms = sys::uptime_ms().wrapping_sub(job.started_ms);
-    println!(
-        "lxe apt: cached {} ({} bytes in {} ms) from {}",
+    anyos_std::println!(
+        "[OK]\tapt: cached {} ({} bytes in {} ms) from {}",
         job.info.package,
         file_size(&job.dest),
         ms,
@@ -1069,15 +1069,15 @@ fn download_verified_package(
         let _ = fs::unlink(&temp);
         if attempt < config.download_attempts {
             progress.finish();
-            println!(
-                "lxe apt: package verification failed for {}; retrying download",
+            anyos_std::eprintln!(
+                "[WARN]\tapt: package verification failed for {}; retrying download",
                 info.package
             );
         }
     }
     progress.finish();
-    println!(
-        "lxe apt: package verification failed for {} after {} attempts",
+    anyos_std::eprintln!(
+        "[ERROR]\tapt: package verification failed for {} after {} attempts",
         info.package, config.download_attempts
     );
     None
@@ -1220,7 +1220,7 @@ fn read_verified(info: &PackageInfo, path: &str) -> Option<Vec<u8>> {
     let data = read_file(path, info.size);
     let good = data.filter(|data| data.len() == info.size && crate::apt_release::matches(data, &info.sha256));
     if good.is_none() {
-        println!("lxe apt: size or SHA-256 digest of {} is wrong: {}", info.package, path);
+        anyos_std::eprintln!("[ERROR]\tapt: size or SHA-256 digest of {} is wrong: {}", info.package, path);
     }
     good
 }
