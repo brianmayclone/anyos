@@ -191,6 +191,7 @@ u32 GetObjectType(uintptr_t);
 int GetObjectW(uintptr_t, int, void *);
 uintptr_t GetStockObject(int);
 u32 GetTextColor(uintptr_t);
+int wxe_dc_text_color_set(uintptr_t);
 u32 GetDCBrushColor(uintptr_t);
 
 static u32 static_argb(u32 rgb) {
@@ -205,10 +206,11 @@ static void static_brush(Window64 *b, uintptr_t parent, u32 serial, uintptr_t ch
     if (dc) {
         uintptr_t brush = call_bound(parent, serial, 0x138, dc, child);
         struct { u32 style, color; uintptr_t hatch; } info;
-        if (brush && GetObjectType(brush) == 2 && GetObjectW(brush, sizeof info, &info) == sizeof info &&
-            info.style == 0) {
-            colors[0] = static_argb(brush == GetStockObject(18) ? GetDCBrushColor(dc) : info.color);
-            colors[1] = static_argb(GetTextColor(dc));
+        if (brush && GetObjectType(brush) == 2 && GetObjectW(brush, sizeof info, &info) == sizeof info) {
+            if (info.style == 0)
+                colors[0] = static_argb(brush == GetStockObject(18) ? GetDCBrushColor(dc) : info.color);
+            if (info.style == 0 || (info.style == 1 && wxe_dc_text_color_set(dc)))
+                colors[1] = static_argb(GetTextColor(dc));
         }
         DeleteDC(dc);
     }

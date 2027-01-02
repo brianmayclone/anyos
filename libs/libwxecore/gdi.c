@@ -111,6 +111,7 @@ typedef struct {
   int fill_mode; // zero is ALTERNATE
   Color text, background, dc_brush, dc_pen;
   unsigned text_align;
+  int text_color_set;
   struct SavedDC *saved;
   Recorder *recorder; // set for a metafile, which has no pixels
 } Context;
@@ -1823,6 +1824,11 @@ EXPORT unsigned SetTextAlign(Handle id, unsigned value) {
   d->text_align = value;
   return old;
 }
+// A fresh DC and an explicit choice of black have the same GetTextColor.
+int wxe_dc_text_color_set(Handle id) {
+  Context *d = context(id);
+  return d && d->text_color_set;
+}
 EXPORT Color GetTextColor(Handle id) {
   Context *d = context(id);
   return d ? swap_rb(d->text) : UINT32_MAX;
@@ -1842,6 +1848,7 @@ EXPORT Color SetTextColor(Handle id, Color value) {
   RECORD_STATE(d, 24, (int)value);
   Color old = d->text;
   d->text = swap_rb(value);
+  d->text_color_set = 1;
   return swap_rb(old);
 }
 EXPORT Color SetBkColor(Handle id, Color value) {
