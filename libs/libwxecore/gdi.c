@@ -1551,18 +1551,25 @@ static int fill_device_rects(Context *d, Image *im, Object *brush, const Rect *r
   if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(im));
   unsigned n = slot && d->painting ? slot->paint_count : 0;
-  for (unsigned i = 0; i < (n ? n : 1); ++i) {
-    Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
-    for (unsigned j = 0; j < count; ++j) {
-      const Rect *r = &rects[j];
-      brush_fill(d, im, brush, part, r->left, r->top, r->right, r->bottom);
+  // Split the device clip once for both fills and frames, without changing
+  // the DC or introducing new edges along the exclusion.
+  ClipWalk walk = {0};
+  int clipped = 1;
+  while (clip_next(&d->hole, &clip, &clipped, &walk)) {
+    if (clip.left >= clip.right || clip.top >= clip.bottom) continue;
+    for (unsigned i = 0; i < (n ? n : 1); ++i) {
+      Rect part = n ? restrict_bounds(clip, slot->paint_parts[i]) : clip;
+      for (unsigned j = 0; j < count; ++j) {
+        const Rect *r = &rects[j];
+        brush_fill(d, im, brush, part, r->left, r->top, r->right, r->bottom);
+      }
     }
   }
   if (slot) unlock_surface(slot);
   changed(d);
   return 1;
 }
-static int fillrect_part(Handle id, const Rect *r, Handle brush) {
+EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
   Context *d = context(id);
   RECORD(d, r && object(brush) ? wxe_meta_fill(m, id, (const int *)r, brush) : 0);
   Image *im = image(d);
@@ -1575,13 +1582,6 @@ static int fillrect_part(Handle id, const Rect *r, Handle brush) {
   if (b->style != 5) return fill_device_rects(d, im, b, &mapped, 1);
   changed(d);
   return 1;
-}
-EXPORT int FillRect(Handle id, const Rect *r, Handle brush) {
-  Context *d = context(id);
-  ClipWalk walk = {0};
-  int ok = 0;
-  while (d && clip_next(&d->hole, &d->app_clip, &d->clipped, &walk)) ok |= fillrect_part(id, r, brush);
-  return ok;
 }
 static void frame_edges(const Rect *r, Rect edges[4]) {
   edges[0] = (Rect){r->left, r->top, r->right, r->top + 1};

@@ -298,6 +298,11 @@ static void test_shapes(void) {
   assert(DrawFocusRect(dc, &part) && RestoreDC(dc, -1));
   assert(painted(dc, 0xffffff) == 5 && GetPixel(dc, 2, 2) == 0);
   CLEAR();
+  // The cut hides the corner and one more pixel on each of its two edges.
+  assert(SaveDC(dc) && ExcludeClipRect(dc, 2, 2, 4, 4) == 3);
+  assert(FrameRect(dc, &part, brush) && RestoreDC(dc, -1));
+  assert(painted(dc, 255) == 9 && GetPixel(dc, 2, 2) == 0 && !GetPixel(dc, 4, 4));
+  CLEAR();
   frame_colors = 1;
   assert(DrawEdge(dc, &part, 5, 0x200f) && part.left == 4 && part.right == 4);
   assert(DrawFrameControl(dc, &(Rect){0, 0, 16, 16}, 4, 0x400) && !DrawFrameControl(dc, &(Rect){0}, 9, 0));

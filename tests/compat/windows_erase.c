@@ -611,6 +611,26 @@ void mainCRTStartup(void) {
         }
         ReleaseDC(top, dc);
     }
+    // The clipped frame keeps its original edges. Only FillRect paints the interior.
+    for (int fill = 0; fill <= 1; ++fill) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        CHECK(213, SaveDC(dc) && IntersectClipRect(dc, 2, 3, 12, 14) == 2);
+        CHECK(214, ExcludeClipRect(dc, 6, 4, 8, 10) == 3);
+        CHECK(215, fill ? FillRect(dc, partial, blue) : FrameRect(dc, partial, blue));
+        CHECK(216, RestoreDC(dc, -1));
+        for (int y = 4; y < 10; ++y)
+            CHECK(211 + fill, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+        for (int y = 4; y <= 13; ++y) {
+            for (int x = 2; x <= 11; ++x) {
+                if (y < 10 && (x == 6 || x == 7)) continue;
+                int inside = x >= 3 && x < 11 && y >= 5 && y < 13;
+                int edge = y == 5 || y == 12 || x == 3 || x == 10;
+                CHECK(217 + fill, GetPixel(dc, x, y) == (inside && (fill || edge) ? 0xff0000u : 0x00ff00u));
+            }
+        }
+        ReleaseDC(top, dc);
+    }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
