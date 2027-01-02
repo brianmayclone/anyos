@@ -67,6 +67,43 @@ pub fn meadows(land: &str) -> String {
     )
 }
 
+/// Water leaves its marks: dark stains below the ledges of a cliff, threads
+/// that run down there while it rains, and soil that turns to slick mud. Needs
+/// what `meadows` declares.
+pub fn weathered(land: &str) -> String {
+    let after = "    bumped = normalize(mix(bumped, n, pool * 0.97));";
+    land.replace(
+        after,
+        &alloc::format!(
+            "    if (uField > 0.0) {{
+        float steep = rock * clamp(2.1 - 2.6 * abs(n.y), 0.0, 1.0) * open * (1.0 - snow) * uField;
+        if (steep > 0.01) {{
+            // Across the cliff, whichever way it looks. It wavers on its way down.
+            float across = dot(vWorld.xz, normalize(vec2(-n.z, n.x) + 0.0001)) + 0.5 * texture2D(uVariation, fract(vWorld.xy * 0.05 + vWorld.z * 0.03)).r;
+            float stain = texture2D(uVariation, fract(vec2(across * 0.13, vWorld.y * 0.006))).r;
+            stain = clamp((stain - 0.46) * 5.0, 0.0, 1.0) * steep;
+            albedo *= 1.0 - vec3(0.42, 0.40, 0.36) * stain;
+            float thread = texture2D(uVariation, fract(vec2(across * 0.47, vWorld.y * 0.011))).r;
+            float run = texture2D(uVariation, fract(vec2(across * 0.9, vWorld.y * 0.07 + uRain.x * 0.1114085))).r;
+            float film = clamp((thread + 0.35 * stain - 0.62) * 9.0, 0.0, 1.0) * steep * wet;
+            albedo *= 1.0 - 0.35 * film;
+            rough = mix(rough, 0.10 + 0.25 * (1.0 - run) * uRain.y, film);
+            bumped = normalize(mix(bumped, n, 0.7 * film) + right * (run - 0.5) * 0.35 * film * uRain.y);
+        }}
+        // Brown, not green, and nothing that has been built.
+        float earth = clamp((tex.r - tex.b) * 9.0 - 0.9, 0.0, 1.0) * (1.0 - green) * (1.0 - rock) * (1.0 - sandy) * clamp(n.y * 4.0 - 2.4, 0.0, 1.0);
+        earth *= grown ? wet * uField : 0.0;
+        float kept = texture2D(uVariation, fract(vWorld.xz * 0.19)).r + 0.4 * texture2D(uVariation, fract(vWorld.zx * 0.83)).r;
+        float slick = earth * clamp((kept - 0.52) * 4.0 + (0.5 - stuff.r) * 1.6, 0.0, 1.0);
+        albedo *= 1.0 - vec3(0.24, 0.27, 0.30) * earth;
+        rough = mix(rough, 0.17, 0.85 * slick);
+        bumped = normalize(mix(bumped, n, 0.45 * slick));
+    }}
+{after}"
+        ),
+    )
+}
+
 /// Clouds that stand in the sky instead of being painted on it: looks through
 /// a layer of thirty blocks above the plane where the others lie, so their
 /// shadows still fit. The side to the sun shines, the belly is grey.

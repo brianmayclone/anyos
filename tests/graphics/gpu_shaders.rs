@@ -124,7 +124,8 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     let soft = splendour::soft_edges(&full);
     assert!(soft.contains("uniform float uSoft;") && soft.contains("turn *= penumbra;"));
     for land in [&full, &traced::shader(&full).unwrap()] {
-        let meadows = natural::meadows(land);
+        let meadows = natural::weathered(&natural::meadows(land));
+        assert!(meadows.contains("rough = mix(rough, 0.17, 0.85 * slick);"));
         assert!(meadows.contains("uniform float uField;") && meadows.contains("albedo = mix(albedo, herb"));
     }
     let sheer = splendour::sheer(rich::FS_SPRAYS);
@@ -158,7 +159,7 @@ fn no_name_is_declared_twice_in_the_shader_of_the_land() {
     let [_, layered] = rich::layered();
     let full = material::rich(&rich::furnished(&layered), [4, 116]).unwrap();
     let traced = traced::shader(&full).unwrap();
-    for land in [rich::FS_TERRAIN, &layered, &full, &traced, &natural::meadows(&traced)] {
+    for land in [rich::FS_TERRAIN, &layered, &full, &traced, &natural::weathered(&natural::meadows(&traced))] {
         let mut names = std::collections::BTreeSet::new();
         for line in land.split("void main()").nth(1).unwrap().lines() {
             let Some(rest) = line.strip_prefix("    ").filter(|l| !l.starts_with(' ')) else { continue };
