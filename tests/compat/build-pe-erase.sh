@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 declare -A names=(
     [kernel32]='ExitProcess@4 GetModuleHandleW@4 Sleep@4'
-    [gdi32]='CreateSolidBrush@4 GetPixel@12 PatBlt@24 SaveDC@4 RestoreDC@8'
+    [gdi32]='CreateSolidBrush@4 GetPixel@12 PatBlt@24 BitBlt@36 StretchBlt@44 SaveDC@4 RestoreDC@8'
     [user32]='RegisterClassExW@4 CreateWindowExW@48 CreateDialogIndirectParamW@20 DefWindowProcW@16 SendMessageW@16 UpdateWindow@4
         PeekMessageW@20 DispatchMessageW@4 GetUpdateRect@12
         InvalidateRect@12 BeginPaint@8 EndPaint@8 GetDC@4 ReleaseDC@8 DestroyWindow@4 FillRect@12 SetWindowLongW@12 CallWindowProcW@20'

@@ -10,6 +10,7 @@ static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
   }
   return result;
 }
+static int paint_row(const Surface *, Rect, int, uint64_t *);
 // Clip in destination space. Keep the original transform so a partially
 // visible stretch has exactly the same sampling origin as an unclipped one.
 static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
@@ -39,31 +40,44 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
     return 0;
   if (!target) return draws_nothing(id);
   if (beyond(d, target, dx + dw, dy + dh)) fit_kept_dc(d->id);
+  // fit_kept_dc may resize the surface and takes this same lock.
+  Surface *slot = d->window ? lock_surface(id) : NULL;
+  if (d->window && !slot) return 0;
   Rect clip = dc_bounds(d, image_bounds(target));
   int x0 = max_i(clip.left, dx), x1 = min_i(clip.right, dx + dw);
   int y0 = max_i(clip.top, dy), y1 = min_i(clip.bottom, dy + dh);
-  if (x1 <= x0 || y1 <= y0)
+  if (x1 <= x0 || y1 <= y0) {
+    if (slot) unlock_surface(slot);
     return 1;
+  }
   Image temp = {0};
   if (target == source) {
     // A self-blit can cover pixels we have not read yet.
-    if (!allocate(&temp, source->w, source->h, source->bottom_up))
+    if (!allocate(&temp, source->w, source->h, source->bottom_up)) {
+      if (slot) unlock_surface(slot);
       return 0;
+    }
     for (int p = 0; p < source->w * source->h; p++)
       temp.bits[p] = source->bits[p];
     source = &temp;
   }
+  uint64_t coverage[MAX_EDGE / 64];
+  int partial = slot && d->painting && slot->paint_count;
+  int next = y0;
   for (int y = y0; y < y1; y++) {
+    if (partial && y == next)
+      next = paint_row(slot, (Rect){x0, y0, x1, y1}, y, coverage);
     int v = sy + (int)((int64_t)(y - dy) * sh / dh);
     if ((unsigned)v >= (unsigned)source->h)
       continue;
     Color *to = row(target, y), *from = row(source, v);
-    if (alpha < 0 && sw == dw && src_mono == dst_mono) {
+    if (!partial && alpha < 0 && sw == dw && src_mono == dst_mono) {
       int end = min_i(x1, dx + source->w - sx);
       for (int x = max_i(x0, dx - sx); x < end; x++)
         to[x] = from[x - dx + sx];
     } else {
       for (int x = x0; x < x1; x++) {
+        if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
         int u = sx + (int)((int64_t)(x - dx) * sw / dw);
         if ((unsigned)u >= (unsigned)source->w)
           continue;
@@ -76,6 +90,7 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
       }
     }
   }
+  if (slot) unlock_surface(slot);
   release(&temp);
   changed(d);
   return 1;

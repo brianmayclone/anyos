@@ -31,6 +31,10 @@ IMPORT int C SaveDC(H);
 IMPORT int C RestoreDC(H, int);
 IMPORT int C FillRect(H, const int *, H);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
+#ifndef _M_IX86
+IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
+IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
+#endif
 IMPORT u32 C GetPixel(H, int, int);
 IMPORT H C CreateSolidBrush(u32);
 #define CHECK(code, ok) do { if (!(ok)) ExitProcess(code); } while (0)
@@ -63,6 +67,11 @@ static H C procedure(H h, u32 m, H w, H l) {
             FillRect(p.dc, all, blue);
         }
         if (own == 5) CHECK(45, PatBlt(p.dc, 0, 0, 100, 100, 0x550009)); // DSTINVERT
+#ifndef _M_IX86
+        const u32 copy = 0xcc0020; // SRCCOPY
+        if (own == 6) CHECK(52, BitBlt(p.dc, 0, 0, 16, 16, p.dc, 32, 32, copy));
+        if (own == 7) CHECK(53, StretchBlt(p.dc, 0, 0, 16, 16, p.dc, 32, 32, 8, 8, copy));
+#endif
         EndPaint(h, &p);
         return 0;
     }
@@ -197,6 +206,22 @@ void mainCRTStartup(void) {
     CHECK(49, pixel(top, 4, 8) == 0xff00ff && pixel(top, 9, 8) == 0xff00ff);
     CHECK(50, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
     CHECK(51, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+#ifndef _M_IX86
+    // Clip only the destination. Both spans must retain their source offsets.
+    for (int stretch = 0; stretch <= 1; ++stretch) {
+        own = 6 + stretch;
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        FillRect(dc, (const int[4]){32, 32, 48, 48}, blue);
+        FillRect(dc, (const int[4]){32, 32, stretch ? 35 : 38, 48}, red);
+        ReleaseDC(top, dc);
+        CHECK(54, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        CHECK(55 + stretch, pixel(top, 4, 8) == 0x0000ff && pixel(top, 9, 8) == 0xff0000);
+        CHECK(57 + stretch, pixel(top, 6, 8) == 0x00ff00 && pixel(top, 7, 8) == 0x00ff00);
+        CHECK(59 + stretch, pixel(top, 2, 8) == 0x00ff00 && pixel(top, 11, 8) == 0x00ff00);
+    }
+#endif
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;
