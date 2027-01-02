@@ -362,7 +362,7 @@ fn the_yards_have_built_land_at_many_heights() {
         heights.extend(made);
         assert!(w.all().filter(|(_, b)| w.field(b.x, b.y).made).count() >= 3, "{site:?}: nothing stands on the new land");
         for dig in &w.digs {
-            tasks[match dig.task { Task::Ground { .. } => 0, Task::Canal(_) => 1, Task::Tunnel(..) => 2, Task::Fill(_) => 3 }] += 1;
+            tasks[match dig.task { Task::Ground { .. } => 0, Task::Canal(_) => 1, Task::Tunnel(..) => 2, Task::Fill(_) => 3, Task::Bore(..) => continue }] += 1;
         }
     }
     assert!(heights.contains(&TOP) && heights.iter().any(|h| *h < BASE) && heights.len() >= 6, "{heights:?}");
@@ -377,4 +377,38 @@ fn the_yards_have_built_land_at_many_heights() {
     }
     visit(&mut w, Site::Spring);
     assert!(w.all().filter(|(_, b)| b.kind == Kind::WaterWheel).all(|(_, b)| b.fall > 0), "the canal took the water from a wheel");
+}
+
+#[test]
+fn a_pumped_stream_waters_the_fields_of_the_glass_works() {
+    let mut w = open();
+    visit(&mut w, Site::Glass);
+    let (pump, b) = w.all().find(|(_, b)| b.kind == Kind::BeamPump).expect("no beam pump");
+    assert!(b.runs() && w.drilled(b));
+    assert!(w.all().filter(|(n, b)| b.kind == Kind::Acre && w.irrigated(*n)).count() >= 2);
+    assert!(w.drinkers(pump).0.len() >= 2);
+    for site in sites::ALL.into_iter().filter(|s| *s != Site::Orbit) {
+        visit(&mut w, site);
+        assert!(w.springs.veins.iter().any(|v| !v.found), "{site:?}: nothing left for the dowser");
+    }
+}
+
+#[test]
+fn vans_empty_the_bins_and_the_waste_gives_soil_and_current() {
+    let mut w = open();
+    for site in [Site::Home, Site::Growth] {
+        visit(&mut w, site);
+        let yards: Vec<u16> = w.all().filter(|(_, b)| b.kind == Kind::WasteYard).map(|(n, _)| n).collect();
+        assert!(!yards.is_empty() && yards.iter().all(|n| w.round_of(*n).len() >= 10), "{site:?}");
+        let sorted = w.waste.sorted;
+        assert!(sorted > 0);
+        let plant = w.all().find(|(_, b)| b.kind == Kind::WastePlant).expect("no waste power plant").0;
+        assert!(w.net_of(plant, true).is_some() && w.way_to_depot(plant).is_some());
+        w.advance(120_000);
+        assert!(w.waste.sorted > sorted, "{site:?}");
+        // Somebody sweeps what the vans were too late for.
+        let (office, b) = w.council_here().expect("no town office");
+        assert!(w.council_open() && w.sweep_yard().is_some() && w.council.swept > 0, "{office}");
+        assert_eq!(b.level, if site == Site::Home { 2 } else { 1 });
+    }
 }
