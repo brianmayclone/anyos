@@ -125,7 +125,7 @@ fn every_effect_of_a_strong_card_fits_its_shader() {
     assert!(soft.contains("uniform float uSoft;") && soft.contains("turn *= penumbra;"));
     for land in [&full, &traced::shader(&full).unwrap()] {
         let meadows = natural::meadows(land);
-        assert!(meadows.contains("uniform float uField;") && meadows.contains("albedo *= mix(vec3(1.0), herb"));
+        assert!(meadows.contains("uniform float uField;") && meadows.contains("albedo = mix(albedo, herb"));
     }
     let sheer = splendour::sheer(rich::FS_SPRAYS);
     assert!(sheer.contains("uniform float uSheer;") && sheer.contains("uSunLight * through"));

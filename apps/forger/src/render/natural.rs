@@ -58,9 +58,10 @@ pub fn meadows(land: &str) -> String {
     land.replace("uniform vec4 uMeadow;", "uniform vec4 uMeadow;\nuniform float uField;").replace(
         before,
         &alloc::format!(
-            "    float moist = texture2D(uVariation, fract(vWorld.xz * 0.0067)).r + 0.45 * texture2D(uVariation, fract(vWorld.zx * 0.023)).r;
-    vec3 herb = mix(vec3(1.22, 1.00, 0.74), vec3(0.64, 0.80, 0.78), clamp((moist - 0.62) * 2.6 + 0.5, 0.0, 1.0));
-    albedo *= mix(vec3(1.0), herb, green * uField * (1.0 - step(0.5, vSurface.y)));
+            "    float moist = texture2D(uVariation, fract(vWorld.xz * 0.016)).r + 0.5 * texture2D(uVariation, fract(vWorld.zx * 0.051)).r;
+    float straw = dot(albedo, vec3(0.3, 0.6, 0.1));
+    vec3 herb = mix(mix(albedo, straw * vec3(1.12, 0.98, 0.56), 0.55) * 0.92, albedo * vec3(0.58, 0.72, 0.74), clamp((moist - 0.62) * 3.4 + 0.55, 0.0, 1.0));
+    albedo = mix(albedo, herb, green * uField * (1.0 - step(0.5, vSurface.y)));
 {before}"
         ),
     )
