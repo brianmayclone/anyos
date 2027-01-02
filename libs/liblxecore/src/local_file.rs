@@ -102,7 +102,18 @@ fn debian_members(length: u64, mut read: impl FnMut(u64, &mut [u8]) -> Option<()
             return None;
         }
         match name {
-            "debian-binary" if size < 4 => return None,
+            "debian-binary" => {
+                // deb(5) allows new minor versions and additional lines.
+                let mut prefix = [0; 32];
+                let count = size.min(prefix.len());
+                let line = &mut prefix[..count];
+                read(offset + 60, line)?;
+                let newline = line.iter().position(|&b| b == b'\n')?;
+                let minor = line[..newline].strip_prefix(b"2.")?;
+                if minor.is_empty() || !minor.iter().all(u8::is_ascii_digit) {
+                    return None;
+                }
+            }
             "control.tar.gz" | "control.tar.xz" => control = size != 0,
             "data.tar.gz" | "data.tar.xz" => return (control && size != 0).then_some(()),
             _ => {}
@@ -210,6 +221,13 @@ mod tests {
             bytes.extend_from_slice(header.as_bytes());
             bytes.resize(bytes.len() + size + size % 2, 0);
         }
+        for version in [b"\0\0\0\0", b"3.0\n", b"2.x\n", b"2.0 ", b"2.\n "] {
+            bytes[68..72].copy_from_slice(version);
+            assert!(!complete(&bytes));
+        }
+        bytes[68..72].copy_from_slice(b"2.1\n");
+        assert!(complete(&bytes));
+        bytes[68..72].copy_from_slice(b"2.0\n");
         assert!(complete(&bytes));
         for end in 0..bytes.len() {
             assert!(!complete(&bytes[..end]));
