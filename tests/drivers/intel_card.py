@@ -8,6 +8,7 @@ It hears and joins the network of air.py. See pci_card.py.
 """
 import struct
 import time
+import zlib
 
 import air
 from pci_card import Card, config_space
@@ -46,6 +47,7 @@ class Intel9260(Card):
                               power=0xc8, msi=0xd0, express=0x40, msix=(0x80, 16, 0x2000, 0x3000))
         super().__init__(config, bars, trace, vectors=16)
         self.reports, self.air = 0, air.AccessPoint(self.log)
+        self.image, self.setup = 0, None  # sums of the firmware being loaded and of the one that sets the card up
         self.reset()
 
     def reset(self):
@@ -105,7 +107,7 @@ class Intel9260(Card):
             high = self.reg(LOAD_HIGH)
             length = high & 0xfffff
             address = self.reg(LOAD_LOW) | (high >> 28) << 32
-            self.dma_read(address, length)
+            self.image = zlib.crc32(self.dma_read(address, length), self.image)
             self.loaded += length
             self.parts += 1
             self.log(f"LOAD {length} bytes to {self.reg(LOAD_TO):06x}")
@@ -114,7 +116,11 @@ class Intel9260(Card):
 
     def runs(self):
         """The first report: the version of the firmware and where its tables are."""
-        initial = 9 if self.reports == 0 else 0
+        # The first firmware only sets the card up. It says so each time the driver loads it.
+        self.setup = self.setup or self.image
+        initial = 9 if self.image == self.setup else 0
+        self.log(f"FIRMWARE {self.image:08x} runs, {'set up' if initial else 'operation'}")
+        self.image = 0
         self.reports += 1
         main = struct.pack("<2I4BI8I", 0, 46, initial, not initial, 0, 0, 0, 0x46f3e4, *(0x800000 + 0x1000 * i for i in range(1, 8)))
         self.report(1, 0, struct.pack("<2H", 0xcafe, 0) + main + struct.pack("<4I", 0, 46, 0x8800c4, 0x80b000))
