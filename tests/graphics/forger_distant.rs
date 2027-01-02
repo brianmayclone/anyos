@@ -343,3 +343,27 @@ fn a_field_costs_little_from_a_distance() {
         assert!((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0.0);
     }
 }
+
+/// Nobody looks through the flank of ripe wheat beside what is lower.
+#[test]
+fn a_distant_field_is_closed_beside_lower_wheat() {
+    for stage in [1, 3, block::RIPE] {
+        let mut w = world::World::with_land(42, 1);
+        w.shallow = true;
+        for (z, x) in (-1..=SIDE).flat_map(|z| (-1..=SIDE).map(move |x| (z, x))) {
+            w.generate_chunk(x, z);
+        }
+        for x in 4..=5 {
+            w.set_block(x, 151, 4, block::WET_FIELD);
+            w.set_block(x, 152, 4, block::wheat_cell(if x == 4 { block::RIPE } else { stage }));
+        }
+        let far = distant::region(&w, [0, 0], false);
+        let flank: Vec<f32> = far.vertices.chunks_exact(F).filter(|v| v[0] == 5.0 && v[1] >= 152.0 && v[1] < 153.0 && v[2] >= 4.0 && v[2] <= 5.0 && v[6] > 0.9).map(|v| v[1]).collect();
+        let (low, high) = flank.iter().fold((f32::MAX, 0.0f32), |(a, b), y| (a.min(*y), b.max(*y)));
+        match stage {
+            1 => assert!(low == 152.0 && high > 152.8, "{low} {high}"),
+            3 => assert!(low > 152.4 && low < 152.6 && high > 152.8, "{low} {high}"),
+            _ => assert!(flank.is_empty()),
+        }
+    }
+}

@@ -76,23 +76,24 @@ fn field(out: &mut Vec<f32>, [x, y, z]: [i32; 3], wet: bool) {
 /// chunks, single stalks with all of their leaves are for those beside them.
 /// Returns whether it was one.
 pub fn apart(out: &mut Vec<f32>, world: &World, [x, y, z]: [i32; 3], id: block::Id, far: bool) -> bool {
-    let beside = |like: fn(block::Id) -> bool| {
+    // How high it stands on each side, as far as a side is hidden by it.
+    let beside = |high: fn(block::Id) -> f32| {
         [(0, 1), (0, -1), (1, 0), (-1, 0)].map(|(dx, dz)| {
             let id = world.get_block(x + dx, y, z + dz);
-            !like(id) && !!block::is_transparent(id)
+            if block::is_transparent(id) { high(id) } else { 1.0 }
         })
     };
     if block::is_field(id) {
         let light = if id == block::WET_FIELD { 0.34 } else { 0.64 };
-        bed(out, [x, y, z], 0.95, block::DIRT, light, beside(block::is_field));
+        bed(out, [x, y, z], BED, block::DIRT, light, beside(|id| if block::is_field(id) { BED } else { 0.0 }));
         return true;
     }
     let Some(stage) = block::wheat(id) else { return false };
     let part = (stage as f32 + 1.0) / (block::RIPE as f32 + 1.0);
     if far {
-        if stage > 1 {
+        if stage >= SEEN {
             let tile = if stage + 1 >= block::RIPE { textures::STRAW } else { block::GRASS };
-            bed(out, [x, y, z], (0.1 + 0.88 * part) * 0.86, tile, 0.9, beside(|id| block::wheat(id).is_some()));
+            bed(out, [x, y, z], stand(id), tile, 0.9, beside(stand));
         }
         return true;
     }
@@ -117,8 +118,20 @@ pub fn apart(out: &mut Vec<f32>, world: &World, [x, y, z]: [i32; 3], id: block::
     true
 }
 
-/// A level top and the sides that are open: towards +z, -z, +x and -x.
-fn bed(out: &mut Vec<f32>, [x, y, z]: [i32; 3], high: f32, tile: block::Id, light: f32, open: [bool; 4]) {
+/// The top of a field.
+const BED: f32 = 0.95;
+/// Wheat below this stage does not show from afar.
+const SEEN: u8 = 2;
+
+/// How high wheat stands as seen from afar.
+fn stand(id: block::Id) -> f32 {
+    let part = |stage: u8| (stage as f32 + 1.0) / (block::RIPE as f32 + 1.0);
+    block::wheat(id).filter(|s| *s >= SEEN).map_or(0.0, |s| (0.1 + 0.88 * part(s)) * 0.86)
+}
+
+/// A level top and its sides, as far as they look over what is beside them:
+/// towards +z, -z, +x and -x.
+fn bed(out: &mut Vec<f32>, [x, y, z]: [i32; 3], high: f32, tile: block::Id, light: f32, beside: [f32; 4]) {
     let (u0, v0, u1, v1) = textures::block_uv(tile);
     let mut quad = |p: [[f32; 3]; 4], n: V3, light: f32| {
         let uv = [(-u0, v1), (-u1, v1), (-u1, v0), (-u0, v0)];
@@ -129,8 +142,8 @@ fn bed(out: &mut Vec<f32>, [x, y, z]: [i32; 3], high: f32, tile: block::Id, ligh
     quad([[0.0, high, 1.0], [1.0, high, 1.0], [1.0, high, 0.0], [0.0, high, 0.0]], [0.0, 1.0, 0.0], light);
     let sides = [([0.0, 1.0], [1.0, 1.0]), ([1.0, 0.0], [0.0, 0.0]), ([1.0, 1.0], [1.0, 0.0]), ([0.0, 0.0], [0.0, 1.0])];
     let normals = [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]];
-    for (((a, b), n), _) in sides.into_iter().zip(normals).zip(open).filter(|s| s.1) {
-        quad([[a[0], 0.0, a[1]], [b[0], 0.0, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], n, light * 0.85);
+    for (((a, b), n), low) in sides.into_iter().zip(normals).zip(beside).filter(|s| s.1 < high) {
+        quad([[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], n, light * 0.85);
     }
 }
 
