@@ -99,6 +99,8 @@ pub mod insects;
 mod faces;
 #[path = "render/sleepers.rs"]
 pub mod sleepers;
+#[path = "render/damp.rs"]
+pub mod damp;
 #[path = "render/footing.rs"]
 pub mod footing;
 #[path = "render/figures.rs"]

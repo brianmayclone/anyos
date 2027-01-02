@@ -45,6 +45,7 @@ pub struct Tuft {
     own: usize,
     from: usize,
     count: usize,
+    wet: f32,
 }
 
 /// So many sheets of hair, up to this distance.
@@ -60,6 +61,9 @@ pub struct Grains {
     pub list: Vec<f32>,
     /// Corners among all that moves: the first one and how many.
     pub parts: Vec<(usize, usize)>,
+    /// How wet whoever is drawn is, and the same for each of the parts.
+    pub wet: f32,
+    pub damp: Vec<f32>,
     pub tufts: Vec<Tuft>,
 }
 
@@ -68,14 +72,18 @@ impl Grains {
         self.coat = None;
         self.list.clear();
         self.parts.clear();
+        self.damp.clear();
         self.tufts.clear();
     }
 
     /// Corners `from..to` have got their grain.
     pub fn close(&mut self, from: usize, to: usize) {
         match self.parts.last_mut() {
-            Some(last) if last.0 + last.1 == from => last.1 += to - from,
-            _ if to > from => self.parts.push((from, to - from)),
+            Some(last) if last.0 + last.1 == from && self.damp.last() == Some(&self.wet) => last.1 += to - from,
+            _ if to > from => {
+                self.parts.push((from, to - from));
+                self.damp.push(self.wet);
+            }
             _ => {}
         }
     }
@@ -85,8 +93,8 @@ impl Grains {
     pub fn grow(&mut self, at: V3, from: usize, to: usize) {
         let own = self.list.len() / GRAIN - (to - from);
         match self.tufts.last_mut() {
-            Some(t) if length(sub(t.at, at)) < 2.0 && from - t.from == own - t.own => t.count = to - t.from,
-            _ => self.tufts.push(Tuft { at, own, from, count: to - from }),
+            Some(t) if t.wet == self.wet && length(sub(t.at, at)) < 2.0 && from - t.from == own - t.own => t.count = to - t.from,
+            _ => self.tufts.push(Tuft { at, own, from, count: to - from, wet: self.wet }),
         }
     }
 
@@ -153,7 +161,7 @@ impl Living {
             gl::uniform3f(at(name), a, b, c);
         }
         gl::uniform2f(at("uFog"), air[0], air[1]);
-        gl::uniform1f(at("uWet"), scene.weather.wet);
+        let damp = at("uWet");
         scene.lamps.set_for(self.program, 2);
         scene.drift(self.program);
         for a in self.attributes {
@@ -174,13 +182,15 @@ impl Living {
             gl::draw_arrays(gl::GL_TRIANGLES, 0, count as i32);
         };
         let mut done = 0;
-        for &(from, count) in &grains.parts {
+        for (&(from, count), wet) in grains.parts.iter().zip(&grains.damp) {
+            gl::uniform1f(damp, *wet);
             draw(done, from, count);
             done += count;
         }
         for t in &grains.tufts {
             let far = length(sub(t.at, eye));
             let sheets = SHEETS.iter().find(|s| far < s.0).map_or(0, |s| s.1);
+            gl::uniform1f(damp, t.wet);
             for i in 1..=sheets {
                 gl::uniform1f(shell, i as f32 / (sheets as f32 + 0.5));
                 draw(t.own, t.from, t.count);

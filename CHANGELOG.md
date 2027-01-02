@@ -58,6 +58,7 @@ Focus: Stabilize.
 - Drops of rain no longer stand on panes inside a house, only on those the rain can reach. (#2303)
 - With a strong card for 3D, cliffs have dark stains of water, threads run down there in the rain, and bare soil turns to slick mud. Belongs to "Deep colours". (#2303)
 - The page "Effects" of the settings has two columns, fits into small windows and says again what each effect does. (#2303)
+- People and animals stay dry below a roof. Whoever swims or comes in from the rain has wet hair and clothes, which dry slowly. (#2303)
 - The page "Display" of the settings also has the size of the menus. By itself it grows with the height of the window, so they stay readable in 5K. (#2303)
 
 ### Linux programs

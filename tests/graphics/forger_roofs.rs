@@ -27,6 +27,13 @@ mod detail;
 mod glow;
 #[path = "../../apps/forger/src/render/surface.rs"]
 mod surface;
+#[path = "../../apps/forger/src/render/past.rs"]
+mod past;
+mod motion {
+    pub use crate::past::Whose;
+}
+#[path = "../../apps/forger/src/render/damp.rs"]
+mod damp;
 #[path = "../../apps/forger/src/render/plane.rs"]
 mod plane;
 #[path = "../../apps/forger/src/render/skies.rs"]
@@ -328,4 +335,19 @@ fn a_roof_costs_little() {
     let (bare, roof) = (triangles(&meadow(|_| ())).len(), triangles(&meadow(gable)).len());
     println!("{} triangles for 110 columns", roof - bare);
     assert!(roof - bare < 110 * 100);
+}
+
+/// Rain falls on a head in the open and below leaves, not below a roof.
+#[test]
+fn a_roof_keeps_figures_dry() {
+    let mut world = world::World::new(0);
+    world.ensure_chunks_around(0, 0, 1);
+    let y = 110;
+    for id in [block::AIR, block::LEAVES, block::GLASS, block::STONE] {
+        world.set_block(5, y + 6, 5, id);
+        assert_eq!(damp::open(&world, [5.5, y as f32, 5.5], 1.8), id == block::AIR || id == block::LEAVES, "{id}");
+    }
+    assert!(!damp::soaked(&world, [5.5, y as f32, 5.5], 1.8));
+    world.set_block(5, y, 5, block::WATER);
+    assert!(damp::soaked(&world, [5.5, y as f32, 5.5], 1.8));
 }

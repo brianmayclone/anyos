@@ -110,6 +110,7 @@ impl Movers {
         let struck = own.swing.met != core::mem::replace(&mut own.met, own.swing.met);
         if let Some(look) = own.look.filter(|_| own.swing.shown()) {
             self.mark(super::motion::Whose::Group(7));
+            self.grains.wet = self.damp.own;
             let view = super::bowmen::along(look);
             let away = swing::hidden(own.swing.out);
             let (met, near) = if own.swing.held == Held::Hands { self.digging(&own, &view, away, world) } else { self.striking(&own, &view, away, world) };

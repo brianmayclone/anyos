@@ -56,6 +56,7 @@ pub struct Movers {
     pub grasp: super::grasp::Grasp,
     pub insects: super::insects::Insects,
     tracks: crate::prints::Tracks,
+    pub damp: super::damp::Damp,
     then: u32,
     /// The place where people sit side by side.
     pub(super) bench: Option<crate::land::cove::Cove>,
@@ -74,6 +75,7 @@ impl Movers {
     /// Tell whose triangles follow, so that they are found in the next picture.
     pub fn mark(&mut self, whose: Whose) {
         self.marks.push((whose, self.vertices.len()));
+        self.grains.wet = self.damp.of(whose);
     }
 
     pub fn vertex(&mut self, p: V3, uv: [f32; 2], light: f32, n: V3, through: f32) {
@@ -148,6 +150,7 @@ impl Movers {
         self.marks.clear();
         self.low.clear();
         self.grains.clear();
+        self.grains.wet = self.damp.land;
         if let Some(frame) = self.study.take() {
             let simple = frame.simple;
             self.show_study(frame, now);
@@ -155,6 +158,16 @@ impl Movers {
         }
         self.bench = world.lines.cove();
         let creatures = &life.creatures[..];
+        let dt = now.wrapping_sub(self.then).min(250) as f32 * 0.001;
+        for c in creatures {
+            let tall = c.species.size().1;
+            self.damp.step(Whose::Creature(c.id), super::damp::open(world, c.pos, tall), super::damp::soaked(world, c.pos, tall), dt);
+        }
+        for (id, pos) in people.iter().map(|p| (p.id, p.pos)).chain([(me.0, me.1)]) {
+            self.damp.step(Whose::Person(id), super::damp::open(world, pos, 1.8), super::damp::soaked(world, pos, 1.8), dt);
+        }
+        self.damp.done();
+        self.damp.own = self.damp.of(Whose::Person(me.0));
         for c in creatures.iter().filter(|c| !self.gaze.misses(c.pos)).collect::<Vec<_>>() {
             let pose = c.shown_in(world);
             let c = pose.as_ref();
