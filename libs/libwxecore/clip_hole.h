@@ -6,6 +6,24 @@
 typedef struct { Rect cut; int set; } ClipHole;
 typedef struct { Rect clip; int clipped, at; } ClipWalk;
 
+// A packed 32-bit DIB can supply its own source pixels. Move the far
+// span first when a rightward copy overlaps the source across the cut.
+static void copy_dib_row(const ClipHole *hole, int y, int left, int right,
+                         unsigned *dst, const unsigned char *src) {
+    if (!hole->set || y < hole->cut.top || y >= hole->cut.bottom ||
+        right <= hole->cut.left || left >= hole->cut.right) {
+        __builtin_memmove(dst, src, (right - left) * 4);
+        return;
+    }
+    int first = max_i(0, hole->cut.left - left);
+    int last = min_i(right, hole->cut.right) - left;
+    int backward = (uintptr_t)dst > (uintptr_t)src;
+    if (!backward && first) __builtin_memmove(dst, src, first * 4);
+    if (left + last < right)
+        __builtin_memmove(dst + last, src + last * 4, (right - left - last) * 4);
+    if (backward && first) __builtin_memmove(dst, src, first * 4);
+}
+
 // Both the intersected bounds and the saved exclusion are in device pixels.
 static int clip_contains(Rect bounds, const ClipHole *hole, int x, int y) {
     return point_in_parts(&bounds, 1, x, y) &&

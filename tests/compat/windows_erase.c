@@ -36,6 +36,9 @@ IMPORT int C InvertRect(H, const int *);
 IMPORT int C PatBlt(H, int, int, int, int, u32);
 IMPORT int C BitBlt(H, int, int, int, int, H, int, int, u32);
 IMPORT int C StretchBlt(H, int, int, int, int, H, int, int, int, int, u32);
+IMPORT H C CreateCompatibleDC(H);
+IMPORT H C CreateDIBSection(H, const void *, u32, u32 **, H, u32);
+IMPORT int C DeleteDC(H);
 IMPORT int C StretchDIBits(H, int, int, int, int, int, int, int, int, const void *, const void *, u32, u32);
 IMPORT int C AlphaBlend(H, int, int, int, int, H, int, int, int, int, u32);
 IMPORT u32 C GetPixel(H, int, int);
@@ -630,6 +633,64 @@ void mainCRTStartup(void) {
             }
         }
         ReleaseDC(top, dc);
+    }
+    // Distinct shades expose a shifted source or a self-copy reading its own writes.
+    // AlphaBlend uses a separate source row because its rectangles must not overlap.
+    for (int op = 0; op < 6; ++op) {
+        dc = GetDC(top);
+        for (int x = 0; x < 16; ++x) {
+            CHECK(223, SetPixelV(dc, x, 8, x * 0x101010u));
+            if (op == 3) CHECK(224, SetPixelV(dc, x, 10, (15 - x) * 0x101010u));
+        }
+        CHECK(225, SaveDC(dc) && IntersectClipRect(dc, 2, 3, 12, 14) == 2);
+        CHECK(226, ExcludeClipRect(dc, 6, 4, 8, 10) == 3);
+        if (op < 2)
+            CHECK(227, BitBlt(dc, 3, 8, 8, 1, dc, op ? 6 : 0, 8, 0xcc0020));
+        else if (op == 2)
+            CHECK(228, StretchBlt(dc, 3, 8, 8, 1, dc, 1, 8, 4, 1, 0xcc0020));
+        else if (op == 3)
+            CHECK(229, AlphaBlend(dc, 3, 8, 8, 1, dc, 0, 10, 4, 1, 128u << 16));
+        else if (op == 4)
+            CHECK(235, BitBlt(dc, 3, 8, 8, 1, dc, 0, 8, 0x660046));
+        else {
+            const u32 info[10] = {40, 8, (u32)-1, 1 | (32u << 16)};
+            u32 bits[8];
+            for (int i = 0; i < 8; ++i) bits[i] = (i + 1) * 0x101010u;
+            CHECK(236, StretchDIBits(dc, 3, 8, 8, 1, 0, 0, 8, 1, bits, info, 0, 0xcc0020) == 1);
+        }
+        CHECK(230, RestoreDC(dc, -1));
+        CHECK(op < 4 ? 219 + op : 233 + op, GetPixel(dc, 6, 8) == 0x606060 && GetPixel(dc, 7, 8) == 0x707070);
+        for (int x = 0; x < 16; ++x) {
+            int shade = x * 16;
+            if (x >= 3 && x < 11 && x != 6 && x != 7) {
+                int col = (x - 3) / 2;
+                if (op < 2) shade = (op ? x + 3 : x - 3) * 16;
+                else if (op == 2) shade = (1 + col) * 16;
+                else if (op == 3) shade = ((15 - col) * 16 * 128 + shade * 127 + 127) / 255;
+                else if (op == 4) shade ^= (x - 3) * 16;
+                else shade = (x - 2) * 16;
+            }
+            CHECK(op < 4 ? 231 + op : 235 + op, GetPixel(dc, x, 8) == shade * 0x010101u);
+        }
+        ReleaseDC(top, dc);
+    }
+    // The DIB section supplies both the source bytes and the destination.
+    for (int dir = 0; dir < 2; ++dir) {
+        const u32 info[10] = {40, 16, (u32)-1, 1 | (32u << 16)};
+        u32 *bits = 0;
+        H mem = CreateCompatibleDC(0);
+        H bmp = CreateDIBSection(mem, info, 0, &bits, 0, 0);
+        CHECK(241, mem && bmp && bits);
+        H old = SelectObject(mem, bmp);
+        CHECK(242, old && ExcludeClipRect(mem, 6, 0, 8, 1) == 3);
+        for (int x = 0; x < 16; ++x) bits[x] = x * 0x101010u;
+        CHECK(243, StretchDIBits(mem, 3, 0, 8, 1, dir ? 6 : 0, 0, 8, 1, bits, info, 0, 0xcc0020) == 1);
+        for (int x = 0; x < 16; ++x) {
+            int from = x;
+            if (x >= 3 && x < 11 && x != 6 && x != 7) from += dir ? 3 : -3;
+            CHECK(244 + dir, (bits[x] & 0xffffff) == from * 0x101010u);
+        }
+        CHECK(246, SelectObject(mem, old) && DeleteObject(bmp) && DeleteDC(mem));
     }
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};

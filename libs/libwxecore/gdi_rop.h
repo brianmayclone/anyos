@@ -89,6 +89,7 @@ static int raster_pixels(Handle id, Context *d, Context *s, Surface *slot,
   int next = clip.top;
   for (int y = clip.top; y < clip.bottom; ++y) {
     if (partial && y == next) next = paint_row(slot, clip, y, coverage);
+    int cut = copy_cut_row(d, y);
     int v = 0;
     if (needs_source) {
       v = (int)((int64_t)(y - dy) * sh / dh);
@@ -97,6 +98,7 @@ static int raster_pixels(Handle id, Context *d, Context *s, Surface *slot,
     }
     Color *to = row(target, y), *from = needs_source ? row(source, v) : NULL, *paint = tiled ? row(&pattern, y) : NULL;
     for (int x = clip.left; x < clip.right; ++x) {
+      if (cut && d->hole.cut.left <= x && x < d->hole.cut.right) continue;
       if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
       Color sample = 0;
       if (needs_source) {

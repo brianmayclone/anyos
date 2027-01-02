@@ -1567,7 +1567,7 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         return 0;
     }
     if (depth == 32 && down && !x && !y && !sx && !sy && w == sw && h == sh && w == columns &&
-        !d->local_pixels && !d->bitmap && !d->clipped && !d->painting && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
+        !d->local_pixels && !d->bitmap && !d->clipped && !d->hole.set && !d->painting && d->owner && !canvas_has_caret(d->surface) && !updates_locked(d->surface) &&
         send_frame(d->surface, w, h, (const u32 *)bits)) {
         keep_frame(dc, d->surface, (const u32 *)bits, w, h);
         wxe_window_drawn(d->owner);
@@ -1582,6 +1582,11 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
         int v = (int)((u32)(j - y) * sh / h);
         const u8 *line = bits + stride * (sy + (down ? v : sh - 1 - v));
         u32 *out = to + j * dw;
+        if (d->lent && size == 4 && w == sw && h == sh && !d->painting && bounds.left < bounds.right) {
+            copy_dib_row(&d->hole, j, bounds.left, bounds.right, out + bounds.left,
+                         line + (sx + bounds.left - x) * 4);
+            continue;
+        }
         unsigned at = 0;
         int start, end;
         while (copy_span(d, j, bounds.left, bounds.right, 0, &at, &start, &end)) {

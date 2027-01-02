@@ -197,17 +197,26 @@ static u32 copied_bits(const Context *to, const Context *from) {
 static int copy_span(const Context *d, int y, int left, int right, int reverse,
                      unsigned *at, int *start, int *end) {
     unsigned n = d->painting ? d->paint_count : 0;
-    if (!n) {
+    Rect cut = d->hole.cut;
+    int split = d->hole.set && cut.top <= y && y < cut.bottom && left < cut.right && cut.left < right;
+    // Visit both sides of each span in copy order. A rightward self-blit
+    // must read the source for the right side before writing the left.
+    unsigned steps = (n ? n : 1) * (split ? 2 : 1);
+    while (*at < steps) {
+        unsigned index = (*at)++;
+        if (reverse) index = steps - 1 - index;
         *start = left;
         *end = right;
-        return (*at)++ == 0 && left < right;
-    }
-    while (*at < n) {
-        unsigned i = (*at)++;
-        Rect part = paint_parts[d - contexts][reverse ? n - 1 - i : i];
-        if (y < part.top || y >= part.bottom) continue;
-        *start = max_i(left, part.left);
-        *end = min_i(right, part.right);
+        if (n) {
+            Rect part = paint_parts[d - contexts][split ? index / 2 : index];
+            if (y < part.top || y >= part.bottom) continue;
+            *start = max_i(left, part.left);
+            *end = min_i(right, part.right);
+        }
+        if (split) {
+            if (index & 1) *start = max_i(*start, cut.right);
+            else *end = min_i(*end, cut.left);
+        }
         if (*start < *end) return 1;
     }
     return 0;
@@ -224,7 +233,7 @@ int WIN(BitBlt, 36) BitBlt(u32 dst, int x, int y, int w, int h, u32 src, int sx,
     }
     Context *d = context(dst);
     if (!d) return 0;
-    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && !d->painting && presents(d)) {
+    if (op == 0xcc0020 && !x && !y && !sx && !sy && !d->clipped && !d->hole.set && !d->painting && presents(d)) {
         // Pass a complete frame on directly. The service rejects any size
         // other than the client area, which then takes the general path.
         enter_dc();

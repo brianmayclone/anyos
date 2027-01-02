@@ -1338,10 +1338,12 @@ EXPORT int StretchDIBits(Handle dc, int dx, int dy, int dw, int dh,
     const uint8_t *line = (const uint8_t *)bits + src_y * stride;
     Color *out = row(target, y);
     if (direct) {
-      __builtin_memmove(out + x0, line + (sx + x0 - dx) * 4, (x1 - x0) * 4);
+      copy_dib_row(&d->hole, y, x0, x1, out + x0, line + (sx + x0 - dx) * 4);
       continue;
     }
+    int cut = copy_cut_row(d, y);
     for (int x = x0; x < x1; x++) {
+      if (cut && d->hole.cut.left <= x && x < d->hole.cut.right) continue;
       if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
       int u = sx + (int)((int64_t)(x - dx) * sw / dw);
       const uint8_t *p = line + u * n;

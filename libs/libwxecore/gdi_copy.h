@@ -11,6 +11,11 @@ static Color blend(Color source, Color dest, unsigned alpha, unsigned premult) {
   return result;
 }
 static int paint_row(const Surface *, Rect, int, uint64_t *);
+// A cut applies to the destination only. Keep the source sampling origin
+// and the snapshot of overlapping copies shared across both sides.
+static int copy_cut_row(const Context *d, int y) {
+  return d->hole.set && d->hole.cut.top <= y && y < d->hole.cut.bottom;
+}
 // Clip in destination space. Keep the original transform so a partially
 // visible stretch has exactly the same sampling origin as an unclipped one.
 static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
@@ -71,12 +76,14 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
     if ((unsigned)v >= (unsigned)source->h)
       continue;
     Color *to = row(target, y), *from = row(source, v);
-    if (!partial && alpha < 0 && sw == dw && src_mono == dst_mono) {
+    int cut = copy_cut_row(d, y);
+    if (!cut && !partial && alpha < 0 && sw == dw && src_mono == dst_mono) {
       int end = min_i(x1, dx + source->w - sx);
       for (int x = max_i(x0, dx - sx); x < end; x++)
         to[x] = from[x - dx + sx];
     } else {
       for (int x = x0; x < x1; x++) {
+        if (cut && d->hole.cut.left <= x && x < d->hole.cut.right) continue;
         if (partial && !(coverage[x / 64] & ((uint64_t)1 << (x & 63)))) continue;
         int u = sx + (int)((int64_t)(x - dx) * sw / dw);
         if ((unsigned)u >= (unsigned)source->w)
