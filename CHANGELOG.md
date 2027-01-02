@@ -26,6 +26,10 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 - The page "Effects" of the settings has two columns, fits into small windows and says again what each effect does. (#2303)
 - People and animals stay dry below a roof. Whoever swims or comes in from the rain has wet hair and clothes, which dry slowly. (#2303)
 
+### Linux programs
+
+- Linux programs keep files apart whose names differ only in upper and lower case. Before, making `index.html` beside `Index.html` wrote over the first file. Other programs see the second one with an addition to its name. In folders that others may write to, such as `/tmp`, the second name is refused instead. (#2410)
+
 ## 0.7.12626 (2027-01-02)
 
 Focus: Stabilize.
