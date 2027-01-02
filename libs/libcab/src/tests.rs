@@ -146,6 +146,8 @@ fn a_file_packed_alone() {
     assert_eq!(open(&pack(0, &[])).unwrap(), b"");
     assert!(open(&b[..b.len() - 1]).is_none());
     assert!(open(&pack(11, &b[14..])).is_none());
+    assert_eq!(crate::szdd::size(&b[..14]), open(&b).map(|f| f.len()));
+    assert_eq!(crate::szdd::size(b"MSCF, not SZDD"), None);
     assert!(crate::szdd::open(&b, 9).is_none());
     assert!(open(b"SZDD").is_none() && open(b"MSCF\0\0\0\0\0\0\0\0\0\0\0").is_none());
 }

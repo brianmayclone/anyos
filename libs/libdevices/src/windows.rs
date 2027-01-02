@@ -123,7 +123,7 @@ impl Candidate {
     }
 }
 
-fn file_name(path: &str) -> &str {
+pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or("")
 }
 /// A file of a package. It may be another one than the search saw, for example
@@ -160,12 +160,11 @@ fn check(inf: &[u8], setup: &Setup, files: &[String], list: Option<&SignatureLis
     let Some(catalog) = list.and_then(|l| l.signed.as_ref()) else {
         return Trust::Unknown;
     };
-    let limit = if setup.display { display::FILE_LIMIT } else { FILE_LIMIT };
-    let good = |path: &String| load(path, limit).is_some_and(|b| catalog.covers::<Digests>(&b));
     let whole = catalog.covers::<Digests>(inf)
         && if setup.display {
-            locate(files, &setup.image).is_some_and(good)
+            display::contents(files, &setup.image).is_some_and(|b| catalog.covers::<Digests>(&b))
         } else {
+            let good = |path: &String| load(path, FILE_LIMIT).is_some_and(|b| catalog.covers::<Digests>(&b));
             setup.needed().all(|name| locate(files, name).is_none_or(good))
         };
     if whole { Trust::Signed } else { Trust::Changed }
@@ -228,7 +227,9 @@ pub fn search(root: &str, hw: Hardware, device: &libinf::Hardware) -> Vec<Candid
             .filter(|(p, s)| p.starts_with(&inside) && *s > 0 && *s <= limit)
             .map(|(p, _)| p.clone())
             .collect();
-        let Some(driver) = locate(&package, &setup.image) else { continue };
+        // That of a graphics card may be packed.
+        let driver = if setup.display { display::source(&package, &setup.image) } else { locate(&package, &setup.image) };
+        let Some(driver) = driver else { continue };
         // A driver of a kind that the kernel can run
         let mut old = false;
         if !setup.display {

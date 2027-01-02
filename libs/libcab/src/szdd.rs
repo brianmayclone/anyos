@@ -6,14 +6,18 @@ use alloc::vec::Vec;
 const HEAD: usize = 14;
 const WINDOW: usize = 4096;
 
-/// The unpacked file. `None` for another format, a damaged file and one above `limit`.
-pub fn open(b: &[u8], limit: usize) -> Option<Vec<u8>> {
+/// Size of the unpacked file, from the first 14 bytes
+pub fn size(b: &[u8]) -> Option<usize> {
     // The last byte of the mark is the only method there is. The next one is the letter
     // missing in the name.
     if b.get(..9)? != b"SZDD\x88\xf0\x27\x33A" {
         return None;
     }
-    let size = super::u32_at(b, 10)?;
+    super::u32_at(b, 10)
+}
+/// The unpacked file. `None` for another format, a damaged file and one above `limit`.
+pub fn open(b: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let size = size(b)?;
     if size > limit {
         return None;
     }

@@ -20,6 +20,7 @@ Downloads and checksums are on the [releases page](https://github.com/brianmaycl
 
 ### Installation and updates
 
+- System Update and Device Manager find graphics drivers that the maker has packed a second time inside the package, such as NVIDIA's for the Quadro P520. Until now they said that there was no suitable driver. Checked with the package of Microsoft and a model of the card, not on the computer itself yet. (#3105)
 - At startup, anyOS clears unfinished system driver downloads left by the previous session. Installed drivers and personal downloads stay in place. (#3276)
 
 ### Forger
