@@ -177,7 +177,7 @@ fn before_update() {
     let free = space("before")[0];
     let mut writer = File::create(&format!("{ROOT}/fill.bin")).unwrap();
     let data = content(70, 1, 4 * MIB);
-    for _ in 0..(free - 950 * MIB as i64) / (4 * MIB as i64) {
+    for _ in 0..(free - 1300 * MIB as i64) / (4 * MIB as i64) {
         writer.write_all(&data).unwrap();
     }
     writer.finish().unwrap();
@@ -193,6 +193,9 @@ fn after_update() {
     assert!(same(&mut File::open(&large).unwrap(), &content(40, LARGES, LARGE)));
     assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
     let history = versions::list(&note).unwrap();
+    // The reserve of 3 % is free again with the large ones alone.
+    let [free, ..] = space("started");
+    assert!(free > 500 * MIB as i64, "this disk is too full to keep any version");
     assert_eq!(history.len(), 3, "small new versions went before large old ones");
     for (version, generation) in history.iter().zip([3, 2, 1]) {
         assert!(same(&mut versions::open(&note, version.id).unwrap(), &content(41, generation, 4096)));
@@ -203,7 +206,22 @@ fn after_update() {
     for (version, generation) in left.iter().zip((1..LARGES).rev()) {
         assert!(same(&mut versions::open(&large, version.id).unwrap(), &content(40, generation, LARGE)));
     }
-    space("after");
+    // Below the reserve all versions go, and never the files.
+    let mut writer = File::create(&format!("{ROOT}/rest.bin")).unwrap();
+    let data = content(70, 2, 4 * MIB);
+    for _ in 0..(free - 200 * MIB as i64) / (4 * MIB as i64) {
+        writer.write_all(&data).unwrap();
+    }
+    writer.finish().unwrap();
+    fs::sync();
+    let start = uptime_ms();
+    while versions::usage("/").unwrap().versions != 0 {
+        assert!(uptime_ms().wrapping_sub(start) < 60_000, "versions stay below the reserve");
+        process::sleep(500);
+    }
+    space("below");
+    assert!(same(&mut File::open(&large).unwrap(), &content(40, LARGES, LARGE)));
+    assert!(same(&mut File::open(&note).unwrap(), &content(41, 4, 4096)));
     println!("VG3203 AFTER_OK");
 }
 
