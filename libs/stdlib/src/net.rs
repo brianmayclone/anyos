@@ -940,7 +940,7 @@ pub enum WifiRefusal {
 
 /// `None` while an attempt runs, after success and after a disconnect
 pub fn wifi_refusal() -> Option<WifiRefusal> {
-    Some(match syscall1(SYS_WIFI, 14) {
+    Some(match syscall1(SYS_WIFI, 14) & 0xff {
         1 => WifiRefusal::Password,
         2 => WifiRefusal::Name,
         3 => WifiRefusal::Protection,
@@ -950,6 +950,12 @@ pub fn wifi_refusal() -> Option<WifiRefusal> {
         7 => WifiRefusal::Interrupted,
         _ => return None,
     })
+}
+
+/// Whether the last attempt came from `wifi_join_saved`
+pub fn wifi_saved() -> bool {
+    let answer = syscall1(SYS_WIFI, 14);
+    answer != u32::MAX && answer & 0x100 != 0
 }
 
 /// Realtek initialization stage and passive scan counters, when detected.
@@ -1054,13 +1060,21 @@ pub fn wifi_supports(security: WifiSecurity) -> bool {
 /// Submit an exact selection. SSIDs are binary. No conversion to a string,
 /// implicit fallback or truncation of credentials is performed.
 pub fn wifi_join(bss: &BssInfo, credential: &[u8]) -> bool {
+    join(bss, credential, false)
+}
+/// The same with a password that has worked before. If it is refused now, the
+/// driver may be to blame.
+pub fn wifi_join_saved(bss: &BssInfo, credential: &[u8]) -> bool {
+    join(bss, credential, true)
+}
+fn join(bss: &BssInfo, credential: &[u8], saved: bool) -> bool {
     if !(1..=32).contains(&bss.ssid_len) || !bss.security.accepts(credential) {
         return false;
     }
     let mut buf = [0u8; 105];
     buf[0] = bss.ssid_len as u8;
     buf[1..33].copy_from_slice(&bss.ssid);
-    buf[33] = credential.len() as u8;
+    buf[33] = credential.len() as u8 | (saved as u8) << 7;
     buf[34..34+credential.len()].copy_from_slice(credential);
     buf[98..104].copy_from_slice(&bss.bssid);
     buf[104] = bss.security as u8;

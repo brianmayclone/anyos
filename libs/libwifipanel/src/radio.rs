@@ -95,6 +95,9 @@ pub fn wifi_join(ap: &BssInfo, key: &[u8]) -> bool {
     anyos_std::println!("NETMON_TEST association requested");
     true
 }
+pub fn wifi_join_saved(ap: &BssInfo, key: &[u8]) -> bool {
+    wifi_join(ap, key)
+}
 /// Another reason for every network, all with the wrong password
 pub fn wifi_refusal() -> Option<WifiRefusal> {
     if PHASE.load(Relaxed) != 3 {
