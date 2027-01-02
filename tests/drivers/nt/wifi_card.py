@@ -33,7 +33,7 @@ MEMORY = 3072
 CARDS = {"mt7921": (lambda t: MediaTek(0x7961, t), "14C3:7961"),
          "mt7922": (lambda t: MediaTek(0x7922, t), "14C3:7922"),
          "ac9260": (Intel9260, "8086:2526")}
-NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|FATAL|WLAN|mt79|wifi", re.I)
+NOTED = re.compile(rb"NT driver|NT |PANIC|panicked|EXCEPTION|FATAL|WLAN|mt79|wifi|networks|BSSID", re.I)
 
 
 def settings(inf, config, work):
@@ -61,6 +61,7 @@ def main():
     cli.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     cli.add_argument("--seconds", type=int, default=60)
     cli.add_argument("--trace", type=int, default=1)
+    cli.add_argument("--search", action="store_true", help="search for networks twice, 8 seconds after the start")
     args = cli.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -77,7 +78,14 @@ def main():
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     disk.unlink(missing_ok=True)
     base = args.base.resolve(strict=True)
-    overlay(base, disk, [(flat, "/System/kernel.bin"),
+    extra = []
+    if args.search:
+        service, script = work / "service", work / "search.sh"
+        service.write_text("exec=/System/bin/sh\nargs=/System/etc/search.sh\n")
+        script.write_text("sleep 8\nwifi scan > /dev/console\nsleep 8\nwifi scan > /dev/console\nwifi status > /dev/console\n")
+        # In place of a service that starts on its own and that no card needs.
+        extra = [(service, "/System/etc/svc/crond"), (script, "/System/etc/search.sh")]
+    overlay(base, disk, [(flat, "/System/kernel.bin"), *extra,
                          *((f, folder + f.name) for f in wanted)])
     inject_esp_kernel(base / DISK, disk, flat)
     short = Path(tempfile.mkdtemp())

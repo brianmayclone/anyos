@@ -115,7 +115,7 @@ class Intel9260(Card):
         if group < 2 and number == 0x88 and len(body) >= 8:  # read one section of the card's own memory
             _, _, kind, offset, length = struct.unpack_from("<BBHHH", body)
             data = SECTIONS.get(kind, b"")[offset:offset + length]
-            self.report(number, group, struct.pack("<4H", offset, len(data), kind, 0) + data, sequence)
+            self.report(number, group, struct.pack("<4H", offset, len(data), kind, not data) + data, sequence)
             return
         self.report(number, group, bytes(8), sequence)
         if group < 2 and number == 0x6a:  # the radio is set up: its calibration is complete
