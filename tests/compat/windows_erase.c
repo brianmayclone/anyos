@@ -46,6 +46,9 @@ IMPORT H C CreatePen(int, int, u32);
 IMPORT int C Rectangle(H, int, int, int, int);
 IMPORT int C Polygon(H, const int (*)[2], int);
 IMPORT int C Polyline(H, const int (*)[2], int);
+#ifndef _WIN64
+IMPORT int C ExtFloodFill(H, int, int, u32, u32);
+#endif
 IMPORT H C SelectObject(H, H);
 IMPORT int C DeleteObject(H);
 IMPORT int C MoveToEx(H, int, int, int *);
@@ -144,6 +147,16 @@ static H C procedure(H h, u32 m, H w, H l) {
             CHECK(142, own == 22 ? Polygon(p.dc, points, 4) : Polyline(p.dc, points, 4));
             CHECK(143, RestoreDC(p.dc, -1) && DeleteObject(pen));
         }
+#ifndef _WIN64
+        if (own >= 24 && own <= 27) {
+            int surface = own & 1, gap = own >= 26;
+            CHECK(152, SaveDC(p.dc) && SelectObject(p.dc, red));
+            // Stop at blue in border mode or follow green in surface mode.
+            int filled = ExtFloodFill(p.dc, gap ? 6 : 4, 8, surface ? 0x00ff00 : 0xff0000, surface);
+            CHECK(153 + gap, !!filled == !gap);
+            CHECK(155, RestoreDC(p.dc, -1));
+        }
+#endif
         EndPaint(h, &p);
         return 0;
     }
@@ -464,6 +477,24 @@ void mainCRTStartup(void) {
         }
         ReleaseDC(top, dc);
     }
+#ifndef _WIN64
+    // The gap blocks traversal even when both rectangles have the same color.
+    for (own = 24; own <= 27; ++own) {
+        dc = GetDC(top);
+        FillRect(dc, (const int[4]){0, 0, 16, 16}, green);
+        ReleaseDC(top, dc);
+        CHECK(156, InvalidateRect(top, first, 0) && InvalidateRect(top, second, 0));
+        UpdateWindow(top);
+        dc = GetDC(top);
+        for (int y = 5; y < 13; ++y)
+            CHECK(151, GetPixel(dc, 6, y) == 0x00ff00 && GetPixel(dc, 7, y) == 0x00ff00);
+        for (int y = 5; y < 13; ++y) {
+            for (int x = 3; x < 6; ++x) CHECK(157, GetPixel(dc, x, y) == (own < 26 ? 0x0000ffu : 0x00ff00u));
+            for (int x = 8; x < 11; ++x) CHECK(158, GetPixel(dc, x, y) == 0x00ff00);
+        }
+        ReleaseDC(top, dc);
+    }
+#endif
     // A modeless dialog with its own surface asks for its background brush.
     static const u16 popup[] = {0, 0x9000, 0, 0, 0, 0, 0, 60, 40, 0, 0, 0};
     own = 0;

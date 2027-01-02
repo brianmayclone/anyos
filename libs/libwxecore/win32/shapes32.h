@@ -270,11 +270,24 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
     Point *stack = malloc((w * h + 1) * sizeof *stack);
     int depth = 0, painted = 0;
     if (seen && stack) {
-        __builtin_memset(seen, 0, w * h);
-        stack[depth++] = (Point){x, y};
+        // Block gaps before walking. Clipping only the final spans would
+        // still let the fill reach disconnected pieces of the update.
+        unsigned n = c.d->painting ? c.d->paint_count : 0;
+        __builtin_memset(seen, n ? 1 : 0, w * h);
+        for (unsigned i = 0; i < n; ++i) {
+            Rect part = overlap(c.clip, paint_parts[c.d - contexts][i]);
+            if (is_empty(part)) continue;
+            for (int j = part.top; j < part.bottom; ++j)
+                __builtin_memset(seen + (j - c.clip.top) * w + (part.left - c.clip.left), 0, part.right - part.left);
+        }
+        u8 *seed = seen + (y - c.clip.top) * w + (x - c.clip.left);
+        if (!*seed) {
+            *seed = 1;
+            stack[depth++] = (Point){x, y};
+        }
         while (depth) {
             Point p = stack[--depth];
-            u8 *mark = seen + (p.y - c.clip.top) * w + p.x - c.clip.left;
+            u8 *mark = seen + (p.y - c.clip.top) * w + (p.x - c.clip.left);
             int same = (row(&c.im, p.y)[p.x] & 0xffffff) == wanted;
             if (*mark == 2 || same != (int)type) continue;
             *mark = 2;
@@ -283,7 +296,7 @@ int WIN(ExtFloodFill, 20) ExtFloodFill(u32 dc, int x, int y, u32 color, u32 type
             for (int i = 0; i < 4; ++i) {
                 Point q = next[i];
                 if (q.x < c.clip.left || q.x >= c.clip.right || q.y < c.clip.top || q.y >= c.clip.bottom) continue;
-                u8 *m = seen + (q.y - c.clip.top) * w + q.x - c.clip.left;
+                u8 *m = seen + (q.y - c.clip.top) * w + (q.x - c.clip.left);
                 if (*m) continue;
                 *m = 1; // queued once, so the stack never exceeds the area
                 stack[depth++] = q;
