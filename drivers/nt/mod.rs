@@ -49,6 +49,7 @@ mod storport;
 mod support;
 mod turns;
 mod system;
+mod text;
 mod calls;
 mod trace;
 mod unwind;
