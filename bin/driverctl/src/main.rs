@@ -58,6 +58,7 @@ fn main() {
         ["graphics-start"] => packages::start(),
         ["graphics-use", word, place] => packages::choose(line, word, place),
         ["graphics-watch", place] => packages::watch(place),
+        ["graphics-lost"] => packages::lost(),
         ["package-setup", ..] => packages::setup(file),
         ["package-remove", place] => packages::remove(line, place),
         ["package-try", place] => packages::test(line, place, true),

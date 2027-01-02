@@ -238,13 +238,17 @@ pub fn watch(place: &str) -> bool {
         return false;
     }
     let Some(d) = device(place) else { return false };
-    if display::watch(d.at, &d.board) && sight::lost() {
-        sight::wait_for_somebody();
-        // Somebody can have started another driver meanwhile.
-        if sight::lost() {
-            sight::restart();
-        }
+    if display::watch(d.at, &d.board) {
+        sight::restart_if_lost();
     }
+    true
+}
+/// `sight::after_failure` starts this.
+pub fn lost() -> bool {
+    if process::getuid() != 0 {
+        return false;
+    }
+    sight::restart_if_lost();
     true
 }
 
